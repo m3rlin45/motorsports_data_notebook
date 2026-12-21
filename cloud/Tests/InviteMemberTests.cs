@@ -4,13 +4,10 @@ using InfernoCloud.SignIn;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// Inviting a member by mail, by the data layer's own method (#434 B1, B9; #433, ruling 98; slice
-/// 6): the counts, each given here, the team's in its UTC day, the environment's in its UTC day
-/// with make-team's among them, and the address's in its window across teams, every invitation
-/// counted whatever came of it; the caller's going away after the mail cuts nothing; and the
-/// statement that writes an invitation never writes the owner's.
-/// </summary>
+// Inviting a member by mail, by the data layer's own method (#434 B1, B9; #433, ruling 98; slice 6): the counts,
+// each given here, the team's in its UTC day, the environment's in its UTC day with make-team's among them, and
+// the address's in its window across teams, every invitation counted whatever came of it; the caller's going away
+// after the mail cuts nothing; and the statement that writes an invitation never writes the owner's.
 [Collection(DatabaseCollection.Name)]
 public sealed class InviteMemberTests(TestCluster cluster)
 {
@@ -22,7 +19,6 @@ public sealed class InviteMemberTests(TestCluster cluster)
         return await look.ScalarAsync<T>(sql, Cancel, parameters);
     }
 
-    /// <summary>A team's pass for the account, planted in the database: its hash.</summary>
     private async Task<byte[]> TeamPassAsync(Guid user, Guid team)
     {
         var hash = World.MadeUp();
@@ -37,10 +33,6 @@ public sealed class InviteMemberTests(TestCluster cluster)
         return hash;
     }
 
-    /// <summary>
-    /// An invitation of a new person as a viewer, with the counts given (else none reached), by the
-    /// data layer's own method; nothing is mailed unless <paramref name="beforeCommit"/> is given.
-    /// </summary>
     private async Task<Inviting> InviteAsync(
         byte[] pass,
         string address,
@@ -77,14 +69,8 @@ public sealed class InviteMemberTests(TestCluster cluster)
         return Assert.IsType<SignInStep<Inviting>.Done>(step).Made;
     }
 
-    /// <summary>How many invitations there are that are not an owner's.</summary>
     private Task<long> MembersInvitationsAsync() => Look<long>("select count(*) from team.invitation where role <> 'owner'");
 
-    /// <summary>
-    /// A team's day counts every invitation the team made in it, make-team's and a revoked one
-    /// among them, and no other team's: at its count the step is not done now and writes
-    /// nothing. From a later day's start the count is again empty.
-    /// </summary>
     [Fact]
     public async Task ATeamsDayCountsEveryInvitationTheTeamMade()
     {
@@ -112,11 +98,6 @@ public sealed class InviteMemberTests(TestCluster cluster)
         Assert.IsType<Inviting.Made>(await InviteAsync(alphas, "a3@example.com", perTeam: 3, dayFrom: DateTimeOffset.UtcNow.AddSeconds(1)));
     }
 
-    /// <summary>
-    /// The environment's day counts every team's invitations, make-team's among them: at its count
-    /// no team's invitation is made, and make-team, given the counts, makes no team; from a later
-    /// day's start the count is again empty. make-team is held to the address's count as well.
-    /// </summary>
     [Fact]
     public async Task TheEnvironmentsDayCountsEveryTeamsInvitationsAndMakeTeams()
     {
@@ -152,11 +133,6 @@ public sealed class InviteMemberTests(TestCluster cluster)
         Assert.IsType<TeamMaking.Made>(await signIn.MakeTeamAsync(Charlie("c@example.com", 6, 3), World.Unmailed, Cancel));
     }
 
-    /// <summary>
-    /// An address's window counts every team's invitations to it, whatever came of each: one that
-    /// a later one replaced, kept revoked with its address, still counts. At its count none is made;
-    /// counted from a moment after them, one is.
-    /// </summary>
     [Fact]
     public async Task AnAddressIsCountedAcrossTeamsWhateverBecameOfEach()
     {
@@ -180,11 +156,6 @@ public sealed class InviteMemberTests(TestCluster cluster)
         Assert.IsType<Inviting.Made>(await InviteAsync(alphas, "dee@example.com", perAddress: 3, addressFrom: DateTimeOffset.UtcNow.AddSeconds(1)));
     }
 
-    /// <summary>
-    /// The caller goes away while the mail is sent: the invitation is still made and committed,
-    /// since a mail sent has its invitation (the transaction no longer follows the caller once the
-    /// mail is begun).
-    /// </summary>
     [Fact]
     public async Task TheCallerGoingAwayAfterTheMailCutsNothing()
     {
@@ -208,11 +179,6 @@ public sealed class InviteMemberTests(TestCluster cluster)
         Assert.Equal(1L, await Look<long>("select count(*) from team.invitation where id = @id", ("id", invitation)));
     }
 
-    /// <summary>
-    /// Each environment's day of mail (#433, rulings 84 and 98): production's and staging's, and
-    /// staging's for any other; the two at every ceiling, a change of address with its notice,
-    /// send the mail service's 100 a day.
-    /// </summary>
     [Fact]
     public void EachEnvironmentMailsItsDayAndTheTwoTheMailServicesDay()
     {
@@ -225,17 +191,12 @@ public sealed class InviteMemberTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// The statement that writes a member's invitation writes none to be the owner, whatever it is
-    /// given: a new owner comes by the hand-over alone.
-    /// </summary>
-    /// <summary>
-    /// An address invited again by the owner or an admin under the name its pending invitation's
-    /// person has (its mail lost, say) names that person, and the team keeps one person and not
-    /// two; under another name a new person is made. An engineer's invitation always makes a new
-    /// person: the database cannot say that the person of the invitation replaced never had a
-    /// membership (a removal deletes the row), and an engineer may not name a former member.
-    /// </summary>
+    // The statement that writes a member's invitation writes none to be the owner, whatever it is given: a new
+    // owner comes by the hand-over alone. An address invited again by the owner or an admin under the name its
+    // pending invitation's person has (its mail lost, say) names that person, and the team keeps one person and
+    // not two; under another name a new person is made. An engineer's invitation always makes a new person: the
+    // database cannot say that the person of the invitation replaced never had a membership (a removal deletes the
+    // row), and an engineer may not name a former member.
     [Fact]
     public async Task AnAddressInvitedAgainUnderItsNameKeepsItsPersonForTheOwnerAndAdmins()
     {

@@ -10,13 +10,10 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// A team's mark for deletion as its owner moves it (#433, rulings 107 to 109; #434 B8; 0010):
-/// the moves the registry's trigger allows, and to whom; the account page's list, the restore and
-/// purge now through the sign-in service's routes, every row of every table read before and after;
-/// every refusal, alike, changing nothing; the invitation of a marked team; and the support
-/// reader's look at one during its 14 days.
-/// </summary>
+// A team's mark for deletion as its owner moves it (#433, rulings 107 to 109; #434 B8; 0010): the moves the
+// registry's trigger allows, and to whom; the account page's list, the restore and purge now through the sign-in
+// service's routes, every row of every table read before and after; every refusal, alike, changing nothing; the
+// invitation of a marked team; and the support reader's look at one during its 14 days.
 [Collection(DatabaseCollection.Name)]
 public sealed class TeamDeletionTests(TestCluster cluster)
 {
@@ -34,7 +31,6 @@ public sealed class TeamDeletionTests(TestCluster cluster)
         await hand.RunAsync(sql, Cancel, parameters);
     }
 
-    /// <summary>A pass planted in the database, the account's or a team's: the token the page would hold, made <paramref name="ago"/> before now.</summary>
     private async Task<string> PlantedPassAsync(Guid user, Guid? team = null, string ago = "0 seconds")
     {
         var pass = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
@@ -51,7 +47,6 @@ public sealed class TeamDeletionTests(TestCluster cluster)
         return pass;
     }
 
-    /// <summary>Every row of every table of ours, each as the JSON of the whole row, by table.</summary>
     private async Task<Dictionary<string, HashSet<string>>> EveryRowAsync()
     {
         await using var source = cluster.AsSuperuser();
@@ -73,7 +68,6 @@ public sealed class TeamDeletionTests(TestCluster cluster)
         return rows;
     }
 
-    /// <summary>The rows of <paramref name="from"/> that <paramref name="to"/> does not have, each with its table.</summary>
     private static List<(string Table, JsonObject Row)> Missing(Dictionary<string, HashSet<string>> from, Dictionary<string, HashSet<string>> to) =>
         [.. from.SelectMany(table => table.Value.Except(to[table.Key]).Select(row => (table.Key, JsonNode.Parse(row)!.AsObject())))];
 
@@ -86,9 +80,6 @@ public sealed class TeamDeletionTests(TestCluster cluster)
     private static string PurgeNow(string pass, Guid team, string name) =>
         new JsonObject { ["pass"] = pass, ["team"] = team.ToString("D"), ["name"] = name }.ToJsonString();
 
-    // --- The registry's trigger --------------------------------------------------------------------
-
-    /// <summary>The team's row as a case starts from: its status, and its mark, with the 14 days running or over.</summary>
     private enum From
     {
         Active,
@@ -109,14 +100,11 @@ public sealed class TeamDeletionTests(TestCluster cluster)
             _ => throw new ArgumentOutOfRangeException(nameof(from)),
         };
 
-    /// <summary>
-    /// Each change of the registry's row, from each start, by each role that can write it: what
-    /// the trigger (or the rights) say. The sign-in service alone moves a mark, and only by the
-    /// three moves (marked now for 14 days; restored while they run; brought to now while they
-    /// run); nobody, the superuser included, moves one otherwise, or writes a marked row's other
-    /// columns; a row is never marked half, nor made marked; and a status that is not a mark is
-    /// changed as before.
-    /// </summary>
+    // Each change of the registry's row, from each start, by each role that can write it: what the trigger (or the
+    // rights) say. The sign-in service alone moves a mark, and only by the three moves (marked now for 14 days;
+    // restored while they run; brought to now while they run); nobody, the superuser included, moves one
+    // otherwise, or writes a marked row's other columns; a row is never marked half, nor made marked; and a status
+    // that is not a mark is changed as before.
     private static readonly (string Role, From From, string Change, string Expected)[] Moves =
     [
         (Roles.SignIn, From.Active, "status = 'deleted', deleted_at = now(), purge_after = (now() at time zone 'UTC' + interval '14 days') at time zone 'UTC', deleted_by = @owner", "moved"),
@@ -212,7 +200,6 @@ public sealed class TeamDeletionTests(TestCluster cluster)
         Assert.Equal("active", await Look<string>("select status || coalesce(deleted_at::text, '') from operator.team where id = @id", ("id", alpha.Team)));
     }
 
-    /// <summary>A team is made unmarked, by the sign-in service and by the superuser alike: a marked row is never inserted.</summary>
     [Theory]
     [InlineData("deleted", "now()", "(now() at time zone 'UTC' + interval '14 days') at time zone 'UTC'", "a team is made unmarked")]
     [InlineData("purging", "now()", "(now() at time zone 'UTC' + interval '14 days') at time zone 'UTC'", "a team is made unmarked")]
@@ -243,14 +230,10 @@ public sealed class TeamDeletionTests(TestCluster cluster)
         }
     }
 
-    // --- The account page's list, the restore and purge now ----------------------------------------
-
-    /// <summary>
-    /// The guard's status rule (ruling 109): an active team admits every live membership; a team
-    /// being deleted, while its 14 days run, a live support membership alone, its transaction made
-    /// read-only before anything is done in it, so it reads the team's rows, writes none and leaves
-    /// the sign-in's last use where it was; every other status nobody, the owner included.
-    /// </summary>
+    // The guard's status rule (ruling 109): an active team admits every live membership; a team being deleted,
+    // while its 14 days run, a live support membership alone, its transaction made read-only before anything is
+    // done in it, so it reads the team's rows, writes none and leaves the sign-in's last use where it was; every
+    // other status nobody, the owner included.
     [Theory]
     [InlineData("active", true, true)]
     [InlineData("marked, its 14 days running", false, true)]
@@ -328,13 +311,6 @@ public sealed class TeamDeletionTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// The 14 days of a mark are counted in UTC, by the statement and by the trigger alike, so a
-    /// mark is the same in a session of any zone: UTC; Los Angeles today; and a zone with Los
-    /// Angeles's offsets whose clocks go forward 7 days from now (a POSIX rule the test sets), where
-    /// 14 days of the session's clock are an hour short of 14 days of UTC. The mark is made, the
-    /// purge 14 days of UTC after it.
-    /// </summary>
     [Theory]
     [InlineData("UTC")]
     [InlineData("America/Los_Angeles")]
@@ -357,7 +333,7 @@ public sealed class TeamDeletionTests(TestCluster cluster)
             async connection =>
             {
                 await connection.RunAsync($"set local time zone '{zone}'", Cancel);
-                // The session's own 14 days differ from UTC's where its clocks change within them.
+                // Cross a daylight-saving change to distinguish 14 UTC days from local calendar days.
                 Assert.Equal(
                     crossing,
                     await connection.ScalarAsync<bool>("select now() + interval '14 days' <> (now() at time zone 'UTC' + interval '14 days') at time zone 'UTC'", Cancel)
@@ -381,12 +357,6 @@ public sealed class TeamDeletionTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// Every move of a mark leaves the team's audit row, one per move, written by the registry's
-    /// trigger whatever statement made it: bare updates by the sign-in service's role, with no actor
-    /// named, are named as that role; with the actor named, the actor. A change by hand that moves no
-    /// mark (a suspension, a name) leaves none.
-    /// </summary>
     [Fact]
     public async Task EveryMoveOfAMarkLeavesOneAuditRowByTheRegistrysTrigger()
     {
@@ -446,7 +416,6 @@ public sealed class TeamDeletionTests(TestCluster cluster)
         );
     }
 
-    /// <summary>The team marked, as the sign-in service's role marks it: now, purged 14 days on.</summary>
     internal static Task MarkAsync(TestCluster cluster, Guid team, Guid by, CancellationToken cancel) =>
         World.AsSignInAsync(
             cluster,
@@ -466,7 +435,6 @@ public sealed class TeamDeletionTests(TestCluster cluster)
             cancel
         );
 
-    /// <summary>The team's row planted as the trigger would not let it be moved to: its 14 days over, or taken for the purge.</summary>
     internal static async Task PlantAsync(TestCluster cluster, Guid team, string status, CancellationToken cancel)
     {
         await using var look = cluster.AsSuperuser();
@@ -486,12 +454,6 @@ public sealed class TeamDeletionTests(TestCluster cluster)
         await transaction.CommitAsync(cancel);
     }
 
-    /// <summary>
-    /// The owner's account page lists the team it is deleting, with when it was marked and when its
-    /// 14 days end, and nothing of a team it does not own or that is not marked; the restore then
-    /// changes the registry's row and writes the team's audit row and the account's event, and no
-    /// other row of any table: the team is active again, its mark empty, and listed no more.
-    /// </summary>
     [Fact]
     public async Task TheOwnerRestoresAMarkedTeamAndNothingElseChanges()
     {
@@ -549,11 +511,6 @@ public sealed class TeamDeletionTests(TestCluster cluster)
         Assert.Equal(HttpStatusCode.BadRequest, (await site.PostAsync(SignInApi.RestoreTeamPath, Restore(pass, alpha.Team))).Status);
     }
 
-    /// <summary>
-    /// Purge now, its name typed as the registry has it: the team stays marked, its purge brought to
-    /// now, the rest of its row as it was, with the team's audit row and the account's event, and
-    /// no other row of any table changed. After it the team cannot be restored: its 14 days are over.
-    /// </summary>
     [Fact]
     public async Task TheOwnerPurgesAMarkedTeamNowAndCannotRestoreIt()
     {
@@ -596,13 +553,6 @@ public sealed class TeamDeletionTests(TestCluster cluster)
         Assert.Equal("deleted", await Look<string>("select status from operator.team where id = @id", ("id", alpha.Team)));
     }
 
-    /// <summary>
-    /// Refused alike, with the one answer, its reason in the log, and every row of every table as it
-    /// was: a pass made three minutes before (both steps take the passkey again), a team's pass,
-    /// another account's pass (an admin of the team, the owner of another), a team that is active,
-    /// one past its 14 days, one taken for the purge, one that is not in the registry, a name that
-    /// is not the team's, and a body that is not the route's.
-    /// </summary>
     [Fact]
     public async Task EveryOtherRestoreOrPurgeNowIsRefusedAlikeAndChangesNothing()
     {
@@ -660,13 +610,6 @@ public sealed class TeamDeletionTests(TestCluster cluster)
         Assert.Empty(Missing(after, before));
     }
 
-    // --- What else meets a marked team -----------------------------------------------------------
-
-    /// <summary>
-    /// An invitation of a marked team (#433, ruling 107): its link opens to "cannot be joined now",
-    /// writing nothing; one opened before the mark is not accepted after it, and leaves the
-    /// invitation pending and no account; once restored, the team's link opens as before.
-    /// </summary>
     [Fact]
     public async Task AMarkedTeamsInvitationCannotBeOpenedNorAccepted()
     {
@@ -730,11 +673,6 @@ public sealed class TeamDeletionTests(TestCluster cluster)
         Assert.Equal((HttpStatusCode.OK, false), (reopened.Status, reopened.Json.TryGetProperty("teamDeleting", out _)));
     }
 
-    /// <summary>
-    /// The support reader may look at a team during its 14 days (#433, ruling 109): the entry is
-    /// admitted and recorded, in the entries and in the team's own audit rows, and the team's rows
-    /// are read; nothing is written to them.
-    /// </summary>
     [Fact]
     public async Task TheSupportReaderMayLookAtAMarkedTeamAndIsRecorded()
     {
@@ -780,11 +718,6 @@ public sealed class TeamDeletionTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// The sign-in's list (data layer): an account's teams being deleted come apart from the teams it
-    /// can pick, each with the account's role in it, by name; a team it no longer belongs to, or
-    /// that is suspended, is in neither.
-    /// </summary>
     [Fact]
     public async Task ASignInListsTheTeamsBeingDeletedApart()
     {

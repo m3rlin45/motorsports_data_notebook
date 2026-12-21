@@ -3,12 +3,6 @@ using InfernoCloud.Data;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// An audit entry's detail read into parts for the members page (#434 B9, <see cref="AuditDetails"/>):
-/// each writer's shape by its action, every id put as the name of the team's person it is or as
-/// "an id", a time as an instant, a support reason with commas kept whole, the operator's mark read
-/// only where the operator wrote the entry, and anything else kept as a part not known.
-/// </summary>
 public sealed partial class AuditDetailsTests
 {
     private static readonly Guid Kenji = Guid.Parse("01a28859-77a7-7c2b-b130-cb6d3a131403");
@@ -61,11 +55,6 @@ public sealed partial class AuditDetailsTests
         Assert.Equal([Part(AuditDetails.Person), Part(AuditDetails.Role, "admin")], Of("invitation made", $"person {Kenji}, role admin"));
     }
 
-    /// <summary>
-    /// A membership's account and its person, as the trigger names both, are one part: the member,
-    /// named by the person, whom the team keeps after the membership is gone, and else by the
-    /// account. An entry written before the trigger named the person has only the account.
-    /// </summary>
     [Fact]
     public void AMembershipsPersonNamesItsMemberAfterTheMembershipIsGone()
     {

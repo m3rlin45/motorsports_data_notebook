@@ -6,12 +6,10 @@ using InfernoCloud.SignIn;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The limit on anonymous begin (#646): each instance starts at most <see cref="Begins.Burst"/>
-/// sign-in ceremonies at once and <see cref="Begins.PerSecond"/> a second after, by a bucket of its
-/// own, apart from the asks' gate. A begin past it is answered "busy" before its body is read, and
-/// writes nothing: no ceremony, no event, and no log line that names anything of its caller.
-/// </summary>
+// The limit on anonymous begin (#646): each instance starts at most `Begins.Burst` sign-in ceremonies at once and
+// `Begins.PerSecond` a second after, by a bucket of its own, apart from the asks' gate. A begin past it is
+// answered "busy" before its body is read, and writes nothing: no ceremony, no event, and no log line that names
+// anything of its caller.
 [Collection(DatabaseCollection.Name)]
 public sealed class BeginLimitTests(TestCluster cluster)
 {
@@ -25,7 +23,6 @@ public sealed class BeginLimitTests(TestCluster cluster)
         return await look.ScalarAsync<T>(sql, Cancel);
     }
 
-    /// <summary>What a begin writes, or could: the ceremonies, the accounts' events, the passes.</summary>
     private Task<string> Written() =>
         Look<string>(
             """
@@ -35,11 +32,6 @@ public sealed class BeginLimitTests(TestCluster cluster)
             """
         );
 
-    /// <summary>
-    /// The bucket starts full, gives its burst and then nothing, and fills by the clock it is given
-    /// at its rate, never past its burst; turned away, it says how many for the log at most once in
-    /// <see cref="Begins.LogEvery"/>, the count since it last said.
-    /// </summary>
     [Fact]
     public void TheBucketGivesItsBurstAndFillsByTheClockAtItsRate()
     {
@@ -55,26 +47,16 @@ public sealed class BeginLimitTests(TestCluster cluster)
         Assert.Equal(new BeginTake(true, null), bucket.Take());
         Assert.Equal(new BeginTake(false, null), bucket.Take());
 
-        // Half of one is not one.
         clock.Advance(TimeSpan.FromSeconds(0.5 / Begins.PerSecond));
         Assert.Equal(new BeginTake(false, null), bucket.Take());
         clock.Advance(TimeSpan.FromSeconds(0.5 / Begins.PerSecond));
         Assert.Equal(new BeginTake(true, null), bucket.Take());
 
-        // A long quiet fills it to its burst and no further; the log is due again, with the four
-        // turned away since it last said.
         clock.Advance(Begins.LogEvery + TimeSpan.FromHours(1));
         Assert.All(Enumerable.Range(0, Begins.Burst).Select(_ => bucket.Take()), take => Assert.True(take.Taken));
         Assert.Equal(new BeginTake(false, 4), bucket.Take());
     }
 
-    /// <summary>
-    /// Through the service, with its clock stepped by the test: the burst's begins are answered,
-    /// each with its ceremony; the next is "busy" at once, whatever its body (not even JSON),
-    /// with no row written, no event and one log line that names nothing of the caller (not its
-    /// address, agent or body); a second within the minute logs nothing. Once the clock has moved
-    /// by one begin's share, a begin is answered again.
-    /// </summary>
     [Fact]
     public async Task ABeginPastTheBucketIsAnsweredBusyAndWritesNothing()
     {
@@ -117,11 +99,6 @@ public sealed class BeginLimitTests(TestCluster cluster)
         Assert.Equal($"ceremonies {Begins.Burst + 1}, events 0, passes 0", await Written());
     }
 
-    /// <summary>
-    /// The bucket and the asks' gate are apart: with every begin spent, an ask is still taken and
-    /// answered at its floor; with the gate full of asks, a begin is still answered. So neither
-    /// says anything of the other.
-    /// </summary>
     [Fact]
     public async Task TheBucketAndTheAsksGateSayNothingOfEachOther()
     {
@@ -140,7 +117,6 @@ public sealed class BeginLimitTests(TestCluster cluster)
         await Until(() => clock.Waiting(floor) == Asks.AtOnce, "the asks never came to wait for their floor");
         Assert.Equal((HttpStatusCode.ServiceUnavailable, Busy), await AskAsync(site, "one.more@example.com"));
 
-        // The gate full: a begin, once the bucket has one, is answered as ever.
         clock.Advance(TimeSpan.FromSeconds(1.0 / Begins.PerSecond));
         Assert.Equal(HttpStatusCode.OK, (await site.BeginAsync()).Status);
 
@@ -148,23 +124,12 @@ public sealed class BeginLimitTests(TestCluster cluster)
         Assert.All(await Task.WhenAll(asks), answer => Assert.Equal(HttpStatusCode.OK, answer.Status));
     }
 
-    /// <summary>The statements that write a ceremony begun by anyone, with no account and no link: under the bucket.</summary>
     private static readonly string[] UnderTheBucket = ["SignInSql.BeginAssertion"];
 
-    /// <summary>The statements that write a ceremony begun by a live link's token: the invitation's (a registration or an assertion) and recovery's.</summary>
     private static readonly string[] ByALinksToken = ["SignInSql.BeginInvitationSignIn", "SignInSql.BeginRecovery", "SignInSql.BeginRegistration"];
 
-    /// <summary>The statements that write a ceremony begun by an account's pass, which the step checks before the insert: a passkey added on the account's page.</summary>
     private static readonly string[] ByAPass = ["SignInSql.BeginNewPasskey"];
 
-    /// <summary>
-    /// Every statement that writes a ceremony is of one of three kinds: begun by anyone, under the
-    /// bucket (begin's); begun by a live link's token (the invitation's and recovery's); or begun
-    /// by an account's fresh pass, which the step checks before the insert (a passkey added on the
-    /// account's page). A new one makes this fail, so that it is put under the bucket or named as
-    /// one of the other two (infra/README.md, "The limit on anonymous begin"). A link that names
-    /// nothing writes no ceremony.
-    /// </summary>
     [Fact]
     public async Task EveryCeremonyIsBegunUnderTheBucketOrByALinksTokenOrByAPass()
     {
@@ -190,11 +155,6 @@ public sealed class BeginLimitTests(TestCluster cluster)
         Assert.Equal(ceremonies, await Look<long>("select count(*) from account.webauthn_ceremony"));
     }
 
-    /// <summary>
-    /// A passkey's ceremony is begun by the account's pass alone: with no pass, a pass that names
-    /// nothing, one expired, one live but not fresh, or a team's, the route refuses and no
-    /// ceremony is written; with the account's fresh pass, one is. No anonymous path reaches it.
-    /// </summary>
     [Fact]
     public async Task APasskeysCeremonyIsBegunOnlyByTheAccountsFreshPass()
     {

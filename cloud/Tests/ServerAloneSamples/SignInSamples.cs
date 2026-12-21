@@ -2,10 +2,6 @@ using InfernoCloud.Data;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// Signing in (#434 B2): the ceremony, the passes, the code and the sign-in; an account's row held;
-/// and what the passkey library asks.
-/// </summary>
 internal sealed class SignInSamples : SampleFile
 {
     public override IEnumerable<Sample> Of(TwoTeams world)
@@ -37,13 +33,11 @@ internal sealed class SignInSamples : SampleFile
             Reads(SignInSql.EndSignIn, new TokenAt(a.SignInHash), new EndedSignIn(a.SignIn, a.Owner, a.Team)),
             Writes(SignInSql.RecordSignOut, new SecurityEvent(Guid.CreateVersion7(), a.Owner, "{}"), 1),
 
-            // An account's row, held.
             Reads(SignInSql.HoldAccount, new AccountId(a.Owner), new AccountRow(a.Owner)),
             Reads(SignInSql.HoldAccountWhole, new AccountId(a.Owner), new AccountRow(a.Owner)),
             Reads(SignInSql.ShareAccount, new AccountId(a.Owner), new AccountRow(a.Owner)),
             Reads(SignInSql.AccountOfCode, new CodeAt(a.CodeHash), new UserRow(a.Owner)),
 
-            // What the passkey library asks.
             Reads(SignInSql.AccountExists, new AccountId(a.Owner), new Taken(true)),
             Reads(SignInSql.AccountOfCredential, new CredentialKey(a.CredentialId), new CredentialOwner(a.Owner)),
             Reads(SignInSql.PasskeyOfAccount, new PasskeyKey(a.Owner, a.CredentialId), new StoredPasskey(a.PublicKey, 5, true, world.When)),

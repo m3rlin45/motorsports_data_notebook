@@ -10,16 +10,10 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The master tool's surface without its database (#434 B9; slice 8, pieces B1 and B2): the
-/// pipeline's two routes and its own page, which it serves itself under the sign-in host's headers,
-/// and nothing else. Its API, which needs the database, is <see cref="MasterApiTests"/>'.
-/// </summary>
 public sealed class MasterServiceTests(WebApplicationFactory<MasterService> factory) : IClassFixture<WebApplicationFactory<MasterService>>
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    /// <summary>The pages as they are in the repository, laid out beside the tests as in cloud/.</summary>
     private static string PageFile(string name) => Path.Combine(AppContext.BaseDirectory, "cloud", "Master", "pages", name);
 
     [Fact]
@@ -28,7 +22,6 @@ public sealed class MasterServiceTests(WebApplicationFactory<MasterService> fact
         using var response = await factory.CreateClient().GetAsync("/health", Cancel);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        // The deploy's check compares the whole answer; the master tool has no database yet.
         Assert.Equal("""{"status":"ok","service":"master"}""", await response.Content.ReadAsStringAsync(Cancel));
     }
 
@@ -73,7 +66,6 @@ public sealed class MasterServiceTests(WebApplicationFactory<MasterService> fact
         Assert.False(response.Headers.Contains("Set-Cookie"));
     }
 
-    /// <summary>The policy is the sign-in host's, word for word, as Hosting gives it there.</summary>
     [Fact]
     public async Task ThePolicyIsTheSignInHostsOwn()
     {
@@ -91,7 +83,6 @@ public sealed class MasterServiceTests(WebApplicationFactory<MasterService> fact
         Assert.Equal(MasterPages.ContentPolicy, policy);
     }
 
-    /// <summary>The page's script and style are the service's own, and every element the script names is on the page.</summary>
     [Fact]
     public async Task ThePageHasEveryElementItsScriptNamesAndNoScriptOrStyleOfItsOwn()
     {
@@ -127,11 +118,6 @@ public sealed class MasterServiceTests(WebApplicationFactory<MasterService> fact
         Assert.Equal(HttpStatusCode.MethodNotAllowed, response.StatusCode);
     }
 
-    /// <summary>
-    /// Told its environment, as the deploy tells it, the service answers a request IAP let through
-    /// exactly as told nothing (with no database, it has no API); one that came round IAP is
-    /// <see cref="IapAssertionSiteTests"/>'.
-    /// </summary>
     [Fact]
     public async Task InStagingItAnswersThroughIapExactlyAsToldNothing()
     {
@@ -159,7 +145,6 @@ public sealed class MasterServiceTests(WebApplicationFactory<MasterService> fact
         Assert.IsType<NoKeyRing>(provider);
     }
 
-    /// <summary>The status, every header but the date, and the body.</summary>
     private static async Task<string> Answer(HttpClient client, string path)
     {
         using var response = await client.GetAsync(path, Cancel);

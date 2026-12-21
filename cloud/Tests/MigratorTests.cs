@@ -3,10 +3,8 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The <c>migrate</c> step on a real PostgreSQL 18 (#434 B10; #443 K10.5): the numbered files in
-/// one transaction, all of a release or none.
-/// </summary>
+// The `migrate` step on a real PostgreSQL 18 (#434 B10; #443 K10.5): the numbered files in one transaction, all of
+// a release or none.
 [Collection(DatabaseCollection.Name)]
 public sealed class MigratorTests(TestCluster cluster)
 {
@@ -16,7 +14,6 @@ public sealed class MigratorTests(TestCluster cluster)
 
     private static readonly MigrationFile Second = TestFiles.Second;
 
-    /// <summary>A new instance after its first <c>guard</c>.</summary>
     private async Task SetUp()
     {
         await cluster.ResetAsync(Cancel);
@@ -41,7 +38,6 @@ public sealed class MigratorTests(TestCluster cluster)
         Assert.EndsWith("). Nothing is changed.", failure.Message, StringComparison.Ordinal);
     }
 
-    /// <summary>What a run said of the files and the version, without the policy script's lines.</summary>
     private static string[] OfTheFiles(IReadOnlyList<string> lines) =>
         [
             .. lines.Where(line =>
@@ -131,11 +127,6 @@ public sealed class MigratorTests(TestCluster cluster)
         Assert.Equal("", await Tables());
     }
 
-    /// <summary>
-    /// The runner wraps a file in its own two dollar quotes: a file holding the outer one,
-    /// even in a comment, is refused by name, and not by PostgreSQL's "unterminated
-    /// dollar-quoted string" (#625).
-    /// </summary>
     [Theory]
     [InlineData("create table team.quoted (id integer); select $run$ text $run$;")]
     [InlineData("-- the runner's $run$\ncreate table team.quoted (id integer);")]
@@ -150,10 +141,6 @@ public sealed class MigratorTests(TestCluster cluster)
         Assert.Equal("", await Tables());
     }
 
-    /// <summary>
-    /// The outer quote can also be made where the file meets the runner's inner quote: a file
-    /// that begins "run$", or ends "$run" (a last comment with no newline after it).
-    /// </summary>
     [Theory]
     [InlineData("run$ create table team.quoted (id integer);")]
     [InlineData("create table team.quoted (id integer); -- $run")]
@@ -238,7 +225,6 @@ public sealed class MigratorTests(TestCluster cluster)
         Assert.Equal("", await Tables());
     }
 
-    /// <summary>The deploy's lock is the version table, which no other login can take or read.</summary>
     [Fact]
     public async Task OnlyTheMigratorsRoleReachesTheVersionTable()
     {

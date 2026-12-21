@@ -9,25 +9,18 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>The web server's whole surface (#449 A1): the pipeline's two routes and nothing else.</summary>
 public sealed class WebServerRoutesTests(WebApplicationFactory<WebServer> factory)
     : PipelineRoutesTests<WebServer>(factory)
 {
     protected override string Service => "server";
 }
 
-/// <summary>The sign-in service's whole surface so far: the same two routes and nothing else.</summary>
 public sealed class SignInServiceRoutesTests(WebApplicationFactory<SignInService> factory)
     : PipelineRoutesTests<SignInService>(factory)
 {
     protected override string Service => "signin";
 }
 
-/// <summary>
-/// What a run asks of every service of the image before it gives it traffic (#449 A2; #434 B10),
-/// held here for a service that has those two routes and nothing else.
-/// </summary>
-/// <typeparam name="TService">The class that holds the service's entry point.</typeparam>
 public abstract class PipelineRoutesTests<TService> : IClassFixture<WebApplicationFactory<TService>>
     where TService : class
 {
@@ -37,7 +30,6 @@ public abstract class PipelineRoutesTests<TService> : IClassFixture<WebApplicati
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    /// <summary>The service's name in the deploy steps (<c>command_of</c> in lib.sh).</summary>
     protected abstract string Service { get; }
 
     [Fact]
@@ -47,7 +39,6 @@ public abstract class PipelineRoutesTests<TService> : IClassFixture<WebApplicati
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
-        // The deploy's check compares the whole answer, as it is written here.
         Assert.Equal(
             $$"""{"status":"ok","service":"{{Service}}"}""",
             await response.Content.ReadAsStringAsync(Cancel)
@@ -62,7 +53,6 @@ public abstract class PipelineRoutesTests<TService> : IClassFixture<WebApplicati
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Cancel));
         Assert.Equal(BuildInfo.Commit, body.RootElement.GetProperty("commit").GetString());
-        // The deploy's check reads this property by name and expects nothing beside it.
         Assert.Single(body.RootElement.EnumerateObject());
     }
 
@@ -75,7 +65,6 @@ public abstract class PipelineRoutesTests<TService> : IClassFixture<WebApplicati
         using var response = await factory.CreateClient().GetAsync(path, Cancel);
 
         Assert.Equal(status, response.StatusCode);
-        // An error too: Hosting's edge has kept a 404 for hours (#449).
         Assert.True(response.Headers.CacheControl?.NoStore);
     }
 
@@ -99,7 +88,6 @@ public abstract class PipelineRoutesTests<TService> : IClassFixture<WebApplicati
             .Order()
             .ToArray();
 
-        // Cloud Run reserves some paths that end in "z" and recommends avoiding all of them.
         Assert.Equal(["/health", "/version"], routes);
     }
 }

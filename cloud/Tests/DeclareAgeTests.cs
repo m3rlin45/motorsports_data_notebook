@@ -3,15 +3,6 @@ using InfernoCloud.Data;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// Who may join by an invitation (#434 B7; #433, rulings 16, 94, 95 and 96; slice 6), by the data
-/// layer's own acceptance, the passkey library stood in for, both ways of accepting: a new account
-/// declares its birth date and its country, and an account that exists is not asked, its stored
-/// birth date read as a bool for each age. Each age on the day before and on the day, by the
-/// day the step is given, the 29th of February too; representative countries refused or taken; a
-/// refusal compared over every table; a scoped invitation and a guardian's consent arriving on
-/// the membership.
-/// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class DeclareAgeTests(TestCluster cluster)
 {
@@ -29,7 +20,6 @@ public sealed class DeclareAgeTests(TestCluster cluster)
         await hand.RunAsync(sql, Cancel, parameters);
     }
 
-    /// <summary>An invitation planted in the team, pending, to the address, naming a new person, made by <paramref name="by"/>: its key.</summary>
     private async Task<InvitationKey> InviteAsync(Guid team, string address, Guid by, string role = "driver", bool scoped = false, bool consent = false)
     {
         var token = World.MadeUp();
@@ -52,7 +42,6 @@ public sealed class DeclareAgeTests(TestCluster cluster)
         return new InvitationKey(team, token);
     }
 
-    /// <summary>A team made by make-team for the address, its owner's invitation pending: its key.</summary>
     private async Task<InvitationKey> OwnersInvitationAsync(string name, string address)
     {
         var token = World.MadeUp();
@@ -63,7 +52,6 @@ public sealed class DeclareAgeTests(TestCluster cluster)
         return new InvitationKey(made.Team, token);
     }
 
-    /// <summary>The invitation's link opened by the data layer's own method: its ceremony, of the kind the address asks.</summary>
     private async Task<Guid> OpenAsync(InvitationKey key, bool hasAccount)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
@@ -80,7 +68,6 @@ public sealed class DeclareAgeTests(TestCluster cluster)
         return opened.Ceremony;
     }
 
-    /// <summary>A new account's acceptance, with what it declares, on the day given.</summary>
     private async Task<InvitationAcceptance> AcceptNewAsync(InvitationKey key, Guid ceremony, Declared? declared, DateOnly today)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
@@ -96,7 +83,6 @@ public sealed class DeclareAgeTests(TestCluster cluster)
         );
     }
 
-    /// <summary>An account's acceptance with its own passkey, on the day given: its counter one above the one stored.</summary>
     private async Task<InvitationAcceptance> AcceptExistingAsync(InvitationKey key, Guid ceremony, TeamOf account, DateOnly today)
     {
         var count = await Look<long>("select sign_count from account.credential where user_id = @user", ("user", account.User));
@@ -113,11 +99,6 @@ public sealed class DeclareAgeTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// Every row of every table of the team's, the accounts' and the operator's schemas, each as
-    /// JSON without a ceremony's use (<c>used_at</c>), which a refusal writes: what it must leave
-    /// as it was.
-    /// </summary>
     private async Task<string> EveryRowAsync()
     {
         await using var source = cluster.AsSuperuser();
@@ -146,8 +127,6 @@ public sealed class DeclareAgeTests(TestCluster cluster)
         return string.Join("\n", rows);
     }
 
-    /// <summary>The age rules, each refused the day before the person is of age and taken on the day.</summary>
-    /// <param name="Rule">What the log is told the day before.</param>
     public sealed record AgeCase(string Rule, string Role, bool Consent, DateOnly Born, DateOnly DayBefore, DateOnly OnTheDay);
 
     private static readonly Dictionary<string, AgeCase> AgeCases = new()
@@ -164,12 +143,6 @@ public sealed class DeclareAgeTests(TestCluster cluster)
         AgeCases.Keys.SelectMany(rule => new[] { (rule, false), (rule, true) })
     );
 
-    /// <summary>
-    /// Each age, both ways of accepting: refused the day before, nothing but the ceremony's use
-    /// written (every table compared), and the rule given for the log; taken on the day, by a fresh
-    /// ceremony of the same invitation. A new account keeps what it declared; an account that
-    /// exists is read, never written.
-    /// </summary>
     [Theory]
     [MemberData(nameof(AgeRules))]
     public async Task EachAgeIsRefusedTheDayBeforeAndTakenOnTheDay(string rule, bool hasAccount)
@@ -213,11 +186,6 @@ public sealed class DeclareAgeTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// An account that exists with no birth date stored is under every age (#433, ruling 94): it
-    /// is refused, whatever the invitation, and nothing but the ceremony's use is written. One
-    /// with no country passes: none is asked of it.
-    /// </summary>
     [Theory]
     [InlineData("driver", true)]
     [InlineData("owner", false)]
@@ -242,11 +210,6 @@ public sealed class DeclareAgeTests(TestCluster cluster)
         Assert.IsType<InvitationAcceptance.Accepted>(await AcceptExistingAsync(key, await OpenAsync(key, true), alpha, World.Today));
     }
 
-    /// <summary>
-    /// A new account's country is checked at signup. A refusal writes only the ceremony's use,
-    /// and its reason leaves out the code. An accepted account keeps the code it declared.
-    /// <see cref="CountryEligibilityTests"/> checks every exclusion directly.
-    /// </summary>
     [Fact]
     public async Task SignupRefusesExcludedAndInvalidCountriesAndStoresAcceptedCodes()
     {
@@ -284,11 +247,6 @@ public sealed class DeclareAgeTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// A registration with nothing declared, or a birth date before 1900, is refused as any
-    /// answer that is not one, before the passkey library is asked; nothing but the ceremony's
-    /// use is written.
-    /// </summary>
     [Fact]
     public async Task ARegistrationThatDeclaresNothingOrADateBefore1900IsRefused()
     {
@@ -318,12 +276,6 @@ public sealed class DeclareAgeTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// A scoped invitation and a guardian's consent arrive on the membership a new account makes
-    /// (#433, rulings 95 and 96), as on one an account that exists makes: scoped where it was, the
-    /// consent with when it was confirmed and whoever invited as who confirmed it; an invitation
-    /// with neither makes a member with neither. Someone of 13 joins by the consent.
-    /// </summary>
     [Theory]
     [InlineData(false, false, "not scoped; no consent")]
     [InlineData(true, false, "scoped; no consent")]

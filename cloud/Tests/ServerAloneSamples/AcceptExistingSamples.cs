@@ -2,11 +2,8 @@ using InfernoCloud.Data;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// Accepting an invitation with an account that exists (#434 slice 6; #433, ruling 97). The
-/// first account is a member of A and of B, as A's first member's person; B's twins have the same
-/// ids.
-/// </summary>
+// Accepting an invitation with an account that exists (#434 slice 6; #433, ruling 97). The first account is a
+// member of A and of B, as A's first member's person; B's twins have the same ids.
 internal sealed class AcceptExistingSamples : SampleFile
 {
     public override IEnumerable<Sample> Of(TwoTeams world)

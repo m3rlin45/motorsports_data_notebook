@@ -5,12 +5,9 @@ using InfernoCloud.SignIn;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// <c>prove-mail</c>, TEMPORARY (#434, slice 5) against <see cref="PlantedResend"/>: the key read,
-/// then (b), (c) and (a) in that order, a line each and a result; a key that can do more than send,
-/// or send from another domain, said loudly and sending nothing more; staging's alone; never the
-/// address, the key or a token in what it prints.
-/// </summary>
+// `prove-mail`, TEMPORARY (#434, slice 5) against `PlantedResend`: the key read, then (b), (c) and (a) in that
+// order, a line each and a result; a key that can do more than send, or send from another domain, said loudly and
+// sending nothing more; staging's alone; never the address, the key or a token in what it prints.
 public sealed class ProveMailTests
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
@@ -23,29 +20,22 @@ public sealed class ProveMailTests
     private const string Works = "prove-mail: result: every step held: staging's key sends, from staging's domain alone, and does nothing else.";
     private const string DoesNotWork = "prove-mail: result: not every step held.";
 
-    /// <summary>
-    /// The limit each call of a run is given. The planted clock that times it moves only past a call
-    /// that hangs, so no call that is answered can run out of time.
-    /// </summary>
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(1);
 
     private static string Production => PlantedResend.Domain(Deployment.Production.SenderAddress);
 
     private static string Staging => PlantedResend.Domain(Deployment.Staging.SenderAddress);
 
-    /// <summary>(c)'s line where it holds.</summary>
     private static string StagingOnly =>
         $"prove-mail: (c) the key is tied to staging's domain: Resend refused a message from production's sender ({Production}): 403, in the words it has "
         + $"for a key that is not authorized for that domain, as it must. A key tied to the subdomain {Staging} was refused its parent domain {Production}.";
 
-    /// <summary>(c)'s line where it is not proved: Resend's answer as the failure says it.</summary>
     private static string NotTied(string answered) =>
         $"prove-mail: (c) the key is tied to staging's domain: not proved: mail: the message cannot be said to be sent: {answered}, where a key tied to "
         + "staging's domain is refused with 403 in the words Resend has for a key that is not authorized for the sender's domain.";
 
     private sealed record Run(int Exit, string[] Lines, PlantedResend Resend, bool Made)
     {
-        /// <summary>The senders of the messages posted to Resend, in order.</summary>
         public string[] Posted =>
         [
             .. Resend
@@ -85,11 +75,6 @@ public sealed class ProveMailTests
         return new Run(exit, lines, resend, made);
     }
 
-    /// <summary>
-    /// A send-only key restricted to staging's domain: the key is read, Resend refuses it the
-    /// domains (b) and a message from production's sender (c), and takes the test message from
-    /// staging's (a), whose id is printed. Every step holds and the run ends with 0.
-    /// </summary>
     [Fact]
     public async Task AWorkingKeySendsFromStagingAloneAndDoesNothingElse()
     {
@@ -122,11 +107,8 @@ public sealed class ProveMailTests
             run.Posted
         );
 
-        // Both carry the header, as the bytes posted, the refused one too (Resend's log of a refused
-        // request does not show it).
         Assert.All(run.Resend.Requests[^2..], request => Assert.EndsWith(""","headers":{"Auto-Submitted":"auto-generated"}}""", request.Body, StringComparison.Ordinal));
 
-        // The test message holds no link, and both are to the address given.
         var test = DecodedMail.Of(run.Resend.Requests[^1].Body);
         Assert.Equal((Address, ProveMailCommand.Subject), (test.To, test.Subject));
         Assert.Equal(ProveMailCommand.Text + "\n", test.Text);
@@ -134,7 +116,6 @@ public sealed class ProveMailTests
         Assert.Equal(Address, DecodedMail.Of(run.Resend.Requests[^2].Body).To);
     }
 
-    /// <summary>The longest plain address is mailed to as it is.</summary>
     [Fact]
     public async Task TheLongestPlainAddressIsMailedTo()
     {
@@ -144,7 +125,6 @@ public sealed class ProveMailTests
         Assert.Equal(MailTests.Longest, DecodedMail.Of(run.Resend.Requests[^1].Body).To);
     }
 
-    /// <summary>A key with more than sending access is said loudly at (b), and nothing is sent.</summary>
     [Fact]
     public async Task AKeyThatCanDoMoreThanSendIsSaidLoudlyAndSendsNothing()
     {
@@ -158,10 +138,6 @@ public sealed class ProveMailTests
         Assert.Equal(0, run.Resend.To(ResendMail.Emails));
     }
 
-    /// <summary>
-    /// Any answer to (b) but the one a send-only key gets is not a proof: another refusal (an
-    /// invalid key's), Resend's own failure, a quota, no error name, no answer. Nothing is sent.
-    /// </summary>
     [Theory]
     [InlineData(400, "validation_error", "Resend answered 400 validation_error")]
     [InlineData(401, "validation_error", "Resend answered 401 validation_error")]
@@ -195,7 +171,6 @@ public sealed class ProveMailTests
         Assert.Equal(0, run.Resend.To(ResendMail.Emails));
     }
 
-    /// <summary>A key that sends from production's domain is said loudly at (c), and the test message is not sent.</summary>
     [Fact]
     public async Task AKeyThatSendsFromAnotherDomainIsSaidLoudlyAndSendsNothingMore()
     {
@@ -208,7 +183,6 @@ public sealed class ProveMailTests
         Assert.Equal([$"\"Inferno Racing\" <{Deployment.Production.SenderAddress}>"], run.Posted);
     }
 
-    /// <summary>A 2xx to (c) whose body is not the documented one may still have been sent: it is said loudly too.</summary>
     [Fact]
     public async Task A2xxToCWithAnOddAnswerIsSaidLoudlyToo()
     {
@@ -222,7 +196,6 @@ public sealed class ProveMailTests
         Assert.Single(run.Posted);
     }
 
-    /// <summary>The words of the refusal that (c) holds on, for production's sender.</summary>
     private static string NotAuthorizedForProduction => ResendMail.KeyNotAuthorizedFor + Production;
 
     public static readonly TheoryData<string> TheRefusal = new(
@@ -230,10 +203,6 @@ public sealed class ProveMailTests
         $$"""{"name":null,"message":"{{NotAuthorizedForProduction}}"}"""
     );
 
-    /// <summary>
-    /// (c) holds on Resend's words for a key not authorized for the sender's domain with no name
-    /// (absent or null), whatever members are added beside them; the test message is then sent.
-    /// </summary>
     [Theory]
     [MemberData(nameof(TheRefusal))]
     public async Task CHoldsOnTheWordsForAKeyNotAuthorizedWhateverIsAddedBesideThem(string body)
@@ -252,14 +221,12 @@ public sealed class ProveMailTests
 
     public static readonly TheoryData<int, string, string, string> NotTheRefusal = new()
     {
-        // What a domain not verified in the account gets, as Resend's errors page gives it.
         {
             403,
             $$"""{"statusCode":403,"message":"The {{Production}} domain is not verified: {{PlantedResend.Words}}","name":"validation_error"}""",
             "application/json",
             "Resend answered 403 validation_error"
         },
-        // A name beside the right words, even when the name is not a valid error code.
         { 403, $$"""{"name":"validation_error","message":"{{NotAuthorizedForProduction}}"}""", "application/json", "Resend answered 403 validation_error" },
         { 403, $$"""{"name":"","message":"{{NotAuthorizedForProduction}}"}""", "application/json", "Resend answered 403 with no error code" },
         // The words must match exactly and name the sender's domain.
@@ -273,10 +240,6 @@ public sealed class ProveMailTests
         { 0, "", "application/json", "Resend did not answer within 1 s" },
     };
 
-    /// <summary>
-    /// Any other answer to (c) is not a proof: it is said with Resend's status and name where it
-    /// has one, never its words, and (a) is not tried.
-    /// </summary>
     [Theory]
     [MemberData(nameof(NotTheRefusal))]
     public async Task CIsNotProvedOnAnyOtherAnswer(int status, string body, string mediaType, string answered)
@@ -295,7 +258,6 @@ public sealed class ProveMailTests
         Assert.Equal([$"\"Inferno Racing\" <{Deployment.Production.SenderAddress}>"], run.Posted);
     }
 
-    /// <summary>A test message refused at (a) is said, with Resend's status and name, and the run fails.</summary>
     [Fact]
     public async Task ATestMessageRefusedIsSaid()
     {
@@ -320,7 +282,6 @@ public sealed class ProveMailTests
         Assert.Equal(1, run.Exit);
     }
 
-    /// <summary>A key that cannot be read stops the run before Resend is asked anything.</summary>
     [Fact]
     public async Task AKeyThatCannotBeReadStopsTheRunBeforeResendIsAsked()
     {
@@ -344,7 +305,6 @@ public sealed class ProveMailTests
         Assert.Equal(0, run.Resend.Requests.Count(request => request.Address.StartsWith("https://api.resend.com/", StringComparison.Ordinal)));
     }
 
-    /// <summary>With no secret told, nothing is asked of anyone and no sender is made.</summary>
     [Fact]
     public async Task WithNoKeyToldNothingIsAsked()
     {
@@ -364,7 +324,6 @@ public sealed class ProveMailTests
         Assert.Empty(run.Resend.Requests);
     }
 
-    /// <summary>Anywhere but staging, or told no environment, it refuses before making a sender or asking anything.</summary>
     [Fact]
     public async Task OutsideStagingItRefusesBeforeAnything()
     {
@@ -430,7 +389,6 @@ public sealed class ProveMailTests
         Assert.False(run.Made);
     }
 
-    /// <summary>The program starts the command by its name.</summary>
     [Fact]
     public void TheProgramRunsTheCommandByItsName()
     {

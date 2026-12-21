@@ -4,30 +4,17 @@ using Holding = InfernoCloud.Tests.ClearAddressLockTests.Holding;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The job runner's deletion of the operator's records past their ages, by the guard's function,
-/// against what runs beside it, with real concurrency, in both orders. Two steps write rows it
-/// deletes: the master tool's new enrolment ends an operator's sessions and closes its
-/// enrolments, in that order; the operator-action command takes an approved action past its hour,
-/// ends it and deletes its address, in that order; each the deletion's. The step holding them
-/// first, the run gives up at its 200 ms and the step goes on; the run holding them first, the
-/// step waits for it, or passes over an action it deletes, and goes on. Another deletion of the
-/// same rows waits; whichever commits first deletes them, and the other finds them gone.
-/// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class OperatorAgeLockTests(TestCluster cluster)
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    /// <summary>How long a transaction let go may take to end: far beyond the database's wait for a deadlock (a second).</summary>
     private static readonly TimeSpan Ends = TimeSpan.FromSeconds(30);
 
-    /// <summary>How long a run that gives up may take, far more than it needs: its own wait is its 200 ms (<see cref="SystemDatabase.LongestWait"/>).</summary>
     private static readonly TimeSpan Unwaited = TimeSpan.FromSeconds(5);
 
     private static readonly Logins Logins = TestCluster.Logins;
 
-    /// <summary>A run of the deletion, as the job runs it, on a way to the database of the runner's own: what it said.</summary>
     private async Task<string> DeleteAsync()
     {
         await using var database = cluster.Service(Logins.Jobs, pool: ConnectionBudget.Job);
@@ -55,13 +42,6 @@ public sealed class OperatorAgeLockTests(TestCluster cluster)
         return (who, await OperatorAgeTests.PlantAsync(hand, who, "session", "181 days"), await OperatorAgeTests.PlantAsync(hand, who, "enrolment", "2 days"));
     }
 
-    /// <summary>
-    /// The master tool's enrolment of an operator that replaces its keys, as it ends the operator's
-    /// sessions and closes its enrolments (MasterDatabase), against the deletion. The step first,
-    /// its transaction held open: the run gives up, deleting nothing, and the step commits; the
-    /// next run deletes both. The deletion first, its transaction held open: the step waits for
-    /// it, and once it commits finds both gone and commits.
-    /// </summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -101,15 +81,6 @@ public sealed class OperatorAgeLockTests(TestCluster cluster)
         Assert.Equal(0L, await LeftAsync(session, enrolment));
     }
 
-    /// <summary>
-    /// The operator-action command against the deletion, on an action approved and never started:
-    /// two days ago, whose address is due and its row not; or 181 days ago, both due. The command
-    /// first, its transaction held open as it takes the action, ends it refused and deletes its
-    /// address: the run gives up, deleting nothing, and the next deletes nothing of it either, the
-    /// action just ended. The deletion first, its transaction held open: the command, as the job
-    /// runs it, waits for the address and then ends the action refused; or, the action itself
-    /// deleted, passes over it and finds none waiting. Either way the address is gone.
-    /// </summary>
     [Theory]
     [InlineData(true, "2 days")]
     [InlineData(false, "2 days")]
@@ -171,7 +142,6 @@ public sealed class OperatorAgeLockTests(TestCluster cluster)
         }
     }
 
-    /// <summary>An action as it stands: whether it ended, how, and how many addresses it has; or gone.</summary>
     private async Task<string> ActionAsync(Guid action)
     {
         await using var look = cluster.AsSuperuser();
@@ -188,13 +158,6 @@ public sealed class OperatorAgeLockTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// Two deletions at once under the runner's role: the first deletes the old rows and holds
-    /// them; the second, which found them too, waits. The first committed, the second finds them
-    /// gone and counts nothing; the first let go, the second deletes them. The runner's login has
-    /// one connection, so two runs do not meet like this; the second is the superuser become the
-    /// role, and waits as long as it takes, where a run waits its 200 ms.
-    /// </summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

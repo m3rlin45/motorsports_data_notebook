@@ -4,25 +4,20 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The bounds of the job runner's deletes (#702, #709) against a use of the row, with real
-/// concurrency: a use of a live ceremony, code, recovery, change of address or sign-in's last use
-/// that holds it makes a runner's delete of it wait, and the trigger then judges the row as the
-/// use left it and refuses it; a runner's delete refused first holds nothing, and the use goes on
-/// at once though the runner's transaction is still open. Either way the use has the row, and the
-/// row stays. A pass is never used by a write, so no use holds one.
-/// </summary>
+// The bounds of the job runner's deletes (#702, #709) against a use of the row, with real concurrency: a use of a
+// live ceremony, code, recovery, change of address or sign-in's last use that holds it makes a runner's delete of
+// it wait, and the trigger then judges the row as the use left it and refuses it; a runner's delete refused first
+// holds nothing, and the use goes on at once though the runner's transaction is still open. Either way the use has
+// the row, and the row stays. A pass is never used by a write, so no use holds one.
 [Collection(DatabaseCollection.Name)]
 public sealed class SweepBoundLockTests(TestCluster cluster)
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    /// <summary>How long a transaction let go may take to end.</summary>
     private static readonly TimeSpan Ends = TimeSpan.FromSeconds(30);
 
     private static readonly Logins Logins = TestCluster.Logins;
 
-    /// <summary>A transaction under the login, as the role, held open until it is committed or let go.</summary>
     private sealed class Open(NpgsqlDataSource source, NpgsqlConnection connection, NpgsqlTransaction transaction) : IAsyncDisposable
     {
         private bool ended;
@@ -36,7 +31,6 @@ public sealed class SweepBoundLockTests(TestCluster cluster)
             return new Open(source, connection, transaction);
         }
 
-        /// <summary>The same, on a connection of the superuser's: no role.</summary>
         public static async Task<Open> BeginAsSuperuserAsync(TestCluster cluster)
         {
             var source = cluster.AsSuperuser();
@@ -45,7 +39,6 @@ public sealed class SweepBoundLockTests(TestCluster cluster)
             return new Open(source, connection, transaction);
         }
 
-        /// <summary>The rows the statement touched, or the refusal.</summary>
         public async Task<string> RunAsync(string sql, params (string, object)[] parameters)
         {
             try
@@ -77,13 +70,11 @@ public sealed class SweepBoundLockTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// A scene for the kind of row named: the row, live, of alpha's owner; its use by the service's
-    /// own statement, with its arguments, sent under the login as the role (the superuser where
-    /// none), and what that answers; the row's table, key and id; and how to tell the use was had.
-    /// A ceremony and a code are spent, a recovery and a change of address used, and a sign-in's
-    /// last use moved by the guard (guard.touch, which never waits: its use of a day-old last use).
-    /// </summary>
+    // A scene for the kind of row named: the row, live, of alpha's owner; its use by the service's own statement,
+    // with its arguments, sent under the login as the role (the superuser where none), and what that answers; the
+    // row's table, key and id; and how to tell the use was had. A ceremony and a code are spent, a recovery and a
+    // change of address used, and a sign-in's last use moved by the guard (guard.touch, which never waits: its use
+    // of a day-old last use).
     private sealed record Scene(string Use, (string, object)[] Arguments, string? Login, string? Role, string Answers, string Table, string Key, Guid Id, string Had);
 
     private async Task<Scene> SceneAsync(string kind)
@@ -131,10 +122,6 @@ public sealed class SweepBoundLockTests(TestCluster cluster)
 
     private static string Delete(Scene scene) => $"delete from account.{scene.Table} where {scene.Key} = @id";
 
-    /// <summary>
-    /// The use holds the live row, and the runner's delete of it, sent meanwhile, waits; the use
-    /// commits, and the trigger, judging the row as the use left it, refuses the delete.
-    /// </summary>
     [Theory]
     [InlineData("ceremony")]
     [InlineData("code")]
@@ -159,11 +146,6 @@ public sealed class SweepBoundLockTests(TestCluster cluster)
         Assert.True(await HadAsync(scene));
     }
 
-    /// <summary>
-    /// The runner's delete comes first and is refused, its transaction left open; the use, sent
-    /// then, does not wait for it (the guard's would pass a row held over) and has the row, and the
-    /// row stays once the runner's transaction ends.
-    /// </summary>
     [Theory]
     [InlineData("ceremony")]
     [InlineData("code")]

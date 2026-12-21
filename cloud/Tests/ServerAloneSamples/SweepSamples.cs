@@ -2,12 +2,9 @@ using InfernoCloud.Data;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The job runner's sweep of the account tables (#434 B8): each kind of row, of team A's owner,
-/// made old enough to go by the superuser before the statement is sent, and gone. Nothing of the
-/// planted world is old enough by itself, so the row the sweep answers is that one, and none of
-/// team B's is touched.
-/// </summary>
+// The job runner's sweep of the account tables (#434 B8): each kind of row, of team A's owner, made old enough to
+// go by the superuser before the statement is sent, and gone. Nothing of the planted world is old enough by
+// itself, so the row the sweep answers is that one, and none of team B's is touched.
 internal sealed class SweepSamples : SampleFile
 {
     public override IEnumerable<Sample> Of(TwoTeams world)
@@ -55,11 +52,6 @@ internal sealed class SweepSamples : SampleFile
         ];
     }
 
-    /// <summary>
-    /// One kind of the sweep: the row named made old enough to go (<paramref name="aged"/>, by the
-    /// superuser, committed), then the statement sent as the job runner sends it, in a transaction
-    /// of its own. Its one run answers that row, picked and deleted.
-    /// </summary>
     private sealed class SweepSample(Statement<None, SweptRow> sweep, string aged, Guid id, SweptRow gone) : Sample
     {
         public override object Statement => sweep;

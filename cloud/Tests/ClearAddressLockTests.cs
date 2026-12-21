@@ -4,22 +4,18 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The job runner's clearing of closed invitations' addresses (#434 B8) against what runs beside
-/// it, with real concurrency, in both orders. The clearing holds the closed invitations of one team
-/// at a time and waits on nothing else, so it meets a step only on such an invitation's row: a
-/// revocation, one by one or a member's all at once, an acceptance, or the deletion of the person
-/// it names, each begun while the invitation was still open (a step begun after it closed finds it
-/// closed and leaves it). Whichever commits first decides, and the
-/// other finds the row as that left it. A team whose invitation is held past the clearing's wait is
-/// given up and left to the next run, and the next team is still cleared.
-/// </summary>
+// The job runner's clearing of closed invitations' addresses (#434 B8) against what runs beside it, with real
+// concurrency, in both orders. The clearing holds the closed invitations of one team at a time and waits on
+// nothing else, so it meets a step only on such an invitation's row: a revocation, one by one or a member's all at
+// once, an acceptance, or the deletion of the person it names, each begun while the invitation was still open (a
+// step begun after it closed finds it closed and leaves it). Whichever commits first decides, and the other finds
+// the row as that left it. A team whose invitation is held past the clearing's wait is given up and left to the
+// next run, and the next team is still cleared.
 [Collection(DatabaseCollection.Name)]
 public sealed class ClearAddressLockTests(TestCluster cluster)
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    /// <summary>How long a transaction let go may take to end: far beyond the database's wait for a deadlock (a second).</summary>
     private static readonly TimeSpan Ends = TimeSpan.FromSeconds(30);
 
     private static readonly Logins Logins = TestCluster.Logins;
@@ -30,17 +26,14 @@ public sealed class ClearAddressLockTests(TestCluster cluster)
         return await look.ScalarAsync<T>(sql, Cancel, parameters);
     }
 
-    /// <summary>A run of the clearing, as the job runs it, on a way to the database of the runner's own: what it said.</summary>
     private async Task<string> ClearAsync()
     {
         await using var database = cluster.Service(Logins.Jobs, pool: ConnectionBudget.Job);
         return (await new SystemDatabase(database).ClearAddressesAsync(Cancel)).ToString();
     }
 
-    /// <summary>
-    /// A transaction under a login become its role, held open until it is committed or let go
-    /// (rolled back). Its clock is its start: what it does later, it does as of then.
-    /// </summary>
+    // A transaction under a login become its role, held open until it is committed or let go (rolled back). Its
+    // clock is its start: what it does later, it does as of then.
     internal sealed class Holding(NpgsqlDataSource source, NpgsqlConnection connection, NpgsqlTransaction transaction) : IAsyncDisposable
     {
         private bool ended;
@@ -54,7 +47,6 @@ public sealed class ClearAddressLockTests(TestCluster cluster)
             return new Holding(source, connection, transaction);
         }
 
-        /// <summary>The same, on a connection of the superuser's: no role, no policy.</summary>
         public static async Task<Holding> BeginAsSuperuserAsync(TestCluster cluster)
         {
             var source = cluster.AsSuperuser();
@@ -87,10 +79,6 @@ public sealed class ClearAddressLockTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// Alpha, with Pat, a person of the team with no membership, and an invitation to Pat made
-    /// 26 hours ago.
-    /// </summary>
     private async Task<(TeamOf Alpha, Guid Pat, Guid Invitation)> PlantInvitationAsync(bool open = true)
     {
         await World.DeployAsync(cluster, Cancel);
@@ -103,10 +91,8 @@ public sealed class ClearAddressLockTests(TestCluster cluster)
         return (alpha, pat, invitation);
     }
 
-    /// <summary>
-    /// Expire the invitation between the two transaction starts. At read committed, the first
-    /// transaction sees the new expiry when it writes, with now() still set to its earlier start.
-    /// </summary>
+    // Expire the invitation between the two transaction starts. At read committed, the first transaction sees the
+    // new expiry when it writes, with now() still set to its earlier start.
     private async Task ExpireAsync(Guid team, Guid invitation, Holding competing)
     {
         var began = await competing.ScalarAsync<DateTime>("select now()");
@@ -128,7 +114,6 @@ public sealed class ClearAddressLockTests(TestCluster cluster)
         );
     }
 
-    /// <summary>The clearing's statement for alpha, in a transaction of the runner's own held open: the clearing first.</summary>
     private async Task<Holding> ClearingHeldAsync(Guid team)
     {
         var held = await Holding.BeginAsync(cluster, Logins.Jobs, SystemDatabase.Role);
@@ -139,12 +124,6 @@ public sealed class ClearAddressLockTests(TestCluster cluster)
     private Task<string> AddressOfAsync(Guid invitation) =>
         Look<string>("select coalesce(email, 'none') || ', ' || case when revoked_at is not null then 'revoked' when accepted_at is not null then 'accepted' else 'neither' end || ', ' || coalesce(person_id::text, 'no person') from team.invitation where id = @id", ("id", invitation));
 
-    /// <summary>
-    /// A revocation begun while the invitation was open, its update sent once it has expired,
-    /// against the clearing. The revocation first: the clearing waits, finds the invitation revoked
-    /// and still closed, and clears it. The clearing first: the revocation waits, finds no address,
-    /// and revokes nothing, as for one no longer pending.
-    /// </summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -181,12 +160,6 @@ public sealed class ClearAddressLockTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// An acceptance begun while the invitation was open, its update sent once it has expired,
-    /// against the clearing. The acceptance first: it clears the address itself, and the clearing,
-    /// once it has waited, finds the invitation accepted, counts nothing and says none is left. The
-    /// clearing first: the acceptance waits, finds no address, and accepts nothing.
-    /// </summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -222,14 +195,6 @@ public sealed class ClearAddressLockTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// A member's invitations revoked all at once, as their removal does (those that name them) and
-    /// as a lowered role or a deleted account does (those they made), begun while the invitation
-    /// was open, its update sent once it has expired, against the clearing. The revocation first:
-    /// the clearing waits, finds the invitation revoked and still closed, and clears it. The
-    /// clearing first: the revocation waits, finds no address, and revokes nothing, so that no
-    /// audit row is written for an invitation that had closed.
-    /// </summary>
     [Theory]
     [InlineData("naming the member", true)]
     [InlineData("naming the member", false)]
@@ -240,7 +205,6 @@ public sealed class ClearAddressLockTests(TestCluster cluster)
         var (alpha, pat, invitation) = await PlantInvitationAsync();
         await using var revoking = await Holding.BeginAsync(cluster, Logins.SignIn, Roles.SignIn);
         await ExpireAsync(alpha.Team, invitation, revoking);
-        // The planted invitation was made by a person whose id is its own (ClearAddressTests).
         var (statement, of) = which == "naming the member"
             ? (SignInSql.RevokeInvitationsOfMember.Text, new (string, object)[] { ("team", alpha.Team), ("Person", pat), ("User", Guid.CreateVersion7()) })
             : (SignInSql.RevokeInvitationsMadeBy.Text, [("team", alpha.Team), ("Person", invitation), ("Kept", Array.Empty<string>())]);
@@ -270,11 +234,6 @@ public sealed class ClearAddressLockTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// The person an invitation names deleted (the key leaves the invitation naming none), against
-    /// the clearing. Either first, the other waits for the invitation's row and then does its own
-    /// part: the invitation ends with neither its address nor its person.
-    /// </summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -312,14 +271,6 @@ public sealed class ClearAddressLockTests(TestCluster cluster)
         Assert.Equal("none, neither, no person", await AddressOfAsync(invitation));
     }
 
-    /// <summary>
-    /// Two clearings' statements at once under the runner's role: the first clears the invitation
-    /// and holds it; the second, which found it closed too, waits, and once the first commits finds
-    /// its address gone and neither clears nor counts it. The update's policy holds this, which
-    /// leaves out an invitation with no address (the runner cannot test the address itself). The
-    /// runner's login has one connection, so two runs do not meet like this; the second is the
-    /// superuser become the role, and waits as long as it takes, where a run waits its 200 ms.
-    /// </summary>
     [Fact]
     public async Task TwoClearingsAtOnceClearAnInvitationOnce()
     {
@@ -346,11 +297,6 @@ public sealed class ClearAddressLockTests(TestCluster cluster)
         Assert.Equal("none", await Look<string>("select coalesce(email, 'none') from team.invitation where id = @id", ("id", invitation)));
     }
 
-    /// <summary>
-    /// Alpha's closed invitation held by another transaction past the clearing's wait: alpha is
-    /// given up, which the run says, and bravo's is still cleared; once it is let go, the next run
-    /// clears alpha's.
-    /// </summary>
     [Fact]
     public async Task AHeldInvitationGivesUpItsTeamAndTheNextTeamIsStillCleared()
     {

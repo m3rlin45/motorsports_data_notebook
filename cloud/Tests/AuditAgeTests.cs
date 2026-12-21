@@ -5,13 +5,6 @@ using Holding = InfernoCloud.Tests.ClearAddressLockTests.Holding;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The job runner's deletion of audit entries past their 180 days (#433, rulings 39 and 100;
-/// #643), run as the job runs it: under the runner's login and role, team by team, one statement
-/// a team. An entry written over 180 days ago goes, and not a minute before; every other row of
-/// every table is as it was. The role sees no younger entry and nothing an entry says, and can
-/// only delete.
-/// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class AuditAgeTests(TestCluster cluster)
 {
@@ -19,17 +12,12 @@ public sealed class AuditAgeTests(TestCluster cluster)
 
     private static readonly Logins Logins = TestCluster.Logins;
 
-    /// <summary>A run of the deletion, as the job runs it, on a way to the database of the runner's own: what it said.</summary>
     private async Task<string> DeleteAsync()
     {
         await using var database = cluster.Service(Logins.Jobs, pool: ConnectionBudget.Job);
         return (await new SystemDatabase(database).DeleteAgedAuditEntriesAsync(Cancel)).ToString();
     }
 
-    /// <summary>
-    /// An entry of the team's, as the operator's commands write one, written the given time ago,
-    /// a day being 24 hours whatever the session's time zone (as the policies count it): its id.
-    /// </summary>
     internal static async Task<Guid> PlantAsync(NpgsqlConnection hand, Guid team, string ago, string detail = "a test's entry")
     {
         var id = Guid.CreateVersion7();
@@ -46,12 +34,6 @@ public sealed class AuditAgeTests(TestCluster cluster)
         return id;
     }
 
-    /// <summary>
-    /// In two teams, entries either side of 180 days, one a change of address that holds two
-    /// made-up addresses, beside the entries the teams' making wrote: those written over 180 days
-    /// ago go; those a minute short of it, and younger, stay. Every other row of every table is as
-    /// it was. The second run deletes nothing.
-    /// </summary>
     [Fact]
     public async Task EachEntryGoesAfter180DaysAndNoOther()
     {
@@ -85,10 +67,6 @@ public sealed class AuditAgeTests(TestCluster cluster)
         Assert.Equal(expected, await ClearAddressTests.EveryRowAsync(look));
     }
 
-    /// <summary>
-    /// A team whose statement fails is counted as failed and left to the next run, and the next
-    /// team is still done; the run says how many teams ended each way and names none of them.
-    /// </summary>
     [Fact]
     public async Task AFailedTeamIsCountedAndTheNextTeamIsStillDone()
     {
@@ -127,12 +105,6 @@ public sealed class AuditAgeTests(TestCluster cluster)
         Assert.Equal(0L, await look.ScalarAsync<long>(Left, Cancel, ("id", refused)));
     }
 
-    /// <summary>
-    /// A team's entries past 180 days go a thousand a statement, the statement sent again while it
-    /// deletes a thousand, at most twenty times a team in a run: alpha's backlog of 20,001 leaves
-    /// one for the next run, which the run says, and bravo, after or before it, is still done in
-    /// the same run. The next run takes the one left and finds no more.
-    /// </summary>
     [Fact]
     public async Task ABacklogGoesAThousandAStatementAndTwentyStatementsATeamARun()
     {
@@ -170,10 +142,6 @@ public sealed class AuditAgeTests(TestCluster cluster)
         Assert.Equal("audit entries past 180 days: 0 deleted, none left; teams: 2 finished, 0 at the most, 0 given up, 0 failed", await DeleteAsync());
     }
 
-    /// <summary>
-    /// A statement deletes at most the number it is given, however many are due: the cap is in the
-    /// statement, not only in the loop that sends it.
-    /// </summary>
     [Fact]
     public async Task AStatementDeletesAtMostItsNumber()
     {
@@ -194,13 +162,6 @@ public sealed class AuditAgeTests(TestCluster cluster)
         Assert.Equal(0, await deleting.RunAsync(SystemSql.DeleteAgedAuditEntries.Text, ("team", alpha.Team), ("Most", 3)));
     }
 
-    /// <summary>
-    /// When an entry was written is the database's own: the web server's, the sign-in service's
-    /// and the guard's roles add every column of an entry but its time, so none can backdate an
-    /// entry into the deletion or postdate one past its 180 days. Each may insert every other
-    /// column, and none holds the insert of the whole table; each is refused an entry that names
-    /// its time, by the right and not by a policy.
-    /// </summary>
     [Fact]
     public async Task NoWriterOfAnEntryWritesItsTime()
     {
@@ -239,13 +200,6 @@ public sealed class AuditAgeTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// The runner's role sees, of the audit entries, those written over 180 days ago, and of those
-    /// the team, the id and the time, and nothing an entry says; it may delete them and do nothing else,
-    /// and delete no younger entry, even by a delete that names no column, which needs no right to
-    /// read one and to which only the delete's own policy applies. Its login, without the role,
-    /// reads and deletes nothing.
-    /// </summary>
     [Fact]
     public async Task TheRunnersRoleSeesOnlyOldEntriesAndOnlyDeletesThem()
     {
@@ -318,13 +272,10 @@ public sealed class AuditAgeTests(TestCluster cluster)
             Assert.True((await AsRole(statement)).Refused?.SqlState is PostgresErrorCodes.InsufficientPrivilege, statement);
         }
 
-        // Of every team's entries it sees the two written over 180 days ago.
         Assert.Equal(2L, (await AsRole("select count(*) from team.audit_outbox")).Answer);
         Assert.Equal(1L, (await AsRole("select count(*) from team.audit_outbox where team_id = @team")).Answer);
         Assert.Null((await AsRole("select team_id, id, at from team.audit_outbox")).Refused);
 
-        // A delete that names no column: the delete's own policy alone keeps it to the old entries,
-        // across the teams, and every younger one stays.
         Assert.Equal(2, (await AsRole("delete from team.audit_outbox", commit: true)).Answer);
         await using (var source = cluster.AsSuperuser())
         await using (var look = await source.OpenConnectionAsync(Cancel))
@@ -336,7 +287,6 @@ public sealed class AuditAgeTests(TestCluster cluster)
 
         Assert.Equal(0, (await AsRole("delete from team.audit_outbox")).Answer);
 
-        // The login itself inherits nothing from its role.
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await AsRole("select at from team.audit_outbox", role: false)).Refused?.SqlState);
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await AsRole("delete from team.audit_outbox", role: false)).Refused?.SqlState);
     }

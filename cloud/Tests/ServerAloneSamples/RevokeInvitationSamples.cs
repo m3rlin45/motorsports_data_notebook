@@ -2,10 +2,8 @@ using InfernoCloud.Data;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// Revoking an invitation (#434, slice 6). In team A the invitation is pending, as a driver, made
-/// by the owner; B's twin has its id.
-/// </summary>
+// Revoking an invitation (#434, slice 6). In team A the invitation is pending, as a driver, made by the owner; B's
+// twin has its id.
 internal sealed class RevokeInvitationSamples : SampleFile
 {
     public override IEnumerable<Sample> Of(TwoTeams world)

@@ -9,22 +9,11 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The environment a revision is told it runs in, and the addresses compiled in under its name
-/// (#434, slice 4). The name is read through a function here: the variable itself is not set in a
-/// test, since every service hosted by a test running beside it would read it at start.
-/// </summary>
 public sealed class DeploymentTests
 {
     private static Func<string, string?> Told(string? name) =>
         variable => variable == Deployment.Variable ? name : null;
 
-    /// <summary>
-    /// Each environment that mails sends from <c>noreply</c> at its own web app's host, and the two
-    /// domains differ: each environment's mail key is tied to its own domain, which is what keeps
-    /// staging from sending as production (prove-mail's step (c)). Staging's domain is a subdomain
-    /// of production's, which is what step (c)'s line says a refusal proves.
-    /// </summary>
     [Fact]
     public void EachEnvironmentSendsFromItsWebAppsHost()
     {
@@ -45,11 +34,6 @@ public sealed class DeploymentTests
         static string Domain(string address) => address[(address.IndexOf('@', StringComparison.Ordinal) + 1)..];
     }
 
-    /// <summary>
-    /// The master tool's origin is its Cloud Run service's own address, in the form Cloud Run gives
-    /// every service, and its relying-party ID is that host (#434 B9; slice 8): each environment's
-    /// is its own project's, and neither is under a domain of ours.
-    /// </summary>
     [Fact]
     public void TheMasterToolIsItsServicesOwnAddress()
     {
@@ -61,7 +45,6 @@ public sealed class DeploymentTests
             Assert.Equal(origin.Host, here.MasterRelyingPartyId);
             Assert.Matches("^master-[0-9]+\\.asia-northeast1\\.run\\.app$", here.MasterRelyingPartyId);
             Assert.DoesNotContain("inferno.racing", here.MasterRelyingPartyId, StringComparison.Ordinal);
-            // IAP's audience names the same project and the same service, in the same region.
             var number = here.MasterRelyingPartyId["master-".Length..here.MasterRelyingPartyId.IndexOf('.', StringComparison.Ordinal)];
             Assert.Equal($"/projects/{number}/locations/asia-northeast1/services/master", here.MasterIapAudience);
         }
@@ -69,7 +52,6 @@ public sealed class DeploymentTests
         Assert.NotEqual(Deployment.Staging.MasterRelyingPartyId, Deployment.Production.MasterRelyingPartyId);
     }
 
-    /// <summary>Production runs the image told nothing until its switch is on.</summary>
     [Fact]
     public void WithNoNameToldThereIsNone() => Assert.Null(Deployment.From(Told(null)));
 
@@ -125,7 +107,6 @@ public sealed class DeploymentTests
 
     private const string Known = "(staging, production, local)";
 #else
-    /// <summary>A Release build, as the image is published, does not know the desk's name.</summary>
     [Fact]
     public void ARunAtADeskIsNoEnvironmentOfAReleaseBuild()
     {
@@ -138,7 +119,6 @@ public sealed class DeploymentTests
     private const string Known = "(staging, production)";
 #endif
 
-    /// <summary>A name the table does not hold stops the service at start: never a default.</summary>
     [Theory]
     [InlineData("")]
     [InlineData("Staging")]
@@ -153,10 +133,6 @@ public sealed class DeploymentTests
     }
 }
 
-/// <summary>
-/// No key ring (#434 B2): every service is given a Data Protection provider that refuses, so that
-/// anything asking for one (a cookie handler, an anti-forgery token) fails in a test.
-/// </summary>
 public sealed class KeyRingTests
 {
     [Fact]
@@ -179,10 +155,6 @@ public sealed class KeyRingTests
     }
 }
 
-/// <summary>
-/// Told its environment and not its database, as no environment is, a service is the pipeline's:
-/// the same two routes, and the same answers, as told nothing.
-/// </summary>
 public sealed class ToldNoDatabaseTests
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
@@ -199,7 +171,6 @@ public sealed class ToldNoDatabaseTests
             })
         );
 
-    /// <summary>Told staging, a service has the same two routes and the same answers as told nothing.</summary>
     [Fact]
     public async Task InStagingTheServicesAnswerExactlyAsToldNothing()
     {
@@ -231,7 +202,6 @@ public sealed class ToldNoDatabaseTests
                 .Order(),
         ];
 
-    /// <summary>The status, every header but the date, and the body.</summary>
     private static async Task<string> Answer<TService>(WebApplicationFactory<TService> factory, string path)
         where TService : class
     {

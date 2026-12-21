@@ -5,11 +5,6 @@ using InfernoCloud.Schema;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The job's run as its entry point starts it (<see cref="JobRun"/>), against a database, under the
-/// runner's login: every kind is done, in its order, and said, so that a run that left one out
-/// would fail here. A kind that fails fails the run, and the kinds after it are still done.
-/// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class JobRunTests(TestCluster cluster)
 {
@@ -17,11 +12,9 @@ public sealed class JobRunTests(TestCluster cluster)
 
     private static readonly Logins Logins = TestCluster.Logins;
 
-    /// <summary>The commit the run says it is, read as the run reads it.</summary>
     private static string Commit =>
         typeof(SystemDatabase).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().First(attribute => attribute.Key == "Commit").Value!;
 
-    /// <summary>A run, as the job's entry point starts it, on a way to the database of the runner's own: its code, and what it printed.</summary>
     private async Task<(int Code, string[] Said)> RunAsync(params string[] args)
     {
         using var output = new StringWriter();
@@ -30,7 +23,6 @@ public sealed class JobRunTests(TestCluster cluster)
         return (code, [.. (output + error.ToString()).Split('\n', StringSplitOptions.RemoveEmptyEntries)]);
     }
 
-    /// <summary>One row each kind deletes or clears, due: an expired pass, a sign-in ended 31 days ago, a closed invitation, an audit entry and a support reader's entry past their 180 days.</summary>
     private async Task<(Guid Pass, Guid SignIn, Guid Invitation, Guid Audit, Guid Support)> PlantAsync(TeamOf alpha)
     {
         await using var source = cluster.AsSuperuser();
@@ -51,7 +43,6 @@ public sealed class JobRunTests(TestCluster cluster)
         return (pass, signIn, invitation, audit, support);
     }
 
-    /// <summary>What is left of the planted rows: of each, whether it is there (the invitation: whether it holds its address).</summary>
     private async Task<string> LeftAsync((Guid Pass, Guid SignIn, Guid Invitation, Guid Audit, Guid Support) planted)
     {
         await using var look = cluster.AsSuperuser();
@@ -74,10 +65,6 @@ public sealed class JobRunTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// A run does every kind, in order, and says each; what was due is gone, and the run ends 0.
-    /// The next run finds nothing.
-    /// </summary>
     [Fact]
     public async Task ARunDoesEveryKind()
     {
@@ -122,10 +109,6 @@ public sealed class JobRunTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// A kind the database refuses fails the run, which says so and ends 1; the kinds before and
-    /// after it are still done. Here the audit entries' deletion is refused.
-    /// </summary>
     [Fact]
     public async Task AFailedKindFailsTheRunAndTheOthersAreDone()
     {
@@ -161,7 +144,6 @@ public sealed class JobRunTests(TestCluster cluster)
         Assert.Equal("pass f, sign-in f, its use f, address f, audit entry t, support entry f", await LeftAsync(planted));
     }
 
-    /// <summary>A command line that is not <c>run</c> is refused, with code 2, before any database is opened.</summary>
     [Theory]
     [InlineData]
     [InlineData("sweep")]

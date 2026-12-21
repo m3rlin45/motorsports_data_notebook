@@ -10,16 +10,6 @@ using InfernoCloud.Data;
 namespace InfernoCloud.Tests;
 
 /// <summary>A statement as the build holds it, which the statement check plans (<see cref="StatementCheck"/>).</summary>
-/// <param name="Name">The statements file's class and the field it is kept in (<c>SignInSql.InviteOwner</c>), or where it is made.</param>
-/// <param name="File">The source file it is written in, from the compiler's symbols; relative to <c>cloud/</c>.</param>
-/// <param name="Text">Its text, as compiled.</param>
-/// <param name="Arguments">Its argument record (<see cref="None"/> for none).</param>
-/// <param name="Row">Its row record (<see cref="None"/> for none); null only for a statement of the tests' own, whose columns are not held to a record.</param>
-/// <param name="CrossesTeams">Whether it is written in the file of the statements that cross teams by design (<see cref="StatementScan.AcrossTeamsFile"/>).</param>
-/// <param name="IsMembershipWrite">
-/// Whether it is made into a <see cref="MembershipWrite{TArguments}"/> as it is made, which only a
-/// transaction that has named who acts sends.
-/// </param>
 internal sealed record FoundStatement(string Name, string File, string Text, Type Arguments, Type? Row, bool CrossesTeams = false, bool IsMembershipWrite = false)
 {
     public override string ToString() => $"{Name} ({File})";
@@ -39,12 +29,6 @@ internal sealed record FoundStatement(string Name, string File, string Text, Typ
 /// </remarks>
 internal static partial class StatementScan
 {
-    /// <summary>
-    /// The one file whose statements cross teams by design (#443 K10.4: "a short file of their own,
-    /// read by the owner"): its statements are not held to <c>@team</c>, and nothing else is spared
-    /// them. It is the file of that name beside <c>Statement.cs</c> in the data layer, told by the
-    /// compiler's symbols, so a part of the class written in another file is not spared.
-    /// </summary>
     public const string AcrossTeamsFile = "SignInAcrossTeamsSql.cs";
 
     private const BindingFlags Declared =
@@ -55,15 +39,12 @@ internal static partial class StatementScan
         .Select(field => (OpCode)field.GetValue(null)!)
         .ToDictionary(code => code.Value);
 
-    /// <summary>The folder of <c>cloud/</c>, which a statement's file is named from.</summary>
     private static readonly Lazy<string> Cloud = new(() =>
         Path.GetDirectoryName(Path.GetDirectoryName(SourceOf(typeof(Statement<,>)))!)!
     );
 
-    /// <summary>The folder of <c>cloud/</c> in the source the build was compiled from.</summary>
     public static string CloudFolder => Cloud.Value;
 
-    /// <summary>Every statement of the build, and what the scan refuses in how one is made.</summary>
     public static (IReadOnlyList<FoundStatement> Statements, IReadOnlyList<string> Findings) OfTheBuild()
     {
         var statements = new List<FoundStatement>();
@@ -78,14 +59,6 @@ internal static partial class StatementScan
         return (statements, findings);
     }
 
-    /// <summary>
-    /// Our own assemblies, as the build manifests of our projects beside the tests name them (each
-    /// names itself and every project of ours it reaches), the tests' own manifest left unread. No
-    /// project of ours refers to the tests, so neither the tests nor a project only the tests reach
-    /// is named: the statements the tests make to test with (a guard call in <c>WebApiTests</c>, the
-    /// planted ones here) are never swept, by how the build is made and not by a name; and the
-    /// tests' own assembly is also left out by identity, being the one this scan is compiled into.
-    /// </summary>
     public static IReadOnlyList<string> OursByTheManifests()
     {
         var tests = typeof(StatementScan).Assembly.GetName().Name!;
@@ -106,7 +79,6 @@ internal static partial class StatementScan
         return [.. ours];
     }
 
-    /// <summary>The statements one assembly makes, and what the scan refuses in how they are made.</summary>
     public static (IReadOnlyList<FoundStatement> Statements, IReadOnlyList<string> Findings) Scan(Assembly assembly)
     {
         var statements = new List<FoundStatement>();
@@ -172,7 +144,6 @@ internal static partial class StatementScan
         return (statements, findings);
     }
 
-    /// <summary>Whether an instruction names the factory of statements.</summary>
     private static bool IsTheFactory(Instruction instruction, MethodBase method) =>
         instruction.Code.OperandType is OperandType.InlineMethod or OperandType.InlineTok
         && method.Module.ResolveMember((int)instruction.Operand, TypeArguments(method), MethodArguments(method)) is MethodBase
@@ -182,13 +153,11 @@ internal static partial class StatementScan
         }
         && type.GetGenericTypeDefinition() == typeof(Statement<,>);
 
-    /// <summary>Whether an instruction makes a <see cref="MembershipWrite{TArguments}"/> of the statement it is handed.</summary>
     private static bool IsAMembershipWrite(Instruction instruction, MethodBase method) =>
         instruction.Code == OpCodes.Newobj
         && method.Module.ResolveMethod((int)instruction.Operand, TypeArguments(method), MethodArguments(method)) is { DeclaringType: { IsGenericType: true } type }
         && type.GetGenericTypeDefinition() == typeof(MembershipWrite<>);
 
-    /// <summary>Every method with a body: of every type, nested and compiler-made ones included, and of the module.</summary>
     private static IEnumerable<MethodBase> MethodsOf(Assembly assembly) =>
         assembly
             .GetTypes()
@@ -207,7 +176,6 @@ internal static partial class StatementScan
     private static Type[]? MethodArguments(MethodBase method) =>
         method is MethodInfo { IsGenericMethod: true } generic ? generic.GetGenericArguments() : null;
 
-    /// <summary>The source file of a type, from the first sequence point of a method of its.</summary>
     private static string SourceOf(Type type)
     {
         using var symbols = Symbols.Of(type.Assembly);
@@ -215,10 +183,8 @@ internal static partial class StatementScan
         return symbols.FileOf(method, 0);
     }
 
-    /// <summary>An instruction: where it is, what it is, its operand, and the offsets a branch of it goes to.</summary>
     private readonly record struct Instruction(int Offset, OpCode Code, long Operand, int[] Jumps);
 
-    /// <summary>A method's instructions, read by the operand size the runtime's own table of opcodes gives.</summary>
     private static List<Instruction> Decode(byte[] il)
     {
         var instructions = new List<Instruction>();
@@ -279,7 +245,6 @@ internal static partial class StatementScan
         return instructions;
     }
 
-    /// <summary>An assembly's portable symbols: which source file an instruction was compiled from.</summary>
     private sealed class Symbols : IDisposable
     {
         private readonly PEReader image;
@@ -307,7 +272,6 @@ internal static partial class StatementScan
             return new Symbols(image, provider, assembly.GetName().Name!);
         }
 
-        /// <summary>The file of the last sequence point at or before <paramref name="offset"/> in the method.</summary>
         public string FileOf(MethodBase method, int offset)
         {
             var reader = provider.GetMetadataReader();

@@ -8,14 +8,11 @@ using InfernoCloud.SignIn;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// A member's role changed on the members page (#434 B4; #433, rulings 90, 91, 103 and 104; slice
-/// 6), through the sign-in service's route: who may change whose role and to what, the one refusal
-/// for all else, what each change leaves (the membership's audit row naming the acting person, the
-/// member's account told, the scoped mark cleared on an admin, and the invitations a lowered role
-/// could not have made revoked), the statement's own rules, and the whole path after: the member's
-/// next request reads the new role, and nothing of theirs is ended.
-/// </summary>
+// A member's role changed on the members page (#434 B4; #433, rulings 90, 91, 103 and 104; slice 6), through the
+// sign-in service's route: who may change whose role and to what, the one refusal for all else, what each change
+// leaves (the membership's audit row naming the acting person, the member's account told, the scoped mark cleared
+// on an admin, and the invitations a lowered role could not have made revoked), the statement's own rules, and the
+// whole path after: the member's next request reads the new role, and nothing of theirs is ended.
 [Collection(DatabaseCollection.Name)]
 public sealed class ChangeRoleTests(TestCluster cluster)
 {
@@ -36,7 +33,6 @@ public sealed class ChangeRoleTests(TestCluster cluster)
         await hand.RunAsync(sql, Cancel, parameters);
     }
 
-    /// <summary>A pass planted in the database, the account's or a team's, ending after <paramref name="lasts"/>: the token the page would hold.</summary>
     private async Task<string> PlantedPassAsync(Guid user, Guid? team, string lasts = "5 minutes")
     {
         var pass = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
@@ -53,12 +49,6 @@ public sealed class ChangeRoleTests(TestCluster cluster)
     private Task<Guid> PersonOfAsync(Guid membership) =>
         Look<Guid>("select person_id from team.membership where id = @membership", ("membership", membership));
 
-    /// <summary>
-    /// A membership as a change of its role leaves it: its role and whether it is scoped; each of its
-    /// audit rows of a change by the sign-in service (the crew's changes by hand are the superuser's),
-    /// as who acted, their id and the role it records; and each of its account's events of a role
-    /// changed, with its detail.
-    /// </summary>
     private Task<string> StateOfAsync((Guid Membership, Guid User) member) =>
         Look<string>(
             """
@@ -75,11 +65,6 @@ public sealed class ChangeRoleTests(TestCluster cluster)
             ("id", member.Membership)
         );
 
-    /// <summary>
-    /// Alpha's owner and a member of every other role (two admins), a support membership, a member
-    /// whose person is removed and one whose membership ended; and bravo, of which the driver is a
-    /// member too.
-    /// </summary>
     private sealed record Crew(
         TeamOf Alpha,
         TeamOf Bravo,
@@ -117,13 +102,6 @@ public sealed class ChangeRoleTests(TestCluster cluster)
         return new Crew(alpha, bravo, admin, otherAdmin, engineer, driver, viewer, support, removed, ended, driverInBravo);
     }
 
-    /// <summary>
-    /// The owner changes an admin's, an engineer's and a driver's role, scoped members' too. A
-    /// scoped engineer made an admin is no longer scoped, and stays so made a driver again (#433,
-    /// ruling 103); a scoped driver made a viewer stays scoped. Each change is one audit row of the
-    /// membership, naming the owner's person as who acted, and one event of the member's account,
-    /// naming the team by its name, both roles and the scoped mark taken away.
-    /// </summary>
     [Fact]
     public async Task TheOwnerChangesTheRoleOfEveryMemberButTheOwnerAndASupportMembership()
     {
@@ -167,12 +145,6 @@ public sealed class ChangeRoleTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// A member's pending invitations (one of each role the step could revoke) as a change of their
-    /// role leaves them, with another member's, which no change of theirs touches: each as its role
-    /// and whether it is still pending, and the team's audit rows of the revoked, as who revoked it
-    /// and the role it records.
-    /// </summary>
     private async Task<string> InvitationsAfterAsync(Crew crew, (Guid Membership, Guid User) member, string role)
     {
         var person = await PersonOfAsync(member.Membership);
@@ -217,13 +189,6 @@ public sealed class ChangeRoleTests(TestCluster cluster)
         return string.Join("; ", states);
     }
 
-    /// <summary>
-    /// A member whose role is lowered loses the pending invitations they made that the new role
-    /// could not have made (#433, ruling 104; an engineer invites drivers and viewers, a driver and
-    /// a viewer nobody), each with the team's audit row naming the owner's person, who acted, and
-    /// its role; the invitations another member made stay. Made an admin, who may invite any role
-    /// but the owner's, they lose none.
-    /// </summary>
     [Theory]
     [InlineData("admin", "engineer", "admin engineer")]
     [InlineData("admin", "driver", "admin engineer driver viewer")]
@@ -251,11 +216,6 @@ public sealed class ChangeRoleTests(TestCluster cluster)
         Assert.Equal(string.Join("; ", expected), after);
     }
 
-    /// <summary>
-    /// An admin changes an engineer's, a driver's and a viewer's role, and may make one of them an
-    /// admin (the owner's ruling of 2026-12-16), which they cannot take back after: another admin's
-    /// role is the owner's alone to change (#433, ruling 91).
-    /// </summary>
     [Fact]
     public async Task AnAdminChangesAnEngineersADriversAndAViewersRoleAndMayMakeOneAnAdmin()
     {
@@ -278,10 +238,6 @@ public sealed class ChangeRoleTests(TestCluster cluster)
         Assert.Equal($"admin; audited: {admin} admin; told: in the team alpha, from driver to admin", await StateOfAsync(crew.Driver));
     }
 
-    /// <summary>
-    /// Every other change is refused alike, with the one answer that says nothing of why and its
-    /// reason in the log, and leaves nothing: no role changed, no audit row of a change, no event.
-    /// </summary>
     [Fact]
     public async Task EveryOtherChangeIsRefusedAlikeAndLeavesNothing()
     {
@@ -356,12 +312,6 @@ public sealed class ChangeRoleTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// The statement holds every rule of the step itself, sent with an actor named and nothing read
-    /// first: the owner's membership, a support membership, an admin's by an admin, a membership of
-    /// another account or another team, the role it has, and the owner's role or one that is no
-    /// role are each no row, and never an error; each change the rules let is one, in either team.
-    /// </summary>
     [Fact]
     public async Task TheStatementHoldsEveryRuleOfTheStepItself()
     {
@@ -403,13 +353,6 @@ public sealed class ChangeRoleTests(TestCluster cluster)
         Assert.Equal("driver; audited: none; told: none", await StateOfAsync(crew.Driver));
     }
 
-    /// <summary>
-    /// The whole path after a change: a request of the member's, entered by the guard before the
-    /// change and still open, goes on as the role it entered with, and the change does not wait for
-    /// it; the member's next request, with the same sign-in, reads the new role through the web
-    /// server; and the member's team pass, made before, opens the members page as the new role.
-    /// Nothing of theirs is ended: no sign-in, no pass.
-    /// </summary>
     [Fact]
     public async Task TheMembersNextRequestReadsTheNewRoleAndNothingOfTheirsIsEnded()
     {

@@ -2,17 +2,13 @@ using InfernoCloud.Check;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The reference check (#443 K10.4) on a program it must refuse: the tests themselves, which
-/// look into the database with the driver and ship libraries no service has. That the programs
-/// of the image pass it is held where the image is built (<c>cloud/Dockerfile</c>) and by
-/// <c>just cloud-check-references</c>.
-/// </summary>
+// The reference check (#443 K10.4) on a program it must refuse: the tests themselves, which look into the database
+// with the driver and ship libraries no service has. That the programs of the image pass it is held where the
+// image is built (`cloud/Dockerfile`) and by `just cloud-check-references`.
 public sealed class ReferenceCheckTests
 {
     private static readonly string Folder = AppContext.BaseDirectory;
 
-    /// <summary>The tests' own manifest: their folder also holds those of the programs they host.</summary>
     private static readonly string Manifest = Path.Combine(Folder, "InfernoCloud.Tests.deps.json");
 
     private static HashSet<string> Listed =>
@@ -42,7 +38,6 @@ public sealed class ReferenceCheckTests
     [Fact]
     public void TheDataLayerAndTheServicesAreNotRefusedForWhatTheyReferTo()
     {
-        // What a run at a desk has is another clause, and the tests' builds are Debug ones (below).
         var findings = References.Check(Folder, Listed, Manifest).Where(finding => !finding.EndsWith(References.DeskOnly, StringComparison.Ordinal));
 
         Assert.DoesNotContain(findings, finding => finding.StartsWith("InfernoCloud.Data ", StringComparison.Ordinal));
@@ -55,11 +50,6 @@ public sealed class ReferenceCheckTests
         Assert.DoesNotContain(findings, finding => finding.StartsWith("Npgsql ", StringComparison.Ordinal));
     }
 
-    /// <summary>
-    /// What the check finds of a run at a desk in the programs beside the tests, without the
-    /// suffix every such finding ends with. The check's own lists and the tests' own text hold the
-    /// names too; neither is shipped.
-    /// </summary>
     private static IEnumerable<string> DeskFindingsOfThePrograms()
     {
         string[] programs = ["InfernoCloud.Data ", "InfernoCloud.Jobs ", "InfernoCloud.Master ", "InfernoCloud.Service ", "InfernoCloud.SignIn ", "InfernoCloud.Server ", "InfernoCloud.Schema "];
@@ -105,7 +95,6 @@ public sealed class ReferenceCheckTests
             DeskFindingsOfThePrograms()
         );
 #else
-    /// <summary>Built in Release, the programs beside the tests hold nothing of a run at a desk.</summary>
     [Fact]
     public void AReleaseBuildHoldsNothingOfARunAtADesk() => Assert.Empty(DeskFindingsOfThePrograms());
 #endif
@@ -129,7 +118,6 @@ public sealed class ReferenceCheckTests
                 File.Copy(file, Path.Combine(folder, Path.GetFileName(file)));
             }
 
-            // A library dropped beside a published program, which its build knows nothing of.
             File.Copy(Path.Combine(Folder, "InfernoCloud.Check.dll"), Path.Combine(folder, "Planted.dll"));
 
             var findings = References.Check(folder, Listed);

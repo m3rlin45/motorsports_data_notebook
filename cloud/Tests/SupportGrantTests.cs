@@ -4,12 +4,6 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// Support let in by a team, and the support list (#434 B9): what a grant makes, what the table's
-/// check holds, what is refused with nothing written, an ended grant replaced, the guard's end, an
-/// admin ending a team's grant, and the command that keeps the list. The races are
-/// <see cref="SupportLockTests"/>; the route is <see cref="SupportGrantApiTests"/>.
-/// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class SupportGrantTests(TestCluster cluster)
 {
@@ -29,7 +23,6 @@ public sealed class SupportGrantTests(TestCluster cluster)
         await hand.RunAsync(sql, Cancel, parameters);
     }
 
-    /// <summary>A pass planted in the database, a team's unless none is given, unexpired unless told: its hash.</summary>
     internal static async Task<byte[]> PassAsync(TestCluster cluster, Guid user, Guid? team, CancellationToken cancel, string lasts = "5 minutes")
     {
         var hash = World.MadeUp();
@@ -45,8 +38,6 @@ public sealed class SupportGrantTests(TestCluster cluster)
         return hash;
     }
 
-    /// <summary>A person on the support list, planted by hand: an account with a verified address, and its row on the list.</summary>
-    /// <returns>The list's id, the account and its address.</returns>
     internal static async Task<(Guid Id, Guid User, string Address)> ListedAsync(TestCluster cluster, string name, CancellationToken cancel)
     {
         var (id, user) = (Guid.CreateVersion7(), Guid.CreateVersion7());
@@ -66,7 +57,6 @@ public sealed class SupportGrantTests(TestCluster cluster)
         return (id, user, address);
     }
 
-    /// <summary>A grant, by the data layer's own method, in a transaction of the sign-in service's.</summary>
     internal static async Task<SignInStep<SupportGranted>> GrantAsync(
         TestCluster cluster,
         byte[] pass,
@@ -86,7 +76,6 @@ public sealed class SupportGrantTests(TestCluster cluster)
     private Task<Guid> PersonOfAsync(Guid membership) =>
         Look<Guid>("select person_id from team.membership where id = @membership", ("membership", membership));
 
-    /// <summary>Whether the guard admits a request with the sign-in's token.</summary>
     private async Task<bool> AdmittedAsync(byte[] hash)
     {
         try
@@ -100,14 +89,6 @@ public sealed class SupportGrantTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// The owner lets one person on the list in for 24 hours and an admin another for 72: each a
-    /// viewer, never scoped, by neither the operator nor anyone but the team, ending as many hours
-    /// after it was made by the database's clock, with a person named from the list. The trigger's
-    /// audit row names the acting member's person with the reason and the end; the support
-    /// account's event names the team and the end; the members page shows the list and each grant
-    /// by its name on the list.
-    /// </summary>
     [Fact]
     public async Task AnOwnerOrAnAdminLetsSupportInAsAViewerUntilItsEnd()
     {
@@ -174,10 +155,6 @@ public sealed class SupportGrantTests(TestCluster cluster)
         Assert.All(page.Members.Where(member => member.SupportReason is null), member => Assert.Null(member.SupportName));
     }
 
-    /// <summary>
-    /// The table holds a grant's shape whatever sends it (0001's check): a support membership of 72
-    /// hours with a reason of 10 characters is made; of 73 hours, or with a reason of 9, refused.
-    /// </summary>
     [Fact]
     public async Task TheTableRefusesSeventyThreeHoursAndAReasonOfNineCharacters()
     {
@@ -218,12 +195,6 @@ public sealed class SupportGrantTests(TestCluster cluster)
         Assert.Equal(1L, await Look<long>("select count(*) from team.membership where support_reason is not null"));
     }
 
-    /// <summary>
-    /// Every refusal writes nothing: a reader who is no owner or admin, a pass expired, nobody on
-    /// the list with the id, a person taken off the list, an account gone, an account that is a
-    /// member of the team already or has a live support membership there, a reason or hours out of
-    /// bounds.
-    /// </summary>
     [Fact]
     public async Task EveryRefusalWritesNothing()
     {
@@ -295,14 +266,6 @@ public sealed class SupportGrantTests(TestCluster cluster)
         Assert.Equal(10, await Look<int>("select length(support_reason) from team.membership where id = @id", ("id", cars.Membership)));
     }
 
-    /// <summary>
-    /// A team has one person for a support person, found by the list's id it keeps (0008): a grant
-    /// after one that has ended removes the ended row, whose keys are the table's, in the same
-    /// transaction, and uses that person again, the trigger writing the row removed just before
-    /// the row made, both by the acting member; a grant after "End now", when no membership names
-    /// the person any more, finds it all the same. Where the person was removed (as an owner can
-    /// through the web server), the next grant makes a new one, which keeps the id too.
-    /// </summary>
     [Fact]
     public async Task EveryGrantOfOnePersonUsesTheTeamsOnePersonForThemUntilItIsRemoved()
     {
@@ -357,12 +320,6 @@ public sealed class SupportGrantTests(TestCluster cluster)
         Assert.Equal(1L, await Look<long>("select count(*) from team.membership where user_id = @user", ("user", sam.User)));
     }
 
-    /// <summary>
-    /// The team's person for a support person is taken only while nothing else names it: where an
-    /// invitation names it (of any state; the web server could set the column on a person invited)
-    /// or another account's membership does, the grant makes a new person, with the column, and
-    /// leaves that one as it was.
-    /// </summary>
     [Fact]
     public async Task AGrantMakesANewPersonWhereAnInvitationOrAMembershipNamesTheOneItFinds()
     {
@@ -389,8 +346,6 @@ public sealed class SupportGrantTests(TestCluster cluster)
         Assert.NotEqual(invited, made);
         Assert.Equal(sam.Id, await Look<Guid>("select support_person_id from team.person where team_id = @team and id = @id", ("team", alpha.Team), ("id", made)));
 
-        // Ended by hand, and the person it made pointed by hand at another member's person: the
-        // next grant takes neither.
         await using (var database = cluster.Service(TestCluster.Logins.SignIn))
         {
             Assert.IsType<SignInStep<MemberRemoved>.Done>(await new SignInDatabase(database).RemoveMemberAsync(pass, first.Membership, Cancel));
@@ -407,12 +362,6 @@ public sealed class SupportGrantTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// A support person's team person is never offered to be invited, nor taken when an invitation
-    /// names it by id: the members page's people leave it out while no membership names it, and
-    /// the step refuses it (not done now), writing nothing; an ordinary person beside it is offered
-    /// and taken.
-    /// </summary>
     [Fact]
     public async Task ASupportPersonsTeamPersonIsNeverInvited()
     {
@@ -464,13 +413,6 @@ public sealed class SupportGrantTests(TestCluster cluster)
         Assert.IsType<Inviting.Made>(await InviteAsync(ordinary, "dee@example.com"));
     }
 
-    /// <summary>
-    /// The guard admits the support account's sign-in until the membership's end and refuses it at
-    /// the next statement after; the team's chooser no longer lists the team. The end is planted
-    /// by hand in the past, the row made earlier, as the check holds it. A natural end revokes
-    /// nothing, so a grant again ends what the account kept for the team: the old sign-in is never
-    /// admitted again, and only a new one is.
-    /// </summary>
     [Fact]
     public async Task TheGuardAdmitsSupportUntilItsEndAndNeverAgainByTheSameSignIn()
     {
@@ -502,9 +444,6 @@ public sealed class SupportGrantTests(TestCluster cluster)
         Assert.False(await AdmittedAsync(signIn));
         Assert.Equal(0, await TeamsAsync());
 
-        // A grant again: the ended membership replaced, and the ways in the account kept for the
-        // team (its sign-in, and a pass of the team's) ended with it, so the old sign-in stays
-        // refused; a new sign-in is admitted.
         Assert.Equal(0, made.EarlierWaysInEnded);
         await PassAsync(cluster, sam.User, alpha.Team, Cancel);
         var again = Assert.IsType<SignInStep<SupportGranted>.Done>(await GrantAsync(await PassAsync(cluster, alpha.User, alpha.Team, Cancel), sam.Id)).Made;
@@ -526,11 +465,6 @@ public sealed class SupportGrantTests(TestCluster cluster)
         Assert.Equal(1, await TeamsAsync());
     }
 
-    /// <summary>
-    /// An admin ends a team's grant (by_operator false) with the removal, as "End now" sends it:
-    /// its sign-ins end and the guard refuses them; a grant that has ended already is removed all
-    /// the same.
-    /// </summary>
     [Fact]
     public async Task AnAdminEndsATeamsGrantWithItsWaysIn()
     {
@@ -572,14 +506,6 @@ public sealed class SupportGrantTests(TestCluster cluster)
         return (code, output.ToString());
     }
 
-    /// <summary>
-    /// The command keeps the list: it adds an account by its verified address, in any case, and
-    /// refuses an address no account has, a name it refuses as make-team does, and an account on
-    /// the list already; it lists every row with no address; and a removal takes the row off the
-    /// list and, as the operator, ends the person's support memberships in every team, with their
-    /// sign-ins, passes and codes there, an event for each team, and nothing of any other account.
-    /// No line it prints holds the address.
-    /// </summary>
     [Fact]
     public async Task TheCommandAddsListsAndRemovesAndNeverPrintsTheAddress()
     {

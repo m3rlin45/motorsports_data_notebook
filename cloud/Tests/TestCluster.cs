@@ -5,42 +5,26 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The tests that need a real PostgreSQL run one after another: roles belong to the whole server,
-/// not to a database, so two tests cannot each have their own.
-/// </summary>
+// The tests that need a real PostgreSQL run one after another: roles belong to the whole server, not to a
+// database, so two tests cannot each have their own.
 [CollectionDefinition(Name, DisableParallelization = true)]
 public sealed class DatabaseCollection : ICollectionFixture<TestCluster>
 {
     public const string Name = "database";
 }
 
-/// <summary>
-/// A PostgreSQL 18 server the tests may do anything to, found by <see cref="Variable"/>
-/// (<c>just cloud-test</c> starts one; CI has a container), dressed as Cloud SQL dresses an
-/// instance: an admin role that can make roles and is not a superuser, and logins that something
-/// else made (on Cloud SQL, its API through OpenTofu).
-/// </summary>
 public sealed class TestCluster
 {
-    /// <summary>
-    /// The variable that holds the connection string of the test server's bootstrap superuser: the
-    /// one `initdb` makes, of whatever name it was given (`-U`).
-    /// </summary>
     public const string Variable = "INFERNO_TEST_POSTGRES";
 
-    /// <summary>The stand-in for Cloud SQL's <c>cloudsqlsuperuser</c>: it can make roles, and is no superuser.</summary>
     public const string Admin = "cloud_admin";
 
     public const string Database = "inferno_test";
 
-    /// <summary>
-    /// The support reader's login, named as Cloud SQL names a person's: the address of a Google
-    /// account. A made-up one: the real one is never written down.
-    /// </summary>
+    // The support reader's login, named as Cloud SQL names a person's: the address of a Google account. A made-up
+    // one: the real one is never written down.
     public const string Reader = "owner@example.com";
 
-    /// <summary>The logins, named as Cloud SQL names a service account's.</summary>
     public static readonly Logins Logins = new(
         Setup: "setup@example.iam",
         Migrator: "migrator@example.iam",
@@ -76,17 +60,14 @@ public sealed class TestCluster
             .ConfigureTypeLoading(options => options.EnableTypeLoading(false))
             .Build();
 
-    /// <summary>
-    /// The server as a new Cloud SQL instance is before the first run: the admin role, the
-    /// logins, an empty database that the admin role owns, and nothing of ours.
-    /// </summary>
+    // The server as a new Cloud SQL instance is before the first run: the admin role, the logins, an empty
+    // database that the admin role owns, and nothing of ours.
     public async Task ResetAsync(CancellationToken cancel)
     {
         deployed = null;
         await using var server = CreateAdminDataSource();
         await using var connection = await server.OpenConnectionAsync(cancel);
 
-        // Every role but the bootstrap superuser goes below, so it is the one the tests connect as.
         var connectedAs = await connection.ScalarAsync<string>("select current_user::text", cancel);
         var bootstrap = await connection.ScalarAsync<string>("select rolname::text from pg_roles where oid = 10", cancel);
         if (connectedAs != bootstrap)
@@ -100,8 +81,6 @@ public sealed class TestCluster
         await connection.RunAsync($"drop database if exists {Database} with (force)", cancel);
         await connection.RunAsync($"drop database if exists {DeployedTemplate} with (force)", cancel);
 
-        // Every role but the server's own goes, a test's planted ones included: roles belong to
-        // the whole server and outlive the database.
         var statements = new List<string>();
         await using (
             var roles = new NpgsqlCommand(
@@ -123,8 +102,6 @@ public sealed class TestCluster
 
         statements.Add($"create role {Admin} nologin createrole createdb");
         statements.Add($"create role {Catalog.InstanceLogins} nologin");
-        // Cloud SQL's role for a person's login, with nobody in it until the reader's is made by
-        // hand (AddReaderAsync).
         statements.Add($"create role {Catalog.PersonLogins} nologin");
         statements.AddRange(Logins.All.Select(login => $"create role \"{login}\" login"));
         // As Cloud SQL's API does for a service account's login: a member of its role for them,
@@ -136,10 +113,6 @@ public sealed class TestCluster
             Logins.Others.Select(login => $"grant \"{login}\" to {Admin} with admin true, inherit false, set false")
         );
         statements.Add($"grant {Admin} to \"{Logins.Setup}\" with inherit false, set true");
-        // One way this is not Cloud SQL: there the guard gives the setup login its own connection
-        // limit, since Cloud SQL lets its admin role's members change any login (asked of
-        // staging's instance on 2026-12-10). PostgreSQL itself leaves that to a superuser, so
-        // here the limit is as a run there would have left it.
         statements.Add($"alter role \"{Logins.Setup}\" connection limit {ConnectionBudget.Step}");
         // Rebuild the roles in one round trip. Dropping and creating the database each
         // have to run outside this transaction.
@@ -147,7 +120,6 @@ public sealed class TestCluster
         await connection.RunAsync($"create database {Database} owner {Admin}", cancel);
     }
 
-    /// <summary>Copies a pristine deploy into a new test database if its server-wide state still matches.</summary>
     internal async Task<bool> RestoreDeployAsync(bool reader, CancellationToken cancel)
     {
         if (deployed is not { } saved || saved.Reader != reader)
@@ -175,7 +147,6 @@ public sealed class TestCluster
         return true;
     }
 
-    /// <summary>Saves a deployment before a test can write to it.</summary>
     internal async Task SaveDeployAsync(bool reader, CancellationToken cancel)
     {
         await using var server = CreateAdminDataSource();
@@ -229,11 +200,6 @@ public sealed class TestCluster
             cancel
         );
 
-    /// <summary>
-    /// The database dropped and made again (#433, ruling 80), as Cloud SQL makes a new one: owned
-    /// by the admin role, with PostgreSQL's own defaults and nothing of ours. The instance keeps
-    /// its roles and logins, their memberships and limits: they belong to the whole server.
-    /// </summary>
     public async Task RemakeDatabaseAsync(CancellationToken cancel)
     {
         await using var server = NpgsqlDataSource.Create(superuser.ConnectionString);
@@ -242,10 +208,6 @@ public sealed class TestCluster
         await connection.RunAsync($"create database {Database} owner {Admin}", cancel);
     }
 
-    /// <summary>
-    /// A second database beside the test database, as Cloud SQL's API makes one: owned by the
-    /// admin role, with PostgreSQL's own defaults and nothing of ours. A rehearsal's (#645).
-    /// </summary>
     public async Task MakeDatabaseAsync(string name, CancellationToken cancel)
     {
         await using var server = NpgsqlDataSource.Create(superuser.ConnectionString);
@@ -253,7 +215,6 @@ public sealed class TestCluster
         await command.ExecuteNonQueryAsync(cancel);
     }
 
-    /// <summary>A database <see cref="MakeDatabaseAsync"/> made, dropped as Cloud SQL's API drops one.</summary>
     public async Task DropDatabaseAsync(string name, CancellationToken cancel)
     {
         await using var server = NpgsqlDataSource.Create(superuser.ConnectionString);
@@ -261,11 +222,6 @@ public sealed class TestCluster
         await command.ExecuteNonQueryAsync(cancel);
     }
 
-    /// <summary>
-    /// A person's login, as Cloud SQL's API leaves one it makes for a Google account: it can sign
-    /// in, it is in Cloud SQL's role for people with what that holds inherited, it has no
-    /// connection limit, and the admin role can manage it. The guard dresses it at its next run.
-    /// </summary>
     public async Task AddReaderAsync(CancellationToken cancel, string login = Reader)
     {
         await using var server = NpgsqlDataSource.Create(superuser.ConnectionString);
@@ -292,19 +248,8 @@ public sealed class TestCluster
         await batch.ExecuteNonQueryAsync(cancel);
     }
 
-    /// <summary>How long <see cref="Admitted"/> waits for its login to have its connections free.</summary>
     private static readonly TimeSpan Admission = TimeSpan.FromSeconds(30);
 
-    /// <summary>
-    /// A pool of one connection to the test database, signed in as <paramref name="login"/>: its
-    /// one connection is open already, so the server has let the login in before the test asks
-    /// anything of it (<see cref="Admitted"/>).
-    /// </summary>
-    /// <param name="signedIn">
-    /// False for a test that means the sign-in to be refused, for whatever reason: the pool is
-    /// returned without signing in, and its first use is its one sign-in, which is not waited for.
-    /// </param>
-    /// <param name="database">Another database of the test server than the test database.</param>
     public NpgsqlDataSource As(
         string login,
         TimeSpan? commandTimeout = null,
@@ -336,7 +281,6 @@ public sealed class TestCluster
             SslMode = SslMode.Disable,
             NoResetOnClose = false,
             IncludeErrorDetail = errorDetail,
-            // Both deploy steps repeat parameterized catalog queries in one session.
             MaxAutoPrepare = 256,
             AutoPrepareMinUsages = 2,
         };
@@ -348,18 +292,8 @@ public sealed class TestCluster
         return NpgsqlDataSource.Create(text.ConnectionString);
     }
 
-    /// <summary>The test server's host and port.</summary>
     public (string Host, int Port) Server => (superuser.Host!, superuser.Port);
 
-    /// <summary>
-    /// The test database as a service holds it, signed in as <paramref name="login"/>: every
-    /// connection of its pool is open already, as <see cref="As"/> has its one.
-    /// </summary>
-    /// <param name="pool">A service's pool, or a command's.</param>
-    /// <param name="signedIn">
-    /// False for a test that means the sign-in to be refused, for whatever reason: the pool is
-    /// returned without signing in, and its first use is its first sign-in, which is not waited for.
-    /// </param>
     public MainDatabase Service(string login, int pool = ConnectionBudget.ServicePool, bool signedIn = true)
     {
         var source = InfernoCloud.Data.Database.Open(new DatabaseSettings(superuser.Host!, Database, login, superuser.Port), pool);
@@ -452,43 +386,30 @@ public sealed class TestCluster
         }
     }
 
-    /// <summary>
-    /// The name of the superuser the tests connect as, the server's bootstrap superuser, whatever
-    /// `initdb` named it: what it does by hand is recorded as done by this role, and what it makes
-    /// is this role's.
-    /// </summary>
     public async Task<string> SuperuserAsync(CancellationToken cancel)
     {
         await using var server = NpgsqlDataSource.Create(superuser.ConnectionString);
         return await server.ScalarAsync<string>("select rolname::text from pg_roles where oid = 10", cancel);
     }
 
-    /// <summary>The test database as the server's superuser: to look, and to change things by hand.</summary>
     public NpgsqlDataSource AsSuperuser() =>
         NpgsqlDataSource.Create(
             new NpgsqlConnectionStringBuilder(superuser.ConnectionString) { Database = Database }.ConnectionString
         );
 }
 
-/// <summary>
-/// Migration files of the tests' own: the smallest team tables the catalog test passes, so that
-/// a test of the runner is about the runner.
-/// </summary>
 internal static class TestFiles
 {
-    /// <summary>A team table as #443 K1 rule 5 has it: its team, the key, the anchor with cascade.</summary>
     public static string TeamTable(string name) =>
         $"create table team.{name} (team_id uuid not null references team.team (team_id) on delete cascade, "
         + "id uuid not null, primary key (team_id, id));";
 
-    /// <summary>The team's anchor table, and one team table.</summary>
     public static readonly MigrationFile First = new(
         1,
         "first",
         $"create table team.team (team_id uuid not null primary key);\n{TeamTable("first")}"
     );
 
-    /// <summary>A second team table, and a column on the first.</summary>
     public static readonly MigrationFile Second = new(
         2,
         "second",
@@ -496,7 +417,6 @@ internal static class TestFiles
     );
 }
 
-/// <summary>Short forms for the tests' own statements.</summary>
 internal static class Sql
 {
     public static async Task<T> ScalarAsync<T>(

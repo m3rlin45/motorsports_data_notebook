@@ -3,11 +3,6 @@ using InfernoCloud.SignIn;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The sign-in service's mail as it is written (#434, slice 5) and as the mail service is handed
-/// it: fields, plain text, what a team or the operator wrote in the text alone, and every outside
-/// value refused when it could break a line or turn the text around.
-/// </summary>
 public sealed class MailTests
 {
     private const string Address = "ada@example.com";
@@ -17,11 +12,6 @@ public sealed class MailTests
     private static OutgoingMail Invitation(string team = "Alpha Racing", string person = "Ada Owner", string address = Address, Deployment? from = null) =>
         InvitationMail.Compose(from ?? Deployment.Staging, address, team, person, Link);
 
-    /// <summary>
-    /// The owner's invitation as posted: from the environment's sender under its name, to the one
-    /// address, our own subject, the one fixed header; the text with the names as written, the
-    /// link once, its seven days, its single use, and that ignoring it does nothing.
-    /// </summary>
     [Fact]
     public async Task TheInvitationIsPlainTextFromTheSenderWithTheLinkOnce()
     {
@@ -53,21 +43,15 @@ public sealed class MailTests
             read.Text
         );
 
-        // The link, its token and its page are in the text once, and nowhere else.
         var token = Link.Fragment[(Link.Fragment.IndexOf('.', StringComparison.Ordinal) + 1)..];
         Assert.Single(Occurrences(read.Text, link));
         Assert.Single(Occurrences(read.Text, token));
         Assert.Single(Occurrences(read.Text, "http"));
         string[] headers = [read.From, read.To, read.Subject, .. read.Headers.Keys, .. read.Headers.Values];
         Assert.DoesNotContain(headers, header => header.Contains(token, StringComparison.Ordinal));
-        // The names, which are outside values, are in no header.
         Assert.DoesNotContain(headers, header => header.Contains("Alpha", StringComparison.Ordinal) || header.Contains("Ada Owner", StringComparison.Ordinal));
     }
 
-    /// <summary>
-    /// A name in Japanese, or with a character outside the basic plane, is in the text as written,
-    /// and no other field holds it.
-    /// </summary>
     [Fact]
     public async Task NamesBeyondAsciiAreInTheTextAsWrittenAndNeverInAHeader()
     {
@@ -78,11 +62,6 @@ public sealed class MailTests
         Assert.All([read.From, read.To, read.Subject, .. read.Headers.Values], header => Assert.All(header, c => Assert.InRange(c, ' ', '~')));
     }
 
-    /// <summary>
-    /// What is planted in each outside value, as UTF-16 code units (a lone surrogate among them,
-    /// which a string in a theory's data could not carry): anything that breaks a line, ends a
-    /// string, or turns the text around; and a line break that brings a header of its own.
-    /// </summary>
     public static readonly TheoryData<int[]> Planted = new(
         [0x0D],
         [0x0A],
@@ -103,11 +82,6 @@ public sealed class MailTests
         [0xDC00]
     );
 
-    /// <summary>
-    /// Every value from outside is refused when it holds a planted character, and nothing is
-    /// written: the team's name, the person's name and the address. The refusal says which value,
-    /// never the value.
-    /// </summary>
     [Theory]
     [MemberData(nameof(Planted))]
     public void AnOutsideValueThatCouldBreakALineOrTurnTheTextIsRefused(int[] units)
@@ -136,7 +110,6 @@ public sealed class MailTests
         Assert.Contains("is empty", Assert.Throws<ArgumentException>(() => Invitation(person: name)).Message);
     }
 
-    /// <summary>A plain address stands alone in a field or a header with nothing to quote; anything else is refused.</summary>
     [Theory]
     [InlineData("ada@example.com", true)]
     [InlineData("Ada.Owner+racing@team.example.co.jp", true)]
@@ -166,10 +139,6 @@ public sealed class MailTests
     [InlineData("ada@[127.0.0.1]", false)]
     public void OnlyAPlainAddressIsAccepted(string address, bool plain) => Assert.Equal(plain, MailAddresses.IsPlain(address));
 
-    /// <summary>
-    /// An address as an account keeps it (#434, slice 5): plain, then lower-cased, so that every
-    /// spelling of one address is one; anything not plain is refused, not lower-cased.
-    /// </summary>
     [Theory]
     [InlineData("ada@example.com", "ada@example.com")]
     [InlineData("Ada@Example.COM", "ada@example.com")]
@@ -180,12 +149,6 @@ public sealed class MailTests
     public void AnAddressIsKeptLowerCasedAndOnlyWhenPlain(string given, string? kept) =>
         Assert.Equal(kept, MailAddresses.AsKept(given));
 
-    /// <summary>
-    /// A recovery's link as posted (#434, slice 5): from the environment's sender, to the one
-    /// address, its own subject; the text says what was asked, the link once, its single use and
-    /// thirty minutes, what it does and that it is not to be forwarded, and that ignoring it
-    /// changes nothing. The token is in the text once and in no header.
-    /// </summary>
     [Fact]
     public async Task TheRecoveryIsPlainTextFromTheSenderWithTheLinkOnce()
     {
@@ -236,13 +199,8 @@ public sealed class MailTests
         Assert.False(MailAddresses.IsPlain($"ada@{new string('b', 64)}.com"));
     }
 
-    /// <summary>The longest plain address there is.</summary>
     internal static readonly string Longest = $"{new string('a', 64)}@{new string('b', 63)}.{new string('c', 63)}.{new string('d', 61)}";
 
-    /// <summary>
-    /// Every environment's sender in the compiled table writes a message, under its own name and
-    /// from its own address as the table spells it.
-    /// </summary>
     [Fact]
     public async Task EveryEnvironmentsSenderWritesAMessage()
     {
@@ -255,11 +213,6 @@ public sealed class MailTests
         static (string, string) Sender(DecodedMail read) => (read.FromName, read.FromAddress);
     }
 
-    /// <summary>
-    /// The sender each environment has: the mail service's, with the environment's key, where the
-    /// environment keeps one; none where it keeps none or no environment was named; a desk's is
-    /// its own output.
-    /// </summary>
     [Fact]
     public void EachEnvironmentHasItsSender()
     {
@@ -275,14 +228,6 @@ public sealed class MailTests
 #endif
     }
 
-    /// <summary>
-    /// A name that a mail program could make an address or a link of is refused, by make-team's
-    /// rule and the members page's alike: an @, "://", and a full stop (or one browsers take for
-    /// it) between a letter or a digit and two letters, read with format characters left out and
-    /// letters by code point (a zero width space or a soft hyphen after the stop, mathematical
-    /// letters after it). Names people have pass, Japanese ones, initials and a joiner among them;
-    /// so does a bare IP address, a stated cost.
-    /// </summary>
     [Theory]
     [InlineData("see www.example.com/x", false)]
     [InlineData("example.com", false)]
@@ -321,7 +266,6 @@ public sealed class MailTests
         Assert.Null(MailText.Refusal(name));
     }
 
-    /// <summary>Our own header values are held too: a sender or a subject that is not one line of printable ASCII is refused.</summary>
     [Theory]
     [InlineData("Inferno \"Racing\"", "Subject")]
     [InlineData("Inferno \\ Racing", "Subject")]
@@ -342,7 +286,6 @@ public sealed class MailTests
     public void ASenderAddressThatIsNotPlainIsRefused() =>
         Assert.Throws<ArgumentException>(() => OutgoingMail.Write(Deployment.Staging with { SenderAddress = $"Inferno <{Deployment.Staging.SenderAddress}>" }, Address, "Subject", "Text."));
 
-    /// <summary>The subject and the sender's name each make a header line of at most 78 characters, never folded.</summary>
     [Fact]
     public void AHeaderLongerThan78IsRefused()
     {
@@ -360,7 +303,6 @@ public sealed class MailTests
         );
     }
 
-    /// <summary>A long text in two scripts comes back as written, its line ends as LF and one after the last line.</summary>
     [Fact]
     public async Task ALongTextComesBackAsWritten()
     {

@@ -15,13 +15,11 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>What Cloud Run tells a program about its database (#434 B10).</summary>
 public sealed class DatabaseSettingsTests
 {
     private static Func<string, string?> Variables(params (string Name, string Value)[] set) =>
         name => set.FirstOrDefault(variable => variable.Name == name).Value;
 
-    /// <summary>Production runs the image with none of the variables until its switch is on.</summary>
     [Fact]
     public void WithNoInstanceNamedThereIsNoDatabase() =>
         Assert.Null(DatabaseSettings.From(Variables(("DATABASE_NAME", "inferno"), ("DATABASE_USER", "server@example.iam"))));
@@ -102,10 +100,6 @@ public sealed class DatabaseSettingsTests
 #endif
 }
 
-/// <summary>
-/// The service account's token as the database password (#433, ruling 76), against a stand-in for
-/// the metadata server.
-/// </summary>
 public sealed class MetadataTokenTests
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
@@ -143,11 +137,9 @@ public sealed class MetadataTokenTests
         Assert.Equal("token-1", await token.GetAsync(Cancel));
         clock.Now += TimeSpan.FromMinutes(54);
         Assert.Equal("token-1", await token.GetAsync(Cancel));
-        // Inside its last five minutes it is not handed out again.
         clock.Now += TimeSpan.FromMinutes(1);
         Assert.Equal("token-2", await token.GetAsync(Cancel));
 
-        // The one scope that signs in to a database: what is sent as a password opens nothing else.
         Assert.Equal(
             ["Google https://www.googleapis.com/auth/sqlservice.login", "Google https://www.googleapis.com/auth/sqlservice.login"],
             asked
@@ -155,10 +147,6 @@ public sealed class MetadataTokenTests
     }
 }
 
-/// <summary>
-/// Where a service has a database, <c>/health</c> signs in to it and says so, and fails if it
-/// cannot (#434, slice 2): a run gives no traffic to a revision that cannot reach its database.
-/// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class HealthWithADatabaseTests(TestCluster cluster)
 {
@@ -211,7 +199,6 @@ public sealed class HealthWithADatabaseTests(TestCluster cluster)
 
         var (status, body) = await Health<WebServer>(server);
 
-        // The answer says that it failed and nothing of why: the reason is in the service's log.
         Assert.Equal(
             (HttpStatusCode.ServiceUnavailable, """{"status":"failed","service":"server","database":"failed"}"""),
             (status, body)

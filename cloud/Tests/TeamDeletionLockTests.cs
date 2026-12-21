@@ -4,21 +4,17 @@ using InfernoCloud.Schema;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// A marked team's restore and purge now (#433, rulings 107 and 108; 0010) against each step that
-/// can meet them, with real concurrency, in both orders: each other, the owner's account deleted,
-/// the owner's account recovered; and a mark against an invitation's acceptance, which shares the
-/// registry's row. Each step is the data layer's own method on a way to the database of its own;
-/// the first is stopped inside it by a row the test holds, or by its stood-in passkey library,
-/// and the second sent to wait on what the first holds. Then the test lets go, and what each found
-/// is asserted.
-/// </summary>
+// A marked team's restore and purge now (#433, rulings 107 and 108; 0010) against each step that can meet them,
+// with real concurrency, in both orders: each other, the owner's account deleted, the owner's account recovered;
+// and a mark against an invitation's acceptance, which shares the registry's row. Each step is the data layer's
+// own method on a way to the database of its own; the first is stopped inside it by a row the test holds, or by
+// its stood-in passkey library, and the second sent to wait on what the first holds. Then the test lets go, and
+// what each found is asserted.
 [Collection(DatabaseCollection.Name)]
 public sealed class TeamDeletionLockTests(TestCluster cluster)
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    /// <summary>How long a transaction let go may take to end: far beyond the database's wait for a deadlock (a second).</summary>
     private static readonly TimeSpan Ends = TimeSpan.FromSeconds(30);
 
     private async Task<T> Look<T>(string sql, params (string, object)[] parameters)
@@ -27,7 +23,6 @@ public sealed class TeamDeletionLockTests(TestCluster cluster)
         return await look.ScalarAsync<T>(sql, Cancel, parameters);
     }
 
-    /// <summary>Alpha, marked by its owner, with two of the owner's passes made now, and bravo beside it, active.</summary>
     private sealed record Scene(TeamOf Alpha, string Address, byte[] Pass, byte[] OtherPass);
 
     private async Task<Scene> SceneAsync()
@@ -66,15 +61,9 @@ public sealed class TeamDeletionLockTests(TestCluster cluster)
         return await new SignInDatabase(database).PurgeTeamNowAsync(pass, scene.Alpha.Team, "alpha", Cancel);
     }
 
-    /// <summary>
-    /// The test's hold of alpha's owner's membership: a restore or purge now waits there for the
-    /// team's lock, the account shared and the registry's row held; an account's deletion waits
-    /// there for the account's memberships, the account held.
-    /// </summary>
     private Task<RecoveryLockTests.Held> HoldOwnerAsync(Scene scene) =>
         RecoveryLockTests.Held.BeginAsync(cluster, "select from team.membership where team_id = @team and role = 'owner' for update", ("team", scene.Alpha.Team));
 
-    /// <summary>Alpha's registry row: its status, and whether its 14 days still run.</summary>
     private Task<string> RegistryAsync(Scene scene) =>
         Look<string>(
             "select status || case when status = 'deleted' then case when purge_after > now() then ', running' else ', over' end else '' end from operator.team where id = @id",
@@ -85,9 +74,6 @@ public sealed class TeamDeletionLockTests(TestCluster cluster)
 
     private static string Why<T>(SignInStep<T> step) => Assert.IsType<SignInStep<T>.Refused>(step).Why;
 
-    // --- The restore and purge now ---------------------------------------------------------------
-
-    /// <summary>The restore first, stopped at the team's lock: purge now waits for the registry's row, then finds the team active and is refused.</summary>
     [Fact]
     public async Task ARestoreFirstRefusesPurgeNow()
     {
@@ -107,7 +93,6 @@ public sealed class TeamDeletionLockTests(TestCluster cluster)
         Assert.Equal("active", await RegistryAsync(scene));
     }
 
-    /// <summary>Purge now first, stopped at the team's lock: the restore waits for the registry's row, then finds the 14 days over and is refused.</summary>
     [Fact]
     public async Task PurgeNowFirstRefusesTheRestore()
     {
@@ -127,19 +112,12 @@ public sealed class TeamDeletionLockTests(TestCluster cluster)
         Assert.Equal("deleted, over", await RegistryAsync(scene));
     }
 
-    // --- The owner's account deleted ---------------------------------------------------------------
-
     private async Task<SignInStep<AccountDeletion>> DeleteAsync(Scene scene, byte[] pass)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
         return await new SignInDatabase(database).DeleteAccountAsync(pass, scene.Address, Cancel);
     }
 
-    /// <summary>
-    /// The restore first, stopped at the team's lock with the account shared: the deletion waits for
-    /// the account; the team is restored, and the deletion then finds the account owns a team and
-    /// deletes nothing.
-    /// </summary>
     [Fact]
     public async Task ARestoreFirstThenTheDeletionFindsTheAccountOwnsATeam()
     {
@@ -160,11 +138,6 @@ public sealed class TeamDeletionLockTests(TestCluster cluster)
         Assert.Equal("active", await RegistryAsync(scene));
     }
 
-    /// <summary>
-    /// The deletion first, stopped at the account's passkeys with the account held: the restore
-    /// waits for the account; the deletion finds the account owns a team (a marked team's owner
-    /// is its owner still) and deletes nothing, and the restore then restores the team.
-    /// </summary>
     [Fact]
     public async Task ADeletionFirstFindsTheAccountOwnsATeamThenTheRestore()
     {
@@ -185,8 +158,6 @@ public sealed class TeamDeletionLockTests(TestCluster cluster)
         Assert.Equal("active", await RegistryAsync(scene));
     }
 
-    // --- The owner's account recovered -------------------------------------------------------------
-
     private async Task<(byte[] Link, Guid Ceremony)> RecoveryAsync(Scene scene)
     {
         var (asking, link) = await World.AskRecoveryAsync(cluster, scene.Address, Cancel);
@@ -194,11 +165,6 @@ public sealed class TeamDeletionLockTests(TestCluster cluster)
         return (link, Assert.IsType<RecoveryOpening.Opened>(await World.OpenRecoveryAsync(cluster, link, Cancel)).Ceremony);
     }
 
-    /// <summary>
-    /// The recovery first, stopped while its answer is verified, the account held: the restore
-    /// waits for the account. The recovery ends the account's passes, the restore's among them, so
-    /// the restore is then refused and the team stays marked.
-    /// </summary>
     [Fact]
     public async Task ARecoveryFirstRefusesTheRestore()
     {
@@ -230,10 +196,6 @@ public sealed class TeamDeletionLockTests(TestCluster cluster)
         Assert.Equal("deleted, running", await RegistryAsync(scene));
     }
 
-    /// <summary>
-    /// The restore first, stopped at the team's lock with the account shared: the recovery waits for
-    /// the account; the team is restored, and the recovery then ends as it would have.
-    /// </summary>
     [Fact]
     public async Task ARestoreFirstThenTheRecovery()
     {
@@ -254,12 +216,6 @@ public sealed class TeamDeletionLockTests(TestCluster cluster)
         Assert.Equal("active", await RegistryAsync(scene));
     }
 
-    // --- A mark against an invitation's acceptance -------------------------------------------------
-
-    /// <summary>
-    /// A mark as the sign-in service's role makes one: the registry's row held, then moved. Begun,
-    /// it waits wherever the row is shared; <paramref name="commit"/> lets it end.
-    /// </summary>
     private async Task MarkHeldAsync(Guid team, Guid by, Task commit, TaskCompletionSource? held = null)
     {
         await World.AsSignInAsync(
@@ -280,7 +236,6 @@ public sealed class TeamDeletionLockTests(TestCluster cluster)
         );
     }
 
-    /// <summary>Bravo, active, with an invitation to a new address: its key, and the invitation.</summary>
     private async Task<(TeamOf Bravo, InvitationKey Key, Guid Invitation)> InvitedAsync()
     {
         await World.DeployAsync(cluster, Cancel);
@@ -306,7 +261,6 @@ public sealed class TeamDeletionLockTests(TestCluster cluster)
         return (bravo, new InvitationKey(bravo.Team, token), invitation);
     }
 
-    /// <summary>The invitation's link opened by the data layer's own method: a registration's ceremony, the address having no account.</summary>
     private async Task<Guid> OpenAsync(InvitationKey key)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
@@ -322,7 +276,6 @@ public sealed class TeamDeletionLockTests(TestCluster cluster)
             .Ceremony;
     }
 
-    /// <summary>The invitation accepted by a new account, by the data layer's own method, the passkey library stood in for.</summary>
     private async Task<InvitationAcceptance> AcceptAsync(InvitationKey key, Guid ceremony)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
@@ -350,11 +303,6 @@ public sealed class TeamDeletionLockTests(TestCluster cluster)
             ("invitation", invitation)
         );
 
-    /// <summary>
-    /// The mark first, the registry's row held and moved: an acceptance with its passkey verified
-    /// waits to share the row, then finds the team marked and is refused; the invitation stays
-    /// pending and the team has its one member.
-    /// </summary>
     [Fact]
     public async Task AMarkFirstRefusesTheAcceptance()
     {
@@ -374,11 +322,6 @@ public sealed class TeamDeletionLockTests(TestCluster cluster)
         Assert.Equal("deleted, pending, members 1", await InvitationStateAsync(bravo.Team, invitation));
     }
 
-    /// <summary>
-    /// The acceptance first, the registry's row shared and stopped at the invitation, which the test
-    /// holds: the mark waits for the row, the acceptance ends with its member, and the mark then
-    /// marks the team with the member in it.
-    /// </summary>
     [Fact]
     public async Task AnAcceptanceFirstThenTheMark()
     {
@@ -399,13 +342,6 @@ public sealed class TeamDeletionLockTests(TestCluster cluster)
         Assert.Equal("deleted, accepted, members 2", await InvitationStateAsync(bravo.Team, invitation));
     }
 
-    // --- A plain change of the registry's row against an acceptance ------------------------------
-
-    /// <summary>
-    /// A team suspended by hand, a plain update of the registry's row with nothing held first, as
-    /// any change of the row by a hand or a later step: begun, it waits wherever the row is shared;
-    /// <paramref name="commit"/> lets it end.
-    /// </summary>
     private async Task SuspendedByHandAsync(Guid team, Task commit, TaskCompletionSource? held = null)
     {
         await using var hand = cluster.AsSuperuser();
@@ -417,10 +353,6 @@ public sealed class TeamDeletionLockTests(TestCluster cluster)
         await transaction.CommitAsync(Cancel);
     }
 
-    /// <summary>
-    /// The plain change first, under way: an acceptance with its passkey verified waits to share the
-    /// registry's row, then finds the team suspended and is refused; the invitation stays pending.
-    /// </summary>
     [Fact]
     public async Task APlainChangeOfTheStatusFirstRefusesTheAcceptance()
     {
@@ -441,11 +373,6 @@ public sealed class TeamDeletionLockTests(TestCluster cluster)
         Assert.Equal("suspended, pending, members 1", await InvitationStateAsync(bravo.Team, invitation));
     }
 
-    /// <summary>
-    /// The acceptance first, the registry's row shared and stopped at the invitation, which the test
-    /// holds: a plain change of the status waits for the share, the acceptance ends with its
-    /// member, and the team is then suspended with the member in it.
-    /// </summary>
     [Fact]
     public async Task AnAcceptanceFirstThenAPlainChangeOfTheStatus()
     {

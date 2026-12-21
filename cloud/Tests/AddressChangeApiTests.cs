@@ -13,13 +13,10 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The account's page and a change of its address through the sign-in service's routes (#434,
-/// "The email address, and recovery"; slice 5), with the passkey library and a software
-/// authenticator: the whole way from the page to the new address and the old one told, what is
-/// refused and how, the ask's one answer, the same in what it says and in when it is given
-/// whatever the address and whatever became of the ask, and a notice that cannot be sent.
-/// </summary>
+// The account's page and a change of its address through the sign-in service's routes (#434, "The email address,
+// and recovery"; slice 5), with the passkey library and a software authenticator: the whole way from the page to
+// the new address and the old one told, what is refused and how, the ask's one answer, the same in what it says
+// and in when it is given whatever the address and whatever became of the ask, and a notice that cannot be sent.
 [Collection(DatabaseCollection.Name)]
 public sealed partial class AddressChangeApiTests(TestCluster cluster)
 {
@@ -46,7 +43,6 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
 
     private static string RecoveryBody(string address) => new JsonObject { ["address"] = address }.ToJsonString();
 
-    /// <summary>Advances the service's time once the ask's work is done and it waits for its floor.</summary>
     private static async Task<Answer> PostAskAsync(SignInSite site, ManualClock clock, string path, string body)
     {
         var floor = clock.GetUtcNow() + SignIn.Asks.Floor;
@@ -56,7 +52,6 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
         return await answering.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
     }
 
-    /// <summary>An account's pass, unexpired, planted in the database: the token the page would hold.</summary>
     private async Task<string> PlantedPassAsync(Guid user)
     {
         var pass = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
@@ -70,7 +65,6 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
         return pass;
     }
 
-    /// <summary>An owner enrolled through the invitation's routes: the team, the account, and the authenticator holding the passkey.</summary>
     private async Task<(Guid Team, Guid Account, SoftAuthenticator Key)> EnrolAsync(SignInSite site, string name = "Alpha Racing", string address = Address)
     {
         var token = InvitationLink.NewToken();
@@ -93,7 +87,6 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
         return (made.Team, SoftAuthenticator.UserHandleOf(opened.Options), key);
     }
 
-    /// <summary>The account's pass by the passkey, through the sign-in page's two routes.</summary>
     private static async Task<string> PassAsync(SignInSite site, SoftAuthenticator key, uint count)
     {
         var begun = await site.BeginAsync();
@@ -102,14 +95,6 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
         return finished.Json.GetProperty("pass").GetString()!;
     }
 
-    /// <summary>
-    /// The whole way: the account's page read with the pass (its address, its events newest
-    /// first); a new address asked for (in another case than it was given), its link mailed to
-    /// it; the link confirmed with a new pass, the notice mailed to the old address and naming
-    /// neither; the page then shows the new address and the event. The passkey still signs in and
-    /// the session is still admitted; a recovery goes to the new address, and one asked for the
-    /// old address mails nothing. No line of the service's log holds an address, a pass or a token.
-    /// </summary>
     [Fact]
     public async Task AChangeByTheRoutesMovesTheAddressAndTellsTheOldOne()
     {
@@ -164,7 +149,6 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
         Assert.Equal("address changed", changed.GetProperty("kind").GetString());
         Assert.StartsWith("by change ", changed.GetProperty("detail").GetString(), StringComparison.Ordinal);
 
-        // Signing in is unchanged, and so is the session.
         Assert.Equal(HttpStatusCode.OK, (await site.BeginAsync()).Status);
         await PassAsync(site, key, 3);
         Assert.Equal(
@@ -177,7 +161,6 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
             )
         );
 
-        // A recovery goes to the new address; one asked for the old address mails nothing.
         Assert.Equal(HttpStatusCode.OK, (await PostAskAsync(site, clock, SignInApi.AskRecoveryPath, RecoveryBody(Address))).Status);
         Assert.Equal(2, mail.Sent.Count);
         Assert.Equal(HttpStatusCode.OK, (await PostAskAsync(site, clock, SignInApi.AskRecoveryPath, RecoveryBody(NewAddress))).Status);
@@ -195,13 +178,6 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// What is refused, with the one answer that says nothing of why, and at once: a body that is
-    /// not the route's, a pass that is not a token, a pass that is not an account's live one (an
-    /// unknown one, a team's, one whose sitting ended), an address a link cannot be mailed to, a
-    /// link that names nothing or another account's change. Nothing is written or mailed, and the
-    /// ask's refusals are given without waiting for the floor (the service's time does not move).
-    /// </summary>
     [Fact]
     public async Task WhatIsRefusedIsRefusedAtOnceAndSaysNothingOfWhy()
     {
@@ -230,8 +206,6 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
             await hand.RunAsync("update account.page_pass set expires_at = now() - interval '1 second' where pass_hash = @hash", Cancel, ("hash", SHA256.HashData(Base64Url.DecodeFromChars(ended))));
         }
 
-        // Each planted value is refused for its own reason, not an earlier one: the reason is the
-        // log's alone.
         async Task<Answer> RefusedAsync(string path, string body, string step, string why)
         {
             var mark = site.Log.Lines.Count;
@@ -286,7 +260,6 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
         Assert.Equal(Address, await Look<string>("select email from account.user_account where email = @email", ("email", Address)));
     }
 
-    /// <summary>A sender that never answers until it is given up.</summary>
     private sealed class SilentMail : IMailSender
     {
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -301,7 +274,6 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
 
     private static Task Until(Func<bool> holds, string what) => Until(holds, () => what);
 
-    /// <param name="what">What is said if it never holds, made then.</param>
     private static async Task Until(Func<bool> holds, Func<string> what)
     {
         var until = DateTime.UtcNow.AddSeconds(30);
@@ -316,10 +288,8 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
         }
     }
 
-    /// <summary>What a failure says of the service's log: its last lines.</summary>
     private static string Logged(SignInSite site) => $"; the log's last lines:\n{string.Join("\n", site.Log.Lines.TakeLast(10))}";
 
-    /// <summary>An answer as the page receives it: the status, every header but the date, the body.</summary>
     private static async Task<string> AnswerOfAsync(SignInSite site, string path, string body, CancellationToken cancel)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = new StringContent(body, Encoding.UTF8) };
@@ -335,16 +305,6 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
         return $"{(int)response.StatusCode}\n{string.Join("\n", headers)}\n\n{await response.Content.ReadAsStringAsync(cancel)}";
     }
 
-    /// <summary>
-    /// Every ask with a live account pass is answered the same, in status, headers and body, and
-    /// at the same moment, the floor after the ask was read, and not a tick before: whether the
-    /// address is free, another account's, the account's own or invited by a team; whether the
-    /// account's count or the environment's is met; whether the send fails at once or never
-    /// answers (given up at the budget); whether the database fails, or does not answer by the
-    /// budget (the account's row held by another transaction). So the answer says nothing of
-    /// whether an address has an account. What became of each is in the service's log alone, and
-    /// no line of it holds an address; only a free address is mailed.
-    /// </summary>
     [Fact]
     public async Task EveryAskIsAnsweredTheSameAtTheFloor()
     {
@@ -465,11 +425,6 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
         Assert.All(answers, answer => Assert.Equal(answers[0], answer));
     }
 
-    /// <summary>
-    /// The instance's one gate takes asks of both kinds together: with its count in hand, half
-    /// of each kind, one more of either is turned away unread with the gate's one answer, and the
-    /// log says which kind; once they are answered, both kinds are taken again.
-    /// </summary>
     [Fact]
     public async Task OneGateTakesTheAsksOfBothKinds()
     {
@@ -516,11 +471,6 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
         Assert.StartsWith("200\n", await taken.WaitAsync(TimeSpan.FromSeconds(30), Cancel), StringComparison.Ordinal);
     }
 
-    /// <summary>
-    /// An ask for a change whose asker goes away while its answer waits for the floor is carried
-    /// to its end, and let go at its floor, as a recovery's is (<see cref="RecoveryApiTests"/>),
-    /// and the log says which kind of ask it was.
-    /// </summary>
     [Fact]
     public async Task AnAskWhoseAskerWentAwayIsCarriedToItsEnd()
     {
@@ -550,16 +500,6 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
         Assert.Equal((1L, 1), (await Look<long>("select count(*) from account.address_change"), mail.Sent.Count));
     }
 
-    /// <summary>
-    /// An ask whose asker goes away keeps its place in the gate, and its request, until its floor,
-    /// and gives both back then, whatever its address: of either kind, for an address its ask
-    /// mails a link to (a recovery's for an account's address, a change's to a free one; the asker
-    /// gone while the link is sent) and for one it mails nothing (a recovery's for an address no
-    /// account has, a change's to another account's; the asker gone while the answer waits). The
-    /// rest of the gate is taken by asks read a second later: a body that is not even JSON is
-    /// turned away busy a tick before the target's floor, and taken (and refused) at it. So
-    /// neither the gate nor the end of the request says whether a link was being sent.
-    /// </summary>
     [Theory]
     [InlineData("recovery", true)]
     [InlineData("recovery", false)]
@@ -589,7 +529,6 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
                 ? (SignInApi.AskRecoveryPath, RecoveryBody(mailed ? World.OwnerAddress("alpha") : "nobody@example.com"))
                 : (SignInApi.AskAddressPath, AskBody(pass, mailed ? NewAddress : World.OwnerAddress("bravo")));
 
-        // The ask, under way: its link being sent, or its answer waiting for the floor.
         var floor = clock.GetUtcNow() + SignIn.Asks.Floor;
         using var away = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
         var asking = AnswerOfAsync(site, path, body, away.Token);
@@ -644,11 +583,6 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// Confirming takes the passkey again: the pass the change was asked with, still unexpired, is
-    /// refused at the link with the answer every refusal gives, word for word, and nothing is
-    /// changed or mailed; the page's own way, a sign-in at the link, then confirms it.
-    /// </summary>
     [Fact]
     public async Task ThePassTheChangeWasAskedWithDoesNotConfirmIt()
     {
@@ -687,11 +621,6 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
         Assert.Equal(NewAddress, await Look<string>("select email from account.user_account where id = @user", ("user", account)));
     }
 
-    /// <summary>
-    /// A sender that holds its send until let go, and gives it up when its own token is cancelled,
-    /// as a send over the network does; once let go, it does what it is told at the end, then
-    /// fails as told or keeps the message.
-    /// </summary>
     private sealed class HeldMail : IMailSender
     {
         public List<OutgoingMail> Sent { get; } = [];
@@ -723,15 +652,6 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// A confirmation whose asker goes away. Before the notice is begun (the confirmation waiting
-    /// for the account's row, which the test holds) the transaction is rolled back and nothing is
-    /// sent. Once it is begun the asker cuts nothing: gone while the notice is being sent (by a
-    /// sender that gives up when its own token is cancelled) or after it was sent and before the
-    /// commit, the change is made and the notice was mailed once, with no error in the log; and a
-    /// notice that fails, or that is given up at its budget, still rolls the change back, as the
-    /// log says.
-    /// </summary>
     [Theory]
     [InlineData("before the notice")]
     [InlineData("during the send")]
@@ -856,12 +776,6 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// A notice that cannot be sent, or is not sent within <see cref="SignIn.AddressChange.NoticeBudget"/>
-    /// (given up at it and not a tick before): the confirmation is answered 503, the address and
-    /// the change are as they were, and the log says the change was rolled back. The same link,
-    /// confirmed again where the notice is sent, changes the address.
-    /// </summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -923,7 +837,6 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
         Assert.Equal(NewAddress, await Look<string>("select email from account.user_account where id = @user", ("user", account)));
     }
 
-    /// <summary>The two mails, word for word: the link to the new address, the notice to the old one, naming neither.</summary>
     [Fact]
     public void TheTwoMailsSayWhatTheyAreForAndNameNoAddress()
     {

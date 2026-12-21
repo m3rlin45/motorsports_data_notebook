@@ -3,10 +3,6 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The guard's functions on a real PostgreSQL 18 (#443 K10.3): what a token's hash admits a
-/// request to, the tokens that admit it to nothing, and what holds while a request runs.
-/// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class GuardEntryTests(TestCluster cluster)
 {
@@ -64,14 +60,11 @@ public sealed class GuardEntryTests(TestCluster cluster)
         Assert.Equal(fresh, answer);
     }
 
-    /// <summary>What ends a sign-in or a way in, each done by hand before the request.</summary>
     [Theory]
-    // Each sign-in its own unknown hash: the hash is unique.
     [InlineData("a token nobody was given", "update account.sign_in set credential_hash = sha256(convert_to('another ' || id, 'UTF8'))")]
     [InlineData("an expired sign-in", "update account.sign_in set expires_at = now() - interval '1 second'")]
     [InlineData("a revoked sign-in", "update account.sign_in set revoked_at = now()")]
     [InlineData("a sign-in whose row is gone", "delete from account.sign_in")]
-    // 30 days since last use (#434 B2), and a sign-in with no record of its use has none.
     [InlineData("a sign-in last used 31 days ago", "update account.sign_in_use set last_seen_at = now() - interval '31 days'")]
     [InlineData("a sign-in with no record of its use", "delete from account.sign_in_use")]
     [InlineData("a membership that has ended", "update team.membership set ends_at = now() - interval '1 second' where role = 'engineer'")]
@@ -101,7 +94,6 @@ public sealed class GuardEntryTests(TestCluster cluster)
             Assert.True(refused.SqlState == "28000" && refused.MessageText == "guard: refused", $"{what}: {refused.MessageText}");
         }
 
-        // And the connection that was refused goes on seeing nothing.
         await using (var transaction = await connection.BeginTransactionAsync(Cancel))
         {
             await World.EnterAsync(connection, null, Cancel);
@@ -110,7 +102,6 @@ public sealed class GuardEntryTests(TestCluster cluster)
         }
     }
 
-    /// <summary>One request of the web server's, entered with a token's hash, committed.</summary>
     private async Task<int> AsWebServer(byte[] hash, string statement)
     {
         await using var database = cluster.As(TestCluster.Logins.Server, errorDetail: true);
@@ -128,12 +119,6 @@ public sealed class GuardEntryTests(TestCluster cluster)
         Assert.Equal(("28000", "guard: refused"), (refused.SqlState, refused.MessageText));
     }
 
-    /// <summary>
-    /// The web server writes a person's removal, which a way in now rests on (#433, ruling 65):
-    /// by it the server can shut a member of its own team out, and let them in again only while
-    /// their membership is live, which is the sign-in service's alone to write. A membership that
-    /// has ended stays refused whatever the person's removal says.
-    /// </summary>
     [Fact]
     public async Task TheWebServerCanShutAMemberOutByTheirPersonAndNeverAdmitOne()
     {
@@ -151,8 +136,6 @@ public sealed class GuardEntryTests(TestCluster cluster)
         await Removed("null");
         Assert.Equal(2, await World.AsServerAsync(cluster, engineer, People, Cancel));
 
-        // Ended by hand: no step changes a membership's end once it is made (a support
-        // membership's is written with it), and the sign-in service may not.
         await using (var hand = cluster.AsSuperuser())
         {
             await hand.RunAsync(
@@ -170,7 +153,6 @@ public sealed class GuardEntryTests(TestCluster cluster)
         await Refused(engineer);
     }
 
-    /// <summary>The name of the team a request entered, which the web server has no other way to read.</summary>
     [Fact]
     public async Task TheTeamsNameIsTheEnteredTeamsAndNothingWithoutAnEntry()
     {
@@ -207,10 +189,6 @@ public sealed class GuardEntryTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// Only the web server's role may ask the name: the sign-in service's role may not use the
-    /// guard's schema at all, and the support reader, which may, is not named by the function.
-    /// </summary>
     [Fact]
     public async Task NeitherTheSignInServiceNorTheSupportReaderMayAskTheTeamsName()
     {
@@ -247,10 +225,6 @@ public sealed class GuardEntryTests(TestCluster cluster)
         Assert.Equal(("28000", "guard: refused"), (refused.SqlState, refused.MessageText));
     }
 
-    /// <summary>
-    /// The guard looks again at every statement: a transaction that entered while the sign-in
-    /// was good sees nothing more once it has ended, without waiting for its own end.
-    /// </summary>
     [Theory]
     [InlineData("update account.sign_in set revoked_at = now()")]
     [InlineData("delete from team.membership")]
@@ -324,7 +298,6 @@ public sealed class GuardEntryTests(TestCluster cluster)
             await transaction.CommitAsync(Cancel);
         }
 
-        // The worst a server could do with it: keep it for the whole session.
         await connection.RunAsync("select set_config('guard.entered', @kept, false)", Cancel, ("kept", kept));
 
         await using (var transaction = await connection.BeginTransactionAsync(Cancel))
@@ -367,12 +340,6 @@ public sealed class GuardEntryTests(TestCluster cluster)
         Assert.Equal(0, seen);
     }
 
-    /// <summary>
-    /// What enter keeps, written by the server itself with a good token's hash and the
-    /// transaction's own stamp, in a transaction that would go on seeing the sign-in as it was
-    /// when the transaction began: it admits to nothing, as enter refuses such a transaction. The
-    /// same value at READ COMMITTED admits, so what keeps it out is the level and not the value.
-    /// </summary>
     [Theory]
     [InlineData(System.Data.IsolationLevel.RepeatableRead)]
     [InlineData(System.Data.IsolationLevel.Serializable)]
@@ -471,10 +438,6 @@ public sealed class GuardEntryTests(TestCluster cluster)
         Assert.Equal(moved, await LastSeen(team));
     }
 
-    /// <summary>
-    /// A sign-in last used within 30 days is admitted (#434 B2), and its entry moves the last use
-    /// as before: the guard's look at it reads and never writes.
-    /// </summary>
     [Theory]
     [InlineData(29)]
     [InlineData(2)]
@@ -525,7 +488,6 @@ public sealed class GuardEntryTests(TestCluster cluster)
         {
             await holder.RunAsync("select 1 from account.sign_in_use for update", Cancel);
 
-            // Within the five seconds a statement of this request is given.
             await Request(team);
 
             await held.RollbackAsync(Cancel);
@@ -546,7 +508,6 @@ public sealed class GuardEntryTests(TestCluster cluster)
             team.Hash,
             async connection =>
             {
-                // The request has moved the last use and is still open.
                 Assert.Equal(1, await People(connection));
 
                 await using var signIn = cluster.As(TestCluster.Logins.SignIn, TimeSpan.FromSeconds(5));

@@ -9,11 +9,6 @@ public sealed class SweepLimitTests
     public void TheProductionLimitsAreSetPerKind() =>
         Assert.Equal((5_000, 20_000), (SystemDatabase.MostOfAKind, SystemDatabase.MostCeremonies));
 
-    /// <summary>
-    /// The staging plan checks the two-instance cap and the hourly schedule in
-    /// infra/envs/staging/tests/switch.tftest.hcl. Each instance may burst once and then run
-    /// at its sustained rate until the next sweep.
-    /// </summary>
     [Fact]
     public void TheCeremonyLimitExceedsAnHoursIntake()
     {

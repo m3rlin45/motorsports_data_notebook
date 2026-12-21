@@ -7,11 +7,9 @@ using InfernoCloud.Service;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The web server's client of the sign-in service (#434 B2; stage 4 of slice 4), against planted
-/// answers: what it sends, and that anything but the route's answer or its plain refusal is
-/// unavailable, never a token and never a refusal.
-/// </summary>
+// The web server's client of the sign-in service (#434 B2; stage 4 of slice 4), against planted answers: what it
+// sends, and that anything but the route's answer or its plain refusal is unavailable, never a token and never a
+// refusal.
 public sealed class SignInClientTests
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
@@ -22,10 +20,8 @@ public sealed class SignInClientTests
 
     private static readonly string Token = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
 
-    /// <summary>A request as the planted service saw it, its body read before the request was disposed.</summary>
     private sealed record Sent(HttpMethod Method, Uri? Address, string[] Headers, string? ContentType, string Body);
 
-    /// <summary>A sign-in service that answers as planted, and keeps what it was sent.</summary>
     private sealed class Planted(Func<CancellationToken, Task<HttpResponseMessage>> answer) : HttpMessageHandler
     {
         public List<Sent> Requests { get; } = [];
@@ -60,7 +56,6 @@ public sealed class SignInClientTests
 
     private static (SignInClient Client, Planted Service) Client(Func<HttpResponseMessage> answer) => Client(_ => Task.FromResult(answer()));
 
-    /// <summary>The handler a revision calls the sign-in service through follows no redirect and keeps and sends no cookie.</summary>
     [Fact]
     public void TheNetworksHandlerFollowsNoRedirectAndHoldsNoCookie()
     {
@@ -71,10 +66,6 @@ public sealed class SignInClientTests
         Assert.Equal(TimeSpan.FromSeconds(10), SignInClient.Timeout);
     }
 
-    /// <summary>
-    /// A redemption is a POST to the sign-in origin's token route with exactly the code and the
-    /// verifier as JSON, no <c>Origin</c> and no cookie; the token it answers is handed back.
-    /// </summary>
     [Fact]
     public async Task ARedemptionSendsTheCodeAndTheVerifierAndHandsBackTheToken()
     {
@@ -94,7 +85,6 @@ public sealed class SignInClientTests
         Assert.Equal($$"""{"code":"{{Code}}","verifier":"{{Verifier}}"}""", sent.Body);
     }
 
-    /// <summary>Ending a sign-in is a POST of exactly the token to the revoke route; the service's empty answer is done.</summary>
     [Fact]
     public async Task EndingSendsTheToken()
     {
@@ -112,7 +102,6 @@ public sealed class SignInClientTests
         Assert.Equal($$"""{"token":"{{Token}}"}""", sent.Body);
     }
 
-    /// <summary>The service's plain refusal of a code is a refusal; of the web server's own token it is not an answer.</summary>
     [Fact]
     public async Task ThePlainRefusalRefusesACodeAndIsUnavailableForAToken()
     {
@@ -148,10 +137,6 @@ public sealed class SignInClientTests
         { "an answer over the cap", 200, """{"token":"{token}"}{pad}""", "application/json" },
     };
 
-    /// <summary>
-    /// Anything but the route's answer or the plain refusal is unavailable: never a token, never a
-    /// refusal; and what is said of it in the log names no code, verifier or token.
-    /// </summary>
     [Theory]
     [MemberData(nameof(NotAnAnswer))]
     public async Task AnythingButTheRoutesAnswerIsUnavailable(string what, int status, string body, string? mediaType)
@@ -180,7 +165,6 @@ public sealed class SignInClientTests
         _ = what;
     }
 
-    /// <summary>A service that does not answer within the call's limit is unavailable, well before the request is given up.</summary>
     [Fact]
     public async Task AServiceThatDoesNotAnswerInTimeIsUnavailable()
     {
@@ -196,7 +180,6 @@ public sealed class SignInClientTests
         Assert.Equal(new SignInCall<string>.Unavailable("the sign-in service did not answer /server/token within 0.2 s"), answer);
     }
 
-    /// <summary>A service whose answer stops partway (headers in time, the body not) is unavailable too: the limit covers the whole call.</summary>
     [Fact]
     public async Task AnAnswerWhoseBodyDoesNotArriveInTimeIsUnavailable()
     {
@@ -209,7 +192,6 @@ public sealed class SignInClientTests
         );
     }
 
-    /// <summary>A service that cannot be reached, or whose connection breaks while it answers, is unavailable.</summary>
     [Fact]
     public async Task AServiceThatCannotBeReachedOrBreaksOffIsUnavailable()
     {
@@ -232,7 +214,6 @@ public sealed class SignInClientTests
         }
     }
 
-    /// <summary>A request given up is given up: the call cancels, rather than answer unavailable.</summary>
     [Fact]
     public async Task ARequestGivenUpCancelsTheCall()
     {
@@ -248,7 +229,6 @@ public sealed class SignInClientTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.RedeemAsync(Code, Verifier, given.Token));
     }
 
-    /// <summary>A body that sends its JSON's media type and then nothing.</summary>
     private sealed class Stalled : HttpContent
     {
         public Stalled() => Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
@@ -264,7 +244,6 @@ public sealed class SignInClientTests
         }
     }
 
-    /// <summary>A body that sends its JSON's media type and then breaks.</summary>
     private sealed class Broken : HttpContent
     {
         public Broken() => Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
@@ -280,7 +259,6 @@ public sealed class SignInClientTests
         }
     }
 
-    /// <summary>A stream whose read waits until it is cancelled.</summary>
     private sealed class Waiting : Unreadable
     {
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
@@ -290,7 +268,6 @@ public sealed class SignInClientTests
         }
     }
 
-    /// <summary>A stream whose read fails as a broken connection does.</summary>
     private sealed class Failing : Unreadable
     {
         public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>

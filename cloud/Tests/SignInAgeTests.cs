@@ -5,13 +5,10 @@ using Holding = InfernoCloud.Tests.ClearAddressLockTests.Holding;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The job runner's deletion of sign-ins ended over 30 days ago (#615), a kind of its sweep, run
-/// as the job runs it: a sign-in revoked or past its end over 30 days ago goes, and its last use
-/// with it in the same run; one ended less long ago, one that only went unused and a live one stay;
-/// every other row of every table is as it was. The trigger on the table holds the runner's
-/// delete to those rows, whatever it sends.
-/// </summary>
+// The job runner's deletion of sign-ins ended over 30 days ago (#615), a kind of its sweep, run as the job runs
+// it: a sign-in revoked or past its end over 30 days ago goes, and its last use with it in the same run; one ended
+// less long ago, one that only went unused and a live one stay; every other row of every table is as it was. The
+// trigger on the table holds the runner's delete to those rows, whatever it sends.
 [Collection(DatabaseCollection.Name)]
 public sealed class SignInAgeTests(TestCluster cluster)
 {
@@ -19,18 +16,12 @@ public sealed class SignInAgeTests(TestCluster cluster)
 
     private static readonly Logins Logins = TestCluster.Logins;
 
-    /// <summary>What a run of the sweep said of the sign-ins and of their uses.</summary>
     private async Task<string[]> SweepAsync()
     {
         await using var database = cluster.Service(Logins.Jobs, pool: ConnectionBudget.Job);
         return [.. (await new SystemDatabase(database).SweepAsync(Cancel)).Select(kind => kind.ToString()).Where(said => said.Contains("sign-in", StringComparison.Ordinal))];
     }
 
-    /// <summary>
-    /// A browser sign-in of the account to the team, made by hand as the sign-in service leaves
-    /// one, with its last use: revoked the given time ago or not at all, ending the given time from
-    /// now (a time ago when it starts with a minus), last used the given time ago. Its id.
-    /// </summary>
     internal static async Task<Guid> PlantAsync(NpgsqlConnection hand, Guid user, Guid team, string? revoked, string ends, string used = "1 day")
     {
         var id = Guid.CreateVersion7();
@@ -49,12 +40,6 @@ public sealed class SignInAgeTests(TestCluster cluster)
         return id;
     }
 
-    /// <summary>
-    /// Sign-ins of alpha's owner either side of 30 days since they ended: revoked or past their
-    /// end 30 days and a minute ago, gone, each with its last use; 29 days and 59 minutes ago,
-    /// kept; one unused for 61 days and not yet at its end, kept; the owner's own live one kept.
-    /// Every other row of every table is as it was, and the next run finds nothing.
-    /// </summary>
     [Fact]
     public async Task EachSignInGoes30DaysAfterItEndedAndNoOther()
     {
@@ -91,14 +76,6 @@ public sealed class SignInAgeTests(TestCluster cluster)
         Assert.Equal(["sign-ins ended over 30 days ago: 0 deleted, none left", "uses of a sign-in that is gone: 0 deleted, none left"], await SweepAsync());
     }
 
-    /// <summary>
-    /// The runner's role, sending a bare delete of its own, deletes only a sign-in ended over 30
-    /// days ago: the trigger refuses it a live one, one revoked and one past its end 29 days and 59
-    /// minutes ago, and one only unused, each with why. It cannot
-    /// move a sign-in's times, and reads nothing of one but its id, when it was revoked and when it
-    /// ends. The sign-in service's own delete, which no step sends but an account's deletion by the
-    /// key's cascade, is as it was.
-    /// </summary>
     [Fact]
     public async Task TheTriggerHoldsTheRunnersDeleteToSignInsEndedOver30DaysAgo()
     {
@@ -158,11 +135,6 @@ public sealed class SignInAgeTests(TestCluster cluster)
         Assert.Equal("1 row(s)", await AsRole(Delete, alpha.SignIn, Logins.SignIn, Roles.SignIn));
     }
 
-    /// <summary>
-    /// Nothing holds a key to a sign-in, so its deletion takes nothing else and is refused by
-    /// nothing: its last use has none on purpose (0001), and a pass is the account's. A key added
-    /// to it later fails here, to be weighed against the deletion.
-    /// </summary>
     [Fact]
     public async Task NothingHoldsAKeyToASignIn()
     {

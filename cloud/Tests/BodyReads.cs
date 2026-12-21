@@ -3,10 +3,6 @@ using Microsoft.AspNetCore.Hosting;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// Every read of a request's body, counted ahead of the whole pipeline: the body every
-/// middleware and route is handed (and the reader made over it) is this one.
-/// </summary>
 internal sealed class BodyReads : IStartupFilter
 {
     private int calls;

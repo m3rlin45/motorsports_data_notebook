@@ -5,10 +5,6 @@ using InfernoCloud.Service;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The check of IAP's assertion (#434 B9; slice 8, piece B2), on its own: what it takes, and each
-/// thing it refuses, as Google's page on signed headers lists them.
-/// </summary>
 public sealed class IapAssertionTests
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
@@ -36,7 +32,6 @@ public sealed class IapAssertionTests
         Assert.True(caller!.IsServiceAccount);
     }
 
-    /// <summary>Thirty seconds of skew either way, as the page allows.</summary>
     [Fact]
     public async Task ThirtySecondsOfSkewAreAllowed()
     {
@@ -97,7 +92,6 @@ public sealed class IapAssertionTests
         Assert.Equal(why, said);
     }
 
-    /// <summary>A key set in Google's JWK form: its P-256 keys, by id, and nothing of another kind.</summary>
     [Fact]
     public async Task TheKeySetIsReadAsGooglePublishesIt()
     {
@@ -108,7 +102,6 @@ public sealed class IapAssertionTests
         Assert.NotNull(caller);
     }
 
-    /// <summary>A document that is not a JWK set, whatever its JSON, has no key; it does not throw.</summary>
     [Theory]
     [InlineData("[]")]
     [InlineData("\"keys\"")]
@@ -117,10 +110,6 @@ public sealed class IapAssertionTests
     [InlineData("""{"keys":[1,"a",null]}""")]
     public void ADocumentThatIsNotAKeySetHasNoKey(string json) => Assert.Empty(IapKeySet.Parse(json));
 
-    /// <summary>
-    /// A fetch that gives no key (an empty set, JSON that is not a set, not JSON) fails as the
-    /// request's failure (503) and leaves the set kept in place for the ids it has.
-    /// </summary>
     [Theory]
     [InlineData("""{"keys":[]}""")]
     [InlineData("[]")]
@@ -139,10 +128,6 @@ public sealed class IapAssertionTests
         Assert.NotNull(await keys.KeyAsync(IapSigner.Kid, Cancel));
     }
 
-    /// <summary>
-    /// Google's keys are fetched when first asked for, kept an hour, and fetched again for an id the
-    /// set has not got no more than once a minute; a failed fetch is the request's failure.
-    /// </summary>
     [Fact]
     public async Task GooglesKeysAreFetchedOnceAndAgainForAKeyTheyHaveNot()
     {
@@ -177,7 +162,6 @@ public sealed class IapAssertionTests
         Assert.Equal(4, published.Asked.Count);
     }
 
-    /// <summary>Google not answering within the client's timeout is a failure to fetch (503), not an error of the service's (500).</summary>
     [Fact]
     public async Task GoogleNotAnsweringInTimeIsAFailureToFetch()
     {
@@ -194,7 +178,6 @@ public sealed class IapAssertionTests
 
         public bool Failing { get; set; }
 
-        /// <summary>Never answers: the request waits until it is cancelled.</summary>
         public bool Hanging { get; set; }
 
         public List<string> Asked { get; } = [];
@@ -212,11 +195,6 @@ public sealed class IapAssertionTests
     }
 }
 
-/// <summary>
-/// The master tool told staging takes no request without IAP's assertion (#434 B9; slice 8, piece
-/// B2): not its page, not its API, not the pipeline's two routes; and a service account's (the
-/// pipeline's) reaches those two alone.
-/// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class IapAssertionSiteTests(TestCluster cluster)
 {

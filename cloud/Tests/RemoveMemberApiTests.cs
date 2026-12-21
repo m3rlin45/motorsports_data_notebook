@@ -8,12 +8,6 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// Removing a member through the sign-in service's route (#434 B4, B8; #443 K8; #433, ruling 91;
-/// slice 6): what goes with the membership, and what does not; who may remove whom; and what is
-/// refused, alike and with the one answer that says nothing of why. The passes are planted in the
-/// database.
-/// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class RemoveMemberApiTests(TestCluster cluster)
 {
@@ -34,7 +28,6 @@ public sealed class RemoveMemberApiTests(TestCluster cluster)
         await hand.RunAsync(sql, Cancel, parameters);
     }
 
-    /// <summary>A pass planted in the database, the account's or a team's, ending after <paramref name="lasts"/>: the token the page would hold.</summary>
     private async Task<string> PlantedPassAsync(Guid user, Guid? team, string lasts = "5 minutes")
     {
         var pass = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
@@ -48,7 +41,6 @@ public sealed class RemoveMemberApiTests(TestCluster cluster)
         return pass;
     }
 
-    /// <summary>A code of the account for the team, unredeemed: its hash.</summary>
     private async Task<byte[]> PlantedCodeAsync(Guid user, Guid team)
     {
         var hash = World.MadeUp();
@@ -64,7 +56,6 @@ public sealed class RemoveMemberApiTests(TestCluster cluster)
     private Task<Guid> PersonOfAsync(Guid membership) =>
         Look<Guid>("select person_id from team.membership where id = @membership", ("membership", membership));
 
-    /// <summary>An invitation planted in the team, pending, naming the person (if any), to the address (else a made-up one): its id.</summary>
     private async Task<Guid> InvitationAsync(Guid team, Guid? person, Guid by, string? address = null)
     {
         var id = Guid.CreateVersion7();
@@ -83,7 +74,6 @@ public sealed class RemoveMemberApiTests(TestCluster cluster)
         return id;
     }
 
-    /// <summary>The team's audit rows for invitations revoked, in the order of the ids given: who, which, and the detail.</summary>
     private Task<string> RevocationAuditsAsync(Guid team, params Guid[] invitations) =>
         Look<string>(
             """
@@ -95,7 +85,6 @@ public sealed class RemoveMemberApiTests(TestCluster cluster)
             ("invitations", invitations)
         );
 
-    /// <summary>What ways in an account has to a team: its passes, its unredeemed codes and its live sign-ins.</summary>
     private Task<string> WaysInAsync(Guid user, Guid team) =>
         Look<string>(
             """
@@ -108,7 +97,6 @@ public sealed class RemoveMemberApiTests(TestCluster cluster)
             ("team", team)
         );
 
-    /// <summary>Whether the guard admits a request with the sign-in's token.</summary>
     private async Task<bool> AdmittedAsync(byte[] hash)
     {
         try
@@ -122,17 +110,6 @@ public sealed class RemoveMemberApiTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// The owner removes a driver who is a member of a second team too. The membership goes, its
-    /// audit row naming the owner's person; the driver's sign-in to the team ends, and the guard
-    /// refuses it at once; their passes for the team go and their code for it is used; the
-    /// pending invitation that names them is revoked, keeping its address, with the team's audit
-    /// row for it; and their account is
-    /// told, naming the team. Their person stays, and nothing of theirs in the other team, nor
-    /// their account's own pass, nor another person's invitation, is touched. Invited back, as the
-    /// same person and to the account's own address, and accepted with the account's passkey
-    /// (#434 slice 6), they are a member again, and the person's old sign-in stays refused.
-    /// </summary>
     [Fact]
     public async Task TheOwnerRemovesAMemberWithEveryWayInTheyHadToTheTeam()
     {
@@ -208,9 +185,6 @@ public sealed class RemoveMemberApiTests(TestCluster cluster)
         );
         Assert.Equal((false, true), (await AdmittedAsync(alphaSignIn), await AdmittedAsync(bravoSignIn)));
 
-        // Invited back, and accepted by the data layer's own methods, which the routes call (the
-        // passkey library stood in for: the answer is taken as the account's passkey, planted):
-        // a new membership, and the person's old sign-in to the team is still refused.
         var credential = RandomNumberGenerator.GetBytes(16);
         await HandAsync(
             """
@@ -270,12 +244,6 @@ public sealed class RemoveMemberApiTests(TestCluster cluster)
         Assert.True(await AdmittedAsync(await World.SignInAsync(cluster, alpha.Team, driver.User, Cancel)));
     }
 
-    /// <summary>
-    /// The team's pending invitations the removed member made are revoked, whomever they are to
-    /// (#433, ruling 104), each with the team's audit row: one to a stranger, and one that names
-    /// the member themselves, which is revoked, audited and counted once. One another member made
-    /// for a stranger stays, and so does one the same account made in another team.
-    /// </summary>
     [Fact]
     public async Task TheInvitationsTheMemberMadeAreRevokedOnceEach()
     {
@@ -327,14 +295,6 @@ public sealed class RemoveMemberApiTests(TestCluster cluster)
         Assert.Equal("", await RevocationAuditsAsync(bravo.Team, otherTeam));
     }
 
-    /// <summary>
-    /// The team's pending invitations to the removed member's account address are revoked with
-    /// those that name their person: one that names nobody, and one that names another person, so
-    /// that neither brings the account straight back, each with the team's audit row for an
-    /// invitation revoked, naming the owner who removed and the role. One to another address that
-    /// names nobody stays, and so does another team's to the same address. The address is in no
-    /// log line and no event.
-    /// </summary>
     [Fact]
     public async Task AnInvitationToTheAccountsAddressIsRevokedWhomeverItNames()
     {
@@ -390,11 +350,6 @@ public sealed class RemoveMemberApiTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// An admin removes an engineer, a driver, a viewer and a support membership the team let in
-    /// (#433, ruling 91), each audit row naming the admin's person; and a membership whose account is gone is removed
-    /// all the same, with no account to tell.
-    /// </summary>
     [Fact]
     public async Task AnAdminRemovesAnEngineerADriverAViewerAndASupportMembership()
     {
@@ -436,15 +391,6 @@ public sealed class RemoveMemberApiTests(TestCluster cluster)
         Assert.Equal(4L, await Look<long>("select count(*) from account.user_security_event where kind = 'removed from team'"));
     }
 
-    /// <summary>
-    /// Nobody removes the owner, nor their own membership; an admin removes no admin; an engineer,
-    /// a driver and a viewer remove nobody, refused on a plain read before anything is held,
-    /// whatever membership they name; neither the owner nor an admin removes a break-glass, which
-    /// only the operator ends (#434 B9); a membership of another team, or none, is not found
-    /// by its id; a pass that is not a team's and unexpired is refused, and so is a body that is
-    /// not the route's. Each is the one refusal, its reason in the log alone, and nothing is
-    /// removed.
-    /// </summary>
     [Fact]
     public async Task WhatMayNotBeRemovedIsRefusedAlike()
     {
@@ -518,10 +464,6 @@ public sealed class RemoveMemberApiTests(TestCluster cluster)
         await RefusedAsync(Body(admins, viewer.Membership), NoRemover);
     }
 
-    /// <summary>
-    /// The statement itself never removes the owner's membership, nor one whose account or role is
-    /// not the one it is told: whatever a caller read, it removes no row then.
-    /// </summary>
     [Fact]
     public async Task TheStatementRemovesNoOwnerAndNothingItWasNotTold()
     {

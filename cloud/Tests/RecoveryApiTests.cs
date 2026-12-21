@@ -14,12 +14,6 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// Recovery by email through the sign-in service's routes (#434, "The email address, and
-/// recovery"; slice 5), with the passkey library and a software authenticator: the whole way from
-/// the address to a new passkey, what is refused and how, and the ask's one answer, the same in
-/// what it says and in when it is given whatever became of the address.
-/// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed partial class RecoveryApiTests(TestCluster cluster)
 {
@@ -51,7 +45,6 @@ public sealed partial class RecoveryApiTests(TestCluster cluster)
     private static string FinishBody(string token, Guid ceremony, string credential) =>
         new JsonObject { ["token"] = token, ["ceremony"] = ceremony.ToString("D"), ["credential"] = JsonNode.Parse(credential) }.ToJsonString();
 
-    /// <summary>An owner enrolled through the invitation's routes: the team, the account, and the authenticator holding the passkey.</summary>
     private async Task<(Guid Team, Guid Account, SoftAuthenticator Key)> EnrolAsync(SignInSite site)
     {
         var token = InvitationLink.NewToken();
@@ -74,14 +67,12 @@ public sealed partial class RecoveryApiTests(TestCluster cluster)
         return (made.Team, SoftAuthenticator.UserHandleOf(opened.Options), key);
     }
 
-    /// <summary>The account's pass by the passkey, or the refusal's status.</summary>
     private static async Task<Answer> SignInAsync(SignInSite site, SoftAuthenticator key, uint count)
     {
         var begun = await site.BeginAsync();
         return await site.FinishAsync(begun.Ceremony, key.Assert(begun.Options, SignInSite.Origin, count));
     }
 
-    /// <summary>A session's token the whole way through the routes: pass, team's pass, code, token.</summary>
     private static async Task<string> SessionAsync(SignInSite site, Guid team, SoftAuthenticator key, uint count)
     {
         var pass = (await SignInAsync(site, key, count)).Json.GetProperty("pass").GetString()!;
@@ -94,13 +85,6 @@ public sealed partial class RecoveryApiTests(TestCluster cluster)
         return token.Json.GetProperty("token").GetString()!;
     }
 
-    /// <summary>
-    /// The whole way: the address asked for (in another case than it was given), the link mailed
-    /// to the account's address, the page's ceremony for the account (its address shown, no
-    /// passkey of it excluded), the new passkey saved. The old passkey signs in no more, the old
-    /// session is refused by the guard, and the new passkey signs in. No line of the service's log
-    /// holds the address or the link's token.
-    /// </summary>
     [Fact]
     public async Task ARecoveryByTheRoutesReplacesThePasskeyAndEndsTheSession()
     {
@@ -150,7 +134,6 @@ public sealed partial class RecoveryApiTests(TestCluster cluster)
         Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), ((await SignInAsync(site, old, 2)).Status, (await SignInAsync(site, old, 3)).Body));
         Assert.Equal(HttpStatusCode.OK, (await SignInAsync(site, key, 1)).Status);
 
-        // The link is spent.
         Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), ((await site.PostAsync(SignInApi.OpenRecoveryPath, OpenBody(token))).Status, Answer.RefusedBody));
 
         Assert.Contains(site.Log.Lines, line => line.StartsWith("Information: Recovery ", StringComparison.Ordinal) && line.Contains(" was mailed to its account's address in ", StringComparison.Ordinal));
@@ -161,11 +144,6 @@ public sealed partial class RecoveryApiTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// An address that is not one a link can be mailed to is refused at once; a link that names
-    /// nothing, or is not a token, or a ceremony that is not the link's, is refused with the one
-    /// answer that says nothing of why; and nothing is mailed.
-    /// </summary>
     [Fact]
     public async Task WhatIsRefusedSaysNothingOfWhy()
     {
@@ -191,7 +169,6 @@ public sealed partial class RecoveryApiTests(TestCluster cluster)
         Assert.Equal(0L, await Look<long>("select count(*) from account.recovery"));
     }
 
-    /// <summary>A sender that never answers until it is given up.</summary>
     private sealed class SilentMail : IMailSender
     {
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -206,7 +183,6 @@ public sealed partial class RecoveryApiTests(TestCluster cluster)
 
     private static Task Until(Func<bool> holds, string what) => Until(holds, () => what);
 
-    /// <param name="what">What is said if it never holds, made then.</param>
     private static async Task Until(Func<bool> holds, Func<string> what)
     {
         var until = DateTime.UtcNow.AddSeconds(30);
@@ -221,15 +197,10 @@ public sealed partial class RecoveryApiTests(TestCluster cluster)
         }
     }
 
-    /// <summary>What a failure says of the service's log: its last lines.</summary>
     private static string Logged(SignInSite site) => $"; the log's last lines:\n{string.Join("\n", site.Log.Lines.TakeLast(10))}";
 
-    /// <summary>An answer as the page receives it: the status, every header but the date, the body.</summary>
     private static Task<string> AskAsync(SignInSite site, string address) => AskWithAsync(site, AskBody(address), Cancel);
 
-    /// <inheritdoc cref="AskAsync"/>
-    /// <param name="body">What is sent, whatever it is.</param>
-    /// <param name="cancel">The asker's own: cancelled, the request is aborted.</param>
     private static async Task<string> AskWithAsync(SignInSite site, string body, CancellationToken cancel)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, SignInApi.AskRecoveryPath) { Content = new StringContent(body, Encoding.UTF8) };
@@ -245,16 +216,12 @@ public sealed partial class RecoveryApiTests(TestCluster cluster)
         return $"{(int)response.StatusCode}\n{string.Join("\n", headers)}\n\n{await response.Content.ReadAsStringAsync(cancel)}";
     }
 
-    /// <summary>
-    /// Every ask is answered the same, in status, headers and body, and at the same moment, the
-    /// floor after the address was read, and not a tick before: whether an account has the
-    /// address or not, at its own cap or the environment's, when the send fails at once, throws what
-    /// the work does not answer, or never answers (given up at the budget), when the database
-    /// cannot be reached, and when it does not
-    /// answer by the budget (the account's row held by another transaction: the ask's is rolled
-    /// back, and nothing is made or mailed). What became of each is in the service's log alone,
-    /// and no line of it holds the address.
-    /// </summary>
+    // Every ask is answered the same, in status, headers and body, and at the same moment, the floor after the
+    // address was read, and not a tick before: whether an account has the address or not, at its own cap or the
+    // environment's, when the send fails at once, throws what the work does not answer, or never answers (given up
+    // at the budget), when the database cannot be reached, and when it does not answer by the budget (the
+    // account's row held by another transaction: the ask's is rolled back, and nothing is made or mailed). What
+    // became of each is in the service's log alone, and no line of it holds the address.
     [Fact]
     public async Task EveryAskIsAnsweredTheSameAtTheFloor()
     {
@@ -378,15 +345,6 @@ public sealed partial class RecoveryApiTests(TestCluster cluster)
         Assert.All(answers, answer => Assert.Equal(answers[0], answer));
     }
 
-    /// <summary>
-    /// An ask whose asker goes away is carried to its end: for an account's address the recovery
-    /// is made and its link mailed, and for an address no account has neither, wherever the ask
-    /// was when its request was aborted, and the request is let go at the floor, as every ask's
-    /// is; the log says the asker went away and where the ask was.
-    /// "Before the lookup" is the ask waiting for the accounts' table, which the test holds; "after
-    /// the commit" is the abort as the send begins; "during the send", while the send waits;
-    /// "before the answer" while the answer waits for the floor.
-    /// </summary>
     [Theory]
     [InlineData("before the lookup", true, "before the database answered")]
     [InlineData("before the lookup", false, "before the database answered")]
@@ -485,12 +443,6 @@ public sealed partial class RecoveryApiTests(TestCluster cluster)
         Assert.DoesNotContain(lines, one => one.Contains(address, StringComparison.OrdinalIgnoreCase));
     }
 
-    /// <summary>
-    /// An instance takes <see cref="SignIn.Asks.AtOnce"/> asks at once. One more is answered
-    /// at once, before its body is read, with the gate's one answer, the same whatever the body
-    /// holds (an account's address, an address no account has, not JSON, nothing), and nothing is
-    /// written or mailed for it; once one of those in hand is answered, the next is taken.
-    /// </summary>
     [Fact]
     public async Task AnInstanceTakesAtMostItsCountOfAsksAtOnce()
     {
@@ -509,7 +461,6 @@ public sealed partial class RecoveryApiTests(TestCluster cluster)
         inHand.AddRange(Enumerable.Range(1, SignIn.Asks.AtOnce - 1).Select(i => AskAsync(site, $"nobody{i}@example.com")));
         await Until(() => clock.Waiting(rest) == SignIn.Asks.AtOnce - 1, "the rest never came to wait for their floor");
 
-        // Turned away at once: the time does not move, and an ask taken would wait for it.
         var mark = site.Log.Lines.Count;
         string[] bodies = [AskBody(World.OwnerAddress("alpha")), AskBody("nobody@example.com"), "not json", ""];
         var turnedAway = new List<string>();
@@ -546,7 +497,6 @@ public sealed partial class RecoveryApiTests(TestCluster cluster)
         Assert.Equal((1L, 1), (await Look<long>("select count(*) from account.recovery"), mail.Sent.Count));
     }
 
-    /// <summary>On the service's own clock too, the answer is not given before the floor.</summary>
     [Fact]
     public async Task OnTheRealClockTheAnswerWaitsForTheFloor()
     {

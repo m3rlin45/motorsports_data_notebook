@@ -7,13 +7,10 @@ using InfernoCloud.SignIn;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// A new account's birth date and country through the sign-in service's routes (#434 B7; #433,
-/// rulings 16, 94 and 95): each rule refused with the one answer of every refusal, its reason in
-/// the log without the date or the country; and no log line and no answer, of an acceptance
-/// taken, refused, malformed or failed in the database, that holds a declared date in any form a
-/// date is written in, or a refused country.
-/// </summary>
+// A new account's birth date and country through the sign-in service's routes (#434 B7; #433, rulings 16, 94 and
+// 95): each rule refused with the one answer of every refusal, its reason in the log without the date or the
+// country; and no log line and no answer, of an acceptance taken, refused, malformed or failed in the database,
+// that holds a declared date in any form a date is written in, or a refused country.
 [Collection(DatabaseCollection.Name)]
 public sealed class DeclareAgeApiTests(TestCluster cluster)
 {
@@ -31,7 +28,6 @@ public sealed class DeclareAgeApiTests(TestCluster cluster)
         await hand.RunAsync(sql, Cancel, parameters);
     }
 
-    /// <summary>An owner's invitation, by make-team, to a made-up address: its link.</summary>
     private async Task<InvitationLink> OwnersLinkAsync(string name)
     {
         var token = InvitationLink.NewToken();
@@ -46,7 +42,6 @@ public sealed class DeclareAgeApiTests(TestCluster cluster)
         return new InvitationLink(made.Team, token);
     }
 
-    /// <summary>A driver's invitation of a team made for it, carrying a guardian's consent or not, to a made-up address: its link.</summary>
     private async Task<InvitationLink> DriversLinkAsync(bool consent)
     {
         var team = await World.MakeTeamAsync(cluster, "bravo", Cancel);
@@ -67,11 +62,6 @@ public sealed class DeclareAgeApiTests(TestCluster cluster)
         return new InvitationLink(team.Team, token);
     }
 
-    /// <summary>
-    /// Every way the date might be written into a log line or an answer: as the request had it,
-    /// by .NET's own formats, invariant and of this machine's culture, and by hand in the usual
-    /// orders.
-    /// </summary>
     private static string[] WrittenForms(DateOnly date)
     {
         var at = date.ToDateTime(TimeOnly.MinValue);
@@ -89,7 +79,6 @@ public sealed class DeclareAgeApiTests(TestCluster cluster)
         ];
     }
 
-    /// <summary>That nothing the service logged or answered holds the date or the country.</summary>
     private static void HoldsNeither(SignInSite site, IEnumerable<Answer> answers, DateOnly date, string country)
     {
         var said = site.Log.Lines.Concat(answers.Select(answer => answer.Body)).ToList();
@@ -99,8 +88,6 @@ public sealed class DeclareAgeApiTests(TestCluster cluster)
             Assert.DoesNotContain(said, line => line.Contains(form, StringComparison.OrdinalIgnoreCase));
         }
 
-        // The code, as a word, in the log (an answer's random pass could hold the two letters); no
-        // answer has a member for either.
         var code = new Regex($@"\b{country}\b");
         Assert.DoesNotContain(site.Log.Lines, line => code.IsMatch(line));
         Assert.DoesNotContain(answers, answer => answer.Body.Contains("\"country\"", StringComparison.Ordinal) || answer.Body.Contains("\"birthDate\"", StringComparison.Ordinal));
@@ -117,11 +104,6 @@ public sealed class DeclareAgeApiTests(TestCluster cluster)
 
     public static readonly TheoryData<string> RuleNames = [.. Rules.Keys];
 
-    /// <summary>
-    /// Each rule, through the routes: the one answer of every refusal (the page has said which
-    /// rule before the passkey was made), the ceremony used and nothing else written, the reason
-    /// in the log; neither the date nor the country in any log line or answer.
-    /// </summary>
     [Theory]
     [MemberData(nameof(RuleNames))]
     public async Task EachRuleIsRefusedWithTheOneAnswerAndItsReasonInTheLog(string rule)
@@ -149,11 +131,6 @@ public sealed class DeclareAgeApiTests(TestCluster cluster)
         HoldsNeither(site, [opened, answer], born, country);
     }
 
-    /// <summary>
-    /// The day an age is counted on is the UTC date of the service's clock: someone who is 13 on
-    /// the next UTC date is refused by a service whose clock is now, and taken by one whose clock
-    /// is just past that UTC midnight (when it is still the day before in a zone west of UTC).
-    /// </summary>
     [Fact]
     public async Task AnAgeIsCountedOnTheServiceClocksUtcDate()
     {
@@ -178,13 +155,6 @@ public sealed class DeclareAgeApiTests(TestCluster cluster)
         Assert.Equal($"{born:yyyy-MM-dd}", await Look<string>("select birth_date::text from account.user_account where email = 'driver@bravo.example.com'"));
     }
 
-    /// <summary>
-    /// No log line and no answer holds a declared date: of an acceptance taken and the sign-in
-    /// after it; of a declaration malformed (the date in another order, half of it, the country
-    /// in lower case), refused before the database is asked; and of the database refusing the
-    /// account's row (a check put on the table by hand, whose message would carry the row). Nor
-    /// does any row of any table but the account's: no audit row, security event or outbox.
-    /// </summary>
     [Fact]
     public async Task NoLogLineOrAnswerHoldsADeclaredDate()
     {
@@ -193,7 +163,6 @@ public sealed class DeclareAgeApiTests(TestCluster cluster)
         var answers = new List<Answer>();
         await using var site = new SignInSite(cluster);
 
-        // Taken: the date and the country kept with the account, and in nothing said.
         var taken = await OwnersLinkAsync("alpha");
         var opened = await site.OpenAsync(taken);
         var accepted = await site.AcceptAsync(taken, opened.Ceremony, new SoftAuthenticator().Register(opened.Options, SignInSite.Origin), new Declared(born, "NZ"));
@@ -228,7 +197,6 @@ public sealed class DeclareAgeApiTests(TestCluster cluster)
 
         Assert.True(await Look<bool>("select used_at is null from account.webauthn_ceremony where id = @id", ("id", again.Ceremony)));
 
-        // The database refusing the row: unavailable, and its message is not the row's.
         await Hand("alter table account.user_account add constraint made_up_refusal check (email <> 'owner@bravo.example.com')");
         var failed = await site.AcceptAsync(link, again.Ceremony, credential, new Declared(born, "NZ"));
         await Hand("alter table account.user_account drop constraint made_up_refusal");
@@ -240,7 +208,6 @@ public sealed class DeclareAgeApiTests(TestCluster cluster)
         Assert.Equal(["account.user_account"], await TablesHoldingAsync(born.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)));
     }
 
-    /// <summary>The tables of ours (every schema but the database's own) with a row whose JSON holds <paramref name="text"/>.</summary>
     private async Task<string[]> TablesHoldingAsync(string text)
     {
         await using var look = cluster.AsSuperuser();

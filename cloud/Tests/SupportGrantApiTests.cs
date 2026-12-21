@@ -6,11 +6,6 @@ using InfernoCloud.SignIn;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// Support let in through the sign-in service's route (#434 B9): what it answers and logs, what
-/// the members page then reads, and every refusal the one answer that says nothing of why, with
-/// the team's words in no line of the log.
-/// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class SupportGrantApiTests(TestCluster cluster)
 {
@@ -33,7 +28,6 @@ public sealed class SupportGrantApiTests(TestCluster cluster)
         return await look.ScalarAsync<T>(sql, Cancel, parameters);
     }
 
-    /// <summary>A team's pass planted in the database: the token the page would hold.</summary>
     private async Task<string> PlantedPassAsync(Guid user, Guid team)
     {
         var pass = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
@@ -48,12 +42,6 @@ public sealed class SupportGrantApiTests(TestCluster cluster)
         return pass;
     }
 
-    /// <summary>
-    /// The owner lets a person on the list in: <c>{"granted":true}</c>, one line in the log naming
-    /// the list's id, the team, the membership and the end, and not the reason; the members page
-    /// then answers the list, and the membership with its name on the list and as the team's own.
-    /// An engineer's page has no list.
-    /// </summary>
     [Fact]
     public async Task TheRouteLetsSupportInAndThePageShowsIt()
     {
@@ -92,13 +80,6 @@ public sealed class SupportGrantApiTests(TestCluster cluster)
         Assert.False(engineers.Json.TryGetProperty("supportPeople", out _));
     }
 
-    /// <summary>
-    /// Every refusal is the one answer (<c>400 {"error":"refused"}</c>), nothing written, and the
-    /// reason the team wrote in no line of the log: a body that is not the route's (a field
-    /// missing, one more, hours that are no whole number, a list id that is no id), a pass that is
-    /// not one, a reason or hours out of bounds, a reader who is no owner or admin, and nobody on
-    /// the list with the id.
-    /// </summary>
     [Fact]
     public async Task EveryRefusalIsTheOneAnswer()
     {
@@ -122,7 +103,6 @@ public sealed class SupportGrantApiTests(TestCluster cluster)
             Body(pass, sam.Id, Secret + new string('.', 500)),
             Body(pass, sam.Id, Secret + "\a"),
             Body(pass, sam.Id, Secret + char.ConvertFromUtf32(0x200B)),
-            // Ten UTF-16 units, five characters: the one answer, not the table's refusal (a 503).
             Body(pass, sam.Id, string.Concat(Enumerable.Repeat(char.ConvertFromUtf32(0x1F3CE), 5))),
             Body(pass, sam.Id, Secret, 0),
             Body(pass, sam.Id, Secret, 73),

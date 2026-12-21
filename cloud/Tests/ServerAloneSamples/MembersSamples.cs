@@ -2,11 +2,9 @@ using InfernoCloud.Data;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The members page (#434 B4, B9; slice 6): who acts, the team's lock, and what the page shows.
-/// In team A the owner and the first account are live members (the second's person is removed
-/// there), and the invitation is pending, made by the owner.
-/// </summary>
+// The members page (#434 B4, B9; slice 6): who acts, the team's lock, and what the page shows. In team A the owner
+// and the first account are live members (the second's person is removed there), and the invitation is pending,
+// made by the owner.
 internal sealed class MembersSamples : SampleFile
 {
     public override IEnumerable<Sample> Of(TwoTeams world)

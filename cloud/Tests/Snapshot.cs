@@ -6,51 +6,20 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The committed snapshot of the schema and of the statements (#443 K10.4, K10.5): two texts in
-/// <c>cloud/Snapshot/</c>, written by <c>just cloud-snapshot</c> and held by <see cref="SnapshotTests"/>,
-/// so that a pull request that changes a table or a statement shows the change as a plain diff.
-/// </summary>
-/// <remarks>
-/// <para><b>The schema</b> (<see cref="SchemaFile"/>) is every table of our schemas as a database
-/// migrated from empty by the real <c>migrate</c> reports it: each table's columns in order, with
-/// type, collation, nullability, default or generation; its constraints by name, as PostgreSQL
-/// writes them back (a column's not-null is on its column line, not a constraint of its own); and
-/// its indexes by name that no constraint owns, as PostgreSQL writes them back. The policies, the
-/// grants, the functions and the triggers (a constraint trigger included) are the policy script's,
-/// held by the catalog test, and are not here.</para>
-/// <para><b>The statements</b> (<see cref="StatementsFile"/>) are every statement of the build
-/// (<see cref="StatementScan.OfTheBuild"/>), by name: the file it is written in, its argument record
-/// with each argument as the data layer sends it (<see cref="StatementCheck.ArgumentsOf"/>, typed by
-/// <see cref="StatementCheck.SentAs"/>), its row record with each column it answers in order and its
-/// type as the database describes it, and its text, a line of the file for each of its lines. That
-/// is all that planning a statement needs, so a later schema can be asked whether it still takes
-/// these statements without building the commit that sent them (<see cref="ReadStatements"/>).</para>
-/// <para>Each is sorted, by name and by position, and written under settings that make PostgreSQL
-/// write a definition the same way on any server (no search path, so every name outside
-/// <c>pg_catalog</c> says its schema): no object id, no version and no time is in either. A table
-/// or a statement is a line at the start of the text and what it holds is indented under it, so
-/// that a diff's hunk names the table or the statement a changed line belongs to.</para>
-/// </remarks>
 internal static class Snapshot
 {
-    /// <summary>The snapshot's folder in <c>cloud/</c>.</summary>
     public const string Folder = "Snapshot";
 
     public const string SchemaFile = "schema.txt";
 
     public const string StatementsFile = "statements.txt";
 
-    /// <summary>What writes both afresh.</summary>
     public const string Recipe = "just cloud-snapshot";
 
-    /// <summary>What a line of a statement's text starts with in the file.</summary>
     private const string TextLine = "    |";
 
-    /// <summary>Our schemas: the roles script's, and the guard step's own record.</summary>
     private static readonly string[] Schemas = [.. Roles.Schemas.Select(schema => schema.Schema), Roles.SetupSchema];
 
-    /// <summary>Settings under which the server writes a definition, a type and a constant the same way anywhere.</summary>
     internal const string Settings = """
         set local search_path = '';
         set local datestyle = 'ISO, YMD';
@@ -59,17 +28,12 @@ internal static class Snapshot
         set local extra_float_digits = 1;
         """;
 
-    /// <summary>The schema, as the database <paramref name="database"/> reaches reports it.</summary>
-    /// <param name="database">A superuser's way to a database migrated from empty by the real <c>migrate</c>.</param>
     public static async Task<string> SchemaAsync(NpgsqlDataSource database, CancellationToken cancel)
     {
         await using var connection = await database.OpenConnectionAsync(cancel);
         await using var transaction = await connection.BeginTransactionAsync(cancel);
         await RunAsync(connection, Settings, cancel);
 
-        // Each line with its table and where it goes: columns (0) by position, constraints (1) and
-        // indexes (2) by name. The order is the snapshot's own, made here and not by the server's
-        // collation, which differs between servers.
         var lines = new List<(string Table, int Part, int Position, string Name, string Line)>();
         var tables = new SortedSet<string>(StringComparer.Ordinal);
         await using var command = new NpgsqlCommand(
@@ -152,8 +116,6 @@ internal static class Snapshot
         return text.ToString();
     }
 
-    /// <summary>The statements, each described by the database <paramref name="database"/> reaches.</summary>
-    /// <param name="database">A superuser's way to a database migrated from empty by the real <c>migrate</c>.</param>
     public static async Task<string> StatementsAsync(NpgsqlDataSource database, IEnumerable<FoundStatement> statements, CancellationToken cancel)
     {
         await using var connection = await database.OpenConnectionAsync(cancel);
@@ -227,12 +189,6 @@ internal static class Snapshot
         return text.ToString();
     }
 
-    /// <summary>
-    /// The columns of the row a statement answers, each as the server describes it, its type named
-    /// as the driver names it with its modifier (character varying(80), numeric(10, 2)): the
-    /// statement is parsed and described with each argument typed as given, and not run.
-    /// </summary>
-    /// <exception cref="PostgresException">The database refuses to prepare it.</exception>
     internal static async Task<IReadOnlyList<(string Name, string Type)>> DescribeAsync(
         NpgsqlConnection connection,
         string text,
@@ -250,10 +206,6 @@ internal static class Snapshot
         return [.. Enumerable.Range(0, reader.FieldCount).Select(at => (reader.GetName(at), reader.GetDataTypeName(at)))];
     }
 
-    /// <summary>A statement as the snapshot of the statements holds it: what planning it needs, and the row it answered.</summary>
-    /// <param name="Arguments">Each argument's name and the type it is sent as.</param>
-    /// <param name="RowName">The record its row was read into.</param>
-    /// <param name="Row">Each column of its row in order, with the type the database described.</param>
     internal sealed record Held(
         string Name,
         string File,
@@ -263,16 +215,6 @@ internal static class Snapshot
         IReadOnlyList<(string Name, string Type)> Row
     );
 
-    /// <summary>
-    /// The statements read back from the snapshot's text: the shape a later check plans them by,
-    /// against a schema newer than theirs, with no build of the commit that sent them. Each is
-    /// prepared with its arguments typed as written, as the statement check prepares one, and its
-    /// row set beside the one it answered.
-    /// </summary>
-    /// <exception cref="FormatException">
-    /// A line is not one the snapshot writes, or a statement lacks a part: a file read wrongly would
-    /// plan less than it holds.
-    /// </exception>
     public static IReadOnlyList<Held> ReadStatements(string snapshot)
     {
         string[] parts = ["file", "arguments", "row", "text"];
@@ -367,15 +309,9 @@ internal static class Snapshot
         return held;
     }
 
-    /// <summary>
-    /// The lines a committed snapshot and a fresh one differ by, each under the table or the
-    /// statement it belongs to: "-" for a line only the committed one has, "+" for one only the
-    /// fresh one has.
-    /// </summary>
     public static string Differences(string committed, string fresh)
     {
         var (a, b) = (committed.ReplaceLineEndings("\n").Split('\n'), fresh.Split('\n'));
-        // The longest run of lines the two have in common, in order, from each pair of starts.
         var common = new int[a.Length + 1, b.Length + 1];
         for (var i = a.Length - 1; i >= 0; i--)
         {
@@ -433,7 +369,6 @@ internal static class Snapshot
         return said.ToString();
     }
 
-    /// <summary>Whether a line of a snapshot is a table's or a statement's own, which what follows is indented under.</summary>
     private static bool Heads(string line) => line.Length > 0 && !line.StartsWith(' ') && !line.StartsWith('#');
 
     private static async Task RunAsync(NpgsqlConnection connection, string statement, CancellationToken cancel)

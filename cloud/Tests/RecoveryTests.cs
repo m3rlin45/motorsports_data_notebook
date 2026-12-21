@@ -5,13 +5,10 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// Recovery by email in the data layer (#434, "The email address, and recovery"; slice 5): what an
-/// ask writes and what it refuses, a link opened, a recovery finished and exactly what it leaves,
-/// and every planted answer refused for its own reason. The passkey library is stood in for (the
-/// routes and the real library are <see cref="RecoveryApiTests"/>'s); the order of the locks is
-/// <see cref="RecoveryLockTests"/>'.
-/// </summary>
+// Recovery by email in the data layer (#434, "The email address, and recovery"; slice 5): what an ask writes and
+// what it refuses, a link opened, a recovery finished and exactly what it leaves, and every planted answer refused
+// for its own reason. The passkey library is stood in for (the routes and the real library are
+// `RecoveryApiTests`'s); the order of the locks is `RecoveryLockTests`'.
 [Collection(DatabaseCollection.Name)]
 public sealed class RecoveryTests(TestCluster cluster)
 {
@@ -44,7 +41,6 @@ public sealed class RecoveryTests(TestCluster cluster)
         return (link, Assert.IsType<RecoveryOpening.Opened>(await World.OpenRecoveryAsync(cluster, link, Cancel)).Ceremony);
     }
 
-    /// <summary>The recoveries, ceremonies, passkeys and live sign-ins there are: what a refusal must leave as it found.</summary>
     private Task<string> State() =>
         Look<string>(
             """
@@ -70,10 +66,6 @@ public sealed class RecoveryTests(TestCluster cluster)
 
     private Task<bool> Spent(Guid ceremony) => Look<bool>("select used_at is not null from account.webauthn_ceremony where id = @id", ("id", ceremony));
 
-    /// <summary>
-    /// An address no account has, and an account whose address was never verified (one not
-    /// enrolled by an invitation), are asked for and nothing is written.
-    /// </summary>
     [Fact]
     public async Task AnAskWritesNothingWhereNoAccountMayBeRecovered()
     {
@@ -87,11 +79,6 @@ public sealed class RecoveryTests(TestCluster cluster)
         Assert.Equal(before, await State());
     }
 
-    /// <summary>
-    /// An account is mailed at most three links within its window (#434: "3 per address per
-    /// day"), each new one ending those before it, so only the latest opens; the fourth writes
-    /// nothing; a link made after the window counts nothing before it.
-    /// </summary>
     [Fact]
     public async Task AnAccountHasAtMostThreeLinksInItsWindowAndOnlyTheLatestOpens()
     {
@@ -118,11 +105,6 @@ public sealed class RecoveryTests(TestCluster cluster)
         Made(await World.AskRecoveryAsync(cluster, address, Cancel, accountSince: DateTimeOffset.UtcNow.AddSeconds(1)));
     }
 
-    /// <summary>
-    /// An environment's day has two counts, every account's links together, from the start of the
-    /// day it is given: past the lower, an address's first link of its window is still made and
-    /// its second or third is not; past the higher, none is. Refused, nothing is written.
-    /// </summary>
     [Fact]
     public async Task AnAddresssFirstLinkPassesTheDaysCountUpToItsMost()
     {
@@ -131,11 +113,9 @@ public sealed class RecoveryTests(TestCluster cluster)
         var charlie = await World.MakeTeamAsync(cluster, "charlie", Cancel);
         await World.MakeTeamAsync(cluster, "delta", Cancel);
 
-        // The lower count made today by asks again, charlie's one of them.
         await World.PlantRecoveriesAsync(cluster, bravo.User, SignIn.MailDay.Production.Recoveries - 1, Cancel);
         await World.PlantRecoveriesAsync(cluster, charlie.User, 1, Cancel);
 
-        // An address with none in its window still has its link; one with a link has no other.
         Made(await World.AskRecoveryAsync(cluster, World.OwnerAddress("alpha"), Cancel));
         var state = await State();
         Assert.Equal(new RecoveryAsking.EnvironmentAtItsCap(First: false), (await World.AskRecoveryAsync(cluster, World.OwnerAddress("charlie"), Cancel)).Asking);
@@ -152,10 +132,6 @@ public sealed class RecoveryTests(TestCluster cluster)
         Made(await World.AskRecoveryAsync(cluster, World.OwnerAddress("charlie"), Cancel, dayFrom: DateTimeOffset.UtcNow.AddSeconds(1)));
     }
 
-    /// <summary>
-    /// Asks for one account at once are counted one after the other: the account's row is held
-    /// as it is found, so no two find it under its count together.
-    /// </summary>
     [Fact]
     public async Task AsksForOneAccountAtOnceAreCountedOneAfterTheOther()
     {
@@ -170,11 +146,6 @@ public sealed class RecoveryTests(TestCluster cluster)
         Assert.StartsWith("recoveries 3 (0 used, 2 ended)", await State());
     }
 
-    /// <summary>
-    /// A good link opens a registration ceremony bound to its recovery and to nothing else, and
-    /// answers the account's address; a link that is unknown, ended by a later one, expired or
-    /// used opens nothing and writes nothing.
-    /// </summary>
     [Fact]
     public async Task AGoodLinkOpensACeremonyBoundToItsRecoveryAndNoOtherOpensAnything()
     {
@@ -211,14 +182,6 @@ public sealed class RecoveryTests(TestCluster cluster)
         Assert.IsType<RecoveryOpening.Refused>(await World.OpenRecoveryAsync(cluster, link, Cancel));
     }
 
-    /// <summary>
-    /// A recovery finished replaces every passkey of the account with the new one, in the first
-    /// place, and ends whatever was made before it that could let anyone in: every pass deleted,
-    /// every code not yet redeemed used, every sign-in revoked, so the guard refuses the old
-    /// session's token at once. The account's event and one audit row in each team it is a live
-    /// member of (not one whose membership ended) say so. The old passkey signs in no more, the
-    /// new one does, and a pass, a team's pass or a code made before is refused at its next step.
-    /// </summary>
     [Fact]
     public async Task ARecoveryReplacesEveryPasskeyAndEndsEverythingMadeBeforeIt()
     {
@@ -271,7 +234,6 @@ public sealed class RecoveryTests(TestCluster cluster)
             )
         );
 
-        // Another account's are untouched.
         Assert.Equal(
             "passkeys 1, sign-ins live 2",
             await Look<string>(
@@ -283,7 +245,6 @@ public sealed class RecoveryTests(TestCluster cluster)
             )
         );
 
-        // The guard refuses the sessions at once.
         foreach (var hash in new[] { alpha.Hash, bravoSignIn })
         {
             var refused = await Assert.ThrowsAsync<PostgresException>(() =>
@@ -297,7 +258,6 @@ public sealed class RecoveryTests(TestCluster cluster)
             $"{alpha.User} recovered: {detail}",
             await Look<string>("select format('%s %s: %s', user_id, kind, detail) from account.user_security_event where kind = 'recovered'")
         );
-        // A team is told how, and nothing of the account's other teams.
         Assert.Equal(
             $"""
             {alpha.Team} user {alpha.User} account recovered membership {alpha.Membership}: by email
@@ -318,7 +278,6 @@ public sealed class RecoveryTests(TestCluster cluster)
             )
         );
 
-        // The old passkeys sign in no more; the new one does.
         await using (var database = cluster.Service(TestCluster.Logins.SignIn))
         {
             var signIn = new SignInDatabase(database);
@@ -340,7 +299,6 @@ public sealed class RecoveryTests(TestCluster cluster)
         }
     }
 
-    /// <summary>A sign-in by passkey on the sign-in host, the library stood in for: the passkey answered with its counter.</summary>
     internal static async Task<SignInStep<SignedIn>> FinishSignInAsync(SignInDatabase signIn, Guid account, byte[] credential, uint count, byte[]? pass = null)
     {
         var opened = await signIn.OpenSignInAsync(DateTimeOffset.UtcNow.AddMinutes(5), _ => Task.FromResult(new SignInCeremony("{}", "{}")), Cancel);
@@ -352,10 +310,6 @@ public sealed class RecoveryTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// The owner signed in part of the way: the account's pass, the team's pass from it, and a
-    /// code from that, none of them used yet.
-    /// </summary>
     internal static async Task<(byte[] Pass, byte[] TeamPass, byte[] Code, byte[] Challenge)> PartWayAsync(TestCluster cluster, TeamOf team, uint count)
     {
         var (pass, teamPass, code, challenge) = (World.MadeUp(), World.MadeUp(), World.MadeUp(), World.MadeUp());
@@ -369,7 +323,6 @@ public sealed class RecoveryTests(TestCluster cluster)
         return (pass, teamPass, code, challenge);
     }
 
-    /// <summary>A link is used once: a second ceremony opened from it before the first finished is refused, and nothing is written.</summary>
     [Fact]
     public async Task ALinkIsUsedOnce()
     {
@@ -386,7 +339,6 @@ public sealed class RecoveryTests(TestCluster cluster)
         Assert.False(await Spent(again));
     }
 
-    /// <summary>A link that expired after it was opened is refused before its ceremony is used, and nothing is written.</summary>
     [Fact]
     public async Task ALinkThatExpiredAfterItWasOpenedIsRefused()
     {
@@ -400,10 +352,6 @@ public sealed class RecoveryTests(TestCluster cluster)
         Assert.Equal(state, await State());
     }
 
-    /// <summary>
-    /// A link that ends while the answer is verified (a later link asked, or its time out) is
-    /// refused by the one update that uses it: the ceremony's use is committed and nothing else.
-    /// </summary>
     [Theory]
     [InlineData("expires_at = now() - interval '1 second'")]
     [InlineData("ended_at = now()")]
@@ -434,10 +382,6 @@ public sealed class RecoveryTests(TestCluster cluster)
         Assert.Equal(kept, await Kept());
     }
 
-    /// <summary>
-    /// Another recovery's ceremony is refused, and is used by the refusal: neither account
-    /// changes, and each link still finishes with its own ceremony but the one spent.
-    /// </summary>
     [Fact]
     public async Task AnotherRecoverysCeremonyIsRefused()
     {
@@ -459,11 +403,6 @@ public sealed class RecoveryTests(TestCluster cluster)
         Assert.IsType<SignInStep<Recovered>.Done>(await World.FinishRecoveryAsync(cluster, alpha, alphaCeremony, RandomNumberGenerator.GetBytes(16), Cancel));
     }
 
-    /// <summary>
-    /// Each step takes only its own kind of ceremony: an invitation's or a sign-in's is refused by
-    /// a recovery, which leaves it unused; a recovery's is refused by enrolling and by signing in,
-    /// which leave it unused for its recovery to finish with.
-    /// </summary>
     [Fact]
     public async Task EachStepTakesOnlyItsOwnKindOfCeremony()
     {
@@ -527,10 +466,6 @@ public sealed class RecoveryTests(TestCluster cluster)
         Assert.IsType<SignInStep<Recovered>.Done>(await World.FinishRecoveryAsync(cluster, link, recovery, RandomNumberGenerator.GetBytes(16), Cancel));
     }
 
-    /// <summary>
-    /// An answer the library refuses, and one it takes for another account than the link's, are
-    /// refused after the ceremony is used: that use is all that is committed.
-    /// </summary>
     [Theory]
     [InlineData("the passkey library refused the answer")]
     [InlineData("the passkey is for another account than the recovery's")]
@@ -555,7 +490,6 @@ public sealed class RecoveryTests(TestCluster cluster)
         Assert.Equal(kept, await Kept());
     }
 
-    /// <summary>Two finishes of one link at once: one recovers, the other is refused, and the account has one passkey.</summary>
     [Fact]
     public async Task OfTwoFinishesOfOneLinkAtOnceOneRecovers()
     {
@@ -572,11 +506,6 @@ public sealed class RecoveryTests(TestCluster cluster)
         Assert.Equal(1L, await Look<long>("select count(*) from account.credential where user_id = @user", ("user", team.User)));
     }
 
-    /// <summary>
-    /// What the database refuses in the middle of a recovery (here the new passkey's id, which is
-    /// another account's) rolls the whole back: the ceremony and the link unused, the passkeys,
-    /// passes and sign-ins as they were.
-    /// </summary>
     [Fact]
     public async Task ARefusalOfTheDatabaseRollsTheWholeRecoveryBack()
     {
@@ -592,7 +521,6 @@ public sealed class RecoveryTests(TestCluster cluster)
         Assert.IsType<SignInStep<Recovered>.Done>(await World.FinishRecoveryAsync(cluster, link, ceremony, RandomNumberGenerator.GetBytes(16), Cancel));
     }
 
-    /// <summary>Deleting an account takes its recoveries and the ceremonies bound to them, and no other account's.</summary>
     [Fact]
     public async Task AnAccountDeletedTakesItsRecoveriesAndTheirCeremoniesWithIt()
     {
@@ -611,7 +539,6 @@ public sealed class RecoveryTests(TestCluster cluster)
         );
     }
 
-    /// <summary>Each refused by a rule of the recovery's table or of the ceremony's binding to it, whoever writes it.</summary>
     [Theory]
     [InlineData("update account.recovery set token_hash = sha224('x')", PostgresErrorCodes.CheckViolation, "recovery_token_hash_length")]
     [InlineData("update account.recovery set used_at = now(), ended_at = now()", PostgresErrorCodes.CheckViolation, "recovery_used_or_ended")]
@@ -642,11 +569,6 @@ public sealed class RecoveryTests(TestCluster cluster)
         Assert.Equal((state, constraint), (refused.SqlState, refused.ConstraintName));
     }
 
-    /// <summary>
-    /// An address is kept in its lower case (#434, slice 5): the database refuses an account or an
-    /// invitation with capitals, so the lower-cased address an ask is given finds the one account
-    /// it can name.
-    /// </summary>
     [Theory]
     [InlineData("insert into account.user_account (email) values ('Ada@example.com')", "user_account_email_lower")]
     [InlineData("update account.user_account set email = upper(email)", "user_account_email_lower")]
@@ -666,12 +588,6 @@ public sealed class RecoveryTests(TestCluster cluster)
         Assert.Equal((PostgresErrorCodes.CheckViolation, constraint), (refused.SqlState, refused.ConstraintName));
     }
 
-    /// <summary>
-    /// 0004 over live rows (staging's ceremonies are real): a database at 0003 holding registration
-    /// and sign-in ceremonies, used and unused, takes 0004 in a deploy, and they keep working: the
-    /// unused ones accept and sign in, the used ones stay refused. 0003 put no check on a
-    /// ceremony's kind, so 0004 replaces none.
-    /// </summary>
     [Fact]
     public async Task CeremoniesMadeBeforeTheRecoveryTableKeepWorking()
     {
@@ -734,7 +650,6 @@ public sealed class RecoveryTests(TestCluster cluster)
             unusedAssertion = (await signIn.OpenSignInAsync(DateTimeOffset.UtcNow.AddMinutes(5), _ => Task.FromResult(new SignInCeremony("{}", "{}")), Cancel)).Ceremony;
         }
 
-        // The deploy of this release, then each ceremony used as it would have been.
         await Hand(
             """
             alter table account.user_account drop column birth_date, drop column country;
@@ -765,11 +680,9 @@ public sealed class RecoveryTests(TestCluster cluster)
             }
         }
 
-        // And the account made at 0003 recovers.
         await World.RecoverAsync(cluster, World.OwnerAddress("alpha"), RandomNumberGenerator.GetBytes(16), Cancel);
     }
 
-    /// <summary>A deploy's two steps on the test database: the guard, then these files.</summary>
     private async Task DeployAsync(IReadOnlyList<MigrationFile> files)
     {
         await using (var setup = cluster.As(TestCluster.Logins.Setup))

@@ -4,23 +4,11 @@ using InfernoCloud.SignIn;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// Several passkeys for one account (#434 B2) against each step that can meet them, with real
-/// concurrency, in both orders: a passkey added against the account's recovery and against its
-/// deletion, a passkey added against its credential's id saved by another step, two added at
-/// nine, a passkey removed against another removed at two, against a sign-in with it or with the
-/// passkey kept under way, against a code of the account redeemed, and against the account's
-/// recovery. Each is the data layer's own
-/// method; the first is stopped inside it, by the passkey library stood in for or by a row the
-/// test holds, and the second sent to wait on what the first holds. Then the test lets go, and
-/// what the second finds is asserted.
-/// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class PasskeyLockTests(TestCluster cluster)
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    /// <summary>How long a transaction let go may take to end: far beyond the database's wait for a deadlock (a second).</summary>
     private static readonly TimeSpan Ends = TimeSpan.FromSeconds(30);
 
     private async Task<T> Look<T>(string sql, params (string, object)[] parameters)
@@ -29,11 +17,6 @@ public sealed class PasskeyLockTests(TestCluster cluster)
         return await look.ScalarAsync<T>(sql, Cancel, parameters);
     }
 
-    /// <summary>
-    /// Dee, a driver of alpha, the address confirmed, with two passkeys: the first planted (its
-    /// counter at 3), the second added by the data layer; and another pass of the account, which a
-    /// test can hold.
-    /// </summary>
     private sealed record Scene(Guid Team, Guid Dee, string Address, byte[] First, Guid FirstId, byte[] Second, Guid SecondId, Guid OtherPass);
 
     private async Task<Scene> SceneAsync()
@@ -81,7 +64,6 @@ public sealed class PasskeyLockTests(TestCluster cluster)
         );
     }
 
-    /// <summary>A gate inside a step: the step says it has reached it, and waits there until let go.</summary>
     private sealed class Gate
     {
         private readonly TaskCompletionSource reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -98,7 +80,6 @@ public sealed class PasskeyLockTests(TestCluster cluster)
         public void Open() => go.SetResult();
     }
 
-    /// <summary>A ceremony to add a passkey begun for Dee, with a fresh pass by the first passkey: the pass and the ceremony.</summary>
     private async Task<(byte[] Pass, Guid Ceremony)> BegunAsync(Scene scene)
     {
         var pass = await World.AccountPassAsync(cluster, scene.Dee, scene.First, Cancel);
@@ -115,7 +96,6 @@ public sealed class PasskeyLockTests(TestCluster cluster)
         return (pass, opened.Made.Ceremony);
     }
 
-    /// <summary>A ceremony to add a passkey finished, by the data layer's own method, stopped at the gate while the answer is verified where one is given.</summary>
     private async Task<SignInStep<PasskeyAdded>> FinishAddAsync((byte[] Pass, Guid Ceremony) begun, byte[] credential, Gate? gate = null)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
@@ -136,18 +116,15 @@ public sealed class PasskeyLockTests(TestCluster cluster)
         );
     }
 
-    /// <summary>A passkey of Dee's removed by the data layer's own method, with a fresh pass by the passkey given.</summary>
     private async Task<SignInStep<PasskeyRemoval>> RemoveAsync(byte[] pass, Guid passkey)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
         return await new SignInDatabase(database).RemovePasskeyAsync(pass, passkey, SignInApi.EventsShown, Cancel);
     }
 
-    /// <summary>The test's hold of Dee's other pass: a removal waits there as it ends the account's passes, the passkey removed already.</summary>
     private Task<RecoveryLockTests.Held> HoldOtherPassAsync(Scene scene) =>
         RecoveryLockTests.Held.BeginAsync(cluster, "select from account.page_pass where id = @id for update", ("id", scene.OtherPass));
 
-    /// <summary>Dee's passkeys, by their ids in hex, in the order of their places.</summary>
     private Task<string> PasskeysAsync(Scene scene) =>
         Look<string>(
             "select coalesce(string_agg(encode(credential_id, 'hex'), ' ' order by place), '') from account.credential where user_id = @user",
@@ -161,8 +138,6 @@ public sealed class PasskeyLockTests(TestCluster cluster)
     private static string Refused<T>(SignInStep<T> step) => Assert.IsType<SignInStep<T>.Refused>(step).Why;
 
     private const string PassGone = "the pass is not an account's pass that is unexpired";
-
-    // --- A passkey added, and the account's recovery ----------------------------------------------
 
     private async Task<(byte[] Link, Guid Ceremony)> RecoveryAsync(Scene scene)
     {
@@ -189,10 +164,6 @@ public sealed class PasskeyLockTests(TestCluster cluster)
             }
         );
 
-    /// <summary>
-    /// The add first, stopped while its answer is verified, the account held: the recovery waits
-    /// for the account, then replaces every passkey, the one just added among them.
-    /// </summary>
     [Fact]
     public async Task AnAddFirstIsReplacedByTheRecovery()
     {
@@ -213,11 +184,6 @@ public sealed class PasskeyLockTests(TestCluster cluster)
         Assert.Equal(Hex(recovered), await PasskeysAsync(scene));
     }
 
-    /// <summary>
-    /// The recovery first, stopped while its answer is verified, the account held: the add waits
-    /// for the account, then finds its pass ended by the recovery, and saves nothing. Were the add
-    /// not to hold the account, it would save its passkey beside the recovered one.
-    /// </summary>
     [Fact]
     public async Task ARecoveryFirstRefusesTheAdd()
     {
@@ -238,8 +204,6 @@ public sealed class PasskeyLockTests(TestCluster cluster)
         Assert.Equal(Hex(recovered), await PasskeysAsync(scene));
     }
 
-    // --- A passkey added, and the account's deletion ----------------------------------------------
-
     private async Task<SignInStep<AccountDeletion>> DeleteAsync(Scene scene)
     {
         var pass = await World.AccountPassAsync(cluster, scene.Dee, scene.Second, Cancel);
@@ -249,10 +213,6 @@ public sealed class PasskeyLockTests(TestCluster cluster)
 
     private Task<bool> GoneAsync(Scene scene) => Look<bool>("select not exists (select from account.user_account where id = @id)", ("id", scene.Dee));
 
-    /// <summary>
-    /// The add first, stopped while its answer is verified, the account held: the deletion waits
-    /// for the account, then deletes it, the passkey just added with it.
-    /// </summary>
     [Fact]
     public async Task AnAddFirstIsDeletedWithTheAccount()
     {
@@ -273,12 +233,6 @@ public sealed class PasskeyLockTests(TestCluster cluster)
         Assert.Equal("", await PasskeysAsync(scene));
     }
 
-    /// <summary>
-    /// The deletion first, stopped at the account's memberships with the account held: the add
-    /// waits for the account, then finds its pass gone with the account, and is refused. Were the
-    /// add not to hold the account, its passkey would wait on the account's row for its key and
-    /// fail on a key that is no longer there.
-    /// </summary>
     [Fact]
     public async Task ADeletionFirstRefusesTheAdd()
     {
@@ -299,14 +253,6 @@ public sealed class PasskeyLockTests(TestCluster cluster)
         Assert.True(await GoneAsync(scene));
     }
 
-    // --- Two added at nine -----------------------------------------------------------------------
-
-    /// <summary>
-    /// At nine passkeys, two ceremonies begun; the one finished first (the first begun, or the
-    /// second) stopped while its answer is verified, the account held: the other waits for the
-    /// account, then counts ten and is refused, writing nothing. Were the count not read under the
-    /// hold, both would count nine and the second would fail on the place's key.
-    /// </summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -343,17 +289,6 @@ public sealed class PasskeyLockTests(TestCluster cluster)
         Assert.True(await Look<bool>("select used_at is null from account.webauthn_ceremony where id = @id", ("id", late.Ceremony)));
     }
 
-    // --- A passkey added, and its credential's id saved by another step ---------------------------
-
-    /// <summary>
-    /// The credential's id of the passkey being added saved by another step first, for another
-    /// account: committed before the add (the stood-in library does not look, as the real one
-    /// does), or saved while the add is under way, its transaction open as the add's insert comes
-    /// to it (the add waits for it on the id's key) and committed then. The add is refused, not
-    /// failed: its ceremony is spent and nothing else is written. Were the insert not to stand
-    /// aside on the id's key, the add would fail whole on it, which the service answers as the
-    /// database failing.
-    /// </summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -392,14 +327,6 @@ public sealed class PasskeyLockTests(TestCluster cluster)
         Assert.Equal(1L, await Look<long>("select count(*) from account.user_security_event where user_id = @user and kind = 'passkey added'", ("user", scene.Dee)));
     }
 
-    // --- Two removed at two ----------------------------------------------------------------------
-
-    /// <summary>
-    /// At two passkeys, each removed with a fresh pass by the other; the one removed first (the
-    /// first passkey, or the second) stopped as it ends the account's passes, the account and its
-    /// passkeys held: the other waits for the account, then finds its pass ended, and is refused.
-    /// One passkey remains: never none.
-    /// </summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -424,16 +351,6 @@ public sealed class PasskeyLockTests(TestCluster cluster)
         Assert.Equal(firstRemovedFirst ? Hex(scene.Second) : Hex(scene.First), await PasskeysAsync(scene));
     }
 
-    // --- A passkey removed, and a sign-in with it under way --------------------------------------
-
-    /// <summary>
-    /// A sign-in with the first passkey first, which has moved its counter and is stopped before
-    /// it writes the event of its use (the test holds the events' table against writes): the
-    /// removal of that passkey holds the account (which the sign-in's key share passes) and waits
-    /// for the passkey. Once the sign-in commits, the removal removes the passkey and the sign-in's
-    /// pass with every other. Were the passes ended before the passkeys are held, the sign-in's
-    /// pass would outlive its passkey.
-    /// </summary>
     [Fact]
     public async Task ASignInUnderWayIsWaitedForAndItsPassEnded()
     {
@@ -457,11 +374,6 @@ public sealed class PasskeyLockTests(TestCluster cluster)
         Assert.Equal(Hex(scene.Second), await PasskeysAsync(scene));
     }
 
-    /// <summary>
-    /// The removal first, stopped as it ends the account's passes with the passkey removed and the
-    /// account held: the sign-in with that passkey waits for it, then finds it gone, is refused,
-    /// and makes no pass.
-    /// </summary>
     [Fact]
     public async Task ARemovalFirstRefusesTheSignIn()
     {
@@ -485,16 +397,6 @@ public sealed class PasskeyLockTests(TestCluster cluster)
         Assert.Equal(0L, await Look<long>("select count(*) from account.credential where credential_id = @id", ("id", scene.First)));
     }
 
-    // --- A passkey removed, and a sign-in with the passkey kept under way -------------------------
-
-    /// <summary>
-    /// A sign-in with the second passkey, the one kept, first, which has moved its counter and is
-    /// stopped before it writes the event of its use: the removal of the first passkey holds the
-    /// account and waits for the second, which the sign-in holds. Once the sign-in commits, the
-    /// removal ends its pass with every other: no pass made before the removal outlives it. Were
-    /// the removal not to hold the passkeys it keeps, it would end the passes while the sign-in's
-    /// is yet to be written, and that pass would outlive the removal.
-    /// </summary>
     [Fact]
     public async Task ASignInWithThePasskeyKeptUnderWayIsWaitedForAndItsPassEnded()
     {
@@ -518,13 +420,6 @@ public sealed class PasskeyLockTests(TestCluster cluster)
         Assert.Equal(Hex(scene.Second), await PasskeysAsync(scene));
     }
 
-    /// <summary>
-    /// The removal of the first passkey first, stopped as it ends the account's passes with the
-    /// account and its passkeys held: the sign-in with the second passkey, the one kept, waits for
-    /// it as it moves the second's counter, and signs in once the removal commits, its pass made
-    /// after the removal and kept. Were the removal not to hold the passkeys it keeps, the sign-in
-    /// would make its pass while the removal is under way, and that pass would outlive it.
-    /// </summary>
     [Fact]
     public async Task ARemovalFirstHasTheSignInWithThePasskeyKeptWait()
     {
@@ -549,9 +444,6 @@ public sealed class PasskeyLockTests(TestCluster cluster)
         Assert.Equal(Hex(scene.Second), await PasskeysAsync(scene));
     }
 
-    // --- A passkey removed, and a code redeemed --------------------------------------------------
-
-    /// <summary>A code of Dee's for alpha planted, open for a minute: its hash, and the challenge it answers.</summary>
     private async Task<(Guid Id, byte[] Code, byte[] Challenge)> CodeAsync(Scene scene)
     {
         var (id, code, challenge) = (Guid.CreateVersion7(), World.MadeUp(), World.MadeUp());
@@ -580,11 +472,6 @@ public sealed class PasskeyLockTests(TestCluster cluster)
             ("hash", session)
         );
 
-    /// <summary>
-    /// The removal first, stopped as it ends the account's codes (the test holds another code of
-    /// the account), the account held: the code's redeem waits for the account, then finds the
-    /// code used, and makes no sign-in.
-    /// </summary>
     [Fact]
     public async Task ARemovalFirstEndsTheCodeARedeemWaitsWith()
     {
@@ -606,11 +493,6 @@ public sealed class PasskeyLockTests(TestCluster cluster)
         Assert.Equal("nothing", await SessionLeftAsync(session));
     }
 
-    /// <summary>
-    /// The redeem first, stopped as it makes the sign-in (the test holds the sign-ins' table
-    /// against writes), the account shared: the removal waits for the account, then ends the
-    /// sign-in the redeem made with every other.
-    /// </summary>
     [Fact]
     public async Task ARedeemFirstHasItsSignInEndedByTheRemoval()
     {
@@ -633,13 +515,6 @@ public sealed class PasskeyLockTests(TestCluster cluster)
         Assert.Equal("a revoked sign-in", await SessionLeftAsync(session));
     }
 
-    // --- A passkey removed, and the account's recovery -------------------------------------------
-
-    /// <summary>
-    /// The recovery first, stopped while its answer is verified, the account held: the removal
-    /// waits for the account, then finds its pass ended by the recovery, and is refused; the
-    /// recovered passkey is the account's one.
-    /// </summary>
     [Fact]
     public async Task ARecoveryFirstRefusesTheRemoval()
     {
@@ -660,10 +535,6 @@ public sealed class PasskeyLockTests(TestCluster cluster)
         Assert.Equal(Hex(recovered), await PasskeysAsync(scene));
     }
 
-    /// <summary>
-    /// The removal first, stopped as it ends the account's passes with the account and its
-    /// passkeys held: the recovery waits for the account, then replaces the passkey that remains.
-    /// </summary>
     [Fact]
     public async Task ARemovalFirstIsFollowedByTheRecovery()
     {

@@ -7,16 +7,13 @@ using InfernoCloud.SignIn;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The team handed over on the members page (#434 B4; #433, rulings 92, 94 and 104; slice 6),
-/// through the sign-in service's route: the owner alone hands it, in one step, to a live member
-/// who is no support membership and is 18 by the account's stored birth date, with a team's pass
-/// the passkey made within two minutes; what it leaves (one owner, the former owner an admin, the
-/// new owner unscoped and with no guardian's consent, the trigger's two audit rows naming the
-/// owner's person, an event on each account, and the former owner's invitations kept); the answer
-/// for a member who cannot own a team yet, which says nothing of why; the one refusal for all
-/// else; and the statements' own rules.
-/// </summary>
+// The team handed over on the members page (#434 B4; #433, rulings 92, 94 and 104; slice 6), through the sign-in
+// service's route: the owner alone hands it, in one step, to a live member who is no support membership and is 18
+// by the account's stored birth date, with a team's pass the passkey made within two minutes; what it leaves (one
+// owner, the former owner an admin, the new owner unscoped and with no guardian's consent, the trigger's two audit
+// rows naming the owner's person, an event on each account, and the former owner's invitations kept); the answer
+// for a member who cannot own a team yet, which says nothing of why; the one refusal for all else; and the
+// statements' own rules.
 [Collection(DatabaseCollection.Name)]
 public sealed class HandOverTests(TestCluster cluster)
 {
@@ -41,11 +38,6 @@ public sealed class HandOverTests(TestCluster cluster)
         await hand.RunAsync(sql, Cancel, parameters);
     }
 
-    /// <summary>
-    /// A pass planted in the database, the account's or a team's, made now and ending after
-    /// <paramref name="lasts"/>: the token the page would hold. A pass the passkey made just now
-    /// lasts five minutes.
-    /// </summary>
     private async Task<string> PlantedPassAsync(Guid user, Guid? team, string lasts = "5 minutes")
     {
         var pass = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
@@ -59,7 +51,6 @@ public sealed class HandOverTests(TestCluster cluster)
         return pass;
     }
 
-    /// <summary>The account's birth date set by hand, so many years and days before today (UTC); none where null.</summary>
     private Task BornAsync(Guid user, (int Years, int Days)? before) =>
         HandAsync(
             "update account.user_account set birth_date = @born where id = @user",
@@ -74,12 +65,6 @@ public sealed class HandOverTests(TestCluster cluster)
     private Task<Guid> PersonOfAsync(Guid membership) =>
         Look<Guid>("select person_id from team.membership where id = @membership", ("membership", membership));
 
-    /// <summary>
-    /// A membership as a hand-over leaves it: its role, whether it is scoped and whether it carries
-    /// a guardian's consent; each of its audit rows of a change by the sign-in service (the crew's
-    /// changes by hand are the superuser's), as who acted, their id and the role it records; and
-    /// each of its account's events of a hand-over, with its detail.
-    /// </summary>
     private Task<string> StateOfAsync((Guid Membership, Guid User) member) =>
         Look<string>(
             """
@@ -96,15 +81,9 @@ public sealed class HandOverTests(TestCluster cluster)
             ("id", member.Membership)
         );
 
-    /// <summary>The team's roles, oldest membership first.</summary>
     private Task<string[]> RolesOfAsync(Guid team) =>
         Look<string[]>("select array_agg(role order by created_at, id) from team.membership where team_id = @team", ("team", team));
 
-    /// <summary>
-    /// Alpha's owner and a member of every other role, each of age; a support membership, a member
-    /// whose person is removed and one whose membership ended, all of age; and bravo, of which the
-    /// driver is a member too.
-    /// </summary>
     private sealed record Crew(
         TeamOf Alpha,
         TeamOf Bravo,
@@ -145,14 +124,6 @@ public sealed class HandOverTests(TestCluster cluster)
         return new Crew(alpha, bravo, admin, engineer, driver, viewer, support, removed, ended, driverInBravo);
     }
 
-    /// <summary>
-    /// The owner hands the team to a scoped driver who joined with a guardian's consent: the
-    /// driver is the owner at once, no longer scoped and with no consent (an owner carries neither,
-    /// 0006), and the owner an admin (#433, ruling 92). Each membership has one audit row of the
-    /// change, naming the owner's person as who acted; each account one event, naming the team by
-    /// its name and its roles. The team has one owner, and bravo is untouched. The former owner's
-    /// pending invitations all stay (#433, ruling 104): an admin may invite whatever an owner may.
-    /// </summary>
     [Fact]
     public async Task TheOwnerHandsTheTeamOverAndIsAnAdminAtOnce()
     {
@@ -199,7 +170,6 @@ public sealed class HandOverTests(TestCluster cluster)
         );
     }
 
-    /// <summary>A member of each role but the owner's may be handed the team.</summary>
     [Theory]
     [InlineData("admin")]
     [InlineData("engineer")]
@@ -221,11 +191,6 @@ public sealed class HandOverTests(TestCluster cluster)
         Assert.StartsWith($"owner; audited: person {crew.Alpha.Person} owner; told: the team alpha, from {role} to owner", await StateOfAsync(member));
     }
 
-    /// <summary>
-    /// After a hand-over the former owner acts as an admin: a second hand-over of theirs, with a
-    /// pass made before, is refused, and so is one with a fresh pass; the new owner, with a fresh
-    /// pass of their own, may hand the team back, and the former owner is the owner again.
-    /// </summary>
     [Fact]
     public async Task TheFormerOwnerActsAsAnAdminAndOnlyTheNewOwnerCanGiveItBack()
     {
@@ -256,13 +221,6 @@ public sealed class HandOverTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// A member whose account holds no birth date, or who is 18 tomorrow, cannot own a team (#433,
-    /// ruling 94): the answer says so and nothing of why, nothing is written, and the log names the
-    /// membership and not the date. The two are told alike, byte for byte: the answer, the log
-    /// line, and the team as the owner reads it after, so that nothing the owner can read says
-    /// which. 18 today, they may.
-    /// </summary>
     [Fact]
     public async Task AMemberWhoIsNot18ByTheStoredBirthDateCannotOwnTheTeamYet()
     {
@@ -298,11 +256,6 @@ public sealed class HandOverTests(TestCluster cluster)
         Assert.Equal(Done, made.Body);
     }
 
-    /// <summary>
-    /// A hand-over takes the passkey again: a team's pass that has three minutes or less left was
-    /// made by a passkey used more than two minutes ago, whenever the team was picked, and is
-    /// refused; one with more is taken.
-    /// </summary>
     [Fact]
     public async Task AHandOverTakesAPassThePasskeyMadeWithinTwoMinutes()
     {
@@ -325,12 +278,6 @@ public sealed class HandOverTests(TestCluster cluster)
         Assert.Equal(Done, made.Body);
     }
 
-    /// <summary>
-    /// The same through the real steps: an account's pass signed in with under three minutes left,
-    /// then a team picked with it now, gives a team's pass made now that ends with the account's,
-    /// and the hand-over with it is refused; one picked from an account's pass of five minutes is
-    /// taken.
-    /// </summary>
     [Fact]
     public async Task ATeamsPassPickedNowFromAnOldAccountPassIsNotFresh()
     {
@@ -353,10 +300,6 @@ public sealed class HandOverTests(TestCluster cluster)
         Assert.IsType<SignInStep<HandOver>.Done>(await HandOverPickedAsync(TimeSpan.FromMinutes(5)));
     }
 
-    /// <summary>
-    /// Every other hand-over is refused alike, with the one answer that says nothing of why and its
-    /// reason in the log, and leaves nothing: no role changed, no audit row of a change, no event.
-    /// </summary>
     [Fact]
     public async Task EveryOtherHandOverIsRefusedAlikeAndLeavesNothing()
     {
@@ -417,13 +360,6 @@ public sealed class HandOverTests(TestCluster cluster)
         Assert.Equal(["owner", "admin", "engineer", "driver", "viewer", "viewer", "driver", "viewer", "driver"], await RolesOfAsync(crew.Alpha.Team));
     }
 
-    /// <summary>
-    /// The statements hold every rule of the step themselves, sent with the owner's person named
-    /// and nothing read first: the owner's demotion finds no row but the owner's own membership of
-    /// that account; the promotion, after it, no row of a support membership, an ended one, a
-    /// removed person's, another account's or another team's, another team's owner's, nor an account without
-    /// a birth date or 18 only tomorrow, and never an error; 18 today is one row.
-    /// </summary>
     [Fact]
     public async Task TheStatementsHoldEveryRuleOfTheStepThemselves()
     {

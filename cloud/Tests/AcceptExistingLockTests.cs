@@ -3,24 +3,19 @@ using InfernoCloud.Data;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// An invitation accepted by an account that exists (#434 slice 6; #433, ruling 97) against the
-/// steps that run beside it, with real concurrency and both orders: the account's recovery and
-/// the confirmation of a change of its address, each before or after the acceptance and never
-/// beside; a revocation of the invitation, and the removal of the member who made it (#433,
-/// ruling 104); a second acceptance into the same team, of the same account or the same person;
-/// and two registrations to one new address, of which one makes the account and the other is
-/// then accepted with it. Each step is the data layer's own method on a way to the database of
-/// its own, the passkey library stood in for; the first is stopped inside it, after it has taken
-/// what decides, by a row the test holds or by its own stood-in step, and the second is sent to
-/// wait on it.
-/// </summary>
+// An invitation accepted by an account that exists (#434 slice 6; #433, ruling 97) against the steps that run
+// beside it, with real concurrency and both orders: the account's recovery and the confirmation of a change of its
+// address, each before or after the acceptance and never beside; a revocation of the invitation, and the removal
+// of the member who made it (#433, ruling 104); a second acceptance into the same team, of the same account or the
+// same person; and two registrations to one new address, of which one makes the account and the other is then
+// accepted with it. Each step is the data layer's own method on a way to the database of its own, the passkey
+// library stood in for; the first is stopped inside it, after it has taken what decides, by a row the test holds
+// or by its own stood-in step, and the second is sent to wait on it.
 [Collection(DatabaseCollection.Name)]
 public sealed class AcceptExistingLockTests(TestCluster cluster)
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    /// <summary>How long a transaction let go may take to end: far beyond the database's wait for a deadlock (a second).</summary>
     private static readonly TimeSpan Ends = TimeSpan.FromSeconds(30);
 
     private async Task<T> Look<T>(string sql, params (string, object)[] parameters)
@@ -35,7 +30,6 @@ public sealed class AcceptExistingLockTests(TestCluster cluster)
         await hand.RunAsync(sql, Cancel, parameters);
     }
 
-    /// <summary>Where a stood-in step stops a transaction, and lets it go.</summary>
     private sealed class Gate
     {
         public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -49,11 +43,8 @@ public sealed class AcceptExistingLockTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// Alpha's owner, and bravo with its owner; an invitation of bravo's, made by
-    /// <paramref name="by"/> (bravo's owner's person unless given), to alpha's owner's address,
-    /// naming a new person, as a driver.
-    /// </summary>
+    // Alpha's owner, and bravo with its owner; an invitation of bravo's, made by `by` (bravo's owner's person
+    // unless given), to alpha's owner's address, naming a new person, as a driver.
     private async Task<(TeamOf Alpha, TeamOf Bravo, InvitationKey Key, Guid Invitation)> SetUpAsync(Func<TeamOf, Task<Guid>>? by = null)
     {
         await World.DeployAsync(cluster, Cancel);
@@ -64,7 +55,6 @@ public sealed class AcceptExistingLockTests(TestCluster cluster)
         return (alpha, bravo, key, invitation);
     }
 
-    /// <summary>An invitation planted in the team, pending, to the address, naming the person (made where the team has none of the id): its key and id.</summary>
     private async Task<(InvitationKey Key, Guid Invitation)> InviteAsync(Guid team, string address, Guid by, Guid person)
     {
         var (invitation, token) = (Guid.CreateVersion7(), World.MadeUp());
@@ -84,7 +74,6 @@ public sealed class AcceptExistingLockTests(TestCluster cluster)
         return (new InvitationKey(team, token), invitation);
     }
 
-    /// <summary>The invitation's link opened, by the data layer's own method: its ceremony, an assertion's, since the address has an account.</summary>
     private async Task<Guid> OpenAsync(InvitationKey key)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
@@ -101,11 +90,6 @@ public sealed class AcceptExistingLockTests(TestCluster cluster)
         return opened.Ceremony;
     }
 
-    /// <summary>
-    /// The acceptance, by the data layer's own method, the passkey library stood in for: the
-    /// answer is taken as the account's passkey, its counter <paramref name="above"/> the one
-    /// stored when the acceptance is sent.
-    /// </summary>
     private async Task<InvitationAcceptance> AcceptAsync(InvitationKey key, Guid ceremony, Guid account, byte[] credential, uint above = 1)
     {
         var count = await Look<long>(
@@ -126,7 +110,6 @@ public sealed class AcceptExistingLockTests(TestCluster cluster)
         );
     }
 
-    /// <summary>A team's pass for the account, planted: its hash.</summary>
     private async Task<byte[]> TeamPassAsync(Guid user, Guid team)
     {
         var hash = World.MadeUp();
@@ -139,7 +122,6 @@ public sealed class AcceptExistingLockTests(TestCluster cluster)
         return hash;
     }
 
-    /// <summary>The invitation, the account's memberships of the team, its 'joined' events, and the acceptance's ceremony.</summary>
     private Task<string> StateAsync(Guid invitation, Guid account, Guid team, Guid ceremony) =>
         Look<string>(
             """
@@ -156,13 +138,6 @@ public sealed class AcceptExistingLockTests(TestCluster cluster)
             ("ceremony", ceremony)
         );
 
-    /// <summary>
-    /// The recovery first: it holds the account, and is stopped at its passkey library's step. The
-    /// acceptance, its answer verified against the passkey the recovery is deleting, comes to wait
-    /// for the account's row. Once the recovery commits, the passkey, read again under the hold, is
-    /// gone: refused, the acceptance leaves the invitation pending, and the account's new passkey
-    /// then accepts it.
-    /// </summary>
     [Fact]
     public async Task ARecoveryFirstRefusesTheAcceptanceWithThePasskeyItDeleted()
     {
@@ -197,12 +172,6 @@ public sealed class AcceptExistingLockTests(TestCluster cluster)
         Assert.IsType<InvitationAcceptance.Accepted>(await AcceptAsync(key, await OpenAsync(key), alpha.User, renewed));
     }
 
-    /// <summary>
-    /// The acceptance first: it shares the account, and waits for bravo's lock, which the test
-    /// holds. The recovery comes to wait for the account's row. Once let go, the acceptance makes
-    /// the membership and the account's pass, and the recovery, after it, deletes that pass with
-    /// the account's passkeys; the membership stays.
-    /// </summary>
     [Fact]
     public async Task AnAcceptanceFirstIsWaitedForByTheRecovery()
     {
@@ -231,12 +200,6 @@ public sealed class AcceptExistingLockTests(TestCluster cluster)
         Assert.Equal(0L, await Look<long>("select count(*) from account.page_pass where user_id = @user", ("user", alpha.User)));
     }
 
-    /// <summary>
-    /// The confirmation of a change of the account's address first: it holds the account whole,
-    /// has changed the address, and is stopped at its notice. The acceptance comes to wait for the
-    /// account's row. Once the change commits, the account's address, read under the hold, is no
-    /// longer the invitation's: refused, the acceptance leaves the invitation pending.
-    /// </summary>
     [Fact]
     public async Task AChangeOfAddressFirstRefusesTheAcceptance()
     {
@@ -260,12 +223,6 @@ public sealed class AcceptExistingLockTests(TestCluster cluster)
         Assert.Equal("owner@alpha.example, 0 membership, 0 joined, ceremony used", await StateAsync(invitation, alpha.User, bravo.Team, ceremony));
     }
 
-    /// <summary>
-    /// The acceptance first: it shares the account, and waits for bravo's lock, which the test
-    /// holds. The confirmation comes to wait for the account's row. Once let go, the acceptance
-    /// makes the membership, and the confirmation, after it, changes the address and tells bravo
-    /// too, in its audit row for the new membership.
-    /// </summary>
     [Fact]
     public async Task AnAcceptanceFirstIsWaitedForByTheChangeOfAddress()
     {
@@ -302,12 +259,6 @@ public sealed class AcceptExistingLockTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// The revocation first: it holds bravo's lock, has revoked the invitation, and is stopped at
-    /// its audit row, whose key to the team's anchor row waits on the test's hold of that row. The
-    /// acceptance comes to wait for bravo's lock. Once let go, the revocation commits, and the
-    /// acceptance finds the invitation revoked: refused, nothing made.
-    /// </summary>
     [Fact]
     public async Task ARevocationFirstRefusesTheAcceptance()
     {
@@ -331,12 +282,6 @@ public sealed class AcceptExistingLockTests(TestCluster cluster)
         Assert.Equal("owner@alpha.example revoked, 0 membership, 0 joined, ceremony used", await StateAsync(invitation, alpha.User, bravo.Team, ceremony));
     }
 
-    /// <summary>
-    /// The acceptance first: it holds bravo's lock, has closed the invitation, and is stopped at
-    /// the membership it makes, whose key to the team's anchor row waits on the test's hold. The
-    /// revocation comes to wait for bravo's lock. Once let go, the acceptance commits, and the
-    /// revocation finds the invitation accepted: refused, no audit row.
-    /// </summary>
     [Fact]
     public async Task AnAcceptanceFirstRefusesTheRevocation()
     {
@@ -361,26 +306,18 @@ public sealed class AcceptExistingLockTests(TestCluster cluster)
         Assert.Equal(0L, await Look<long>("select count(*) from team.audit_outbox where action = 'invitation revoked' and target_id = @id", ("id", invitation)));
     }
 
-    /// <summary>The revocation, by the data layer's own method, with a team's pass.</summary>
     private async Task<SignInStep<Guid>> RevokeAsync(byte[] pass, Guid invitation)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
         return await new SignInDatabase(database).RevokeInvitationAsync(pass, invitation, Cancel);
     }
 
-    /// <summary>The removal, by the data layer's own method, with a team's pass.</summary>
     private async Task<SignInStep<MemberRemoved>> RemoveAsync(byte[] pass, Guid membership)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
         return await new SignInDatabase(database).RemoveMemberAsync(pass, membership, Cancel);
     }
 
-    /// <summary>
-    /// The removal of the admin who made the invitation first (#433, ruling 104): it holds
-    /// bravo's lock, and is stopped at the membership it removes, whose audit row waits on the
-    /// test's hold of the anchor row. The acceptance comes to wait for bravo's lock. Once let go,
-    /// the removal revokes the invitation the admin made, and the acceptance finds it revoked.
-    /// </summary>
     [Fact]
     public async Task TheInvitersRemovalFirstRefusesTheAcceptance()
     {
@@ -409,12 +346,6 @@ public sealed class AcceptExistingLockTests(TestCluster cluster)
         Assert.Equal("owner@alpha.example revoked, 0 membership, 0 joined, ceremony used", await StateAsync(invitation, alpha.User, bravo.Team, ceremony));
     }
 
-    /// <summary>
-    /// The acceptance first: it holds bravo's lock and is stopped at the membership it makes. The
-    /// removal of the admin who made the invitation comes to wait for bravo's lock. Once let go,
-    /// the acceptance commits, and the removal finds the invitation accepted, not pending: the
-    /// member who joined by it stays.
-    /// </summary>
     [Fact]
     public async Task AnAcceptanceFirstIsKeptByTheInvitersRemoval()
     {
@@ -443,13 +374,6 @@ public sealed class AcceptExistingLockTests(TestCluster cluster)
         Assert.Equal("no address accepted, 1 membership, 1 joined, ceremony used", await StateAsync(invitation, alpha.User, bravo.Team, ceremony));
     }
 
-    /// <summary>
-    /// Two acceptances into bravo at once, by two invitations: of one account for two people, or of
-    /// two accounts for one person. The first holds bravo's lock and is stopped at the membership
-    /// it makes; the second comes to wait for bravo's lock. Once let go, the first commits, and the
-    /// second finds the account, or the person, a member: refused, rather than failing on the
-    /// membership's unique keys. Which goes first is the theory's.
-    /// </summary>
     [Theory]
     [InlineData(true, false)]
     [InlineData(false, false)]
@@ -507,14 +431,6 @@ public sealed class AcceptExistingLockTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// Two registrations to one new address, by alpha's invitation and bravo's, both opened while
-    /// the address had no account. The first has made the account and is stopped at the membership
-    /// it makes, whose key to its team's anchor row waits on the test's hold. The second comes to
-    /// wait on the address's unique key. Once let go, the first commits, and the second makes no
-    /// account: refused, it is rolled back whole, its ceremony unused, and its invitation, opened again, is accepted with the
-    /// passkey the first saved. Which goes first is the theory's.
-    /// </summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -567,7 +483,6 @@ public sealed class AcceptExistingLockTests(TestCluster cluster)
         Assert.Equal((firstAccount, second.Item2), (accepted.Account, accepted.Team));
     }
 
-    /// <summary>The invitation's link opened while its address has no account: the registration's ceremony, and the account's id it names.</summary>
     private async Task<(Guid Ceremony, Guid Account)> OpenRegistrationAsync(InvitationKey key)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
@@ -584,7 +499,6 @@ public sealed class AcceptExistingLockTests(TestCluster cluster)
         return (opened.Ceremony, Guid.Parse(await Look<string>("select state from account.webauthn_ceremony where id = @id", ("id", opened.Ceremony))));
     }
 
-    /// <summary>A registration's answer accepted, by the data layer's own method, the passkey library stood in for: a new passkey of the id given.</summary>
     private async Task<InvitationAcceptance> RegisterAsync(InvitationKey key, Guid ceremony, byte[] credential)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);

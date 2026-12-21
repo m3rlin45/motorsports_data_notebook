@@ -7,27 +7,13 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The statement check (#443 K10.4) on a database migrated from empty by the real <c>migrate</c>:
-/// every statement of the build passes it, and statements planted to break each rule are refused,
-/// each for its own reason, while the safe shapes pass.
-/// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class StatementCheckTests(TestCluster cluster)
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    /// <summary>
-    /// A statement of the build that the check refuses, named here with why, so that the suite
-    /// passes and the list is seen: the finding as the check words it. Empty: every landed
-    /// statement passes.
-    /// </summary>
     private static readonly string[] Excepted = [];
 
-    /// <summary>
-    /// Every statement of the build, found in the compiled code of every assembly of ours the build
-    /// manifests name, planned as the tables' owner and read node by node.
-    /// </summary>
     [Fact]
     public async Task EveryStatementOfTheBuildPassesTheCheck()
     {
@@ -46,11 +32,6 @@ public sealed class StatementCheckTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// The scan finds every statement held in a static field of our assemblies, read from the
-    /// compiled code (it also finds those made anywhere else, <see cref="WaysRoundTheScanAreFoundOrRefused"/>),
-    /// and marks exactly those written in the file that crosses teams.
-    /// </summary>
     [Fact]
     public void TheScanFindsEveryStatementOurAssembliesDeclare()
     {
@@ -79,11 +60,6 @@ public sealed class StatementCheckTests(TestCluster cluster)
         Assert.Contains(statements, found => found.File == Path.Combine("Data", "SignInSql.cs") && !found.CrossesTeams);
     }
 
-    /// <summary>
-    /// Which assemblies are ours is the build manifests', and the tests are not among them: the
-    /// statements the tests make to test with (<c>WebApiTests</c> calls the guard in one) are in the
-    /// tests' assembly, where a scan of it finds them, and the build's scan never does.
-    /// </summary>
     [Fact]
     public void TheAssembliesScannedAreThoseTheBuildManifestsName()
     {
@@ -133,11 +109,6 @@ public sealed class StatementCheckTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// Ways round the doors, planted in the tests' own assembly with <see cref="PlantedWayIn"/>
-    /// standing for the way in's one class: each is refused for its own reason, and a literal
-    /// through a door is listed.
-    /// </summary>
     [Fact]
     public void WaysRoundTheDoorsAreRefused()
     {
@@ -168,13 +139,6 @@ public sealed class StatementCheckTests(TestCluster cluster)
         Assert.Contains("takes NpgsqlDataSource.CreateCommand as a delegate", Assert.Single(Of(nameof(PlantedDriver), $".{nameof(PlantedDriver.Delegate)} at")));
     }
 
-    /// <summary>
-    /// Ways round the scan, planted in the tests' own assembly (<see cref="WaysRound"/>): a statement
-    /// made in a method, a lambda, an async method or a local function is found all the same; one made
-    /// through a delegate to the factory, whose text cannot be read, and one whose records are a type
-    /// parameter are refused; and a class of the cross-team file's name outside the data layer is not
-    /// spared.
-    /// </summary>
     [Fact]
     public void WaysRoundTheScanAreFoundOrRefused()
     {
@@ -193,7 +157,6 @@ public sealed class StatementCheckTests(TestCluster cluster)
         Assert.False(Assert.Single(statements, found => found.Text == Elsewhere.SignInAcrossTeamsSql.Text).CrossesTeams);
     }
 
-    /// <summary>Escapes: each statement is refused, and for its own reason.</summary>
     [Fact]
     public async Task EveryPlantedEscapeIsRefusedForItsOwnReason()
     {
@@ -201,7 +164,6 @@ public sealed class StatementCheckTests(TestCluster cluster)
         await AssertRules(Escapes);
     }
 
-    /// <summary>The shapes a statement is written in that bind their team: none is refused.</summary>
     [Fact]
     public async Task TheSafeShapesPass()
     {
@@ -209,10 +171,6 @@ public sealed class StatementCheckTests(TestCluster cluster)
         await AssertRules(Safe.Select(text => (text, Array.Empty<StatementRule>())));
     }
 
-    /// <summary>
-    /// The three safe shapes #443 K10.4 refuses on purpose, each with its own finding, which says so
-    /// and says what to write instead.
-    /// </summary>
     [Fact]
     public async Task TheThreeShapesRefusedOnPurposeAreRefusedSayingSo()
     {
@@ -238,11 +196,6 @@ public sealed class StatementCheckTests(TestCluster cluster)
         Assert.Contains(" on team.person n, in SubPlan 1: its team_id is matched to m.team_id", found[0].What);
     }
 
-    /// <summary>
-    /// The file of statements that cross teams by design: its statements are spared the reading rule
-    /// (a node that reads a team table unbound) and nothing else, and one that does not need to cross
-    /// is refused.
-    /// </summary>
     [Fact]
     public async Task TheCrossTeamFileIsSparedTheTeamBindingAndNothingElse()
     {
@@ -267,13 +220,6 @@ public sealed class StatementCheckTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// A statement that writes a membership is a <see cref="MembershipWrite{TArguments}"/>, which
-    /// only a transaction that has named who acts sends (#433, ruling 90), and only such a statement
-    /// is one: a plain statement that inserts, updates or deletes a membership, from a common table
-    /// expression too, is refused, and so is a membership's statement that writes none. The scan
-    /// tells a statement made one from the expression that makes it, and the build has one.
-    /// </summary>
     [Fact]
     public async Task AStatementThatWritesAMembershipIsAMembershipWriteAndNoOtherIs()
     {
@@ -322,11 +268,6 @@ public sealed class StatementCheckTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// A function of ours, planted by hand and owned by the tables' owner, is refused wherever it is
-    /// called, though it says it is immutable: one that hides a read, one the planner would inline,
-    /// one in FROM, one behind an operator of ours.
-    /// </summary>
     [Fact]
     public async Task AFunctionOfOursIsRefusedWhereverItIsCalled()
     {
@@ -359,10 +300,6 @@ public sealed class StatementCheckTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// An <c>ON CONFLICT</c> on a team table whose target leaves out <c>team_id</c>: the catalog test
-    /// refuses such a key, so one is planted by hand for the rule to be seen holding alone.
-    /// </summary>
     [Fact]
     public async Task AnOnConflictTargetWithoutTheTeamIsRefused()
     {
@@ -385,10 +322,6 @@ public sealed class StatementCheckTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// A statement's columns and its row record, by the data layer's rule; and a statement's
-    /// arguments, which the check types as the driver sends them.
-    /// </summary>
     [Fact]
     public async Task ColumnsAndArgumentsAreHeldToTheirRecords()
     {
@@ -415,11 +348,6 @@ public sealed class StatementCheckTests(TestCluster cluster)
         await AssertRules(statements);
     }
 
-    /// <summary>
-    /// The check and the reads hold row records to one rule: what the check accepts reads through
-    /// the real library, and what it refuses throws there. Read on a real row, through the data
-    /// layer's own transaction.
-    /// </summary>
     [Fact]
     public async Task TheCheckAndTheLibraryReadColumnsByOneRule()
     {
@@ -436,11 +364,6 @@ public sealed class StatementCheckTests(TestCluster cluster)
         await Assert.ThrowsAsync<InvalidOperationException>(() => database.InTransactionAsync(Roles.Migrator, transaction => transaction.ReadOneAsync(Reads.OutOfOrder, None.Value), Cancel));
     }
 
-    /// <summary>
-    /// The types the check plans an argument with are those the driver sends: each type of
-    /// <see cref="StatementCheck.SentAs"/>, sent through the data layer's own transaction, is the
-    /// type the server receives.
-    /// </summary>
     [Fact]
     public async Task ArgumentsArePlannedWithTheTypesTheDriverSends()
     {
@@ -476,7 +399,6 @@ public sealed class StatementCheckTests(TestCluster cluster)
         }
     }
 
-    /// <summary>The pieces of a printed plan and of a text, read as the check reads them.</summary>
     [Fact]
     public void ConditionsArgumentsAndPlaceholdersAreReadAsPostgreSqlWritesThem()
     {
@@ -498,13 +420,8 @@ public sealed class StatementCheckTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// Escapes: each refused for its own reason. Reads that leave a team table unbound in every way
-    /// #443 K10.4 lists and others; functions; inserts; updates; statements that are not one plan.
-    /// </summary>
     private static readonly (string Text, StatementRule[] Rules)[] Escapes =
     [
-        // A team table read with no team_id = @team among the node's own conditions.
         ("select name from team.person", [StatementRule.Read]),
         ("table team.person", [StatementRule.Read]),
         ("select count(*) from team.person", [StatementRule.Read]),
@@ -556,8 +473,6 @@ public sealed class StatementCheckTests(TestCluster cluster)
         ("select name from team.person tablesample system (10) where id = @Id", [StatementRule.Read]),
         ("select count(*) over () from team.person where id = @Id", [StatementRule.Read]),
         ("select name from team.person where team_id = @Other", [StatementRule.OtherArgument]),
-        // Two arguments said to be equal: the planner keeps one at the scan and moves the other to a
-        // one-time filter ($1 = $3) above it; the check reads the scan and refuses, the safe side.
         ("select name from team.person where team_id = @team and team_id = @Other", [StatementRule.OtherArgument]),
         ("select name from team.person where team_id = @TeamId", [StatementRule.OtherArgument]),
         ("update team.person set name = @Name where id = @Id", [StatementRule.Read]),
@@ -567,8 +482,6 @@ public sealed class StatementCheckTests(TestCluster cluster)
         ("delete from team.person where team_id = @team and id = @Id returning (select count(*) from team.membership) as left_over", [StatementRule.Read]),
         ("with d as (delete from team.person where id = @Id returning id) select count(*) from d", [StatementRule.Read]),
         ("insert into team.person (team_id, id, name) select @team, @Id, p.name from team.person p where p.id = @Other", [StatementRule.Read]),
-        // A function that is not an immutable built-in, now or clock_timestamp: one that hides a
-        // read, a volatile one, a stable one, a function of ours, a column's default.
         ("select query_to_xml('select * from team.person', true, true, '') as x", [StatementRule.Function]),
         ("select table_to_xml('team.person'::regclass, true, true, '') as x", [StatementRule.Function]),
         ("select name from team.person where team_id = @team and random() < 0.5", [StatementRule.Function]),
@@ -584,15 +497,12 @@ public sealed class StatementCheckTests(TestCluster cluster)
         ("select pg_advisory_xact_lock(1)", [StatementRule.Function]),
         ("select pg_sleep(1)", [StatementRule.Function]),
         ("select uuidv7() as id", [StatementRule.Function]),
-        // The same at each kind of place a routine is called from: an operator, an aggregate, a
-        // function in FROM, a subplan, a common table expression.
         ("select count(*) from team.person where team_id = @team and created_at > now() - interval '1 day'", [StatementRule.Function]),
         ("select json_agg(name) as names from team.person where team_id = @team", [StatementRule.Function]),
         ("select s from generate_series(@Since, @Since, interval '1 minute') s", [StatementRule.Function]),
         ("select exists (select from team.person where team_id = @team and random() < 1) as found", [StatementRule.Function]),
         ("with r as materialized (select random() as x) select x from r", [StatementRule.Function]),
         ("insert into team.person (team_id, name) values (@team, @Name)", [StatementRule.Function]),
-        // An insert into a team table that does not write @team as team_id.
         ("insert into team.person (team_id, id, name) values (@Other, @Id, @Name)", [StatementRule.Insert]),
         ("insert into team.person (id, name) values (@Id, @Name)", [StatementRule.Insert]),
         ("insert into team.audit_outbox (id, team_id, actor_kind, action) values (@Id, coalesce(@Other, @team), 'user', 'x')", [StatementRule.Insert]),
@@ -601,13 +511,11 @@ public sealed class StatementCheckTests(TestCluster cluster)
             "insert into team.person (team_id, id, name) select p.team_id, @Id, p.name from team.person p where p.team_id = @team and p.id = @Other",
             [StatementRule.Insert]
         ),
-        // An update that moves a row to another team.
         ("update team.person set team_id = @Other where team_id = @team and id = @Id", [StatementRule.TeamWritten]),
         (
             "insert into team.person (team_id, id, name) values (@team, @Id, @Name) on conflict (team_id, id) do update set team_id = excluded.team_id",
             [StatementRule.TeamWritten]
         ),
-        // Refused whole.
         ("merge into team.person p using (select @team as t, @Id as i) s on p.team_id = s.t and p.id = s.i when matched then delete", [StatementRule.Merge]),
         ("select 1 as one; delete from team.person", [StatementRule.OneStatement]),
         ("truncate team.person", [StatementRule.Planned]),
@@ -620,7 +528,6 @@ public sealed class StatementCheckTests(TestCluster cluster)
         ("select name from team.person where team_id = $1", [StatementRule.Placeholder]),
     ];
 
-    /// <summary>The shapes that bind their team: each passes.</summary>
     private static readonly string[] Safe =
     [
         "select name from team.person where team_id = @team and id = @Id",
@@ -634,7 +541,6 @@ public sealed class StatementCheckTests(TestCluster cluster)
         "select count(*) from team.person where team_id = @team and created_at > @Since",
         "select name from team.person where team_id = @team and created_at < now() and removed_at < clock_timestamp() and lower(name) = lower(@Name)",
         "select p.name from team.person p join team.membership m on m.team_id = @team and m.person_id = p.id where p.team_id = @team",
-        // A join on team_id where one side is bound: the planner binds both, as their equality says.
         "select p.name from team.membership m join team.person p on p.team_id = m.team_id and p.id = m.person_id where m.team_id = @team",
         "select m.role, p.name from team.membership m left join team.person p on p.team_id = @team and p.id = m.person_id where m.team_id = @team",
         "select x.name from team.membership m, lateral (select p.name from team.person p where p.team_id = @team and p.id = m.person_id) x where m.team_id = @team",
@@ -660,11 +566,9 @@ public sealed class StatementCheckTests(TestCluster cluster)
         "select id from account.user_account where email = @Name",
     ];
 
-    /// <summary>Planted statements, each taking the arguments of <see cref="Planted"/>, their columns not held to a row record.</summary>
     private Task AssertRules(IEnumerable<(string Text, StatementRule[] Rules)> planted, bool crosses = false) =>
         AssertRules(planted.Select((each, index) => (new FoundStatement($"planted {index}", Here, each.Text, typeof(Planted), null, crosses), each.Rules)));
 
-    /// <summary>Planted statements, each with the rules it must be refused by and no other.</summary>
     private async Task AssertRules(IEnumerable<(FoundStatement Statement, StatementRule[] Rules)> planted)
     {
         var cases = planted.ToList();
@@ -683,7 +587,6 @@ public sealed class StatementCheckTests(TestCluster cluster)
         Assert.True(wrong.Count == 0, $"{wrong.Count} of {cases.Count} planted statement(s) not as expected:\n{string.Join("\n", wrong)}");
     }
 
-    /// <summary>Runs the check on planted statements: what it finds of each.</summary>
     private async Task<Dictionary<FoundStatement, List<Finding>>> CheckAsync(IEnumerable<FoundStatement> planted)
     {
         var statements = planted.ToList();
@@ -692,41 +595,30 @@ public sealed class StatementCheckTests(TestCluster cluster)
         return statements.ToDictionary(statement => statement, statement => findings.Where(finding => finding.Statement == statement).ToList());
     }
 
-    /// <summary>Where the planted statements are written, as a finding names it.</summary>
     private static readonly string Here = Path.Combine("Tests", "StatementCheckTests.cs");
 }
 
-/// <summary>The arguments of the planted statements.</summary>
 internal sealed record Planted(Guid Team, Guid Id, Guid Other, Guid TeamId, string Name, bool Flag, Guid[] Teams, string TeamText, DateTimeOffset Since);
 
-/// <summary>Arguments with a type the check does not know how the driver sends.</summary>
 internal sealed record WithAnAmount(Guid Team, decimal Amount);
 
-/// <summary>Arguments the driver cannot tell apart.</summary>
 internal sealed record Twins(Guid Team, Guid team);
 
-/// <summary>A team as text, which a uuid column cannot be compared with.</summary>
 internal sealed record TeamAsText(string Team);
 
-/// <summary>A row whose columns are the other way round.</summary>
 internal sealed record NameThenId(string Name, Guid Id);
 
-/// <summary>A row of a time with its offset, where the driver reads a <c>timestamptz</c> as a <see cref="DateTime"/>.</summary>
 internal sealed record Moment(DateTimeOffset At);
 
-/// <summary>A row read by its members.</summary>
 internal sealed class Loose
 {
     public bool IsTaken { get; set; }
 }
 
-/// <summary>A value sent through the data layer, and the type the check plans it as.</summary>
 internal sealed record Sample<T>(T Value, string Expected);
 
-/// <summary>The type the server received an argument as, and the type the check plans it as, as the server names both.</summary>
 internal sealed record SentType(string Received, string Planned);
 
-/// <summary>What the server makes of an argument of type <typeparamref name="T"/>.</summary>
 internal static class Probe<T>
 {
     public static readonly Statement<Sample<T>, SentType> TypeOf = Statement<Sample<T>, SentType>.Of(
@@ -734,7 +626,6 @@ internal static class Probe<T>
     );
 }
 
-/// <summary>Rows read through the real library.</summary>
 internal static class Reads
 {
     public static readonly Statement<None, Taken> Underscored = Statement<None, Taken>.Of("select true as is_taken");
@@ -744,7 +635,6 @@ internal static class Reads
     public static readonly Statement<None, NameThenId> OutOfOrder = Statement<None, NameThenId>.Of("select uuidv7() as id, 'x' as name");
 }
 
-/// <summary>Ways a statement can be made that the scan must find, or refuse.</summary>
 internal static class WaysRound
 {
     public const string FieldText = "select 1 as field";
@@ -785,10 +675,8 @@ internal static class WaysRound
         where T : notnull => Statement<T, None>.Of("select 1 as generic");
 }
 
-/// <summary>Statements written outside the data layer.</summary>
 internal static class Elsewhere
 {
-    /// <summary>A class of the cross-team file's name, written outside the data layer: it is not spared.</summary>
     internal static class SignInAcrossTeamsSql
     {
         public const string Text = "select name from team.person";
@@ -797,7 +685,6 @@ internal static class Elsewhere
     }
 }
 
-/// <summary>Stands for the way in's one class in <see cref="StatementCheckTests.WaysRoundTheDoorsAreRefused"/>.</summary>
 internal static class PlantedWayIn
 {
     public static Task<None> Literal(Transaction transaction) => transaction.WayInAsync<None>("select 1 as planted", null);
@@ -814,13 +701,11 @@ internal static class PlantedWayIn
     }
 }
 
-/// <summary>A second class that calls the way in.</summary>
 internal static class SecondCaller
 {
     public static Task<None> Enter(Transaction transaction) => transaction.WayInAsync<None>("select 1 as second", null);
 }
 
-/// <summary>Roles handed to a transaction.</summary>
 internal static class PlantedRoles
 {
     public static Task<int> Literal(MainDatabase database) => database.InTransactionAsync("planted_role", _ => Task.FromResult(1), CancellationToken.None);
@@ -832,7 +717,6 @@ internal static class PlantedRoles
         database.InTransactionAsync;
 }
 
-/// <summary>Text handed to the driver itself.</summary>
 internal static class PlantedDriver
 {
     public static NpgsqlCommand Literal(NpgsqlConnection connection) => new("select 2 as planted", connection);

@@ -2,13 +2,10 @@ using InfernoCloud.Data;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// Inviting a member by mail (#434 B1, B4, B9; #433, rulings 93, 98, 101 and 102; slice 6). In team
-/// A the one invitation is pending, to the invited address, as a driver, made by the owner; the
-/// former person has no membership and no invitation, and B's twin has their id and another name.
-/// The counts that cross teams are held to nothing of an account's: they count invitations of
-/// both teams.
-/// </summary>
+// Inviting a member by mail (#434 B1, B4, B9; #433, rulings 93, 98, 101 and 102; slice 6). In team A the one
+// invitation is pending, to the invited address, as a driver, made by the owner; the former person has no
+// membership and no invitation, and B's twin has their id and another name. The counts that cross teams are held
+// to nothing of an account's: they count invitations of both teams.
 internal sealed class InviteMemberSamples : SampleFile
 {
     public override IEnumerable<Sample> Of(TwoTeams world)
@@ -18,7 +15,6 @@ internal sealed class InviteMemberSamples : SampleFile
         var dayBefore = new DateTimeOffset(world.DayBefore);
         return
         [
-            // B's invitation is as new, so a statement that lost its team counts two.
             Reads(SignInSql.InvitationsOfTeam, new TeamSince(a.Team, dayBefore), new Counted(1)),
             Reads(
                 SignInSql.PendingInvitationsToAddress,

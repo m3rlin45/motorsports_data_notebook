@@ -4,14 +4,11 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The account's page and a change of its address in the data layer (#434, "The email address,
-/// and recovery"; slice 5): what an ask writes, whatever its address, and what it refuses; a
-/// confirmation and exactly what it changes and ends; every refusal for its own reason; a notice
-/// that cannot be sent; and a recovery that ends a change asked for before it. The routes, the
-/// real passkey library and the mails are <see cref="AddressChangeApiTests"/>'; the order of the
-/// locks is <see cref="AddressChangeLockTests"/>'.
-/// </summary>
+// The account's page and a change of its address in the data layer (#434, "The email address, and recovery"; slice
+// 5): what an ask writes, whatever its address, and what it refuses; a confirmation and exactly what it changes
+// and ends; every refusal for its own reason; a notice that cannot be sent; and a recovery that ends a change
+// asked for before it. The routes, the real passkey library and the mails are `AddressChangeApiTests`'; the order
+// of the locks is `AddressChangeLockTests`'.
 [Collection(DatabaseCollection.Name)]
 public sealed class AddressChangeTests(TestCluster cluster)
 {
@@ -51,10 +48,6 @@ public sealed class AddressChangeTests(TestCluster cluster)
 
     private Task<string> AddressOf(Guid user) => Look<string>("select email from account.user_account where id = @user", ("user", user));
 
-    /// <summary>
-    /// The changes there are, the account's address, and the teams' audit rows of its changes: what
-    /// a refusal must leave as it found.
-    /// </summary>
     private Task<string> State(Guid user) =>
         Look<string>(
             """
@@ -72,10 +65,6 @@ public sealed class AddressChangeTests(TestCluster cluster)
             ("user", user)
         );
 
-    /// <summary>
-    /// A change asked for a free address is written with it, pending; a later one ends it, so
-    /// only the latest link can be confirmed.
-    /// </summary>
     [Fact]
     public async Task AnAskWritesItsChangeAndOnlyTheLatestCanBeConfirmed()
     {
@@ -97,13 +86,6 @@ public sealed class AddressChangeTests(TestCluster cluster)
         Assert.Equal("other@example.com", await AddressOf(team.User));
     }
 
-    /// <summary>
-    /// An address that cannot be had (another account's, the account's own, or one a team has a
-    /// pending invitation to) is asked for like a free one: the change is written, ended as it is
-    /// written and with no address, and the account's pending change is ended. So neither the
-    /// count nor an earlier link says whether an account has the address; and the address is
-    /// written nowhere.
-    /// </summary>
     [Theory]
     [InlineData("another account's")]
     [InlineData("the account's own")]
@@ -145,11 +127,6 @@ public sealed class AddressChangeTests(TestCluster cluster)
         Assert.IsType<SignInStep<AddressChanged>.Refused>(await ConfirmAsync(pass, link));
     }
 
-    /// <summary>
-    /// An account may ask for three changes within its window, whatever their addresses: the
-    /// fourth writes and ends nothing, whether the three were free, could not be had, or both.
-    /// Counted from a moment after the three, it has asked for none.
-    /// </summary>
     [Theory]
     [InlineData("free", "free", "free")]
     [InlineData("taken", "taken", "taken")]
@@ -176,11 +153,6 @@ public sealed class AddressChangeTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// An environment's day counts every account's asks together, from the start of the day it
-    /// is given: past its count no account's ask writes or ends anything; from a later day's
-    /// start the count is again empty.
-    /// </summary>
     [Fact]
     public async Task AnEnvironmentsDayCountsEveryAccountsAsks()
     {
@@ -199,11 +171,6 @@ public sealed class AddressChangeTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// Only an account's own pass (no team), unexpired, asks: an unknown pass, a team's pass and
-    /// an expired one ask nothing and write nothing, and the plain read the route asks first
-    /// finds no account for any of them.
-    /// </summary>
     [Theory]
     [InlineData("unknown")]
     [InlineData("a team's")]
@@ -235,13 +202,6 @@ public sealed class AddressChangeTests(TestCluster cluster)
         return teamPass;
     }
 
-    /// <summary>
-    /// A change confirmed: the address is the change's and verified now, the change is made and
-    /// the account's other changes and open recoveries are ended (their links are in the old
-    /// mailbox), the account's event holds neither address, and the step before the commit is
-    /// given the old address. Signing in is unchanged; a recovery now finds the account by its new
-    /// address and none by its old one.
-    /// </summary>
     [Fact]
     public async Task AConfirmationChangesTheAddressAndEndsWhatTheOldMailboxHolds()
     {
@@ -287,11 +247,6 @@ public sealed class AddressChangeTests(TestCluster cluster)
         Assert.IsType<RecoveryAsking.Made>((await World.AskRecoveryAsync(cluster, NewAddress, Cancel)).Asking);
     }
 
-    /// <summary>
-    /// A confirmation writes one audit row in each team the account is a live member of, in its
-    /// transaction (#433, ruling 100): the account as who acted, its membership there, and the
-    /// address it had and the address it has. A team whose membership has ended is not told.
-    /// </summary>
     [Fact]
     public async Task AConfirmationTellsEachTeamTheAccountIsALiveMemberOfTheOldAddressAndTheNew()
     {
@@ -326,10 +281,8 @@ public sealed class AddressChangeTests(TestCluster cluster)
         return Assert.IsType<SignInStep<AccountPage>.Done>(await new SignInDatabase(database).ReadAccountAsync(pass, most, Cancel)).Made;
     }
 
-    /// <summary>
-    /// Each planted confirmation is refused for its own reason, and nothing changes: no address,
-    /// no change made, no recovery ended, no event; the step before the commit is never run.
-    /// </summary>
+    // Each planted confirmation is refused for its own reason, and nothing changes: no address, no change made, no
+    // recovery ended, no event; the step before the commit is never run.
     [Theory]
     [InlineData("an unknown link", "the link names no change of address that can be made: unknown, made, ended or expired")]
     [InlineData("another account's link", "the link names another account's change of address")]
@@ -390,12 +343,6 @@ public sealed class AddressChangeTests(TestCluster cluster)
         Assert.Equal(bravos, await State(bravo.User));
     }
 
-    /// <summary>
-    /// A confirmation takes a pass made after the change was asked for, by the database's own
-    /// times: the pass the change was asked with, and one made at the very time it was asked for,
-    /// are refused for that reason and change nothing, the change left to be confirmed; one made
-    /// a microsecond after it confirms it.
-    /// </summary>
     [Fact]
     public async Task AConfirmationTakesAPassMadeAfterTheChangeWasAskedFor()
     {
@@ -437,7 +384,6 @@ public sealed class AddressChangeTests(TestCluster cluster)
         Assert.True(ran);
     }
 
-    /// <summary>A link is confirmed once: confirmed again, by a new pass, it is refused and nothing changes.</summary>
     [Fact]
     public async Task ALinkIsConfirmedOnce()
     {
@@ -451,12 +397,6 @@ public sealed class AddressChangeTests(TestCluster cluster)
         Assert.Equal(state, await State(team.User));
     }
 
-    /// <summary>
-    /// What the data layer hands up of the key on an account's address refusing a second account:
-    /// the SQLSTATE and the key's name, by which a confirmation tells the race it lost, and nothing
-    /// of the rows (the driver's detail names the address; neither it nor the driver's exception
-    /// is carried).
-    /// </summary>
     [Fact]
     public async Task TheKeyOnAnAddressIsNamedAndNothingOfTheRowsIsCarried()
     {
@@ -489,10 +429,6 @@ public sealed class AddressChangeTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// An address that an account took, or a team invited, after it was asked for: the change is
-    /// ended and the refusal commits that, and the address is as it was.
-    /// </summary>
     [Theory]
     [InlineData("an account took it")]
     [InlineData("a team invited it")]
@@ -525,11 +461,6 @@ public sealed class AddressChangeTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// A notice that cannot be sent (the step before the commit throws) rolls the whole back and
-    /// is thrown on: the address, the change, the recovery and the events are as they were, and
-    /// the same link is confirmed after.
-    /// </summary>
     [Fact]
     public async Task ANoticeThatCannotBeSentLeavesEverythingAsItWas()
     {
@@ -546,10 +477,6 @@ public sealed class AddressChangeTests(TestCluster cluster)
         Assert.IsType<SignInStep<AddressChanged>.Done>(await ConfirmAsync(pass, link));
     }
 
-    /// <summary>
-    /// A recovery ends a change asked for before it: its link, confirmed after with a pass of the
-    /// recovered account, is refused, and the address stays the one the recovery was mailed to.
-    /// </summary>
     [Fact]
     public async Task ARecoveryEndsAChangeAskedForBeforeIt()
     {
@@ -566,11 +493,6 @@ public sealed class AddressChangeTests(TestCluster cluster)
         Assert.Equal(World.OwnerAddress("alpha"), await AddressOf(team.User));
     }
 
-    /// <summary>
-    /// The account's page: its address and its latest events, newest first, at most as many as
-    /// asked for, each with its kind, its time and its detail; another account's are not among
-    /// them. A team's pass, an expired pass and an unknown one read nothing.
-    /// </summary>
     [Fact]
     public async Task TheAccountsPageShowsItsAddressAndItsLatestEventsNewestFirst()
     {
@@ -609,7 +531,6 @@ public sealed class AddressChangeTests(TestCluster cluster)
         }
     }
 
-    /// <summary>A change of address is the account's: deleting the account deletes its changes.</summary>
     [Fact]
     public async Task AnAccountsChangesGoWithIt()
     {
@@ -623,7 +544,6 @@ public sealed class AddressChangeTests(TestCluster cluster)
         Assert.Equal(1L, await Look<long>("select count(*) from account.address_change"));
     }
 
-    /// <summary>Each refused by a rule of the table of changes, whoever writes it.</summary>
     [Theory]
     [InlineData("update account.address_change set token_hash = sha224('x')", PostgresErrorCodes.CheckViolation, "address_change_token_hash_length")]
     [InlineData("update account.address_change set used_at = now(), ended_at = now()", PostgresErrorCodes.CheckViolation, "address_change_used_or_ended")]

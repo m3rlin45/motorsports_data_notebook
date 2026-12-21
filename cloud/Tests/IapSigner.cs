@@ -7,30 +7,22 @@ using InfernoCloud.Service;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// IAP as the tests play it: a P-256 key of its own, published as an IAP key under <see cref="Kid"/>,
-/// that signs assertions as IAP signs them (ES256, its issuer), for staging's master tool unless
-/// told otherwise.
-/// </summary>
+// IAP as the tests play it: a P-256 key of its own, published as an IAP key under `Kid`, that signs assertions as
+// IAP signs them (ES256, its issuer), for staging's master tool unless told otherwise.
 internal sealed class IapSigner
 {
     public const string Kid = "test-iap-key";
 
-    /// <summary>A person IAP lets through, at a domain reserved for examples.</summary>
     public const string Operator = "operator@example.com";
 
-    /// <summary>The pipeline's identity, as IAP signs it for the deploy's check.</summary>
     public const string Pipeline = "pipeline@inferno-racing-staging.iam.gserviceaccount.com";
 
-    /// <summary>The one the master tool's tests share.</summary>
     public static IapSigner Shared { get; } = new();
 
     private readonly ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
 
-    /// <summary>The keys the service is given in place of Google's: this signer's, by its id.</summary>
     public IIapKeys Keys => new FixedIapKeys(new Dictionary<string, ECDsa>(StringComparer.Ordinal) { [Kid] = PublicKey(key) });
 
-    /// <summary>This signer's key in Google's JWK form, as a set of one.</summary>
     public string Jwk(string kid = Kid)
     {
         var point = key.ExportParameters(false).Q;
@@ -97,19 +89,13 @@ internal sealed class IapSigner
     }
 }
 
-/// <summary>A fixed set of keys, as the service is given them in a test.</summary>
 internal sealed class FixedIapKeys(IReadOnlyDictionary<string, ECDsa> keys) : IIapKeys
 {
     public ValueTask<ECDsa?> KeyAsync(string kid, CancellationToken cancel) => ValueTask.FromResult(keys.TryGetValue(kid, out var key) ? key : null);
 }
 
-/// <summary>
-/// What IAP does to every request on its way through: puts its assertion in, for the person,
-/// unless the request carries one of its own or is marked to go without.
-/// </summary>
 internal sealed class ThroughIap(IapSigner signer) : DelegatingHandler
 {
-    /// <summary>A request marked so reaches the service with no assertion, as one that came round IAP.</summary>
     public static readonly HttpRequestOptionsKey<bool> Around = new("around IAP");
 
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

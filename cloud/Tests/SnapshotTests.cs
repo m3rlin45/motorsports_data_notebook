@@ -1,19 +1,9 @@
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The committed snapshot (#443 K10.4, K10.5; <see cref="Snapshot"/>) is what a database migrated
-/// from empty by the real <c>migrate</c> reports and what the build sends: a pull request that
-/// changes a migration or a statement changes the snapshot with it, and shows the change as a
-/// plain diff. Stale, a test fails with the lines that differ and the recipe that writes it afresh.
-/// </summary>
-/// <remarks>
-/// <c>just cloud-snapshot</c> runs these tests with <see cref="WriteVariable"/> set, and each then
-/// writes its file in <c>cloud/Snapshot/</c> in place of comparing it.
-/// </remarks>
+// Compare against a database migrated from empty. `just cloud-snapshot` rewrites the expected files.
 [Collection(DatabaseCollection.Name)]
 public sealed class SnapshotTests(TestCluster cluster)
 {
-    /// <summary>The variable that has each test write its file afresh: <c>just cloud-snapshot</c> sets it.</summary>
     public const string WriteVariable = "INFERNO_WRITE_SNAPSHOT";
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
@@ -27,11 +17,6 @@ public sealed class SnapshotTests(TestCluster cluster)
         Hold(Snapshot.SchemaFile, await Snapshot.SchemaAsync(database, Cancel));
     }
 
-    /// <summary>
-    /// The statements' snapshot is the build's, and it holds what planning each needs: read back,
-    /// it gives every statement's name, file and text exactly, and its arguments with the types
-    /// the statement check sends them as.
-    /// </summary>
     [Fact]
     public async Task TheStatementsSnapshotIsWhatTheBuildSends()
     {
@@ -60,7 +45,6 @@ public sealed class SnapshotTests(TestCluster cluster)
         Hold(Snapshot.StatementsFile, fresh);
     }
 
-    /// <summary>The committed file held to the fresh text; or, with <see cref="WriteVariable"/> set, written afresh.</summary>
     private static void Hold(string name, string fresh)
     {
         var shown = $"cloud/{Snapshot.Folder}/{name}";

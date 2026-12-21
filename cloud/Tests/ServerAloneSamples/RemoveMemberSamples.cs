@@ -2,11 +2,9 @@ using InfernoCloud.Data;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// Removing a member (#434 B4, B8; #443 K8; slice 6): the membership read, removed by the owner's
-/// person, and the account's ways in to team A ended (the owner's own, which are the world's), with
-/// the pending invitation that names its person revoked (the world has none to the owner's address).
-/// </summary>
+// Removing a member (#434 B4, B8; #443 K8; slice 6): the membership read, removed by the owner's person, and the
+// account's ways in to team A ended (the owner's own, which are the world's), with the pending invitation that
+// names its person revoked (the world has none to the owner's address).
 internal sealed class RemoveMemberSamples : SampleFile
 {
     public override IEnumerable<Sample> Of(TwoTeams world)

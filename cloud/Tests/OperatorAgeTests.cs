@@ -5,13 +5,6 @@ using Holding = InfernoCloud.Tests.ClearAddressLockTests.Holding;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The job runner's deletion of the operator's records past their ages (#674), run as the job runs
-/// it: under the runner's login and role, by the guard's function, in one call for every row. Each
-/// kind goes at its age, counted from its own time, and nothing younger, whatever the session's
-/// time zone; every other row of every table is as it was. The role is given nothing on the
-/// records and runs no other function of the guard's, and nothing else of the guard's deletes one.
-/// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class OperatorAgeTests(TestCluster cluster)
 {
@@ -19,20 +12,16 @@ public sealed class OperatorAgeTests(TestCluster cluster)
 
     private static readonly Logins Logins = TestCluster.Logins;
 
-    /// <summary>What the run says of the kind.</summary>
     internal const string Kind = "operator's records past their ages";
 
-    /// <summary>The operator's tables the deletion deletes from.</summary>
     internal static readonly string[] Tables = ["operator_action", "operator_action_address", "operator_ceremony", "operator_session", "operator_enrolment"];
 
-    /// <summary>A run of the deletion, as the job runs it, on a way to the database of the runner's own: what it said.</summary>
     private async Task<string> DeleteAsync()
     {
         await using var database = cluster.Service(Logins.Jobs, pool: ConnectionBudget.Job);
         return (await new SystemDatabase(database).DeleteAgedOperatorRecordsAsync(Cancel)).ToString();
     }
 
-    /// <summary>An operator, as the master tool makes one: its id.</summary>
     internal static async Task<Guid> OperatorAsync(NpgsqlConnection hand, string name = "Test operator")
     {
         var id = Guid.CreateVersion7();
@@ -40,15 +29,12 @@ public sealed class OperatorAgeTests(TestCluster cluster)
         return id;
     }
 
-    /// <summary>
-    /// A record of the operator's, of the kind named, as the master tool and the command leave it,
-    /// whose time that its age is counted from was the given time ago, a day being 24 hours
-    /// whatever the session's time zone (as the function counts it): a session or an enrolment
-    /// that expired then, a sign-in ceremony that expired then; an action asked and never
-    /// approved, its touch expired then; an action approved then and never started, or started
-    /// then and never ended, each with its address; an action ended then, its address gone. Its
-    /// id; an action's address has the action's.
-    /// </summary>
+    // A record of the operator's, of the kind named, as the master tool and the command leave it, whose time that
+    // its age is counted from was the given time ago, a day being 24 hours whatever the session's time zone (as
+    // the function counts it): a session or an enrolment that expired then, a sign-in ceremony that expired then;
+    // an action asked and never approved, its touch expired then; an action approved then and never started, or
+    // started then and never ended, each with its address; an action ended then, its address gone. Its id; an
+    // action's address has the action's.
     internal static async Task<Guid> PlantAsync(NpgsqlConnection hand, Guid operatorId, string kind, string ago)
     {
         var id = Guid.CreateVersion7();
@@ -112,14 +98,6 @@ public sealed class OperatorAgeTests(TestCluster cluster)
         return id;
     }
 
-    /// <summary>
-    /// Every kind either side of its age, of two operators, one of them removed: each goes at its
-    /// age and nothing younger. A session, an ended action and a started or approved action's row
-    /// at 180 days, and an action never approved 180 days after its touch expired; a ceremony,
-    /// an enrolment, and the address of any action at a day after its approval or its touch's
-    /// expiry. Every other row of every table is as it was. The second run deletes
-    /// nothing.
-    /// </summary>
     [Fact]
     public async Task EachRecordGoesAtItsAgeAndNoOther()
     {
@@ -161,7 +139,6 @@ public sealed class OperatorAgeTests(TestCluster cluster)
                 var old = await PlantAsync(look, who, kind, "180 days 1 minute");
                 rows.Add(("operator_action_address", old));
                 rows.Add(("operator_action", old));
-                // Its row stays; its address, approved over a day ago, goes.
                 rows.Add(("operator_action_address", await PlantAsync(look, who, kind, "179 days 23 hours 59 minutes")));
             }
 
@@ -190,14 +167,6 @@ public sealed class OperatorAgeTests(TestCluster cluster)
         Assert.Equal(expected, await ClearAddressTests.EveryRowAsync(look));
     }
 
-    /// <summary>
-    /// The function counts its days as so many times 24 hours from the row's time, whatever the
-    /// time zone of the session that runs it: in zones of both hemispheres, so that a change of
-    /// summer time falls within the last 180 days in one of them whenever this runs, a session
-    /// and an ended action half an hour over 180 days go and those half an hour short stay, and so
-    /// a ceremony either side of a day. Counted in calendar days of the session's zone, one of each
-    /// two would be taken or kept an hour wrong.
-    /// </summary>
     [Theory]
     [InlineData("UTC")]
     [InlineData("America/New_York")]
@@ -240,7 +209,6 @@ public sealed class OperatorAgeTests(TestCluster cluster)
         Assert.Equal(under.Select(id => id.ToString()).Order(), left.Select(id => id.ToString()).Order());
     }
 
-    /// <summary>A deletion the database refuses is told, with why, and fails the run; nothing of it is left done, and the next run deletes what it left.</summary>
     [Fact]
     public async Task ARefusedDeletionIsToldAndTheNextRunDeletes()
     {
@@ -271,12 +239,6 @@ public sealed class OperatorAgeTests(TestCluster cluster)
         Assert.Equal(0L, await look.ScalarAsync<long>(Left, Cancel, ("c", ceremony), ("s", session)));
     }
 
-    /// <summary>
-    /// The runner's role can neither read nor change the operator's records itself, old or young,
-    /// by any statement, and runs no function of the guard's but the deletion; by the deletion it
-    /// deletes the old records and no other. Its login, without the role, runs not even the
-    /// deletion.
-    /// </summary>
     [Fact]
     public async Task TheRunnersRoleRunsTheDeletionAndNothingElseOfTheRecords()
     {
@@ -368,7 +330,6 @@ public sealed class OperatorAgeTests(TestCluster cluster)
             Assert.True((await AsRole(statement)).Refused?.SqlState is PostgresErrorCodes.InsufficientPrivilege, statement);
         }
 
-        // By the deletion, the old session and the old action, and every younger one stays.
         Assert.Equal(2, (await AsRole(SystemDatabase.ForgetOperatorRecords, commit: true)).Answer);
         await using (var source = cluster.AsSuperuser())
         {
@@ -386,15 +347,9 @@ public sealed class OperatorAgeTests(TestCluster cluster)
 
         Assert.Equal(0, (await AsRole(SystemDatabase.ForgetOperatorRecords)).Answer);
 
-        // The login itself inherits nothing from its role.
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await AsRole(SystemDatabase.ForgetOperatorRecords, role: false)).Refused?.SqlState);
     }
 
-    /// <summary>
-    /// The guard's owner may delete any of the operator's records, of any age: the ages are the
-    /// deletion's function's alone. So no other function it owns, in the database as deployed,
-    /// deletes from those tables, and no trigger it owns runs on them.
-    /// </summary>
     [Fact]
     public async Task TheGuardOwnersDeleteIsTheDeletionsAlone()
     {

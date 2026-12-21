@@ -6,13 +6,11 @@ using InfernoCloud.SignIn;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// Revoking an invitation through the sign-in service's route (#434, slice 6): who may revoke
-/// which (the owner any but an owner's; an admin any but an admin's they did not make; an
-/// engineer their own; nobody else any), what a revocation writes (revoked_at and the team's
-/// audit row, the address kept) and what the page is told, and every refusal alike, with the one
-/// answer that says nothing of why and nothing written. The passes are planted in the database.
-/// </summary>
+// Revoking an invitation through the sign-in service's route (#434, slice 6): who may revoke which (the owner any
+// but an owner's; an admin any but an admin's they did not make; an engineer their own; nobody else any), what a
+// revocation writes (revoked_at and the team's audit row, the address kept) and what the page is told, and every
+// refusal alike, with the one answer that says nothing of why and nothing written. The passes are planted in the
+// database.
 [Collection(DatabaseCollection.Name)]
 public sealed class RevokeInvitationApiTests(TestCluster cluster)
 {
@@ -30,7 +28,6 @@ public sealed class RevokeInvitationApiTests(TestCluster cluster)
         await hand.RunAsync(sql, Cancel, parameters);
     }
 
-    /// <summary>A pass planted in the database, the account's or a team's, ending after <paramref name="lasts"/>: the token the page would hold.</summary>
     private async Task<string> PlantedPassAsync(Guid user, Guid? team, string lasts = "5 minutes")
     {
         var pass = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
@@ -47,7 +44,6 @@ public sealed class RevokeInvitationApiTests(TestCluster cluster)
     private Task<Guid> PersonOfAsync(Guid membership) =>
         Look<Guid>("select person_id from team.membership where id = @membership", ("membership", membership));
 
-    /// <summary>An invitation planted in the team, pending unless told otherwise: its id.</summary>
     private async Task<Guid> InvitationAsync(Guid team, string role, Guid? by, string state = "pending")
     {
         var id = Guid.CreateVersion7();
@@ -73,7 +69,6 @@ public sealed class RevokeInvitationApiTests(TestCluster cluster)
 
     private static string Body(string pass, Guid invitation) => new JsonObject { ["pass"] = pass, ["invitation"] = invitation }.ToJsonString();
 
-    /// <summary>A team with its owner, an admin, a second admin, an engineer, a second engineer, a driver, a viewer and a support membership; and a second team.</summary>
     private sealed record Crew(
         TeamOf Alpha,
         TeamOf Bravo,
@@ -121,12 +116,6 @@ public sealed class RevokeInvitationApiTests(TestCluster cluster)
     private Task<long> AuditRowsAsync(Guid invitation) =>
         Look<long>("select count(*) from team.audit_outbox where action = 'invitation revoked' and target_id = @id", ("id", invitation));
 
-    /// <summary>
-    /// The owner revokes a pending invitation another made: the answer says so and nothing more;
-    /// the row is revoked and keeps its address, which the day's count needs (0006); the team's
-    /// audit row names the owner's person, the invitation and its role, and not the address; the
-    /// members page no longer shows it; and a second revocation of it is refused.
-    /// </summary>
     [Fact]
     public async Task TheOwnerRevokesAPendingInvitationWhichKeepsItsAddressAndIsAudited()
     {
@@ -163,12 +152,6 @@ public sealed class RevokeInvitationApiTests(TestCluster cluster)
         Assert.Equal(1L, await AuditRowsAsync(invitation));
     }
 
-    /// <summary>
-    /// Who may revoke which, through the route, each on an invitation of its own: what is done is
-    /// revoked with its audit row, and what is refused is the one 400, still pending, with no
-    /// audit row. The members page tells each reader the same, invitation by invitation, as
-    /// mayRevoke. Nobody revokes an owner's invitation, which is the operator's.
-    /// </summary>
     [Fact]
     public async Task EachRoleRevokesWhatItMayAndNothingElse()
     {
@@ -246,12 +229,6 @@ public sealed class RevokeInvitationApiTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// Refused alike, with the one answer and nothing written, its reason in the log alone: an
-    /// invitation of another team, one accepted, revoked, expired or that does not exist; the
-    /// account's pass, an expired pass, another team's pass, a pass of a member removed since; a
-    /// body that is not the route's.
-    /// </summary>
     [Fact]
     public async Task EveryOtherRevocationIsRefusedAlikeAndWritesNothing()
     {

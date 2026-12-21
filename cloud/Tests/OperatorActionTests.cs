@@ -9,26 +9,16 @@ using InfernoCloud.SignIn;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The job operator-action as the tests start it: the command run in this process, as its job runs
-/// it (the sign-in service's login, a command's one connection, told staging), mailing through a
-/// recording sender and writing the operator's log to a recording log. Real Cloud Run starts an
-/// execution and answers at once; this runs it first.
-/// </summary>
 internal sealed class InProcessActionJob(TestCluster cluster) : IOperatorActionJob
 {
     public RecordingMail Mail { get; } = new();
 
-    /// <summary>The operator's log every execution writes to.</summary>
     public BreakGlassTests.RecordingLog Log { get; } = new();
 
-    /// <summary>When set, a start fails, as Cloud Run refusing it would.</summary>
     public bool Fails { get; set; }
 
-    /// <summary>How many times it was asked to start.</summary>
     public int Starts { get; private set; }
 
-    /// <summary>What each execution printed, and its exit code.</summary>
     public List<(int Exit, string Said)> Runs { get; } = [];
 
     public async Task<bool> StartAsync(CancellationToken cancel)
@@ -43,7 +33,6 @@ internal sealed class InProcessActionJob(TestCluster cluster) : IOperatorActionJ
         return true;
     }
 
-    /// <summary>One execution of the command, named <paramref name="execution"/>, writing to <paramref name="log"/> (a new log where none is given).</summary>
     public static async Task<(int Exit, string Said)> RunAsync(
         TestCluster cluster,
         IMailSender mail,
@@ -69,12 +58,6 @@ internal sealed class InProcessActionJob(TestCluster cluster) : IOperatorActionJ
     }
 }
 
-/// <summary>
-/// The operator's actions (#434 B9; slice 8, part C), end to end: asked for through the master
-/// tool's routes, approved by a touch of a software key, done by the command operator-action, and
-/// read in the record. What a touch approves and nothing else; what each role may write of an
-/// action; and what the command refuses to do.
-/// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class OperatorActionTests(TestCluster cluster)
 {
@@ -86,17 +69,14 @@ public sealed class OperatorActionTests(TestCluster cluster)
 
     private const string Owner = "owner@new-team.example";
 
-    /// <summary>An operator with two keys, signed in: the session, and the key in use, whose counter rises with each touch.</summary>
     private sealed class Operator(string session, SoftAuthenticator key)
     {
         private uint count = 1;
 
         public string Session { get; } = session;
 
-        /// <summary>The key's answer to an action's options.</summary>
         public string Touch(MasterAnswer asked) => key.Assert(asked.Json.GetProperty("options"), MasterSite.Origin, ++count);
 
-        /// <summary>A second session of the operator's, signed in with the same key; the first stays live.</summary>
         public async Task<string> SignInAgainAsync(MasterSite site)
         {
             var opened = await site.PostAsync(MasterApi.SignInBeginRoute);
@@ -105,7 +85,6 @@ public sealed class OperatorActionTests(TestCluster cluster)
         }
     }
 
-    /// <summary>An operator enrolled by the command, with a first key and a second added under its touch (unless <paramref name="keys"/> is 1), signed in.</summary>
     private async Task<Operator> OperatorAsync(MasterSite site, string name = "Ada Operator", int keys = 2)
     {
         var token = Secret.New();
@@ -155,7 +134,6 @@ public sealed class OperatorActionTests(TestCluster cluster)
         return body.ToJsonString();
     }
 
-    /// <summary>The operator who asked for an action, and the row of the key that approved it.</summary>
     private async Task<(Guid Operator, Guid Key)> KeyThatApprovedAsync(Guid action)
     {
         await using var look = cluster.AsSuperuser();
@@ -172,7 +150,6 @@ public sealed class OperatorActionTests(TestCluster cluster)
 
     private static string SentenceOf(MasterAnswer asked) => asked.Json.GetProperty("sentence").GetString()!;
 
-    /// <summary>The action asked for and approved, in the operator's session.</summary>
     private static async Task<MasterAnswer> ApproveAsync(MasterSite site, Operator who, MasterAnswer asked) =>
         await site.PostAsync(MasterApi.ActionApproveRoute, ApproveBody(asked, who.Touch(asked)), who.Session);
 
@@ -182,11 +159,6 @@ public sealed class OperatorActionTests(TestCluster cluster)
         return await look.ScalarAsync<T>(query, Cancel);
     }
 
-    /// <summary>
-    /// make team, end to end: the sentence names the team, its owner and the address before the
-    /// touch; the touch approves it and starts the job, which makes the team and mails the owner,
-    /// as make-team does; the record shows how it ended, and the address is gone from the database.
-    /// </summary>
     [Fact]
     public async Task ATeamIsMadeOnceTheOperatorTouchesTheirKey()
     {
@@ -219,7 +191,6 @@ public sealed class OperatorActionTests(TestCluster cluster)
         Assert.DoesNotContain("owner@", record.Body, StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>The support list kept from the tool: an account put on it, then taken off it, each by its own touch.</summary>
     [Fact]
     public async Task APersonIsPutOnTheSupportListAndTakenOff()
     {
@@ -253,11 +224,6 @@ public sealed class OperatorActionTests(TestCluster cluster)
         Assert.Equal(2L, await ScalarAsync<long>("select count(*) from operator.operator_action where outcome like 'support-person: done:%'"));
     }
 
-    /// <summary>
-    /// A touch approves the one action whose challenge it answered: an answer to one action is
-    /// refused for a second of the same content, which stays unapproved; and an action is
-    /// approved once.
-    /// </summary>
     [Fact]
     public async Task AnApprovalIsForItsOneActionAndOnlyOnce()
     {
@@ -279,7 +245,6 @@ public sealed class OperatorActionTests(TestCluster cluster)
         Assert.Single(job.Runs);
     }
 
-    /// <summary>Two answers to one action at once: one approves it and starts the job, the other is refused.</summary>
     [Fact]
     public async Task TwoApprovalsOfOneActionAtOnceApproveItOnce()
     {
@@ -300,7 +265,6 @@ public sealed class OperatorActionTests(TestCluster cluster)
         Assert.Equal(1, job.Starts);
     }
 
-    /// <summary>A touch is refused for an action past its five minutes, and for one asked in another session, whoever's key answers.</summary>
     [Fact]
     public async Task AnActionExpiredOrOfAnotherSessionIsNotApproved()
     {
@@ -329,11 +293,6 @@ public sealed class OperatorActionTests(TestCluster cluster)
         Assert.Equal(0, job.Starts);
     }
 
-    /// <summary>
-    /// An action is approved only from the session it was asked in: from a second session of the
-    /// same operator, signed in with the same key and touching it, it is refused and stays
-    /// unapproved; from its own session the same action is then approved.
-    /// </summary>
     [Fact]
     public async Task AnActionAskedInOneSessionIsNotApprovedFromAnotherOfTheSameOperator()
     {
@@ -352,7 +311,6 @@ public sealed class OperatorActionTests(TestCluster cluster)
         Assert.Equal("""{"approved":true,"started":false}""", (await ApproveAsync(site, ada, asked)).Body);
     }
 
-    /// <summary>What a route is given is held to the command's own rules before anything is written; a person not on the list is refused.</summary>
     [Theory]
     [InlineData(MasterApi.MakeTeamRoute, """{"name":"","ownerName":"Bea Owner","email":"owner@new-team.example"}""")]
     [InlineData(MasterApi.MakeTeamRoute, """{"name":"New Team","ownerName":"bea@example.com","email":"owner@new-team.example"}""")]
@@ -383,10 +341,6 @@ public sealed class OperatorActionTests(TestCluster cluster)
         Assert.Equal(0L, await ScalarAsync<long>("select count(*) from operator.operator_action"));
     }
 
-    /// <summary>
-    /// The route applies the command's duration and reason checks before writing an action.
-    /// BreakGlassTests exercises the command's remaining input boundaries.
-    /// </summary>
     [Theory]
     [InlineData(73, "Looking into a report of abuse")]
     [InlineData(4, "A report of abuse, see www.example.com")]
@@ -401,10 +355,6 @@ public sealed class OperatorActionTests(TestCluster cluster)
         Assert.Equal(1L, await ScalarAsync<long>("select count(*) from operator.operator_action"));
     }
 
-    /// <summary>
-    /// A start that fails leaves the action approved and waiting; the job started again takes it.
-    /// The command run again after takes nothing: an action is done once.
-    /// </summary>
     [Fact]
     public async Task AnActionWhoseJobDidNotStartIsTakenByTheNext()
     {
@@ -428,11 +378,6 @@ public sealed class OperatorActionTests(TestCluster cluster)
         Assert.Single(job.Mail.Sent);
     }
 
-    /// <summary>
-    /// The command does not do an approval over an hour old, nor one whose key is no longer a live
-    /// key of a live operator (the operator's keys replaced, or the operator removed, since);
-    /// either is ended with why, and its address deleted.
-    /// </summary>
     [Theory]
     [InlineData("update operator.operator_action set approved_at = approved_at - interval '61 minutes'", "refused: not started within an hour of its approval, which is over")]
     [InlineData("delete from operator.operator_credential", "refused: the key that approved it is no longer a live key of a live operator")]
@@ -464,7 +409,6 @@ public sealed class OperatorActionTests(TestCluster cluster)
         Assert.Empty(job.Mail.Sent);
     }
 
-    /// <summary>Two executions at once take two actions, one each; with one action, one takes it and the other finds none.</summary>
     [Theory]
     [InlineData(2)]
     [InlineData(1)]
@@ -489,10 +433,6 @@ public sealed class OperatorActionTests(TestCluster cluster)
         Assert.Equal((long)actions, await ScalarAsync<long>("select count(*) from operator.operator_action where outcome like 'make-team: made team %'"));
     }
 
-    /// <summary>
-    /// What a sentence was made of, gone between the sentence and the touch, refuses the touch: an
-    /// address deleted, or the person to take off the list taken off it already. Nothing starts.
-    /// </summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -544,7 +484,6 @@ public sealed class OperatorActionTests(TestCluster cluster)
         Assert.Equal(0, job.Starts);
     }
 
-    /// <summary>An operator with one key asks for nothing, reads no record and starts no job: two keys before anything.</summary>
     [Fact]
     public async Task AnOperatorWithOneKeyIsRefusedEveryActionRoute()
     {
@@ -560,10 +499,6 @@ public sealed class OperatorActionTests(TestCluster cluster)
         Assert.Equal(0, job.Starts);
     }
 
-    /// <summary>
-    /// A break-glass for a team the registry does not have is not asked for, though its person is on
-    /// the list; one asked for a team that leaves the registry before the touch is not approved.
-    /// </summary>
     [Fact]
     public async Task ABreakGlassOfATeamNotInTheRegistryIsNotAskedForNorApproved()
     {
@@ -594,13 +529,6 @@ public sealed class OperatorActionTests(TestCluster cluster)
         Assert.Equal(0, job.Starts);
     }
 
-    /// <summary>
-    /// A break-glass from the tool, end to end: opened, the sentence naming the team, the person of
-    /// the list, the hours and the whole reason before the touch; the job opens it as break-glass
-    /// open does, mailing the team's owner and admins, and the operator's log has the action's entry
-    /// and the opening's. Then ended by a second touch: the membership goes, with the action's entry
-    /// and the ending's. Neither the record nor what the job printed holds the reason or an address.
-    /// </summary>
     [Fact]
     public async Task ABreakGlassIsOpenedAndEndedEachOnATouch()
     {
@@ -656,11 +584,6 @@ public sealed class OperatorActionTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// What the sentences say beyond the membership is what the steps do: a sign-in, a pass and a
-    /// code of the support account's in the team, made before the opening, are ended by it, and a
-    /// code made while it is open is ended with it.
-    /// </summary>
     [Fact]
     public async Task ABreakGlassEndsTheSupportAccountsSignInsPassesAndCodesThereAsItsSentencesSay()
     {
@@ -686,7 +609,6 @@ public sealed class OperatorActionTests(TestCluster cluster)
         Assert.Equal("passes 0, codes 0, sign-ins 0", await LiveAsync(alpha.Team, sam.User));
     }
 
-    /// <summary>A pass and an unused code of the account's in the team, and a sign-in where asked, as the sign-in host makes them.</summary>
     private async Task PlantAsync(Guid team, Guid user, bool signIn)
     {
         await using var look = cluster.AsSuperuser();
@@ -718,7 +640,6 @@ public sealed class OperatorActionTests(TestCluster cluster)
         }
     }
 
-    /// <summary>The account's passes, unused codes and unrevoked sign-ins in the team, counted.</summary>
     private async Task<string> LiveAsync(Guid team, Guid user)
     {
         await using var look = cluster.AsSuperuser();
@@ -735,10 +656,6 @@ public sealed class OperatorActionTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// The entry of each action the command takes: ids, the kind, the hours and times, written as
-    /// the action starts; never a name, a reason or an address, though the action has each.
-    /// </summary>
     [Fact]
     public async Task EachActionHasAnEntryOfIdsAndTimesAlone()
     {
@@ -784,11 +701,6 @@ public sealed class OperatorActionTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// An action whose entry the operator's log does not take is not done: ended failed, its
-    /// address gone, nothing made and nobody mailed, and never taken again. With no log named,
-    /// the command takes no action at all: it waits, approved, for a run that has one.
-    /// </summary>
     [Fact]
     public async Task NoActionIsDoneWithoutItsEntry()
     {
@@ -836,11 +748,6 @@ public sealed class OperatorActionTests(TestCluster cluster)
         Assert.EndsWith("operator-action: done: took 0 actions.\n", saidAgain, StringComparison.Ordinal);
     }
 
-    /// <summary>
-    /// A person taken off the support list by an action, while a break-glass of theirs is open:
-    /// the break-glass ends with them, and the log has the action's entry and the ending's, as
-    /// support-person remove by hand writes it.
-    /// </summary>
     [Fact]
     public async Task APersonTakenOffTheListByAnActionEndsTheirBreakGlassWithItsEntry()
     {
@@ -863,12 +770,6 @@ public sealed class OperatorActionTests(TestCluster cluster)
         Assert.StartsWith($"break-glass/{membership:D}-ending-", names[3], StringComparison.Ordinal);
     }
 
-    /// <summary>
-    /// A removal from the list, approved while a break-glass of the person's is open, run where no
-    /// operator's log is named: not taken, so the break-glass it would end stays open, with no
-    /// ending unwritten; the person stays on the list and the action waits, approved and not
-    /// started. A run that has the log then takes it, ending the break-glass with its entry.
-    /// </summary>
     [Fact]
     public async Task ARemovalThatWouldEndABreakGlassWaitsForARunWithTheLog()
     {
@@ -915,11 +816,6 @@ public sealed class OperatorActionTests(TestCluster cluster)
         Assert.StartsWith($"break-glass/{membership:D}-ending-", log.Written[3].Name, StringComparison.Ordinal);
     }
 
-    /// <summary>
-    /// The command's own rules for a break-glass, reached with no check of the tool's in front: an
-    /// approved opening written as a held master service could write it, for a person who is not on
-    /// the list, is ended refused by break-glass open's step, with its entry, and nothing is made.
-    /// </summary>
     [Fact]
     public async Task ABreakGlassForSomeoneOffTheListIsRefusedByItsCommand()
     {
@@ -952,11 +848,6 @@ public sealed class OperatorActionTests(TestCluster cluster)
         Assert.Empty(mail.Sent);
     }
 
-    /// <summary>
-    /// A break-glass on a team that is not active is asked for and approved, the registry having
-    /// it, and refused by break-glass open's own step: nothing is made and nobody is mailed, and
-    /// the action's entry says it was begun.
-    /// </summary>
     [Fact]
     public async Task ABreakGlassOnATeamNotActiveIsRefusedByItsCommand()
     {
@@ -982,12 +873,6 @@ public sealed class OperatorActionTests(TestCluster cluster)
         Assert.Equal($"actions/{ActionOf(open):D}.json", Assert.Single(job.Log.Written).Name);
     }
 
-    /// <summary>
-    /// The command's own checks, reached with no check of the tool's in front, on an approved make
-    /// team written as a held master service could write it: one approved with a live key of
-    /// another live operator is ended refused, as one whose key is gone; one with no address is
-    /// ended refused for it. Neither is done.
-    /// </summary>
     [Theory]
     [InlineData("Bea Operator", true, "refused: the key that approved it is no longer a live key of a live operator")]
     [InlineData("Ada Operator", false, "refused: its address is gone")]
@@ -1028,7 +913,6 @@ public sealed class OperatorActionTests(TestCluster cluster)
         Assert.Empty(mail.Sent);
     }
 
-    /// <summary>The command takes no arguments: what it does is in the actions' rows alone.</summary>
     [Fact]
     public async Task TheCommandTakesNoArguments()
     {
@@ -1049,11 +933,6 @@ public sealed class OperatorActionTests(TestCluster cluster)
         Assert.Equal(2, exit);
     }
 
-    /// <summary>
-    /// Of an action, the master tool's role may insert what it asks with and update its approval,
-    /// nothing else: not what the sentence was made of, not how it ended, not a row written
-    /// approved; and an address it may add, never change or delete.
-    /// </summary>
     [Fact]
     public async Task OfAnActionTheToolMayWriteItsAskingAndItsApprovalAlone()
     {
@@ -1084,11 +963,6 @@ public sealed class OperatorActionTests(TestCluster cluster)
         await Assert.AllAsync(statements, statement => RefusedAsync(TestCluster.Logins.Master, Roles.Master, statement));
     }
 
-    /// <summary>
-    /// Of an action, the sign-in service's role may write how it ended and nothing the sentence was
-    /// made of: it may delete an address and never change one, and it approves nothing. Of the
-    /// operator's accounts and keys it reads whether one is live, nothing more.
-    /// </summary>
     [Fact]
     public async Task OfAnActionTheCommandMayWriteHowItEndedAlone()
     {
@@ -1122,7 +996,6 @@ public sealed class OperatorActionTests(TestCluster cluster)
         await Assert.AllAsync(statements, statement => RefusedAsync(TestCluster.Logins.SignIn, Roles.SignIn, statement));
     }
 
-    /// <summary>The statement, sent as the role, is refused for want of a right.</summary>
     private async Task RefusedAsync(string login, string role, string statement)
     {
         await using var database = cluster.As(login, errorDetail: true);

@@ -2,10 +2,6 @@ using InfernoCloud.Data;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// Support let in by a team, and the support list (#434 B9). The list's one person's account has
-/// a support membership in each team, ended, under the same ids.
-/// </summary>
 internal sealed class SupportSamples : SampleFile
 {
     public override IEnumerable<Sample> Of(TwoTeams world)
@@ -30,7 +26,6 @@ internal sealed class SupportSamples : SampleFile
                 1
             ),
             Writes(SignInSql.DeleteEndedSupportMembership, ended, Actor.Person(world.OwnerPerson), 1),
-            // The former member's person, which has no membership, for the account that is no member.
             Writes(
                 SignInSql.InsertSupportMembership,
                 new NewSupportMembership(a.Team, Guid.CreateVersion7(), world.FormerPerson, a.Joiner, "Looking at alpha's lap times", 24),

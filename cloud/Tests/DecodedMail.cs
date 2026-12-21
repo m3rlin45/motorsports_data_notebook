@@ -4,21 +4,10 @@ using InfernoCloud.SignIn;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// A message as the mail service reads it: the JSON the sender posts to Resend's <c>/emails</c>,
-/// decoded here and not by the code under test, and held to the form on the way: an object of
-/// exactly <c>from</c>, <c>to</c>, <c>subject</c>, <c>text</c> and <c>headers</c>, each once and
-/// each a string but <c>headers</c>, an object of strings (so no <c>html</c>, no
-/// <c>reply_to</c>, no <c>cc</c> or <c>bcc</c>); <c>from</c> a quoted name of printable ASCII and
-/// an address in angle brackets; <c>from</c> and <c>subject</c> each a header line of at most 78
-/// characters; <c>to</c> one address with nothing to quote; the text with its lines ended by LF.
-/// </summary>
 internal sealed partial record DecodedMail(string FromName, string FromAddress, string To, string Subject, string Text, IReadOnlyDictionary<string, string> Headers)
 {
-    /// <summary>The <c>from</c> field as posted.</summary>
     public string From => $"\"{FromName}\" <{FromAddress}>";
 
-    /// <summary>Sends <paramref name="mail"/> through the Resend sender over a planted Resend whose key is tied to its sender's domain, and decodes what was posted.</summary>
     public static async Task<DecodedMail> PostedAsync(OutgoingMail mail)
     {
         var resend = new PlantedResend();
@@ -29,7 +18,6 @@ internal sealed partial record DecodedMail(string FromName, string FromAddress, 
         return Of(Assert.Single(resend.Requests, request => request.Address == ResendMail.Emails).Body);
     }
 
-    /// <summary>Decodes the JSON a sender posts.</summary>
     public static DecodedMail Of(string json)
     {
         using var document = JsonDocument.Parse(json, new JsonDocumentOptions { AllowDuplicateProperties = false });
@@ -71,7 +59,6 @@ internal sealed partial record DecodedMail(string FromName, string FromAddress, 
         return value.GetString()!;
     }
 
-    /// <summary>A quoted name with no quote or backslash in it, a space, and an address of printable ASCII in angle brackets.</summary>
     [GeneratedRegex("^\"(?<name>[ !#-\\[\\]-~]+)\" <(?<address>[!-;=?-~]+)>$")]
     private static partial Regex Mailbox();
 }
