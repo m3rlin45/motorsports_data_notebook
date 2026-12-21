@@ -167,7 +167,7 @@ const team = "0193b6a0-0000-7000-8000-000000000001";
 const token = "T".repeat(42) + "w";
 const invitation = `${team}.${token}`;
 const challenge = "C".repeat(42) + "A";
-const state = "the-apps-state";
+const state = "S".repeat(21) + "w";
 const pass = "P".repeat(42) + "A";
 const teamPass = "Q".repeat(42) + "A";
 const code = "K".repeat(42) + "A";
@@ -253,28 +253,32 @@ async function savedAndNotSignedIn(page) {
   assert.equal(paths(page).filter((path) => path === "/api/invitation/open").length, 1);
 }
 
-test("a link mailed before, opened here: enrolled, and told to sign in from the app", async () => {
-  const page = load({ hash: `#${invitation}`, answers: service() });
-  await savedAndNotSignedIn(page);
-
-  assert.deepEqual(page.replaced, ["/invitation"]);
-  assert.deepEqual(page.sent[0].body, { team, token });
-  assert.deepEqual(paths(page), ["/api/invitation/open", "/api/invitation/accept", "/api/web-app"]);
-});
-
 for (const [what, hash] of [
-  ["the invitation alone, as the web app sends it where it cannot start a sign-in", "#" + new URLSearchParams({ invitation }).toString()],
+  ["the old direct invitation fragment", `#${invitation}`],
+  ["the invitation alone", "#" + new URLSearchParams({ invitation }).toString()],
   ["a challenge that is not 32 bytes", fromTheApp({ challenge: challenge.slice(1) })],
   ["a challenge with a letter base64url has not", fromTheApp({ challenge: challenge.slice(1) + "+" })],
+  ["a noncanonical challenge", fromTheApp({ challenge: "C".repeat(43) })],
   ["no state", "#" + new URLSearchParams({ invitation, challenge }).toString()],
   ["an empty state", fromTheApp({ state: "" })],
+  ["a state that is not 16 bytes", fromTheApp({ state: state.slice(1) })],
+  ["a noncanonical state", fromTheApp({ state: "S".repeat(22) })],
+  ["two challenges", `${fromTheApp()}&challenge=${challenge}`],
+  ["an unexpected parameter", fromTheApp({ extra: "ignored" })],
+  ["an invalid team ID", fromTheApp({ invitation: `wrong-team.${token}` })],
+  ["an invalid token", fromTheApp({ invitation: `${team}.short` })],
 ]) {
-  test(`from the web app with ${what}: enrolled, and told to sign in from the app`, async () => {
+  test(`the invitation with ${what} asks for the original link without opening it`, async () => {
     const page = load({ hash, answers: service() });
-    await savedAndNotSignedIn(page);
+    await settle();
+    page.press();
+    await settle();
 
-    assert.deepEqual(page.sent[0].body, { team, token });
-    assert.deepEqual(paths(page), ["/api/invitation/open", "/api/invitation/accept", "/api/web-app"]);
+    assert.deepEqual(page.replaced, ["/invitation"]);
+    assert.deepEqual(page.sent, []);
+    assert.deepEqual(page.went, []);
+    assert.equal(page.shown("invited"), false);
+    assert.equal(page.shown("problem"), true);
   });
 }
 
@@ -371,8 +375,8 @@ test("an address that has an account: its passkey is asked for, and the person i
   assert.equal(page.shown("saved"), false);
 });
 
-test("an address that has an account, from a link mailed before: the team joined, and the person told to sign in from the app", async () => {
-  const page = load({ hash: `#${invitation}`, answers: withAccount() });
+test("joining with an existing account stands if the app sign-in code is refused", async () => {
+  const page = load({ hash: fromTheApp(), answers: withAccount({ "/api/sign-in/code": answer(400) }) });
   await settle();
   page.press();
   await settle();
@@ -380,7 +384,7 @@ test("an address that has an account, from a link mailed before: the team joined
   assert.equal(page.shown("joined"), true);
   assert.equal(page.shown("saved"), false);
   assert.equal(page.found.get("app-joined").href, "https://staging.inferno.racing");
-  assert.deepEqual(paths(page), ["/api/invitation/open", "/api/invitation/accept", "/api/web-app"]);
+  assert.deepEqual(paths(page), ["/api/invitation/open", "/api/invitation/accept", "/api/sign-in/team", "/api/sign-in/code", "/api/web-app"]);
 });
 
 test("an account's passkey the service refuses is not reported to the browser as unknown: the account keeps it", async () => {

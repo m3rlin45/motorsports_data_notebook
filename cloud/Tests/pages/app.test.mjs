@@ -274,16 +274,11 @@ class Tab {
     this.page = null;
   }
 
-  // At the sign-in host's invitation page: the passkey saved, and back to /signed-in with a code
-  // for the team where the web app sent a challenge and a state. Where it sent none, the person is
-  // enrolled and not signed in (null), and signs in from the app.
+  // At the sign-in host's invitation page: the passkey saved, and back to /signed-in with a code.
   enrolIn(team) {
-    const { page, challenge } = this.atSignInHost;
+    const { page, invitation, challenge, state } = this.atSignInHost;
     assert.equal(page, "/invitation");
-    if (challenge === null) {
-      this.atSignInHost = null;
-      return null;
-    }
+    assert.ok(invitation && challenge && state);
     return this.signInAs(team);
   }
 
@@ -742,7 +737,7 @@ for (const [what, set] of [
   ["the site's storage refused", (browser) => (browser.storing = false)],
   ["a digest that fails", (browser) => (browser.digestFails = true)],
 ]) {
-  test(`an invitation's link where the browser cannot start a sign-in (${what}): sent on with the invitation alone, to enrol and then sign in`, async () => {
+  test(`an invitation's link where the browser cannot start a sign-in (${what}): asks to reopen the original email link`, async () => {
     const browser = new Browser();
     set(browser);
     const tab = browser.tab();
@@ -751,9 +746,8 @@ for (const [what, set] of [
 
     assert.deepEqual(page.replaced, ["/invited"]);
     assert.deepEqual(page.sent, []);
-    assert.equal(tab.atSignInHost.invitation, invitation);
-    assert.deepEqual([...new URLSearchParams(tab.atSignInHost.fragment).keys()], ["invitation"]);
-    assert.equal(tab.enrolIn("Alpha Racing"), null);
+    assert.equal(tab.atSignInHost, null);
+    assert.match(page.text("problem"), /reopen the link in your invitation email/);
     assert.equal(tab.session.getItem("inferno.sign-in"), null);
     assert.ok(!heldAnywhere(browser, tab).includes(invitedToken));
   });

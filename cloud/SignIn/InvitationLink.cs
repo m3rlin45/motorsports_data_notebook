@@ -8,10 +8,9 @@ namespace InfernoCloud.SignIn;
 /// the team's id and the token in base64url. The two are after <c>#</c>, which a browser does not
 /// send, so that neither reaches a server's log. The web app's page starts a sign-in and sends the
 /// browser on to the invitation page of the sign-in host its own table names (never a server's
-/// answer) with the two in its fragment, keeping nothing and sending nothing to the web app's
-/// server; that page hands them to the sign-in service. A link
-/// on the sign-in host itself (<c>/invitation#&lt;team&gt;.&lt;token&gt;</c>, as mailed before) still enrols. The
-/// database keeps the token's hash only (<see cref="Hash"/>), found within its team.
+/// answer) with those values and the challenge and state in its fragment. The sign-in host's
+/// page hands the team and token to the sign-in service. The database keeps the token's hash
+/// only (<see cref="Hash"/>), found within its team.
 /// </summary>
 /// <param name="Team">The team the invitation is to.</param>
 /// <param name="Token">The token: <see cref="TokenBytes"/> random bytes.</param>
