@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -56,6 +57,26 @@ def _to_lat_lon(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return gate.lat + y / unit[0, 1], gate.lon + x / unit[0, 0]
 
 
+@lru_cache(maxsize=16)
+def _fine_trajectory(n_laps: int, pace: float) -> tuple[np.ndarray, np.ndarray]:
+    """Integrate the common, noise-free trajectory once for each lap count and pace."""
+    fine = 0.001
+    total_m = n_laps * LENGTH_M + 100.0 - START_S_M
+    steps = int(total_m / 20.0 / fine) + 1
+    s = np.empty(steps)
+    s[0] = START_S_M
+    k = 4 * math.pi / LENGTH_M
+    pos = START_S_M
+    for i in range(1, steps):
+        pos += (28.0 + 8.0 * math.cos(k * pos)) / pace * fine
+        s[i] = pos
+    s = s[s <= n_laps * LENGTH_M + 100.0]
+    t = np.arange(s.size) * fine
+    t.setflags(write=False)
+    s.setflags(write=False)
+    return t, s
+
+
 def synthetic_session(
     *,
     n_laps: int = 5,
@@ -71,18 +92,7 @@ def synthetic_session(
     pace: float = 1.0,
     seed: int = 0,
 ) -> tuple[pd.DataFrame, dict]:
-    fine = 0.001
-    total_m = n_laps * LENGTH_M + 100.0 - START_S_M
-    steps = int(total_m / 20.0 / fine) + 1
-    s_fine = np.empty(steps)
-    s_fine[0] = START_S_M
-    k = 4 * math.pi / LENGTH_M
-    pos = START_S_M
-    for i in range(1, steps):
-        pos += (28.0 + 8.0 * math.cos(k * pos)) / pace * fine
-        s_fine[i] = pos
-    s_fine = s_fine[s_fine <= n_laps * LENGTH_M + 100.0]
-    t_fine = np.arange(s_fine.size) * fine
+    t_fine, s_fine = _fine_trajectory(n_laps, pace)
     t = np.arange(0.0, t_fine[-1], DT_S)
     s = np.interp(t, t_fine, s_fine)
     s_late = np.interp(np.maximum(t - lag_s, 0.0), t_fine, s_fine)
