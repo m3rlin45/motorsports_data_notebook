@@ -131,6 +131,16 @@ order documented in `cloud/Data/SignInDatabase.cs`.
   `statements.txt`. Read and commit the diff alongside the migration or statement change.
   Policies, grants, functions and triggers are outside the snapshot and need review.
 
+### Raw upload catalog
+
+`team.raw_file` records an original by its team's SHA-256 and retains the name, original
+modification time, size, uploader and reservation and storage times. A pending reservation lasts 24
+hours. The web server locks the team's anchor while admitting an upload, counting stored bytes
+and unexpired reservations against the configured quota. Concurrent reservations use that same
+lock. Only the uploader receives a pending resumable session, and scoped members and viewers
+cannot use the upload catalog. A stored file can be identified by other members who may upload,
+without a session credential. The support reader cannot read the session URL.
+
 ### The additive gate
 
 `cloud/deploy/github/additive.sh` compares the schema snapshot against the PR base and latest

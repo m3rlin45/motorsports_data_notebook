@@ -13,6 +13,8 @@ public sealed class SupportReaderAloneTests(TestCluster cluster)
         await World.DeployAsync(cluster, Cancel, reader: true);
         var a = await World.MakeTeamAsync(cluster, "alpha", Cancel);
         var b = await World.MakeTeamAsync(cluster, "bravo", Cancel);
+        await World.PlantRawFileAsync(cluster, a, Cancel);
+        await World.PlantRawFileAsync(cluster, b, Cancel);
         var database = cluster.As(TestCluster.Reader, errorDetail: true);
         var reader = await database.OpenConnectionAsync(Cancel);
         await World.EnterAsReaderAsync(reader, a.Team, Cancel);
@@ -126,6 +128,9 @@ public sealed class SupportReaderAloneTests(TestCluster cluster)
             "select * from team.invitation",
             "select count(*) from team.invitation where token_hash = sha256('x')",
             "select count(*) from team.invitation t where t::text like '%'",
+            "select session_url from team.raw_file",
+            "select * from team.raw_file",
+            "select count(*) from team.raw_file t where t::text like '%'",
             "select count(*) from operator.support_entry",
             "insert into operator.support_entry (team_id, reason, login, entered_at, ends_at) "
                 + "values (@b, 'written by the reader itself', session_user, now() - interval '1 minute', now() + interval '1 day')",

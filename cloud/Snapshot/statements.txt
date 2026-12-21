@@ -2594,6 +2594,37 @@ SystemSql.SweepSignInUse
     | )
     | select (select sign_in_id from picked) as picked, (select sign_in_id from gone) as gone
 
+TeamSql.AttachRawSession
+  file Data/TeamSql.cs
+  arguments RawSession
+    @Id uuid
+    @Person uuid
+    @SessionUrl text
+    @team uuid
+  row None
+  text
+    | update team.raw_file set session_url = @SessionUrl
+    | where team_id = @team and id = @Id and person_id = @Person
+    | and state = 'uploading' and session_url is null and expires_at > clock_timestamp()
+
+TeamSql.ExpireRawUpload
+  file Data/TeamSql.cs
+  arguments RawHash
+    @Sha256 text
+    @team uuid
+  row None
+  text
+    | delete from team.raw_file where team_id = @team and sha256 = @Sha256 and state = 'uploading' and expires_at <= clock_timestamp()
+
+TeamSql.LockUploads
+  file Data/TeamSql.cs
+  arguments None
+    @team uuid
+  row UploadLock
+    team_id uuid
+  text
+    | select t.team_id from team.team t where t.team_id = @team for no key update
+
 TeamSql.PersonName
   file Data/TeamSql.cs
   arguments PersonAt
@@ -2603,3 +2634,89 @@ TeamSql.PersonName
     name text
   text
     | select p.name from team.person p where p.team_id = @team and p.id = @Person
+
+TeamSql.RawQuota
+  file Data/TeamSql.cs
+  arguments RawQuotaRequest
+    @QuotaBytes bigint
+    @Size bigint
+    @team uuid
+  row RawQuota
+    allowed boolean
+  text
+    | select coalesce(sum(size), 0) + @Size <= @QuotaBytes as allowed
+    | from team.raw_file where team_id = @team and (state = 'stored' or expires_at > clock_timestamp())
+
+TeamSql.RawUploadByHash
+  file Data/TeamSql.cs
+  arguments RawHashForPerson
+    @Person uuid
+    @Sha256 text
+    @team uuid
+  row RawUpload
+    id uuid
+    sha256 text
+    size bigint
+    name text
+    modified_ms bigint
+    person uuid
+    created_at timestamp with time zone
+    expires_at timestamp with time zone
+    state text
+    session_url text
+    stored_at timestamp with time zone
+  text
+    | select id, sha256, size, name, modified_ms, person_id as person, created_at, expires_at, state,
+    |     case when person_id = @Person and expires_at > clock_timestamp() then session_url end as session_url, stored_at
+    | from team.raw_file where team_id = @team and sha256 = @Sha256
+
+TeamSql.ReadRawUpload
+  file Data/TeamSql.cs
+  arguments RawAccess
+    @Id uuid
+    @Person uuid
+    @team uuid
+  row RawUpload
+    id uuid
+    sha256 text
+    size bigint
+    name text
+    modified_ms bigint
+    person uuid
+    created_at timestamp with time zone
+    expires_at timestamp with time zone
+    state text
+    session_url text
+    stored_at timestamp with time zone
+  text
+    | select id, sha256, size, name, modified_ms, person_id as person, created_at, expires_at, state, session_url, stored_at from team.raw_file where team_id = @team and id = @Id
+    |  and (state = 'stored' or (person_id = @Person and expires_at > clock_timestamp()))
+
+TeamSql.ReserveRawUpload
+  file Data/TeamSql.cs
+  arguments RawReservation
+    @CreatedAt timestamptz
+    @ExpiresAt timestamptz
+    @Id uuid
+    @ModifiedMs bigint
+    @Name text
+    @Person uuid
+    @Sha256 text
+    @Size bigint
+    @team uuid
+  row None
+  text
+    | insert into team.raw_file (team_id, id, sha256, size, name, modified_ms, person_id, created_at, expires_at, state)
+    | values (@team, @Id, @Sha256, @Size, @Name, @ModifiedMs, @Person, @CreatedAt, @ExpiresAt, 'uploading')
+
+TeamSql.StoreRawUpload
+  file Data/TeamSql.cs
+  arguments RawAccess
+    @Id uuid
+    @Person uuid
+    @team uuid
+  row None
+  text
+    | update team.raw_file set state = 'stored', stored_at = clock_timestamp(), session_url = null
+    | where team_id = @team and id = @Id and person_id = @Person
+    | and state = 'uploading' and expires_at > clock_timestamp()

@@ -173,6 +173,11 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
             insert into operator.operator_action_address (action_id, email)
                 values ('00000000-0000-7000-8000-0000000000f9', 'seeded-support@example.com');
             """,
+        [15] = """
+            insert into team.raw_file (team_id, id, sha256, size, name, person_id, created_at, expires_at, state)
+            values ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000fa', repeat('a', 64), 512, 'session.xrk',
+                '00000000-0000-7000-8000-0000000000b1', '2026-01-12 00:00+00', '2026-01-13 00:00+00', 'uploading');
+            """,
     };
 
     // What the gate makes, as the server's superuser, before a file runs, and takes away after: a record of what

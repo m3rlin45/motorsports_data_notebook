@@ -15,7 +15,11 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
     private async Task<(TeamOf A, TeamOf B)> TwoTeams()
     {
         await World.DeployAsync(cluster, Cancel);
-        return (await World.MakeTeamAsync(cluster, "alpha", Cancel), await World.MakeTeamAsync(cluster, "bravo", Cancel));
+        var a = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var b = await World.MakeTeamAsync(cluster, "bravo", Cancel);
+        await World.PlantRawFileAsync(cluster, a, Cancel);
+        await World.PlantRawFileAsync(cluster, b, Cancel);
+        return (a, b);
     }
 
     private static async Task<(long Own, long Others)> Rows(NpgsqlConnection connection, string table, Guid team)

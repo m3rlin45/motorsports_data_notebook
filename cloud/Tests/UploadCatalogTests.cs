@@ -1,0 +1,133 @@
+using InfernoCloud.Data;
+
+namespace InfernoCloud.Tests;
+
+[Collection(DatabaseCollection.Name)]
+public sealed class UploadCatalogTests(TestCluster cluster)
+{
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    private static string Hash(char character) => new(character, 64);
+
+    private async Task<T> InRequest<T>(byte[] hash, Func<TeamRequest, Task<T>> work)
+    {
+        await using var database = cluster.Service(TestCluster.Logins.Server);
+        return Assert.IsType<Entry<T>.Admitted>(await new TeamDatabase(database).InRequestAsync(hash, work, Cancel)).Answer;
+    }
+
+    private Task<UploadReservation> Reserve(byte[] hash, char content, long size, long quota, string name = "one.xrk") =>
+        InRequest(hash, request => UploadCatalog.ReserveAsync(request, Hash(content), size, name, 321, quota));
+
+    [Fact]
+    public async Task SameHashIsRetriedByTheUploaderAndDeduplicatedWithinOneTeamWhenStored()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var a = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var b = await World.MakeTeamAsync(cluster, "bravo", Cancel);
+        var member = await World.AddMemberAsync(cluster, a, "Driver", "driver", Cancel);
+        var memberHash = await World.SignInAsync(cluster, a.Team, member.User, Cancel);
+        var reservation = await Reserve(a.Hash, 'a', 60, 100);
+        Assert.Equal("reserved", reservation.Status);
+        var raw = Assert.IsType<RawUpload>(reservation.Upload);
+        Assert.Equal((a.Person, 60L, "one.xrk", 321L, "uploading"), (raw.Person, raw.Size, raw.Name, raw.ModifiedMs!.Value, raw.State));
+        Assert.Equal(TimeSpan.FromHours(24), raw.ExpiresAt - raw.CreatedAt);
+
+        var retry = await Reserve(a.Hash, 'a', 60, 100, "renamed.xrk");
+        Assert.Equal(raw, retry.Upload);
+        Assert.Equal("busy", (await Reserve(memberHash, 'a', 60, 100)).Status);
+        Assert.Null(await InRequest(memberHash, request => UploadCatalog.ReadAsync(request, raw.Id)));
+        Assert.Null(await InRequest(memberHash, request => UploadCatalog.AttachSessionAsync(request, raw.Id, "https://example.test/wrong")));
+        Assert.Null(await InRequest(memberHash, request => UploadCatalog.MarkStoredAsync(request, raw.Id)));
+
+        var opened = await InRequest(a.Hash, request => UploadCatalog.AttachSessionAsync(request, raw.Id, "https://example.test/first"));
+        Assert.Equal("https://example.test/first", opened?.SessionUrl);
+        Assert.Equal(opened, await InRequest(a.Hash, request => UploadCatalog.AttachSessionAsync(request, raw.Id, "https://example.test/second")));
+        Assert.Equal(opened, (await Reserve(a.Hash, 'a', 60, 100)).Upload);
+
+        var stored = Assert.IsType<RawUpload>(await InRequest(a.Hash, request => UploadCatalog.MarkStoredAsync(request, raw.Id)));
+        Assert.Equal("stored", stored.State);
+        Assert.NotNull(stored.StoredAt);
+        Assert.Null(stored.SessionUrl);
+        Assert.Equal(stored, await InRequest(a.Hash, request => UploadCatalog.MarkStoredAsync(request, raw.Id)));
+
+        var duplicate = await Reserve(memberHash, 'a', 60, 100);
+        Assert.Equal("exists", duplicate.Status);
+        Assert.Equal(stored, duplicate.Upload);
+        Assert.Equal("conflict", (await Reserve(memberHash, 'a', 61, 100)).Status);
+        Assert.Equal("quota", (await Reserve(a.Hash, 'b', 41, 100)).Status);
+
+        Assert.Null(await InRequest(b.Hash, request => UploadCatalog.ReadAsync(request, raw.Id)));
+        var other = await Reserve(b.Hash, 'a', 60, 100);
+        Assert.Equal("reserved", other.Status);
+        Assert.NotEqual(raw.Id, other.Upload?.Id);
+    }
+
+    [Fact]
+    public async Task ConcurrentDifferentHashesCannotReserveMoreThanTheTeamQuota()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var team = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var answers = await Task.WhenAll(Reserve(team.Hash, 'a', 60, 100), Reserve(team.Hash, 'b', 60, 100));
+        Assert.Single(answers, answer => answer.Status == "reserved");
+        Assert.Single(answers, answer => answer.Status == "quota");
+    }
+
+    [Fact]
+    public async Task ConcurrentSameHashReusesOneReservation()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var team = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var answers = await Task.WhenAll(Reserve(team.Hash, 'a', 80, 100), Reserve(team.Hash, 'a', 80, 100));
+        Assert.All(answers, answer => Assert.Equal("reserved", answer.Status));
+        Assert.Equal(answers[0].Upload, answers[1].Upload);
+        Assert.Equal("quota", (await Reserve(team.Hash, 'b', 21, 100)).Status);
+    }
+
+    [Fact]
+    public async Task ExpiredReservationsNoLongerCountAndCannotBeResumedOrCommitted()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var team = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var first = Assert.IsType<RawUpload>((await Reserve(team.Hash, 'a', 80, 100)).Upload);
+        await InRequest(team.Hash, request => UploadCatalog.AttachSessionAsync(request, first.Id, "https://example.test/expired"));
+        await using (var hand = cluster.AsSuperuser())
+        {
+            await hand.RunAsync(
+                "update team.raw_file set created_at = now() - interval '25 hours', expires_at = now() - interval '1 hour' where team_id = @team and id = @id",
+                Cancel, ("team", team.Team), ("id", first.Id));
+        }
+
+        Assert.Null(await InRequest(team.Hash, request => UploadCatalog.ReadAsync(request, first.Id)));
+        Assert.Null(await InRequest(team.Hash, request => UploadCatalog.AttachSessionAsync(request, first.Id, "https://example.test/new")));
+        Assert.Null(await InRequest(team.Hash, request => UploadCatalog.MarkStoredAsync(request, first.Id)));
+        Assert.Equal("reserved", (await Reserve(team.Hash, 'b', 10, 100)).Status);
+        var retry = Assert.IsType<RawUpload>((await Reserve(team.Hash, 'a', 80, 100)).Upload);
+        Assert.NotEqual(first.Id, retry.Id);
+        Assert.Null(retry.SessionUrl);
+    }
+
+    [Fact]
+    public async Task ViewersAndScopedMembersCannotReserveOrRead()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var team = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var viewer = await World.AddMemberAsync(cluster, team, "Viewer", "viewer", Cancel);
+        var driver = await World.AddMemberAsync(cluster, team, "Driver", "driver", Cancel);
+        var viewerHash = await World.SignInAsync(cluster, team.Team, viewer.User, Cancel);
+        var driverHash = await World.SignInAsync(cluster, team.Team, driver.User, Cancel);
+        var raw = Assert.IsType<RawUpload>((await Reserve(driverHash, 'a', 80, 100)).Upload);
+        await using (var hand = cluster.AsSuperuser())
+        {
+            await hand.RunAsync("update team.membership set scoped = true where team_id = @team and id = @id",
+                Cancel, ("team", team.Team), ("id", driver.Membership));
+        }
+
+        foreach (var hash in new[] { viewerHash, driverHash })
+        {
+            Assert.Equal("forbidden", (await Reserve(hash, 'a', 80, 100)).Status);
+            Assert.Null(await InRequest(hash, request => UploadCatalog.ReadAsync(request, raw.Id)));
+            Assert.Null(await InRequest(hash, request => UploadCatalog.AttachSessionAsync(request, raw.Id, "https://example.test/new")));
+            Assert.Null(await InRequest(hash, request => UploadCatalog.MarkStoredAsync(request, raw.Id)));
+        }
+    }
+}
