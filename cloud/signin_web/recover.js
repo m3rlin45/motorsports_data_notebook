@@ -16,10 +16,11 @@ const messages = {
 
 const input = document.getElementById("address");
 const button = document.getElementById("ask");
+const differentEmail = document.getElementById("different-email");
 let asking = false;
 
 async function ask() {
-  if (asking) {
+  if (asking || button.disabled) {
     return;
   }
   const address = input.value.trim();
@@ -42,6 +43,7 @@ async function ask() {
   if (answer !== null && answer.status === 200) {
     show("asking", false);
     show("asked", true);
+    differentEmail.focus?.();
     return;
   }
   button.disabled = false;
@@ -50,6 +52,14 @@ async function ask() {
 }
 
 button.addEventListener("click", ask);
+differentEmail.addEventListener("click", () => {
+  input.value = "";
+  button.disabled = false;
+  problem(null);
+  show("asked", false);
+  show("asking", true);
+  input.focus?.();
+});
 input.addEventListener("keydown", (event) => {
   if (event.key === "Enter") {
     event.preventDefault();

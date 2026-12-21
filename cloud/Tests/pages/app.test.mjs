@@ -40,6 +40,8 @@ function node(tag, attributes = "") {
     hidden: /\shidden\b/.test(attributes),
     disabled: false,
     textContent: "",
+    className: /\bclass="([^"]+)"/.exec(attributes)?.[1] ?? "",
+    href: /\bhref="([^"]+)"/.exec(attributes)?.[1] ?? "",
     addEventListener(type, listener) {
       (listeners[type] ??= []).push(listener);
     },
@@ -262,7 +264,7 @@ class Tab {
   leave(address) {
     const url = new URL(address);
     assert.equal(url.origin, this.browser.signInHost);
-    assert.ok(["/", "/invitation", "/members"].includes(url.pathname), url.pathname);
+    assert.ok(["/", "/account", "/invitation", "/members"].includes(url.pathname), url.pathname);
     const given = new URLSearchParams(url.hash.slice(1));
     this.atSignInHost = {
       page: url.pathname,
@@ -388,9 +390,9 @@ function load(tab, name, hash) {
     location: {
       origin: browser.origin,
       hash,
-      pathname: `/${name}`,
+      pathname: name === "index" ? "/" : `/${name}`,
       assign: (address) => navigate(() => tab.leave(address)),
-      replace: (address) => navigate(() => (address.startsWith("/") ? tab.go(address.slice(1)) : tab.leave(address))),
+      replace: (address) => navigate(() => (address.startsWith("/") ? tab.go(address.slice(1) || "index") : tab.leave(address))),
       reload() {
         page.reloads++;
         navigate(() => tab.go(name));
@@ -419,7 +421,7 @@ function load(tab, name, hash) {
   context.window = context;
   vm.createContext(context);
   vm.runInContext(read("session.js"), context, { filename: "session.js" });
-  vm.runInContext(read(`${name}.js`), context, { filename: `${name}.js` });
+  vm.runInContext(read(name === "index" ? "app.js" : `${name}.js`), context, { filename: `${name}.js` });
   return page;
 }
 
@@ -430,14 +432,14 @@ const settle = async () => {
   }
 };
 
-// The whole way in, from a tab showing "Sign in": the sign-in host, then /signed-in, then /app.
+// The whole way in, from a tab showing "Sign in": the sign-in host, then /signed-in, then home.
 async function signIn(tab, team) {
   assert.equal(tab.page.shown("signed-out"), true);
   tab.page.click("sign-in");
   await settle();
   tab.signInAs(team);
   await settle();
-  assert.equal(tab.page.name, "app");
+  assert.equal(tab.page.name, "index");
 }
 
 // Every request each page of the tab sent that carried a mark carried the one the page loaded with.
@@ -453,11 +455,11 @@ function sentOnlyItsOwnMark(tab) {
 async function twoTabsOnAlpha() {
   const browser = new Browser();
   const a = browser.tab();
-  a.go("app");
+  a.go("index");
   await settle();
   await signIn(a, "Alpha Racing");
   const b = browser.tab();
-  b.go("app");
+  b.go("index");
   await settle();
   assert.equal(a.shows, "Alpha Racing");
   assert.equal(b.shows, "Alpha Racing");
@@ -532,8 +534,8 @@ for (const awake of [true, false]) {
     const browser = new Browser();
     const a = browser.tab();
     const c = browser.tab();
-    a.go("app");
-    c.go("app");
+    a.go("index");
+    c.go("index");
     await settle();
     c.page.click("sign-in");
     await settle();
@@ -564,8 +566,8 @@ test("a refusal that arrives after another tab kept a new mark leaves that mark,
   const browser = new Browser();
   const a = browser.tab();
   const c = browser.tab();
-  a.go("app");
-  c.go("app");
+  a.go("index");
+  c.go("index");
   await settle();
   c.page.click("sign-in");
   await settle();
@@ -598,7 +600,7 @@ test("a session that has ended is signed out and its mark forgotten, and the oth
     session.live = false;
   }
 
-  a.go("app");
+  a.go("index");
   await settle();
 
   assert.equal(browser.mark, null);
@@ -613,8 +615,8 @@ test("/signed-in does not reload when the kept mark changes while it finishes", 
   const browser = new Browser();
   const a = browser.tab();
   const c = browser.tab();
-  a.go("app");
-  c.go("app");
+  a.go("index");
+  c.go("index");
   await settle();
   c.page.click("sign-in");
   await settle();
@@ -629,7 +631,7 @@ test("/signed-in does not reload when the kept mark changes while it finishes", 
   await settle();
 
   assert.equal(finishing.reloads, 0);
-  assert.equal(c.page.name, "app");
+  assert.equal(c.page.name, "index");
   assert.equal(c.shows, "Bravo Racing");
   assert.equal(browser.server.teamOf(browser.mark), "Bravo Racing");
 });
@@ -638,16 +640,15 @@ for (const [what, set, said] of [
   ["no crypto.subtle", (browser) => (browser.subtle = false), /needs a recent browser, on a secure \(https\) address/],
   ["the site's storage refused", (browser) => (browser.storing = false), /does not let the page keep what signing in needs/],
 ]) {
-  test(`/app signed out where the browser cannot sign in (${what}) says why and offers no "Sign in"`, async () => {
+  test(`home signed out where the browser cannot sign in (${what}) says why and offers no "Sign in"`, async () => {
     const browser = new Browser();
     set(browser);
     const tab = browser.tab();
-    const page = tab.go("app");
+    const page = tab.go("index");
     await settle();
 
     assert.deepEqual(page.sent.map((request) => request.path), ["/api/sign-in-host"]);
     assert.equal(page.shown("signed-out"), false);
-    assert.equal(page.shown("opening"), false);
     assert.match(page.text("problem"), said);
   });
 }
@@ -691,7 +692,7 @@ test("an invitation's link: the fragment goes at once, a sign-in is started in t
   tab.enrolIn("Alpha Racing");
   await settle();
 
-  assert.equal(tab.page.name, "app");
+  assert.equal(tab.page.name, "index");
   assert.equal(tab.shows, "Alpha Racing");
   assert.equal(tab.session.getItem("inferno.sign-in"), null);
   assert.ok(!heldAnywhere(browser, tab).includes(invitedToken));
@@ -748,6 +749,7 @@ for (const [what, set] of [
     assert.deepEqual(page.sent, []);
     assert.equal(tab.atSignInHost, null);
     assert.match(page.text("problem"), /reopen the link in your invitation email/);
+    assert.equal(page.shown("back-to-app"), true);
     assert.equal(tab.session.getItem("inferno.sign-in"), null);
     assert.ok(!heldAnywhere(browser, tab).includes(invitedToken));
   });
@@ -804,7 +806,49 @@ test("the page opened without an invitation asks for the link and sends nothing"
     assert.deepEqual(page.sent, [], hash);
     assert.equal(tab.atSignInHost, null, hash);
     assert.match(page.text("problem"), /opens from the link in your invitation/, hash);
+    assert.equal(page.shown("back-to-app"), true, hash);
+    assert.equal(page.document.getElementById("back-to-app").href, "/", hash);
     assert.equal(tab.session.getItem("inferno.sign-in"), null, hash);
+  }
+});
+
+test("home shows the public brand when identity is off and offers sign-in when identity is on", async () => {
+  const browser = new Browser();
+  browser.server.signInHostAnswer = [404];
+  const tab = browser.tab();
+  const closed = tab.go("index");
+  await settle();
+  assert.equal(closed.document.getElementById("home").className, "public-home");
+  assert.equal(closed.shown("signed-out"), false);
+  assert.equal(closed.shown("signed-in"), false);
+  assert.deepEqual(closed.sent, [{ path: "/api/sign-in-host", mark: null }]);
+
+  browser.server.signInHostAnswer = [200, { signInHost }];
+  const home = tab.go("index");
+  await settle();
+  assert.equal(home.document.getElementById("home").className, "");
+  assert.equal(home.shown("signed-out"), true);
+  await signIn(tab, "Alpha Racing");
+  assert.equal(tab.shows, "Alpha Racing");
+});
+
+test("Your account opens the sign-in host for every signed-in role without a team hint or token", async () => {
+  for (const role of ["owner", "admin", "engineer", "driver", "viewer"]) {
+    const browser = new Browser();
+    browser.server.role = role;
+    const tab = browser.tab();
+    tab.go("index");
+    await settle();
+    await signIn(tab, "Alpha Racing");
+    const page = tab.page;
+    assert.equal(page.shown("account"), true, role);
+
+    page.click("account");
+    await settle();
+
+    assert.deepEqual(page.sent.at(-1), { path: "/api/sign-in-host", mark: null }, role);
+    assert.equal(tab.atSignInHost.page, "/account", role);
+    assert.equal(tab.atSignInHost.fragment, "", role);
   }
 });
 
@@ -813,7 +857,7 @@ test("\"Members\" is offered to an owner, an admin and an engineer, and goes to 
     const browser = new Browser();
     browser.server.role = role;
     const tab = browser.tab();
-    tab.go("app");
+    tab.go("index");
     await settle();
     await signIn(tab, "Alpha Racing");
     const page = tab.page;
@@ -835,7 +879,7 @@ test("\"Members\" is not offered to a driver or a viewer, and goes away when the
     const browser = new Browser();
     browser.server.role = role;
     const tab = browser.tab();
-    tab.go("app");
+    tab.go("index");
     await settle();
     await signIn(tab, "Alpha Racing");
     assert.equal(tab.page.shown("members"), false, role);
@@ -843,7 +887,7 @@ test("\"Members\" is not offered to a driver or a viewer, and goes away when the
 
   const browser = new Browser();
   const tab = browser.tab();
-  tab.go("app");
+  tab.go("index");
   await settle();
   await signIn(tab, "Alpha Racing");
   assert.equal(tab.page.shown("members"), true);

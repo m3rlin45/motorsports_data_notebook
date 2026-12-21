@@ -255,12 +255,14 @@ const keeper = keepCeremony({
   open,
   ready() {
     show("opening", false);
+    show("back-to-app", false);
     show("invited", true);
   },
   refused() {
     show("opening", false);
     show("invited", false);
     problem(teamDeleting ? messages.teamDeleting : messages.unusable);
+    showAppLink("back-to-app");
   },
   failed() {
     show("opening", false);
@@ -342,11 +344,13 @@ function start() {
   if (link === null) {
     show("opening", false);
     problem(messages.noLink);
+    showAppLink("back-to-app");
     return;
   }
   if (!passkeysAvailable()) {
     show("opening", false);
     problem(messages.noPasskeys);
+    showAppLink("back-to-app");
     return;
   }
   keeper.renew();

@@ -25,7 +25,7 @@ namespace InfernoCloud.Service;
 /// of an earlier one's: on a file, and on what the service answers with 200, as Hosting was seen to
 /// give them on staging, beside any header the service gave itself; an answer of any other status
 /// is given none, as Hosting gives an error none. Three forms of source
-/// are read, those the two sites use: <c>**</c> (every path), a path of its own (<c>/app</c>), and
+/// are read, those the two sites use: <c>**</c> (every path), a path of its own (<c>/signed-in</c>), and
 /// files by their extension (<c>**/*.@(js|css)</c>). Any other form stops the service at start,
 /// rather than be left out.
 /// </para>

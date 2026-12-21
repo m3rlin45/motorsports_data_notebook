@@ -1,14 +1,13 @@
 // The app's page (#434 B2, as amended by #433 ruling 83). Signed out, it offers "Sign in", which
 // makes a PKCE verifier and a state, keeps them in this site's session storage and sends the
 // browser to the sign-in host; /signed-in finishes it. Signed in, it shows the team, the person
-// and the role, and offers "Sign out" (and "Members", where the role is one the sign-in host's
-// members page opens for). Loaded after session.js.
+// and the role, and offers "Your account", "Sign out", and "Members" to eligible roles.
+// Loaded after session.js.
 //
 // The page keeps the mark it loaded with and sends that one, and reloads when the kept mark is no
 // longer it (watchMark): what another tab did to the session is shown by loading it afresh.
 //
-// Where the service has no API (production until its switch, where every /api/... is a 404) the
-// page says the app is not open here and offers nothing else.
+// Where the service has no API (production until its switch) the home page shows only the brand.
 "use strict";
 
 const roles = {
@@ -28,7 +27,7 @@ const messages = {
   notSignedOut: "You were not signed out: something went wrong on our side. Wait a minute, then try again.",
 };
 
-const views = ["opening", "closed", "signed-out", "signed-in", "retry"];
+const views = ["signed-out", "signed-in", "retry"];
 
 // The mark this page loaded with, which every request of its carries; null once it is signed out
 // here. Storage is not read again for it: another tab may have changed what is kept there.
@@ -43,6 +42,7 @@ const opensMembers = ["owner", "admin", "engineer"];
 let shownTeam = null;
 
 function only(id) {
+  document.getElementById("home").className = id === "opening" || id === "closed" ? "public-home" : "";
   for (const each of views) {
     show(each, each === id);
   }
@@ -109,7 +109,7 @@ async function read() {
 }
 
 // The signed-out view: "Sign in" where the service names a sign-in host and this browser can sign
-// in; where the service has no API, only that the app is not open here.
+// in; where the service has no API, only the public home page.
 async function signedOut() {
   const answer = await post("/api/sign-in-host", {});
   if (answer.status === 404) {
@@ -181,10 +181,8 @@ async function signOut() {
   signedOut().catch(wentWrong);
 }
 
-// "Members": the sign-in host's members page, which asks for the passkey itself. The team's id goes
-// in the fragment as a hint of which team to offer first, and nothing more: no token, pass or code
-// goes in the address.
-async function members() {
+// The sign-in host asks for a passkey on either page. Only Members gets a team hint.
+async function openSignInPage(path) {
   problem(null);
   const answer = await post("/api/sign-in-host", {});
   const host = answer.status === 200 ? originOf(answer.body.signInHost) : null;
@@ -192,14 +190,18 @@ async function members() {
     problem(messages.unavailable);
     return;
   }
-  window.location.assign(host + "/members#" + new URLSearchParams({ team: shownTeam }).toString());
+  window.location.assign(host + path);
 }
 
 document.getElementById("sign-in").addEventListener("click", () => {
   signIn().catch(wentWrong);
 });
+document.getElementById("account").addEventListener("click", () => {
+  openSignInPage("/account").catch(() => problem(messages.unavailable));
+});
 document.getElementById("members").addEventListener("click", () => {
-  members().catch(() => problem(messages.unavailable));
+  const hint = new URLSearchParams({ team: shownTeam });
+  openSignInPage("/members#" + hint.toString()).catch(() => problem(messages.unavailable));
 });
 document.getElementById("sign-out").addEventListener("click", signOut);
 document.getElementById("retry").addEventListener("click", start);

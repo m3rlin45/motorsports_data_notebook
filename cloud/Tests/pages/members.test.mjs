@@ -85,6 +85,7 @@ function load(page, { hash = "", answers = {}, get, now = () => 0 } = {}) {
   const context = {
     atob,
     btoa,
+    URL,
     URLSearchParams,
     console,
     Date: class extends Date {
@@ -266,7 +267,7 @@ test("a begin the service turned away as busy says so, and one that failed says 
   ]) {
     const page = load("members", { answers: { "/api/sign-in/begin": answer(status, { error: "busy" }) } });
     await settle();
-    assert.deepEqual(page.paths(), ["/api/sign-in/begin"]);
+    assert.deepEqual(page.paths(), ["/api/sign-in/begin", "/api/web-app"]);
     assert.match(page.text("problem"), said);
     assert.equal(page.shown("retry"), true);
   }
@@ -278,9 +279,9 @@ test("an owner's one team is read with its pass, and every member and invitation
     { id: bravo, name: "Bravo Racing", role: "driver" },
   ]);
 
-  assert.deepEqual(page.paths(), ["/api/sign-in/begin", "/api/sign-in/finish", "/api/sign-in/team", "/api/members/read"]);
-  assert.deepEqual(page.sent[2].body, { pass, team: alpha });
-  assert.deepEqual(page.sent[3].body, { pass: teamPass });
+  assert.deepEqual(page.paths(), ["/api/sign-in/begin", "/api/web-app", "/api/sign-in/finish", "/api/sign-in/team", "/api/members/read"]);
+  assert.deepEqual(page.sent[3].body, { pass, team: alpha });
+  assert.deepEqual(page.sent[4].body, { pass: teamPass });
   assert.equal(page.shown("ready"), false);
   assert.equal(page.shown("teams"), false);
   assert.equal(page.shown("team"), true);
@@ -343,7 +344,7 @@ test("a team's id in the fragment is offered first and picks nothing; the teams 
   );
 
   assert.deepEqual(page.replaced, ["/members"]);
-  assert.deepEqual(page.paths(), ["/api/sign-in/begin", "/api/sign-in/finish"]);
+  assert.deepEqual(page.paths(), ["/api/sign-in/begin", "/api/web-app", "/api/sign-in/finish"]);
   assert.equal(page.shown("teams"), true);
   const buttons = page.found.get("team-list").children.map((item) => item.children[0]);
   assert.deepEqual(
@@ -355,7 +356,7 @@ test("a team's id in the fragment is offered first and picks nothing; the teams 
   await settle();
 
   assert.ok(buttons.every((button) => button.disabled));
-  assert.deepEqual(page.sent[2].body, { pass, team: alpha });
+  assert.deepEqual(page.sent.at(-2).body, { pass, team: alpha });
   assert.equal(page.text("team-name"), "Alpha Racing");
 });
 
@@ -380,7 +381,21 @@ test("an account that is no owner, admin or engineer of any team is told so and 
   const page = await signedIn([{ id: alpha, name: "Alpha Racing", role: "driver" }]);
 
   assert.equal(page.shown("no-team"), true);
-  assert.deepEqual(page.paths(), ["/api/sign-in/begin", "/api/sign-in/finish"]);
+  assert.deepEqual(page.paths(), ["/api/sign-in/begin", "/api/web-app", "/api/sign-in/finish"]);
+});
+
+test("members offers a safe return to the canonical app before verification", async () => {
+  const page = load("members", {
+    answers: {
+      "/api/sign-in/begin": answer(200, { ceremony: "c-1", options }),
+      "/api/web-app": answer(200, { webApp: "https://staging.inferno.racing" }),
+    },
+  });
+  await settle();
+  assert.equal(page.shown("ready"), true);
+  assert.equal(page.shown("back-to-app"), true);
+  assert.equal(page.found.get("back-to-app").href, "https://staging.inferno.racing");
+  assert.deepEqual(page.sent.at(-1).body, {});
 });
 
 test("a read refused says this team's members cannot be shown and asks for the press again", async () => {

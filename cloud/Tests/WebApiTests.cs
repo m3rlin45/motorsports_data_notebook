@@ -1329,7 +1329,7 @@ public sealed class TeamDatabaseTests(TestCluster cluster)
 /// server itself, with what Hosting gives them by the contract's entry of <c>firebase.json</c>
 /// (stage 4): clean addresses, a content policy of <c>worker-src 'none'</c> and the most a service
 /// worker's scope may cover on every file and on every answer of the server with 200, and the
-/// five headers on <c>/app</c>, <c>/signed-in</c>, <c>/invited</c> and every script and stylesheet,
+/// five headers on <c>/</c>, <c>/signed-in</c>, <c>/invited</c> and every script and stylesheet,
 /// whose own rules come after it. The pages here are stand-ins in a folder of the test's own.
 /// </summary>
 public sealed class WebPagesTests : IDisposable
@@ -1345,7 +1345,6 @@ public sealed class WebPagesTests : IDisposable
     [
         "index.html",
         "logo.png",
-        "app.html",
         "app.js",
         "app.css",
         "signed-in.html",
@@ -1388,7 +1387,7 @@ public sealed class WebPagesTests : IDisposable
                         new JsonObject { ["key"] = "Service-Worker-Allowed", ["value"] = NoWorker }
                     ),
                 },
-                new JsonObject { ["source"] = "/app", ["headers"] = Headers() },
+                new JsonObject { ["source"] = "/", ["headers"] = Headers() },
                 new JsonObject { ["source"] = "/signed-in", ["headers"] = Headers() },
                 new JsonObject { ["source"] = "/invited", ["headers"] = Headers() },
                 new JsonObject { ["source"] = "**/*.@(js|css)", ["headers"] = Headers() }
@@ -1418,7 +1417,7 @@ public sealed class WebPagesTests : IDisposable
 
     /// <summary>The app page, a script and a stylesheet receive the five Hosting headers.</summary>
     [Theory]
-    [InlineData("/app", "app.html", "text/html")]
+    [InlineData("/", "index.html", "text/html")]
     [InlineData("/app.js", "app.js", "text/javascript")]
     [InlineData("/app.css", "app.css", "text/css")]
     public async Task ThePagesOfTheWebAppHaveHostingsHeaders(string path, string file, string type)
@@ -1443,19 +1442,17 @@ public sealed class WebPagesTests : IDisposable
         );
     }
 
-    /// <summary>The site's public page and its logo are given the rule for every path alone: no service worker.</summary>
-    [Theory]
-    [InlineData("/", "index.html")]
-    [InlineData("/logo.png", "logo.png")]
-    public async Task ThePublicPageAndTheLogoAreGivenOnlyTheWorkerRule(string path, string file)
+    /// <summary>The site's logo is given the rule for every path alone: no service worker.</summary>
+    [Fact]
+    public async Task TheLogoIsGivenOnlyTheWorkerRule()
     {
         await using var factory = Desk(Deployment.Local);
         using var client = factory.CreateClient();
 
-        using var response = await client.GetAsync(path, Cancel);
+        using var response = await client.GetAsync("/logo.png", Cancel);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal($"stand-in {file}", await response.Content.ReadAsStringAsync(Cancel));
+        Assert.Equal("stand-in logo.png", await response.Content.ReadAsStringAsync(Cancel));
         Assert.Equal(
             ("worker-src 'none'", NoWorker, null, null, null),
             (
@@ -1470,7 +1467,6 @@ public sealed class WebPagesTests : IDisposable
 
     /// <summary>A page's address with ".html" is sent to its clean one, as Hosting's <c>cleanUrls</c> does.</summary>
     [Theory]
-    [InlineData("/app.html", "/app")]
     [InlineData("/index.html", "/")]
     public async Task APagesAddressWithHtmlIsSentToItsCleanOne(string path, string clean)
     {
@@ -1534,7 +1530,6 @@ public sealed class WebPagesTests : IDisposable
         await using var factory = Desk(Deployment.Staging);
         using var client = factory.CreateClient();
 
-        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/app", Cancel)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/", Cancel)).StatusCode);
     }
 }
