@@ -13,12 +13,14 @@ from motorsports_data_notebook.tire_model.predict import (
     CAR_K_X_MULTIPLIER,
     CORNERS,
     Prediction,
+    SCHEMA_VERSION,
+    _load_model,
     predict_cold_pressure,
 )
 
 
 def _minimal_model() -> dict:
-    """Synthetic schema-v2 (condition-aware) model exercising the fallback chain.
+    """Synthetic model exercising the fallback chain.
 
     - Cars: "ToyCar" and "OtherCar"
     - Tracks: "track_a" (anchor), "track_b"
@@ -28,7 +30,7 @@ def _minimal_model() -> dict:
       exercised on other corners.
     """
     return {
-        "schema_version": 2,
+        "schema_version": SCHEMA_VERSION,
         "model_form": "T_hot - T_eff = K * g2_typ * (1 - exp(-t/tau_sec))",
         "gay_lussac": {"p_atm_bar": 1.0, "t_zero_c_to_k": 273.15, "t_cold_uses": "T_air"},
         "energy_balance": {
@@ -501,13 +503,23 @@ def test_predict_loads_from_disk_when_no_model_kwarg(tmp_path: Path) -> None:
     assert result["fl"].cold_pressure_bar > 0
 
 
-# ---------- Target-lap-time feature (schema v3) ----------
+@pytest.mark.parametrize(
+    "artifact",
+    [{}, None] + [{"schema_version": v} for v in (4, 6, None, "5", "invalid", 5.5, True, {})],
+)
+def test_load_model_rejects_unsupported_schema_versions(tmp_path: Path, artifact: object) -> None:
+    (tmp_path / "tire_model.json").write_text(json.dumps(artifact))
+
+    with pytest.raises(ValueError, match="tire_model.json.*schema_version.*expected 5"):
+        _load_model(tmp_path)
+
+
+# ---------- Target-lap-time feature ----------
 
 
 def _model_with_pace_curve() -> dict:
     """Minimal model + pace block: track_a/ToyCar/dry carries a curve."""
     model = _minimal_model()
-    model["schema_version"] = 3
     model["g2_lap_time_model"] = {
         "method": "uniform_scaled_lap_shares",
         "default_exponent": 2.0,

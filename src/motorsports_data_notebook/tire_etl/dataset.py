@@ -152,17 +152,18 @@ RATE_GAP_S = 1.0
 # Largest magnitude float16 represents; a channel with a finite value beyond
 # it stays float32 whatever its source.
 _FLOAT16_MAX = 65504.0
-TIMESERIES_KEY_COLUMNS = [
-    "session_id",
-    "timebase",
-    "family",
-    "lap_num",
-    "stint_id",
-    "sample_idx",
-    "t_session_s",
-    "t_lap_s",
-    "discard",
-]
+_TIMESERIES_KEY_TYPES = {
+    "session_id": pa.string(),
+    "timebase": pa.string(),
+    "family": pa.string(),
+    "lap_num": pa.int16(),
+    "stint_id": pa.int16(),
+    "sample_idx": pa.int32(),
+    "t_session_s": pa.float64(),
+    "t_lap_s": pa.float32(),
+    "discard": pa.bool_(),
+}
+TIMESERIES_KEY_COLUMNS = list(_TIMESERIES_KEY_TYPES)
 FAMILIES = ("gps", "accel", "gyro", "tpms", "surface", "controls", "drivetrain")
 _META_TIMEBASES = b"tire_etl.timebases"
 _META_KINEMATICS = b"tire_etl.kinematics"
@@ -375,21 +376,30 @@ def timeseries_metadata(path: Path) -> dict:
     }
 
 
-def _require_current_schema(path: Path, metadata: dict | None) -> None:
-    """Refuse a session file the current loaders cannot read correctly.
-
-    Only files written by this schema carry the ``timebase`` / ``family``
-    row groups the loaders filter on; an older file (every channel
-    resampled onto one clock) would be read as one timebase with the wrong
-    rates. Re-extract (``just tire-etl``) instead of reading it.
-    """
-    raw = (metadata or {}).get(_META_SCHEMA)
-    found = int(raw) if raw else None
+def _read_timeseries_schema(path: Path) -> pa.Schema:
+    """Read and validate the native-rate layout before projecting or filtering it."""
+    schema = pq.read_schema(path)
+    raw = (schema.metadata or {}).get(_META_SCHEMA)
+    expected = f"this code reads schema {TIMESERIES_SCHEMA_VERSION} only — re-extract the dataset"
+    try:
+        found = int(raw) if raw is not None else None
+    except ValueError as exc:
+        raise ValueError(f"{path.name}: malformed timeseries schema {raw!r}, {expected}") from exc
     if found != TIMESERIES_SCHEMA_VERSION:
         raise ValueError(
             f"{path.name}: timeseries schema {found if found is not None else 'missing'}, "
-            f"this code reads schema {TIMESERIES_SCHEMA_VERSION} only — re-extract the dataset"
+            f"{expected}"
         )
+    for name, expected_type in _TIMESERIES_KEY_TYPES.items():
+        indices = schema.get_all_field_indices(name)
+        if name == "discard" and not indices:
+            continue
+        if len(indices) != 1 or schema.field(indices[0]).type != expected_type:
+            raise ValueError(
+                f"{path.name}: invalid timeseries layout, expected one {name!r} column "
+                f"of type {expected_type} — re-extract the dataset"
+            )
+    return schema
 
 
 def read_timeseries(
@@ -402,20 +412,30 @@ def read_timeseries(
     """Read (part of) a session file: the key columns plus ``columns`` that
     exist, restricted to the given families / timebases (row groups the
     statistics rule out are skipped)."""
-    file_schema = pq.read_schema(path)
-    _require_current_schema(path, file_schema.metadata)
-    schema_names = file_schema.names
+    schema = _read_timeseries_schema(path)
+    return _read_timeseries(path, schema, columns=columns, families=families, timebases=timebases)
+
+
+def _read_timeseries(
+    path: Path,
+    schema: pa.Schema,
+    *,
+    columns: Iterable[str] | None,
+    families: Iterable[str] | None,
+    timebases: Iterable[str] | None = None,
+) -> pa.Table:
+    schema_names = schema.names
     cols: list[str] | None = None
     if columns is not None:
         wanted = list(columns)
         cols = [c for c in TIMESERIES_KEY_COLUMNS if c in schema_names]
         cols += [c for c in wanted if c in schema_names and c not in cols]
     filters: list[tuple] = []
-    if families is not None and "family" in schema_names:
+    if families is not None:
         filters.append(("family", "in", list(families)))
-    if timebases is not None and "timebase" in schema_names:
+    if timebases is not None:
         filters.append(("timebase", "in", list(timebases)))
-    return pq.read_table(path, columns=cols, filters=filters or None)
+    return pq.read_table(path, schema=schema, columns=cols, filters=filters or None)
 
 
 def load_group(
@@ -429,13 +449,11 @@ def load_group(
     path = timeseries_path(dataset_root, session_id)
     if path is None:
         return None
-    names = pq.read_schema(path).names
-    if "family" not in names:
-        return None
-    chans = family_columns(names, family)
+    schema = _read_timeseries_schema(path)
+    chans = family_columns(schema.names, family)
     if columns is not None:
         chans = [c for c in columns if c in chans]
-    tbl = read_timeseries(path, columns=chans, families=[family])
+    tbl = _read_timeseries(path, schema, columns=chans, families=[family])
     return tbl if len(tbl) else None
 
 
