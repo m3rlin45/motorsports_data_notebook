@@ -475,6 +475,9 @@ the A050 front 12.4 instead of 7.1 in the wet. §3 distinguishes labels
 available at scoring time.
 
 ### 2.12 Lap simulation (#202–#208)
+For pinned M0 experiments see [the shared telemetry guide](telemetry.md)
+and [the paired comparison](telemetry_results.md). Keep their workspaces
+separate from the usual calculator and simulation caches.
 
 The Python solver produces pace tables offline. Calculators read the
 resulting entries (§2.7). Run gates with `just tire-lapsim <command>`.
@@ -923,10 +926,17 @@ The source survives as a reporting label.
   pit lane and out- and in-laps. Set vehicle acceleration to zero at
   standstill. Beyond 15 m from the line or on a layout lacking a track,
   use ground coordinates with zero grade and bank.
-- Interpolate gaps ≤1 s and hold edges for ≤1 s. Longer gaps and marked
-  GPS spikes remain holes. No layout or GPS geometry excludes a session
+- Interpolate gaps ≤1 s only inside a continuous native segment. Never
+  extend speed beyond GPS acquisition. Standstill requires a finite
+  measured speed. Longer gaps and marked GPS spikes remain holes.
+  No layout or GPS geometry excludes a session
   from this fit. Record `heat_input.frame_fallbacks`. A missing sessions
   table raises `HeatFrameError`.
+- IMU rows without speed outside the native GPS acquisition
+  span of their recorded stint retain their missing values and source flags.
+  The span includes removed GPS fixes. These outer rows cannot add rolling
+  heat or veto the lap's observed heat. Hard rejects veto heat everywhere.
+  Interior missing speed and missing derived motion also veto heat.
 - Keep `--heat-frame sensor` for comparisons. An absent model frame
   means sensor. `attach_lap_heat` reads the supplied model. Cache by
   frame, track bytes and implementation. Do not score mismatched folds.

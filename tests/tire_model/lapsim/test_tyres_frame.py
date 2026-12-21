@@ -126,7 +126,7 @@ class TestSessionSeries:
 
 class TestOnClock:
     def _series(self, **over) -> tf.TyresSeries:  # type: ignore[no-untyped-def]
-        t = np.array([0.0, 0.04, 0.08, 0.12, 5.0, 5.04, 5.4, 5.44, 5.48])
+        t = np.array([0.0, 0.04, 0.08, 0.12, 5.0, 5.04, 5.12, 5.20, 5.28])
         fields = dict(
             t=t,
             seg=np.array([0, 0, 0, 0, 0, 1, 1, 1, 1]),
@@ -145,24 +145,61 @@ class TestOnClock:
         assert on.tolist() == [True, True, True, False]  # the nearer fix's
 
     def test_a_short_stretch_without_a_value_is_bridged(self) -> None:
-        lat, lng, _ = tf.on_clock(self._series(), np.array([5.02, 5.26, 5.48]))
-        assert np.allclose(lat, [1.0, 1.5, 2.0]) and np.allclose(lng, [0.0, 0.2, 0.4])
+        lat, lng, _ = tf.on_clock(self._series(), np.array([5.10, 5.16, 5.28]))
+        assert np.allclose(lat, [1.25, 1.5, 2.0]) and np.allclose(lng, [0.1, 0.2, 0.4])
 
     def test_a_discarded_fix_is_never_bridged(self) -> None:
         hard = np.zeros(9, dtype=bool)
         hard[6] = True
-        lat, lng, _ = tf.on_clock(self._series(hard=hard), np.array([5.26, 5.02]))
+        lat, lng, _ = tf.on_clock(self._series(hard=hard), np.array([5.16, 5.04]))
         assert np.isnan(lat[0]) and np.isnan(lng[0]) and np.isfinite(lat[1])
+
+    def test_a_hard_fix_is_excluded_even_with_finite_values(self) -> None:
+        hard = np.zeros(9, dtype=bool)
+        hard[1] = True
+        lat, lng, on = tf.on_clock(self._series(hard=hard), np.array([0.0, 0.02, 0.04, 0.06, 0.08]))
+        assert np.isfinite(lat).tolist() == [True, False, False, False, True]
+        assert np.array_equal(np.isfinite(lng), np.isfinite(lat))
+        assert on.tolist() == [True, False, False, False, True]
 
     def test_a_long_gap_is_a_hole(self) -> None:
         lat, lng, on = tf.on_clock(self._series(), np.array([2.0, 4.5]))
         assert np.isnan(lat).all() and np.isnan(lng).all() and not on.any()
 
-    def test_the_edges_hold_by_a_little_and_no_further(self) -> None:
-        lat, lng, on = tf.on_clock(self._series(), np.array([-0.5, 6.2, -1.5, 7.0]))
-        assert np.allclose(lat[:2], [0.0, 2.0]) and np.allclose(lng[:2], [0.0, 0.4])
-        assert on[:2].tolist() == [True, False]
-        assert np.isnan(lat[2:]).all() and np.isnan(lng[2:]).all()
+    def test_no_hold_beyond_the_native_edges_or_across_a_segment_boundary(self) -> None:
+        lat, lng, on = tf.on_clock(self._series(), np.array([-0.02, 5.30, 5.02]))
+        assert np.isnan(lat).all() and np.isnan(lng).all() and not on.any()
+
+    def test_fills_only_bounded_derived_holes_in_native_coverage(self) -> None:
+        t = np.arange(101) * 0.04
+        values = np.full(len(t), np.nan)
+        values[[8, 20, 60]] = [1.0, 2.0, 3.0]
+        series = self._series(
+            t=t,
+            seg=np.zeros(len(t), dtype=int),
+            lat_g=values,
+            long_g=values * 2,
+            on_line=values == 1.0,
+            hard=np.zeros(len(t), dtype=bool),
+        )
+        q = np.array([-0.02, 0.0, 0.32, 0.56, 0.80, 0.90, 1.6, 2.40, 3.2, 3.6, 4.02])
+        lat, lng, on = tf.on_clock(series, q)
+        expected = np.array([np.nan, 1.0, 1.0, 1.5, 2.0, np.nan, np.nan, 3.0, 3.0, np.nan, np.nan])
+        np.testing.assert_allclose(lat, expected)
+        np.testing.assert_allclose(lng, 2 * expected)
+        assert on.tolist() == [
+            False,
+            True,
+            True,
+            False,
+            False,
+            False,
+            False,
+            False,
+            False,
+            False,
+            False,
+        ]
 
 
 class TestTyresKinematics:
@@ -198,10 +235,10 @@ class TestTyresKinematics:
         # the sensor verdict stays beside, as a label only
         kind = np.asarray(out.column("sensor_source").to_numpy(zero_copy_only=False)).astype(str)
         assert (kind == "imu").all()
-        held = (t > 19.98) & (t < 20.6)  # the last usable value is about 0.25 s before the last fix
+        held = (t > 19.8) & (t < t_gps[-1])  # derivative support ends before acquisition
         assert np.isfinite(lat[held]).all() and (src[held] == tf.TYRES).all()
         assert np.allclose(lat[held], lat[inside][-1], rtol=1e-3)
-        moving_no_gps = (t > 20.8) & (t < 22.0)
+        moving_no_gps = (t > t_gps[-1]) & (t < 22.0)
         assert (src[moving_no_gps] == tf.DISCARD).all() and np.isnan(lat[moving_no_gps]).all()
         standing = t > 22.5
         assert (src[standing] == tf.TYRES).all() and (lat[standing] == 0.0).all()
@@ -211,3 +248,205 @@ class TestTyresKinematics:
         monkeypatch.setattr(geo, "load_session_geometry", lambda root, sid, lay: None)
         kin = pa.table({"t_session_s": [0.0], "speed_ms": [0.0]})
         assert tf.tyres_kinematics(Path("."), "s", kin, "circle", None) is None
+
+
+def test_projections_share_edges_gaps_stint_boundaries_and_hard_fixes() -> None:
+    t = np.array([0.0, 0.04, 0.08, 0.12, 0.40, 0.44, 0.48, 0.52])
+    geom = _geometry(t, speed=0.0)
+    geom.seg = np.array([0, 0, 1, 1, 2, 2, 2, 2])
+    geom.course[:] = np.nan
+    geom.discard[5] = True
+    series = tf.session_series(geom, None)
+    q = np.array(
+        [-0.02, 0.0, 0.02, 0.04, 0.06, 0.08, 0.10, 0.26, 0.40, 0.44, 0.46, 0.50, 0.52, 0.54]
+    )
+    lat, lng, _ = tf.on_clock(series, q)
+    valid = np.ones(len(q), dtype=bool)
+    valid[[9, 10]] = False  # both the hard fix and a bracket crossing it
+    valid[[0, 4, 7, 13]] = False  # edges, segment boundary and long gap
+    np.testing.assert_array_equal(np.isfinite(lat), valid)
+    np.testing.assert_array_equal(np.isfinite(lng), valid)
+
+    # The output clock can independently reject a bracket which the position
+    # clock accepts. This applies even at standstill and before a table is
+    # written, since the optimized pace and heat paths consume these rows.
+    from motorsports_data_notebook.tire_model.lapsim.session_lay import lay_base, lay_on
+
+    hard = np.isin(q, [0.02, 0.44, 0.50])
+    speed = np.where(np.isin(q, [0.44, 0.50, 0.54]), 0.0, V)
+    kin = pa.table(
+        {
+            "t_session_s": q,
+            "speed_ms": speed,
+            "lat_source": ["imu"] * len(q),
+            "hard_discard": hard,
+        }
+    )
+    track = _track()
+    direct = tf.laid_columns(geom, kin, track)
+    base = lay_base(geom, kin)
+    assert base is not None and direct is not None
+    expected_gone = (~valid & (speed == V)) | hard
+    np.testing.assert_array_equal(direct[3], expected_gone)
+    np.testing.assert_array_equal(np.isfinite(direct[0]), ~expected_gone)
+    np.testing.assert_array_equal(np.isfinite(direct[1]), ~expected_gone)
+    np.testing.assert_array_equal(direct[2], valid & ~hard)
+    for compiled in (False, True):
+        cached = lay_on(base, track, compiled=compiled)
+        assert cached is not None
+        for expected, observed in zip(direct, cached):
+            assert expected.dtype == observed.dtype and expected.tobytes() == observed.tobytes()
+
+
+def test_fast_moving_missing_speed_at_derivative_edges() -> None:
+    from motorsports_data_notebook.tire_model.lapsim.session_lay import lay_base, lay_on
+
+    t = np.arange(101) * 0.04
+    speed = 43.0
+    geom = _geometry(t, speed=speed)
+    theta = t * speed / R
+    geom.course = theta + np.pi / 2
+    geom.x, geom.y = R * np.sin(theta), R * np.cos(theta)
+    # Lag alignment gives no speed or course at the recording's edges.
+    geom.speed[[0, 1, -2, -1]] = np.nan
+    geom.course[[0, 1, -2, -1]] = np.nan
+    series = tf.session_series(geom, None)
+    assert np.isnan(series.lat_g[[0, -1]]).all()
+    assert np.isnan(series.long_g[[0, -1]]).all()
+
+    q = np.array([-1.2, -0.02, 0.0, 0.02, 2.0, 3.98, 4.0, 4.02, 5.2, 5.3])
+    kin = pa.table(
+        {
+            "t_session_s": q,
+            "speed_ms": [np.nan] * 9 + [0.0],
+            "hard_discard": [False] * len(q),
+        }
+    )
+    track = _track()
+    direct = tf.laid_columns(geom, kin, track)
+    base = lay_base(geom, kin)
+    assert direct is not None and base is not None
+    expected = bankmod.to_tyres_frame(speed**2 / R / G, BANK)
+    np.testing.assert_allclose(direct[0][2:7], expected, rtol=1e-3)
+    np.testing.assert_allclose(direct[1][2:7], GRADE, atol=1e-8)
+    assert direct[3].tolist() == [
+        True,
+        True,
+        False,
+        False,
+        False,
+        False,
+        False,
+        True,
+        True,
+        False,
+    ]
+    assert np.isnan(direct[0][[0, 1, 7, 8]]).all()
+    assert direct[0][-1] == direct[1][-1] == 0.0  # observed standstill
+    for compiled in (False, True):
+        cached = lay_on(base, track, compiled=compiled)
+        assert cached is not None
+        for expected_column, observed_column in zip(direct, cached):
+            assert expected_column.tobytes() == observed_column.tobytes()
+
+
+def test_derived_edges_stop_at_native_barriers() -> None:
+    from motorsports_data_notebook.tire_model.lapsim.session_lay import lay_base, lay_on
+
+    # One continuous clock with a stint boundary, a native dropout, hard rows,
+    # and a removed GPS spike. One rejected duplicate has the same time as a
+    # retained GPS row. Enough data on each side support centered differences.
+    t = np.arange(401) * 40 / 1000
+    t = t[~(((t > 4.0) & (t < 4.4)) | (t == 12.0))]
+    geom = _geometry(t)
+    geom.stint_id = (t >= 2.0).astype(int)
+    geom.seg = (t >= 4.4).astype(int)
+    geom.discard = (t >= 7.0) & (t <= 7.4)
+    geom.t_implausible = np.array([12.0, 14.0])
+    q = np.array(
+        [
+            1.96,
+            1.98,
+            2.0,
+            4.0,
+            4.2,
+            4.4,
+            6.96,
+            7.0,
+            7.4,
+            7.44,
+            11.96,
+            11.98,
+            12.0,
+            12.02,
+            12.04,
+            13.96,
+            14.0,
+            14.04,
+        ]
+    )
+    series = tf.session_series(geom, None)
+    lat, lng, _ = tf.on_clock(series, q)
+    valid = np.array(
+        [
+            True,
+            False,
+            True,
+            True,
+            False,
+            True,
+            True,
+            False,
+            False,
+            True,
+            True,
+            False,
+            False,
+            False,
+            True,
+            True,
+            False,
+            True,
+        ]
+    )
+    np.testing.assert_array_equal(np.isfinite(lat), valid)
+    np.testing.assert_array_equal(np.isfinite(lng), valid)
+    np.testing.assert_allclose(lat[valid], V**2 / R / G)
+    assert not geom.discard[t == 14.0].any()  # geometry's native verdict stays intact
+
+    kin = pa.table({"t_session_s": q, "speed_ms": np.where(valid, V, 0.0)})
+    track = _track()
+    direct = tf.laid_columns(geom, kin, track)
+    base = lay_base(geom, kin)
+    assert direct is not None and base is not None
+    # An actual stop can fill a soft hole, but explicit GPS rejections win.
+    expected_gone = np.isin(q, [7.0, 7.4, 11.98, 12.0, 12.02, 14.0])
+    np.testing.assert_array_equal(direct[3], expected_gone)
+    for compiled in (False, True):
+        cached = lay_on(base, track, compiled=compiled)
+        assert cached is not None
+        for expected, observed in zip(direct, cached):
+            assert expected.tobytes() == observed.tobytes()
+
+
+def test_frame_alignment_cannot_restore_missing_inertial():
+    from motorsports_data_notebook.tire_model.lapsim import frame
+
+    q = np.array([0.02, 0.06, 0.10, 0.20, 0.42, 0.46, 0.50])
+    geom = _geometry(q)
+    geom.stint_id = np.array([1, 1, 2, 2, 2, 2, 2])
+    geom.discard[-1] = True
+    t = np.array([0.0, 0.04, 0.08, 0.12, 0.40, 0.44, 0.48, 0.52])
+    imu = frame.Inertial(
+        t,
+        np.full(len(t), V),
+        np.ones(len(t)),
+        np.ones(len(t)),
+        np.array(["imu"] * len(t)),
+        np.array([1, 1, 2, 2, 2, 2, 2, 2]),
+    )
+    imu.lat_g[-2] = np.nan
+    lat, lng, valid = frame._accel_on_position_clock(geom, imu, 0.0)
+    assert valid.tolist() == [True, False, True, False, True, False, False]
+    assert np.array_equal(np.isfinite(lat), valid)
+    assert np.array_equal(np.isfinite(lng), valid)

@@ -17,10 +17,9 @@ import pyarrow.parquet as pq
 import scipy.optimize  # type: ignore[import-untyped]
 
 from ..tire_etl import amedas as _amedas
+from ..tire_etl.telemetry import TelemetryReader
 from ..tire_etl.paths import (
     default_dataset_root,
-    laps_dir,
-    sessions_dir,
     weather_dir,
 )
 from . import wetness as _wetness
@@ -103,6 +102,15 @@ def _build_warmup_table(
 
     root = Path(dataset_root) if dataset_root else default_dataset_root()
 
+    telemetry = TelemetryReader(root)
+    provenance = {
+        "release_id": telemetry.release_id,
+        "mode": telemetry.mode,
+        "signature": telemetry.signature,
+        "calibration_id": telemetry.calibration_id,
+        "selection_version": 1,
+    }
+    logger.info("Warmup measurement and selection provenance %s", provenance)
     laps = _load_filtered_laps(root)
     if exclude_session_ids:
         before = len(laps)
@@ -249,6 +257,7 @@ def _build_warmup_table(
         raw_car_entries=raw_car_entries,
     )
 
+    model["telemetry"] = provenance
     if write_artifacts:
         model = _write_artifacts(root, model)
 
@@ -289,25 +298,14 @@ def _load_filtered_laps(root: Path) -> pd.DataFrame:
 
     # Inside a holdout's worker the frame but the drift mask is of every
     # session's own files: kept for the run; the mask is the fold's own.
-    kept, drift = of_run(("filtered_laps", str(Path(root).resolve())), but_drift)
+    kept, drift = of_run(("filtered_laps", TelemetryReader(root).signature), but_drift)
     out = mask_corner_sessions(kept, drifting_flags(root)) if drift else kept
     return out.copy() if out is kept else out
 
 
 def _read_laps(root: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
-    laps_files = sorted((laps_dir(root)).glob("*.parquet"))
-    sessions_files = sorted((sessions_dir(root)).glob("*.parquet"))
-    if not laps_files or not sessions_files:
-        raise FileNotFoundError(
-            f"No laps/sessions parquets under {root}. Run `just tire-refresh` first."
-        )
-    laps = pa.concat_tables(
-        [pq.read_table(f) for f in laps_files], promote_options="default"
-    ).to_pandas()
-    sessions = pa.concat_tables(
-        [pq.read_table(f) for f in sessions_files], promote_options="default"
-    ).to_pandas()
-    return laps, sessions
+    reader = TelemetryReader(root)
+    return reader.laps().to_pandas(), reader.sessions().to_pandas()
 
 
 def _filtered_laps(laps: pd.DataFrame, sessions: pd.DataFrame) -> pd.DataFrame:

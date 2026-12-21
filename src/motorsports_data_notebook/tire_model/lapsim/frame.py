@@ -11,7 +11,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from ...tire_etl.kinematics import G_MS2, load_kinematics
+from ...tire_etl.kinematics import G_MS2
+from ...tire_etl.telemetry import continuous_on_clock, continuous_segments, load_kinematics
 from ..heat_input import ShareParams
 from . import geometry as geo
 from . import track as trk
@@ -47,6 +48,8 @@ def ground_series(geom: geo.SessionGeometry) -> tuple[np.ndarray, np.ndarray]:
     with np.errstate(invalid="ignore"):
         lat = geom.speed * _rate(geom.course) / G_MS2
         lng = _rate(geom.speed) / G_MS2
+    lat[geom.discard] = np.nan
+    lng[geom.discard] = np.nan
     return np.asarray(lat), np.asarray(lng)
 
 
@@ -60,6 +63,18 @@ class Inertial:
     lat_g: np.ndarray
     long_g: np.ndarray
     source: np.ndarray  # per row, the loader's sensor verdict or discard
+    stint_id: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=int))
+
+    @property
+    def stints(self) -> np.ndarray:
+        return (
+            self.stint_id if len(self.stint_id) == len(self.t) else np.zeros(len(self.t), dtype=int)
+        )
+
+    def smooth(self, values: np.ndarray, half_width: float) -> np.ndarray:
+        segments = continuous_segments(self.t, self.source, self.stints)
+        smooth = geo.nan_window_mean(values, self.t, half_width, segments=segments)
+        return np.where(np.isfinite(values), smooth, np.nan)
 
     @property
     def is_imu(self) -> np.ndarray:
@@ -84,6 +99,11 @@ def load_inertial(root: Path, session_id: str) -> Inertial | None:
         lat_g=_col("lat_g")[order],
         long_g=_col("long_g")[order],
         source=src[order],
+        stint_id=(
+            _col("stint_id")[order]
+            if "stint_id" in kin.column_names
+            else np.zeros(len(t), dtype=int)
+        ),
     )
 
 
@@ -149,11 +169,24 @@ def _accel_on_position_clock(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     half = GROUND_SMOOTH_S / 2.0
     at = geom.t + delay_s
-    lat = np.interp(at, inertial.t, geo.nan_window_mean(inertial.lat_g, inertial.t, half))
-    lng = np.interp(at, inertial.t, geo.nan_window_mean(inertial.long_g, inertial.t, half))
-    imu = np.interp(at, inertial.t, inertial.is_imu.astype(float)) > 0.999
-    imu &= (at >= inertial.t[0]) & (at <= inertial.t[-1])
-    return lat, lng, imu
+    lat_s = inertial.smooth(inertial.lat_g, half)
+    lng_s = inertial.smooth(inertial.long_g, half)
+    query_stint = geom.stint_id if len(geom.stint_id) == len(at) else None
+
+    def align(values: np.ndarray) -> np.ndarray:
+        return continuous_on_clock(
+            at,
+            inertial.t,
+            values,
+            source=inertial.source,
+            stint=inertial.stints,
+            rejected=~inertial.is_imu,
+            query_stint=query_stint,
+        )
+
+    lat, lng = align(lat_s), align(lng_s)
+    imu = ~geom.discard & np.isfinite(lat) & np.isfinite(lng)
+    return np.where(imu, lat, np.nan), np.where(imu, lng, np.nan), imu
 
 
 def session_frame(
@@ -171,7 +204,7 @@ def session_frame(
     delay = trk.accel_delay(
         geom,
         inertial.t,
-        geo.nan_window_mean(inertial.lat_g, inertial.t, trk.INERTIAL_SMOOTH_S / 2.0),
+        inertial.smooth(inertial.lat_g, trk.INERTIAL_SMOOTH_S / 2.0),
         inertial.is_imu,
     )
     if not np.isfinite(delay) or inertial.t.size < 2:

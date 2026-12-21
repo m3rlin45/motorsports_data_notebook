@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -436,7 +437,9 @@ def _lap_rows(ts: pa.Table, lap_num: int) -> pa.Table:
     return ts.filter(pc.equal(ts.column("lap_num"), lap_num))
 
 
-def _gps_reference(ts: pa.Table) -> dict | None:
+def _gps_reference(
+    ts: pa.Table, *, strict: bool = False, intervals: tuple[np.ndarray, np.ndarray] | None = None
+) -> dict | None:
     """GPS position + speed of ``ts`` (one lap or the session) as reference
     arrays on the speed clock; None without usable GPS."""
     t_v, v = channel_series(ts, "speed_ms", "t_session_s")
@@ -447,7 +450,29 @@ def _gps_reference(ts: pa.Table) -> dict | None:
     t_v, v = _sorted_series(t_v, v)
     la_i = np.interp(t_v, *_sorted_series(t_la, la))
     lo_i = np.interp(t_v, *_sorted_series(t_lo, lo))
-    a_lat, a_long, yaw = position_kinematics(t_v, la_i, lo_i, v)
+    if strict:
+        from .telemetry import GPS_GAP_S, _interval_crossed, offline_values
+
+        assert intervals is not None
+        la_i = offline_values(t_v, *_sorted_series(t_la, la), intervals=intervals)
+        lo_i = offline_values(t_v, *_sorted_series(t_lo, lo), intervals=intervals)
+        ok = np.isfinite(la_i) & np.isfinite(lo_i) & _plausible_fixes(t_v, la_i, lo_i)
+        cut = np.r_[
+            True,
+            (np.diff(t_v) > GPS_GAP_S)
+            | (ok[1:] != ok[:-1])
+            | _interval_crossed(t_v[:-1], t_v[1:], intervals),
+            True,
+        ]
+        edges = np.flatnonzero(cut)
+        a_lat, a_long, yaw = (np.full(len(t_v), np.nan) for _ in range(3))
+        for first, last in zip(edges[:-1], edges[1:]):
+            if ok[first] and last - first >= 5:
+                a_lat[first:last], a_long[first:last], yaw[first:last] = position_kinematics(
+                    t_v[first:last], la_i[first:last], lo_i[first:last], v[first:last]
+                )
+    else:
+        a_lat, a_long, yaw = position_kinematics(t_v, la_i, lo_i, v)
     return {
         "t": t_v,
         "v": v,
@@ -774,16 +799,24 @@ def _kin_part(
     speed: tuple[np.ndarray, np.ndarray],
     yaw_imu: tuple[np.ndarray, np.ndarray] | None,
     gps: dict | None,
+    interpolate: Callable[[np.ndarray, np.ndarray, np.ndarray], np.ndarray] = _interp_series,
 ) -> pa.Table:
     """Rows of the kinematics table on ``base``'s clock from one source."""
     n = len(t_b)
     t_v, v = speed
-    spd = _interp_series(t_b, t_v, v) if t_v.size else np.full(n, np.nan)
-    yaw = _interp_series(t_b, gps["t"], gps["yaw"]) if gps is not None else np.full(n, np.nan)
+    speed_interp = _interp_series if source == DISCARD else interpolate
+    spd = speed_interp(t_b, t_v, v) if t_v.size else np.full(n, np.nan)
+    yaw = interpolate(t_b, gps["t"], gps["yaw"]) if gps is not None else np.full(n, np.nan)
     yaw_src = _repeated("gps_position" if gps is not None else "none", n)
     if yaw_imu is not None and yaw_imu[0].size >= 2:
         have = _nearest_distance(yaw_imu[0], t_b) <= COVERAGE_TOL_S
-        yaw = np.where(have, np.interp(t_b, *yaw_imu), yaw)
+        candidate = (
+            np.interp(t_b, *yaw_imu)
+            if interpolate is _interp_series
+            else interpolate(t_b, *yaw_imu)
+        )
+        have &= np.isfinite(candidate)
+        yaw = np.where(have, candidate, yaw)
         yaw_src = pc.if_else(pa.array(have), _repeated("imu", n), yaw_src)
     cols: dict = {"t_session_s": pa.array(t_b, type=pa.float64())}
     for key, typ in (("lap_num", pa.int16()), ("stint_id", pa.int16()), ("t_lap_s", pa.float32())):
@@ -799,14 +832,40 @@ def _kin_part(
     return pa.table(cols)
 
 
-def session_kinematics(ts: pa.Table, verdict: KinematicsVerdict) -> pa.Table | None:
+def session_kinematics(
+    ts: pa.Table, verdict: KinematicsVerdict, *, strict: bool = False
+) -> pa.Table | None:
     """Put validated acceleration, yaw and speed on the selected sensor clock in each window.
     Discarded windows carry NaN accelerations.
     """
     names = set(ts.schema.names)
     if "t_session_s" not in names:
         return None
-    gps = _gps_reference(ts) if {"speed_ms", "gps_lat", "gps_lon"} <= names else None
+    intervals: tuple[np.ndarray, np.ndarray] = (np.zeros(0), np.zeros(0))
+    interpolate = _interp_series
+    if strict:
+        from .telemetry import offline_values
+
+        starts = np.flatnonzero(np.fromiter(verdict.windows, dtype="U1") == "D").astype(float)
+        starts = (starts + verdict.window_first) * verdict.window_s
+        ends = starts + verdict.window_s
+        if "stint_id" in names and "speed_ms" in names:
+            base = ts.filter(pc.is_valid(ts.column("speed_ms"))).sort_by("t_session_s")
+            t = base.column("t_session_s").to_numpy(zero_copy_only=False)
+            stint = base.column("stint_id").to_numpy(zero_copy_only=False)
+            transitions = t[1:][stint[1:] != stint[:-1]]
+            starts = np.sort(np.r_[starts, transitions])
+            ends = np.sort(np.r_[ends, transitions])
+        intervals = (starts, ends)
+
+        def interpolate(t_out, t_in, x_in):
+            return offline_values(t_out, t_in, x_in, intervals=intervals)
+
+    gps = (
+        _gps_reference(ts, strict=strict, intervals=intervals)
+        if {"speed_ms", "gps_lat", "gps_lon"} <= names
+        else None
+    )
     speed = _sorted_series(*channel_series(ts, "speed_ms", "t_session_s"))
     yaw_imu = None
     if verdict.gyro_source == "imu" and "yaw_rate_dps" in names:
@@ -818,14 +877,14 @@ def session_kinematics(ts: pa.Table, verdict: KinematicsVerdict) -> pa.Table | N
     def _gps_series(source: str, t_out: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
         if source == "gps_channel" and {"gps_lat_g", "gps_long_g"} <= names:
             return (
-                _interp_series(t_out, *channel_series(ts, "gps_lat_g", "t_session_s")),
-                _interp_series(t_out, *channel_series(ts, "gps_long_g", "t_session_s")),
+                interpolate(t_out, *channel_series(ts, "gps_lat_g", "t_session_s")),
+                interpolate(t_out, *channel_series(ts, "gps_long_g", "t_session_s")),
             )
         if gps is None:
             return None
         return (
-            _interp_series(t_out, gps["t"], gps["lat"]),
-            _interp_series(t_out, gps["t"], gps["long"]),
+            interpolate(t_out, gps["t"], gps["lat"]),
+            interpolate(t_out, gps["t"], gps["long"]),
         )
 
     src = verdict.accel_source
@@ -846,10 +905,14 @@ def session_kinematics(ts: pa.Table, verdict: KinematicsVerdict) -> pa.Table | N
             if windowed:
                 keep = verdict.window_codes(tl) == b"I"
                 tl, xl = tl[keep], xl[keep]
-            long = _imu_long_on_clock(t_b, tl, xl, require_nearby=angle is not None)
+            long = (
+                interpolate(t_b, tl, xl)
+                if strict
+                else _imu_long_on_clock(t_b, tl, xl, require_nearby=angle is not None)
+            )
             if angle is not None:
                 lat, long = _rotate_horizontal(lat, long, angle)
-            parts.append(_kin_part(base, t_b, lat, long, src, speed, yaw_imu, gps))
+            parts.append(_kin_part(base, t_b, lat, long, src, speed, yaw_imu, gps, interpolate))
         elif not windowed:
             return None
     if "speed_ms" in names and speed[0].size:
@@ -877,7 +940,7 @@ def session_kinematics(ts: pa.Table, verdict: KinematicsVerdict) -> pa.Table | N
                     source = DISCARD
                 else:
                     lat, long = series
-            parts.append(_kin_part(sub, t_s, lat, long, source, speed, yaw_imu, gps))
+            parts.append(_kin_part(sub, t_s, lat, long, source, speed, yaw_imu, gps, interpolate))
     if not parts:
         return None
     out = parts[0] if len(parts) == 1 else pa.concat_tables(parts)
@@ -898,23 +961,10 @@ KINEMATICS_COLUMNS = [
 
 
 def load_kinematics(dataset_root: Path, session_id: str) -> pa.Table | None:
-    """The session's validated kinematics (see :func:`session_kinematics`)
-    from its timeseries file and the verdict stored in it; None when the
-    session has no file, no verdict (pre-schema-7 file) or no usable series.
-    """
-    from .dataset import read_timeseries, timeseries_metadata, timeseries_path
+    """Read the session's validated kinematics through the shared telemetry reader."""
+    from .telemetry import load_kinematics as read_kinematics
 
-    path = timeseries_path(dataset_root, session_id)
-    if path is None:
-        return None
-    meta = timeseries_metadata(path)
-    if not meta["kinematics"]:
-        return None
-    verdict = KinematicsVerdict.from_json(meta["kinematics"])
-    ts = read_timeseries(path, columns=KINEMATICS_COLUMNS, families=["gps", "accel", "gyro"])
-    if len(ts) == 0:
-        return None
-    return session_kinematics(ts, verdict)
+    return read_kinematics(dataset_root, session_id)
 
 
 def score_chosen(ts: pa.Table, verdict: KinematicsVerdict) -> dict[str, AxisCheck]:

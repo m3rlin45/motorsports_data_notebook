@@ -46,6 +46,7 @@ def bin_1s(
     *,
     g_clip: float = DEFAULT_G_CLIP,
     phase_s: float = 0.0,
+    hard_invalid: bool = False,
 ) -> LapBins:
     """The samples with ``t_start ≤ t < t_end`` as 1 s means."""
     t = np.asarray(t, float)
@@ -54,7 +55,14 @@ def bin_1s(
     lng = np.asarray(long_g, float)
     lap_time = float(t_end - t_start)
     n = max(int(np.ceil(lap_time + phase_s - 1e-9)), 1)
-    keep = (t >= t_start) & (t < t_end) & np.isfinite(v) & np.isfinite(lat) & np.isfinite(lng)
+    keep = (
+        (not hard_invalid)
+        & (t >= t_start)
+        & (t < t_end)
+        & np.isfinite(v)
+        & np.isfinite(lat)
+        & np.isfinite(lng)
+    )
     b = np.clip(np.floor(t[keep] - t_start + phase_s).astype(np.int64), 0, n - 1)
     lat = np.clip(lat[keep], -g_clip, g_clip)
     lng = np.clip(lng[keep], -g_clip, g_clip)
@@ -114,9 +122,11 @@ def series_heat(
     share: ShareParams,
     t_start: float,
     t_end: float,
+    *,
+    hard_invalid: bool = False,
 ) -> np.ndarray:
     """:func:`lap_heat` of :func:`bin_1s` of a series."""
-    return lap_heat(bin_1s(t, v, lat_g, long_g, t_start, t_end), share)
+    return lap_heat(bin_1s(t, v, lat_g, long_g, t_start, t_end, hard_invalid=hard_invalid), share)
 
 
 #: A simulated lap is put on a clock this fine before it is binned, so

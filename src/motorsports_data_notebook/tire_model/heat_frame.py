@@ -22,6 +22,10 @@ FRAMES = (SENSOR, TYRES)
 
 logger = logging.getLogger(__name__)
 
+OUTSIDE_HEAT_CLOCK = "outside_heat_clock"
+GPS_HEAT_REJECTED = "gps_heat_rejected"
+HEAT_CLOCK_FLAGS = ("hard_discard", OUTSIDE_HEAT_CLOCK, GPS_HEAT_REJECTED)
+
 _STATE: dict[str, Any] = {"frame": TYRES, "tracks_dir": None}
 # per (dataset root, tracks dir): session -> layout, and layout -> track (or None)
 _LAYOUTS: dict[str, dict[str, str]] = {}
@@ -202,14 +206,78 @@ class HeatInputs:
     root: str = ""
 
 
+def _heat_clock_flags(kin: "pa.Table", geom: "SessionGeometry") -> "pa.Table":
+    """Classify unsupported IMU rows using the native acquisition clock.
+
+    With finite speed a row could advance the thermal clock. A row without
+    speed is outside only beyond the recorded GPS span of its stint, or the
+    session span if there are no stint labels. All removed native fixes are
+    part of the acquisition bounds.
+    """
+    import numpy as np
+    import pyarrow as pa
+
+    from .lapsim.tyres_frame import native_heat_rejections
+
+    if len(geom) < 2 or "speed_ms" not in kin.column_names:
+        return kin
+    t = kin.column("t_session_s").to_numpy(zero_copy_only=False)
+    speed = kin.column("speed_ms").to_numpy(zero_copy_only=False)
+    times = np.r_[geom.t, geom.t_implausible]
+    times = times[np.isfinite(times)]
+    outside = np.zeros(len(kin), dtype=bool)
+    if geom.native_stint_spans and "stint_id" in kin.column_names:
+        stint = kin.column("stint_id").to_numpy(zero_copy_only=False)
+        for st, (a, b) in geom.native_stint_spans.items():
+            outside |= (stint == st) & ((t < a) | (t > b))
+    elif len(times):
+        outside = (t < times.min()) | (t > times.max())
+    outside &= np.isfinite(t) & ~np.isfinite(speed)
+    return kin.append_column(OUTSIDE_HEAT_CLOCK, pa.array(outside)).append_column(
+        GPS_HEAT_REJECTED, pa.array(native_heat_rejections(geom, t))
+    )
+
+
+def heat_rejections(
+    speed: "np.ndarray",
+    lat: "np.ndarray",
+    lng: "np.ndarray",
+    moving: "np.ndarray",
+    gone: "np.ndarray | None",
+    hard: "np.ndarray | None",
+    outside: "np.ndarray | None",
+    gps_rejected: "np.ndarray | None",
+) -> "tuple[np.ndarray, np.ndarray, np.ndarray]":
+    """Hard rejections, unsupported outer rows and other unavailable heat.
+
+    A native rejection always vetoes heat, including at rest. Missing speed
+    or derived motion within the acquired span also vetoes heat.
+    Only unsupported outer rows without rolling time are exempt.
+    """
+    import numpy as np
+
+    discarded = np.zeros(len(speed), dtype=bool) if gone is None else gone
+    rejected = np.zeros_like(discarded) if hard is None else hard.copy()
+    if gps_rejected is not None:
+        rejected |= gps_rejected
+    unavailable = discarded.copy()
+    if outside is not None:
+        unavailable |= ~(np.isfinite(speed) & np.isfinite(lat) & np.isfinite(lng))
+    exterior = (
+        np.zeros_like(discarded) if outside is None else outside & unavailable & ~moving & ~rejected
+    )
+    return rejected, exterior, unavailable & ~rejected & ~exterior
+
+
 def heat_inputs(root: Path, session_id: str, frame: str | None = None) -> HeatInputs:
     """The session's :class:`HeatInputs` for heat in ``frame`` (the one in
     force when None): what is of its own files alone."""
-    from ..tire_etl.kinematics import load_kinematics
+    from ..tire_etl.telemetry import TelemetryReader
 
     frame = resolve(frame)
     sid = str(session_id)
-    kin = load_kinematics(Path(root), sid)
+    reader = TelemetryReader(Path(root))
+    kin = reader.kinematics(sid)
     where = str(Path(root).resolve())
     if kin is None or frame == SENSOR:
         return HeatInputs(sid, frame, kin, root=where)
@@ -219,6 +287,8 @@ def heat_inputs(root: Path, session_id: str, frame: str | None = None) -> HeatIn
     geom = None
     if layout is not None and layout in LAYOUTS:
         geom = load_session_geometry(Path(root), sid, layout)
+    if geom is not None:
+        kin = _heat_clock_flags(kin, geom)
     return HeatInputs(sid, frame, kin, layout, geom, where)
 
 

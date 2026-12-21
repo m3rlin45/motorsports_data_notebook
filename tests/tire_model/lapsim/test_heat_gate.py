@@ -170,3 +170,181 @@ class TestBinsBeforeTheShares:
         laps = pd.DataFrame({"session_id": "s", "lap_num": [3, 4], "car": "a car with no fit"})
         bins = heat_gate.sensor_lap_bins("root", laps)
         assert {source for _, source, _ in bins.values()} == {"gps"}
+
+
+@pytest.mark.parametrize(
+    "control",
+    [
+        "none",
+        "hard_outer",
+        "spike_outer",
+        "gap",
+        "native_discard",
+        "missing_speed",
+        "missing_derived",
+        "threshold",
+    ],
+)
+def test_outer_imu_rows_and_real_holes_use_the_same_heat_veto(tmp_path, monkeypatch, control):
+    import pyarrow as pa
+
+    from motorsports_data_notebook.tire_etl.telemetry import TelemetryReader
+    from motorsports_data_notebook.tire_model import heat_frame as hf
+    from motorsports_data_notebook.tire_model.lapsim import geometry as geo
+    from .test_tyres_frame import _geometry, _track
+
+    # Two independent native GPS acquisition spans. IMU samples without
+    # GPS speed bracket both spans, including the restart at second 80.
+    tick = np.arange(8000)
+    t = tick * 0.02
+    stint = (tick >= 4000).astype(int) + 1
+    outer = (tick % 4000 < 4) | (tick % 4000 > 3996)
+    native_t = t[(tick % 2 == 0) & ~outer]
+    v = np.where(outer, np.nan, 25.0)
+    hard = np.zeros(len(t), bool)
+    if control == "hard_outer":
+        hard[t == 80.02] = True
+    elif control == "gap":
+        native_t = native_t[(native_t < 90.0) | (native_t > 90.4)]
+        v[(t > 90.0) & (t < 90.4)] = np.nan
+    elif control == "missing_speed":
+        v[t == 90.0] = np.nan
+    elif control == "threshold":
+        v[t == 80.02] = ss.MOVING_SPEED_MS
+    geom = _geometry(native_t)
+    geom.stint_id = (native_t >= 80).astype(int) + 1
+    geom.native_stint_spans = {
+        st: (float(native_t[geom.stint_id == st].min()), float(native_t[geom.stint_id == st].max()))
+        for st in (1, 2)
+    }
+    if control == "native_discard":
+        geom.discard[native_t == 90.0] = True
+    if control == "missing_derived":
+        geom.course[(native_t >= 90.0) & (native_t <= 93.0)] = np.nan
+    if control == "spike_outer":
+        geom.t_implausible = np.array([80.02])
+        geom.native_stint_spans[2] = 80.02, geom.native_stint_spans[2][1]
+    raw = pa.table(
+        {
+            "t_session_s": t,
+            "lap_num": stint - 1,
+            "stint_id": stint,
+            "speed_ms": v,
+            "lat_g": np.where(hard, np.nan, 0.6),
+            "long_g": np.where(hard, np.nan, 0.0),
+            "lat_source": np.where(hard, "discard", "imu"),
+            "hard_discard": hard,
+        }
+    )
+    track = _track()
+    monkeypatch.setattr(TelemetryReader, "kinematics", lambda self, sid: raw)
+    monkeypatch.setattr(hf, "session_layout", lambda *args: "tsukuba_2000")
+    monkeypatch.setattr(hf, "layout_track", lambda *args: track)
+    monkeypatch.setattr(geo, "load_session_geometry", lambda *args: geom)
+    tpms = pd.DataFrame(
+        {
+            "t_session_s": t,
+            "lap_num": stint - 1,
+            **{f"tpms_press_{c}_bar": 2.0 for c in heat.CORNERS},
+        }
+    )
+    monkeypatch.setattr(
+        ss,
+        "_read_inputs",
+        lambda root, sid, frame: ss.SessionInputs(hf.heat_inputs(root, sid, frame), tpms, None),
+    )
+    laps = pd.DataFrame(
+        {
+            "session_id": "s",
+            "lap_num": [0, 1],
+            "stint_id": [1, 2],
+            "car": "car",
+            "condition": "dry",
+            "track_canonical": "tsukuba_2000",
+            "t_eff_c": 20.0,
+        }
+    )
+    for c in heat.CORNERS:
+        laps[f"t_anchor_{c}"] = 0.0
+        laps[f"t_start_{c}"] = 20.0
+        laps[f"p_start_{c}"] = 2.0
+    with hf.using(hf.TYRES):
+        inputs = hf.heat_inputs(tmp_path, "s")
+        assert inputs.kin is not None
+        # The classifications do not alter any sensor data or verdicts.
+        pd.testing.assert_frame_equal(
+            inputs.kin.select(raw.column_names).to_pandas(), raw.to_pandas()
+        )
+        laid = hf.lay_heat(inputs, track)
+        assert laid is not None
+        for row in (0, 3999, 4000, 7999):
+            assert laid["lat_source"][row].as_py() == "discard"
+            assert math.isnan(laid["lat_g"][row].as_py())
+        assert laid["outside_heat_clock"][0].as_py()
+        if control == "none":
+            # The corrected verdict leaves the clock and the heat means unchanged.
+            frame = laid.to_pandas()
+            old = frame.drop(columns=[hf.OUTSIDE_HEAT_CLOCK, hf.GPS_HEAT_REJECTED])
+            before = ss._bin_stint(ss.SessionSeries(old, tpms, None), [0])
+            after = ss._bin_stint(ss.SessionSeries(frame, tpms, None), [0])
+            assert not before["valid"].all() and after["valid"].all()
+            for col in (
+                "g2",
+                "v",
+                "lap_end",
+                "press",
+                "lat_pos",
+                "lat_neg",
+                "long_pos",
+                "long_neg",
+            ):
+                np.testing.assert_array_equal(before[col], after[col])
+        direct = ss.build_stint_series(tmp_path, laps)
+        with ss.storing_inputs(tmp_path / "inputs"):
+            stored = ss._session_inputs(str(tmp_path), "s", hf.TYRES)
+            assert hf.OUTSIDE_HEAT_CLOCK in stored.heat.kin.column_names
+            with hf.laid_on({"tsukuba_2000": track}), ss.reusing_sessions() as memo:
+                cached = ss.build_stint_series(tmp_path, laps)
+                assert any(k[0] == "clock" for k in memo)
+        chain = heat_gate.chain_lap_heat(tmp_path, laps, {"car": SHARE}).set_index("lap_num")
+        d1_bins = heat_gate.sensor_lap_bins(tmp_path, laps)
+    # A rejected GPS fix between the two acquired spans also rejects the
+    # native bracket on the earlier stint's tail.
+    expect = set() if control == "spike_outer" else {0, 1} if control == "none" else {0}
+    for stints in (direct, cached):
+        assert len(stints) == 2
+        assert set(ss.lap_heat_share(stints, {"car": SHARE})["lap_num"]) == expect
+        assert (stints[0].valid is None) == (0 in expect)
+        assert set(stints[0].hole_laps) == (set() if 0 in expect else {0})
+        assert np.isfinite(stints[0].v).all()
+        assert set(stints[1].hole_laps) == (set() if control == "none" else {1})
+    pd.testing.assert_frame_equal(
+        ss.lap_heat_share(direct, {"car": SHARE}), ss.lap_heat_share(cached, {"car": SHARE})
+    )
+    for lap in (0, 1):
+        assert bool(chain.loc[lap, "hole"]) == (lap not in expect)
+        assert bool(d1_bins[("s", lap)][2]) == (lap not in expect)
+        assert np.isfinite(
+            chain.loc[lap, [f"q_{c}" for c in heat.CORNERS]].to_numpy(float)
+        ).all() == (lap in expect)
+        assert chain.loc[lap, "outside_heat_clock"] > 0
+    assert bool(chain.loc[1, "hard_rejected"]) == (
+        control in ("hard_outer", "spike_outer", "native_discard")
+    )
+    assert bool(chain.loc[1, "unavailable"]) == (
+        control in ("gap", "missing_speed", "missing_derived", "threshold")
+    )
+
+    if control == "hard_outer":
+        own = laps.merge(ss.lap_heat_share(direct, {"car": SHARE}), how="left")
+        monkeypatch.setattr(heat_gate, "production_lap_heat", lambda root: own)
+        monkeypatch.setattr(heat_gate.ho, "production_shares", lambda root: {"car": SHARE})
+        monkeypatch.setattr(heat_gate, "tyres_frame_lap_heat", lambda *a, **kw: pd.DataFrame())
+        with hf.using(hf.TYRES):
+            report = heat_gate.check_heat_chain(tmp_path)
+        assert next(
+            item for item in report.items if item.name == "A lap with a hole has no heat"
+        ).passed
+        assert "1 hard rejected rows in 1 laps" in report.notes[-1]
+        assert "unsupported outer rows in 2 laps" in report.notes[-1]
+        assert "0 otherwise unavailable rows in 0 laps" in report.notes[-1]

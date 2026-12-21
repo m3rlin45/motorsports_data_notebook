@@ -8,6 +8,7 @@ from typing import Any
 
 import pandas as pd
 
+from ...tire_etl.telemetry import TelemetryReader
 from . import bank as bankmod
 from . import geometry as geo
 from . import pit as pitmod
@@ -135,7 +136,7 @@ def fill_traces(
 ) -> int:
     from ..heat_frame import layout_track
 
-    root_key = str(Path(root).resolve())
+    root_key = TelemetryReader(root).signature
     index = geo.clean_lap_index(root, cache_dir=cache_dir)
     rows = index[index[trk.BASES["dry"]]]
     slopes = trk._session_slopes(geo.load_sessions(root))

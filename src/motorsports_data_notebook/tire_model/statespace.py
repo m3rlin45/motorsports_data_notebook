@@ -18,8 +18,15 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import least_squares  # type: ignore[import-untyped]
 
-from .cleaning import mask_stale_tpms
+from ..tire_etl.telemetry import TelemetryReader
 from .energy_balance import P_ATM_BAR, T_ZERO_C_TO_K, speed_pressure_factor
+from .heat_frame import (
+    GPS_HEAT_REJECTED,
+    HEAT_CLOCK_FLAGS,
+    OUTSIDE_HEAT_CLOCK,
+    TYRES,
+    heat_rejections,
+)
 from .heat_input import (
     BUILTIN_GEOMETRY,
     CAR_FACTS,
@@ -103,6 +110,9 @@ class StintSeries:
     # pit-exit anchor, else the first scored bin after the last hole before
     # it (see REANCHOR_SECONDS). None when the stint has no hole.
     seg_anchor: np.ndarray | None = None
+    # Native lap numbers with discarded samples. A rolling
+    # second can contain samples from both sides of a lap boundary.
+    hole_laps: np.ndarray | None = None
 
 
 def sink_temperature(s: StintSeries, cool_params: dict[str, float], corner: str) -> float:
@@ -172,7 +182,7 @@ def _placed(root: Path | str, session_id: str) -> tuple[str, Any]:
 def _series_on(
     root_str: str, session_id: str, frame: str, placed: tuple[str, Any]
 ) -> SessionSeries | None:
-    key = (root_str, session_id, frame, placed[0])
+    key = (TelemetryReader(Path(root_str)).signature, session_id, frame, placed[0])
     if key in _SERIES:
         _SERIES.move_to_end(key)
         return _SERIES[key]
@@ -222,7 +232,10 @@ def _session_inputs(root_str: str, session_id: str, frame: str) -> SessionInputs
     where = _STORE["dir"]
     if where is None:
         return _read_inputs(root_str, session_id, frame)
-    name = hashlib.sha256(f"{Path(root_str).resolve()}|{session_id}|{frame}".encode())
+    reader = TelemetryReader(Path(root_str))
+    # Older tyre inputs lack the native heat-clock flags.
+    clock_version = "|native-heat-clock-1" if frame == TYRES else ""
+    name = hashlib.sha256(f"{reader.signature}|{session_id}|{frame}{clock_version}".encode())
     path = where / f"{name.hexdigest()[:32]}.pickle"
     if path.exists():
         got: SessionInputs = pickle.loads(path.read_bytes())
@@ -236,15 +249,15 @@ def _session_inputs(root_str: str, session_id: str, frame: str) -> SessionInputs
 
 
 def _read_inputs(root_str: str, session_id: str, frame: str) -> SessionInputs:
-    from ..tire_etl.dataset import load_group
     from .heat_frame import heat_inputs
 
     root = Path(root_str)
+    reader = TelemetryReader(root)
     heat = heat_inputs(root, session_id, frame)
     if heat.kin is None or "lap_num" not in heat.kin.schema.names:
         return SessionInputs(heat, None, None)
     tpms_cols = [f"tpms_press_{c}_bar" for c in CORNERS] + [f"tpms_temp_{c}_c" for c in CORNERS]
-    tpms = load_group(root, session_id, "tpms", columns=tpms_cols)
+    tpms = reader.group(session_id, "tpms", columns=tpms_cols)
     tpms_df: pd.DataFrame | None = None
     if tpms is not None:
         # The dataset is raw: mask the stale TPMS readings here, by the same
@@ -252,8 +265,8 @@ def _read_inputs(root_str: str, session_id: str, frame: str) -> SessionInputs:
         # held first packet). Temperatures are read only so the per-corner
         # rules can see both streams of a module; the fit uses the pressure.
         keep = ["t_session_s", "lap_num"] + [c for c in tpms_cols if c in tpms.schema.names]
-        tpms_df = mask_stale_tpms(tpms.select(["stint_id"] + keep)).select(keep).to_pandas()
-    surf = load_group(root, session_id, "surface")
+        tpms_df = tpms.select(keep).to_pandas()
+    surf = reader.group(session_id, "surface")
     surf_df: pd.DataFrame | None = None
     if surf is not None:
         zcols = [c for c in surf.schema.names if c.startswith("surf_temp_") and "_ch" in c]
@@ -280,6 +293,7 @@ def _laid_series(inputs: SessionInputs, track: Any) -> SessionSeries | None:
             "long_g",
             "lat_source",
             "sensor_source",
+            *HEAT_CLOCK_FLAGS,
         )
         if c in kin.schema.names
     ]
@@ -319,7 +333,7 @@ def forget_laid_on(memo: dict[tuple, Any], identities: set[str]) -> None:
 def _session_key(root: Path | str, session_id: str) -> tuple[str, str, str]:
     from .heat_frame import current
 
-    return (str(Path(root).resolve()), str(session_id), current())
+    return (TelemetryReader(Path(root)).signature, str(session_id), current())
 
 
 def of_session(root: Path | str, session_id: str, what: tuple, make: Callable[[], Any]) -> Any:
@@ -409,7 +423,12 @@ class _SessionBins:
             got = self._inputs()
             kin = got.heat.kin
             cols = [c for c in ("t_session_s", "lap_num", "speed_ms") if c in kin.schema.names]
-            _REUSE[key] = _stint_clock(kin.select(cols).to_pandas(), got.tpms, got.surf, lap_nums)
+            clock = _stint_clock(kin.select(cols).to_pandas(), got.tpms, got.surf, lap_nums)
+            if clock is not None:
+                for name in HEAT_CLOCK_FLAGS:
+                    if name in kin.column_names:
+                        clock[name] = kin.column(name).to_numpy(zero_copy_only=False)
+            _REUSE[key] = clock
         return _REUSE[key]  # type: ignore[no-any-return]
 
     def speeds(self, lap_nums: list[int]) -> dict[str, Any] | None:
@@ -497,6 +516,9 @@ def _bin_stint(
     lat = kin["lat_g"].to_numpy(dtype=float)
     lng = kin["long_g"].to_numpy(dtype=float)
     gone = kin["lat_source"].to_numpy() == "discard" if "lat_source" in kin.columns else None
+    for name in HEAT_CLOCK_FLAGS:
+        if name in kin.columns:
+            clock[name] = kin[name].to_numpy(bool)
     return _bin_on_clock(clock, lat, lng, gone, heat, car, geometry, load_exp, long_split)
 
 
@@ -583,6 +605,7 @@ def _stint_clock(
             )
     return {
         "rows": rows,
+        "lap": lap,
         "v": v,
         "moving": moving,
         "b": b,
@@ -621,10 +644,21 @@ def _bin_on_clock(
     n, cnt = clock["n"], clock["cnt"]
     lat_s = lat[rows]
     lng_s = lng[rows]
-    valid = np.ones(n, dtype=bool)
-    if gone is not None:
-        hole = gone[rows] & moving
-        valid = np.bincount(b[hole], minlength=n) == 0
+    hard, _outside, unavailable = heat_rejections(
+        v,
+        lat_s,
+        lng_s,
+        moving,
+        None if gone is None else gone[rows],
+        clock["hard_discard"][rows] if "hard_discard" in clock else None,
+        clock[OUTSIDE_HEAT_CLOCK][rows] if OUTSIDE_HEAT_CLOCK in clock else None,
+        clock[GPS_HEAT_REJECTED][rows] if GPS_HEAT_REJECTED in clock else None,
+    )
+    hole = hard | unavailable
+    # Preserve the actual lap even if the corresponding rolling second
+    # belongs to the previous lap or the clock is stopped at the hole.
+    hole_laps = np.unique(clock["lap"][hole])
+    valid = np.bincount(b[hole], minlength=n) == 0
     g2 = heat.rate(lat_s, lng_s, v, car)
     q4 = None
     q4_drive = None
@@ -686,6 +720,7 @@ def _bin_on_clock(
         "g2": g2_bin,
         "v": v_bin,
         "valid": valid,
+        "hole_laps": hole_laps,
         "press": clock["press"].copy(),
         "lap_end": clock["lap_end"].copy(),
         "surf": clock["surf"].copy(),
@@ -810,6 +845,7 @@ def build_stint_series(
                 lap_ends=binned["lap_end"],
                 valid=valid if has_hole else None,
                 seg_anchor=seg_anchor,
+                hole_laps=binned["hole_laps"],
             )
         )
     return out
@@ -1663,11 +1699,14 @@ def _solve(d: _Design, x0: np.ndarray, lo: np.ndarray, hi: np.ndarray, max_nfev:
 
 
 def _laps_with_holes(s: StintSeries, lap_idx: np.ndarray, n_laps: int) -> np.ndarray:
-    """(n_laps,) True for the laps with a second of unknown heat input: their
-    lap sums would be integrals with a hole in them."""
-    if s.valid is None:
-        return np.zeros(n_laps, dtype=bool)
-    return np.asarray(np.bincount(lap_idx[~s.valid], minlength=n_laps) > 0)
+    """(n_laps,) True for the laps with unknown heat input, either directly
+    on their own native samples or in a rolling second assigned to them."""
+    holed = np.zeros(n_laps, dtype=bool)
+    if s.valid is not None:
+        holed |= np.bincount(lap_idx[~s.valid], minlength=n_laps) > 0
+    if s.hole_laps is not None:
+        holed |= np.isin(s.lap_lo + np.arange(n_laps), s.hole_laps)
+    return holed
 
 
 def lap_heat_components(stints: list[StintSeries]) -> pd.DataFrame:
