@@ -1570,10 +1570,11 @@ SignInSql.MakeCode
     @Id uuid
     @Team uuid
     @User uuid
+    @ViewHash bytea
   row None
   text
-    | insert into account.auth_code (id, user_id, team_id, client, code_hash, pkce_challenge, expires_at)
-    | values (@Id, @User, @Team, 'web', @CodeHash, @Challenge, @ExpiresAt)
+    | insert into account.auth_code (id, user_id, team_id, client, code_hash, pkce_challenge, expires_at, view_hash)
+    | values (@Id, @User, @Team, 'web', @CodeHash, @Challenge, @ExpiresAt, @ViewHash)
 
 SignInSql.MakeEndedAddressChange
   file Data/SignInSql.cs
@@ -1656,10 +1657,12 @@ SignInSql.MakeSignIn
     @Id uuid
     @Team uuid
     @User uuid
+    @ViewBindingHash bytea
+    @ViewHash bytea
   row None
   text
-    | insert into account.sign_in (id, user_id, team_id, kind, credential_hash, expires_at)
-    | values (@Id, @User, @Team, 'browser', @CredentialHash, @ExpiresAt)
+    | insert into account.sign_in (id, user_id, team_id, kind, credential_hash, expires_at, view_hash, view_binding_hash)
+    | values (@Id, @User, @Team, 'browser', @CredentialHash, @ExpiresAt, @ViewHash, @ViewBindingHash)
 
 SignInSql.MakeSignInUse
   file Data/SignInSql.cs
@@ -2411,10 +2414,11 @@ SignInSql.SpendCode
     user_id uuid
     team_id uuid
     pkce_challenge bytea
+    view_hash bytea
   text
     | update account.auth_code set used_at = now()
     | where code_hash = @CodeHash and client = 'web' and used_at is null and expires_at > now()
-    | returning user_id, team_id, pkce_challenge
+    | returning user_id, team_id, pkce_challenge, view_hash
 
 SignInSql.SpendInvitationCeremony
   file Data/SignInSql.cs
@@ -2612,6 +2616,25 @@ SignInSql.UseRecovery
     | update account.recovery set used_at = now()
     | where id = @Id and user_id = @User and used_at is null and ended_at is null and expires_at > now()
     | returning id
+
+SignInSql.ViewSession
+  file Data/SignInSql.cs
+  arguments ViewAt
+    @BindingHash bytea
+    @team uuid
+    @ViewHash bytea
+  row ViewSessionRow
+    user_id uuid
+    team_id uuid
+    team_name text
+  text
+    | select s.user_id, s.team_id, t.name as team_name
+    | from account.sign_in s
+    | join account.sign_in_use u on u.sign_in_id = s.id
+    | join operator.team t on t.id = s.team_id and t.status = 'active'
+    | where s.view_hash = @ViewHash and s.view_binding_hash = @BindingHash and s.kind = 'browser'
+    |   and s.revoked_at is null and s.expires_at > now()
+    |   and now() - u.last_seen_at < interval '30 days'
 
 SystemSql.ClearInvitationAddresses
   file Data/SystemSql.cs

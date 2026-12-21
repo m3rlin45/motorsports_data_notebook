@@ -99,9 +99,9 @@ public sealed class MainDatabase : IAsyncDisposable
     /// <see cref="DatabaseException"/>, never as the driver's own.
     /// </summary>
     /// <remarks>
-    /// It is READ COMMITTED and READ WRITE whatever the database's defaults say: the guard admits
-    /// nothing at another isolation (#443 K10.3), and writes a sign-in's last use only in a
-    /// transaction that may write, so a request kept read-only would let its sign-in lapse.
+    /// Ordinary transactions are READ COMMITTED and READ WRITE whatever the database's defaults say.
+    /// Sign-in host views can instead use one read-only snapshot for authorization and data, without
+    /// changing the sign-in's last use.
     /// </remarks>
     /// <param name="role">
     /// The role, a constant of the data layer's: it is written into the statement's text, so the
@@ -112,18 +112,24 @@ public sealed class MainDatabase : IAsyncDisposable
     /// (<see cref="Transaction.ActAsAsync"/>; #433, ruling 90); null where the work names it once it
     /// knows it, or where it writes no membership.
     /// </param>
+    /// <param name="readOnly">Whether to use a read-only snapshot instead of a read-write transaction.</param>
     internal async Task<T> InTransactionAsync<T>(
         [ConstantExpected] string role,
         Func<Transaction, Task<T>> work,
         CancellationToken cancel,
-        Actor? actor = null
+        Actor? actor = null,
+        bool readOnly = false
     )
     {
         try
         {
             await using var connection = await source.OpenConnectionAsync(cancel);
-            await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancel);
-            await using (var take = new NpgsqlCommand($"set transaction read write; set local role {role}", connection, transaction))
+            await using var transaction = await connection.BeginTransactionAsync(readOnly ? IsolationLevel.RepeatableRead : IsolationLevel.ReadCommitted, cancel);
+            await using (
+                var take = readOnly
+                    ? new NpgsqlCommand($"set transaction read only; set local role {role}", connection, transaction)
+                    : new NpgsqlCommand($"set transaction read write; set local role {role}", connection, transaction)
+            )
             {
                 await take.ExecuteNonQueryAsync(cancel);
             }

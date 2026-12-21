@@ -154,16 +154,25 @@ function randomBase64Url(length) {
   return toBase64Url(crypto.getRandomValues(new Uint8Array(length)));
 }
 
+function viewDestination(name) {
+  return name === "account" || name === "team" ? name : null;
+}
+
+async function viewBrowserBinding(mark) {
+  return toBase64Url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`inferno-view-browser-v1\n${mark}`)));
+}
+
 // A sign-in started in this tab: a verifier of 32 random bytes and a state of 16, kept for
 // /signed-in; answers the challenge, the SHA-256 of the verifier's characters, and the state, for
 // the sign-in host. The verifier goes nowhere but this tab's storage and, from /signed-in, the
 // body of one request to this site's server. Null where the browser refuses the storage.
-async function startSignIn() {
+async function startSignIn(destination = null) {
   const verifier = randomBase64Url(32);
   const state = randomBase64Url(16);
   const challenge = toBase64Url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
   try {
-    sessionStorage.setItem(signInKey, JSON.stringify({ verifier, state }));
+    const open = viewDestination(destination);
+    sessionStorage.setItem(signInKey, JSON.stringify(open === null ? { verifier, state } : { verifier, state, open }));
   } catch {
     return null;
   }

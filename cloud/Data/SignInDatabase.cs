@@ -680,7 +680,7 @@ public sealed partial class SignInDatabase(MainDatabase database)
 
                 await transaction.RunAsync(
                     SignInSql.MakeCode,
-                    new NewCode(Guid.CreateVersion7(), found.UserId, team, code.Hash, code.Challenge, code.ExpiresAt)
+                    new NewCode(Guid.CreateVersion7(), found.UserId, team, code.Hash, code.Challenge, code.ExpiresAt, code.ViewHash)
                 );
                 return new SignInStep<PassOfTeam>.Done(new PassOfTeam(found.UserId, team));
             },
@@ -731,9 +731,10 @@ public sealed partial class SignInDatabase(MainDatabase database)
                 }
 
                 var made = new SignInMade(Guid.CreateVersion7(), spent.UserId, spent.TeamId);
+                var binding = spent.ViewHash is not null ? session.ViewBindingHash : null;
                 await transaction.RunAsync(
                     SignInSql.MakeSignIn,
-                    new NewSignIn(made.SignIn, made.Account, made.Team, session.Hash, session.ExpiresAt)
+                    new NewSignIn(made.SignIn, made.Account, made.Team, session.Hash, session.ExpiresAt, binding is null ? null : spent.ViewHash, binding)
                 );
                 await transaction.RunAsync(SignInSql.MakeSignInUse, new SignInId(made.SignIn));
                 await transaction.RunAsync(
@@ -1046,14 +1047,17 @@ public sealed partial class SignInDatabase(MainDatabase database)
                     return Refuse<AccountPage>("the pass is not an account's pass that is unexpired");
                 }
 
-                var account = new AccountId(held.UserId);
-                var address = await transaction.ReadOneAsync(SignInSql.AddressOfAccount, account);
-                return new SignInStep<AccountPage>.Done(
-                    new AccountPage(held.UserId, address.Email, await EventsAsync(transaction, held.UserId, most), await PasskeysAsync(transaction, account))
-                );
+                return new SignInStep<AccountPage>.Done(await AccountPageAsync(transaction, held.UserId, most));
             },
             cancel
         );
+
+    private static async Task<AccountPage> AccountPageAsync(Transaction transaction, Guid user, int most)
+    {
+        var account = new AccountId(user);
+        var address = await transaction.ReadOneAsync(SignInSql.AddressOfAccount, account);
+        return new AccountPage(user, address.Email, await EventsAsync(transaction, user, most), await PasskeysAsync(transaction, account));
+    }
 
     /// <summary>The account's newest events, at most <paramref name="most"/>, as its page shows them.</summary>
     private static async Task<IReadOnlyList<AccountEvent>> EventsAsync(Transaction transaction, Guid account, int most) =>
@@ -1472,10 +1476,10 @@ public sealed record AssertedPasskey(Guid Account, byte[] CredentialId, uint Sig
 public sealed record PassToMake(byte[] Hash, DateTimeOffset ExpiresAt);
 
 /// <summary>A code to make: the SHA-256 of its token, the PKCE challenge, and when it ends.</summary>
-public sealed record CodeToMake(byte[] Hash, byte[] Challenge, DateTimeOffset ExpiresAt);
+public sealed record CodeToMake(byte[] Hash, byte[] Challenge, DateTimeOffset ExpiresAt, byte[]? ViewHash = null);
 
 /// <summary>A sign-in to make: the SHA-256 of its token, and when it ends.</summary>
-public sealed record SessionToMake(byte[] Hash, DateTimeOffset ExpiresAt);
+public sealed record SessionToMake(byte[] Hash, DateTimeOffset ExpiresAt, byte[]? ViewBindingHash = null);
 
 /// <summary>An account signed in on the sign-in host, and the teams it may pick.</summary>
 /// <param name="Deleting">The teams the account is a live member of that are marked for deletion (#433, ruling 107), which cannot be picked.</param>

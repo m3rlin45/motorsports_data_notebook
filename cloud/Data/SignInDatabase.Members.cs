@@ -33,33 +33,33 @@ public sealed partial class SignInDatabase
                     return Refuse<MembersPage>("the account has no live membership of the pass's team");
                 }
 
-                switch (actor.Role)
-                {
-                    case "owner" or "admin":
-                        var members = await transaction.ReadAsync(SignInSql.MembersOfTeam, new TeamAt(team));
-                        var invited = await transaction.ReadAsync(SignInSql.PendingInvitations, new TeamAt(team));
-                        var people = await transaction.ReadAsync(SignInSql.InvitablePeople, new TeamAt(team));
-                        var support = await transaction.ReadAsync(SignInSql.SupportPeople, None.Value);
-                        return new SignInStep<MembersPage>.Done(
-                            new MembersPage.Whole(
-                                actor.Role,
-                                [.. members.Select(MemberOf)],
-                                [.. invited.Select(row => InvitationOf(row, actor))],
-                                [.. people.Select(row => new InvitablePerson(row.Id, row.Name))],
-                                [.. support.Select(row => new SupportPerson(row.Id, row.Name))]
-                            )
-                        );
-                    case "engineer":
-                        var own = await transaction.ReadAsync(SignInSql.PendingInvitationsBy, new InvitationsBy(team, actor.PersonId));
-                        return new SignInStep<MembersPage>.Done(
-                            new MembersPage.OwnInvitations(actor.Role, actor.Scoped, [.. own.Select(row => InvitationOf(row, actor))])
-                        );
-                    default:
-                        return Refuse<MembersPage>($"the account is {actor.Role} in the pass's team, for whom the members page does not open");
-                }
+                return actor.Role is "owner" or "admin" or "engineer"
+                    ? new SignInStep<MembersPage>.Done(await MembersPageAsync(transaction, team, actor))
+                    : Refuse<MembersPage>($"the account is {actor.Role} in the pass's team, for whom the members page does not open");
             },
             cancel
         );
+
+    private static async Task<MembersPage> MembersPageAsync(Transaction transaction, Guid team, ActingMemberRow actor)
+    {
+        if (actor.Role == "engineer")
+        {
+            var own = await transaction.ReadAsync(SignInSql.PendingInvitationsBy, new InvitationsBy(team, actor.PersonId));
+            return new MembersPage.OwnInvitations(actor.Role, actor.Scoped, [.. own.Select(row => InvitationOf(row, actor))]);
+        }
+
+        var members = await transaction.ReadAsync(SignInSql.MembersOfTeam, new TeamAt(team));
+        var invited = await transaction.ReadAsync(SignInSql.PendingInvitations, new TeamAt(team));
+        var people = await transaction.ReadAsync(SignInSql.InvitablePeople, new TeamAt(team));
+        var support = await transaction.ReadAsync(SignInSql.SupportPeople, None.Value);
+        return new MembersPage.Whole(
+            actor.Role,
+            [.. members.Select(MemberOf)],
+            [.. invited.Select(row => InvitationOf(row, actor))],
+            [.. people.Select(row => new InvitablePerson(row.Id, row.Name))],
+            [.. support.Select(row => new SupportPerson(row.Id, row.Name))]
+        );
+    }
 
     /// <summary>
     /// The locks of a step of the members page that changes something, in the one order every such

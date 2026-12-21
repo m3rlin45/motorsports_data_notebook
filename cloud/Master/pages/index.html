@@ -13,12 +13,11 @@
 
       <section id="enrolment" hidden>
         <h2>Register a security key</h2>
-        <p>Register your first security key. You'll add a second key after signing in.</p>
+        <p>You'll need a second key after signing in.</p>
         <p><button type="button" id="enrol-key" disabled>Register key</button></p>
       </section>
 
       <section id="sign-in" hidden>
-        <h2>Sign in</h2>
         <p><button type="button" id="sign-in-key" disabled>Sign in with a security key</button></p>
       </section>
 
@@ -28,9 +27,9 @@
         <h2>Security keys</h2>
         <ul id="keys"></ul>
         <p>
-          <button type="button" id="add-key" disabled>Add a security key</button>
-          <button type="button" id="approve-key" disabled>Verify with a registered key</button>
-          <button type="button" id="new-key" disabled>Register the new key</button>
+          <button type="button" id="add-key" disabled>Add key</button>
+          <button type="button" id="approve-key" disabled>Verify existing key</button>
+          <button type="button" id="new-key" disabled>Register new key</button>
         </p>
         <section id="registry" hidden>
           <h2>Teams</h2>
@@ -41,52 +40,50 @@
             <h2>Approve action</h2>
             <p id="sentence"></p>
             <p>
-              <button type="button" id="touch-action" disabled>Approve with security key</button>
+              <button type="button" id="touch-action" disabled>Approve with key</button>
               <button type="button" id="cancel-action">Cancel</button>
             </p>
           </section>
           <p id="not-started" hidden>
-            The job couldn't start. You can retry within one hour of approval.
+            Retry within one hour of approval.
             <button type="button" id="run-again">Retry job</button>
           </p>
 
           <h2>Create a team</h2>
-          <p>Creating a team emails the owner an invitation. They accept it with a passkey.</p>
+          <p>The owner receives an email invitation to accept with a passkey.</p>
           <form id="make-team">
             <label>Team name <input name="name" maxlength="100" required autocomplete="off" /></label>
             <label>Owner name <input name="ownerName" maxlength="100" required autocomplete="off" /></label>
-            <label>Owner email address <input name="email" type="email" maxlength="254" required autocomplete="off" /></label>
+            <label>Owner email <input name="email" type="email" maxlength="254" required autocomplete="off" /></label>
             <p><button type="submit">Review</button></p>
           </form>
 
-          <h2>Inferno Racing support</h2>
-          <p>Team owners and admins can grant staff on this list read-only access for up to 72 hours. Removing someone immediately ends their support access in every team.</p>
+          <h2>Support list</h2>
+          <p>Team owners and admins can grant listed staff read-only access for up to 72 hours. Removal immediately ends their support access across all teams.</p>
           <ul id="support-list"></ul>
           <form id="support-add">
-            <label>Account email address <input name="email" type="email" maxlength="254" required autocomplete="off" /></label>
+            <label>Account email <input name="email" type="email" maxlength="254" required autocomplete="off" /></label>
             <label>Name shown to teams <input name="name" maxlength="100" required autocomplete="off" /></label>
             <p><button type="submit">Review</button></p>
           </form>
 
           <h2>Emergency support access</h2>
           <p>
-            For abuse, security, or legal requests, grant a support staff member read-only access
-            without the team's consent for 1 to 72 hours. The team owner and admins receive an
-            email with the reason and expiry. You can end access early here.
+            For abuse, security, or legal requests, grant read-only access without team consent.
+            The owner and admins receive the reason and expiry by email.
           </p>
           <form id="break-glass">
             <label>Team <select name="team" id="break-glass-team" required></select></label>
             <label>Support staff member <select name="supportPerson" id="break-glass-person" required></select></label>
-            <label>Duration (hours) <input name="hours" type="number" min="1" max="72" value="24" required /></label>
-            <label>Reason to include in the email <textarea name="reason" minlength="10" maxlength="500" rows="3" required></textarea></label>
+            <label>Duration (1–72 hours) <input name="hours" type="number" min="1" max="72" value="24" required /></label>
+            <label>Reason (sent by email) <textarea name="reason" minlength="10" maxlength="500" rows="3" required></textarea></label>
             <p>
-              <button type="submit" id="break-glass-open">Review access request</button>
-              <button type="submit" id="break-glass-end" formnovalidate>Review access removal</button>
+              <button type="submit" id="break-glass-open">Review grant</button>
+              <button type="submit" id="break-glass-end" formnovalidate>Review removal</button>
             </p>
           </form>
 
-          <h2>Action history</h2>
-          <p>Your last 50 actions, newest first.</p>
+          <h2>Last 50 actions</h2>
           <ul id="actions-list"></ul>
         </section>
       </section>

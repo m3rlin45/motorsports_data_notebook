@@ -1,4 +1,4 @@
-// The sign-in host's members page (cloud/signin_web/members.*) outside a browser: its script
+// The sign-in host's Team page (cloud/signin_web/team.html and members.js) outside a browser: its script
 // runs after common.js in a context of its own, against the elements its HTML file has (by id,
 // hidden or not as the file says), a stand-in for fetch, a stand-in for the browser's passkey
 // dialog, and the few DOM calls the page makes to list members and invitations. Run by
@@ -77,11 +77,14 @@ const textOf = (shown) =>
 const answer = (status, body = null) => ({ status, ok: status >= 200 && status < 300, json: async () => body });
 
 // A page loaded: its elements, the requests it sent, and what it gave the passkey dialog.
-function load(page, { hash = "", answers = {}, get, now = () => 0 } = {}) {
-  const found = elements(read(`${page}.html`));
+function load({ answers = {}, get = async () => credential, now = () => 0, initialView = view, binding = true } = {}) {
+  const found = elements(read("team.html"));
   const sent = [];
   const replaced = [];
   const asked = [];
+  let current = initialView;
+  let invalidate;
+  let refresh;
   const context = {
     atob,
     btoa,
@@ -100,14 +103,13 @@ function load(page, { hash = "", answers = {}, get, now = () => 0 } = {}) {
       getElementById(id) {
         const element = found.get(id);
         if (element === undefined) {
-          throw new Error(`${page}.html has no element ${id}`);
+          throw new Error(`team.html has no element ${id}`);
         }
         return element;
       },
       createElement: (tag) => node(tag),
     },
-    location: { hash, pathname: `/${page}` },
-    history: { replaceState: (state, title, address) => replaced.push(address) },
+    location: { hash: "", pathname: "/team", replace: (url) => replaced.push(url) },
     navigator: {
       credentials: {
         get(options) {
@@ -119,24 +121,47 @@ function load(page, { hash = "", answers = {}, get, now = () => 0 } = {}) {
     PublicKeyCredential: { parseRequestOptionsFromJSON: (json) => ({ parsed: json }) },
     async fetch(path, init) {
       sent.push({ path, init, body: JSON.parse(init.body) });
-      const next = answers[path];
+      const next = answers[path] ?? defaultAnswers()[path];
       const given = typeof next === "function" ? next(JSON.parse(init.body)) : next;
       if (given === undefined) {
         throw new TypeError("no answer");
       }
-      return given;
+      const response = await given;
+      if (path === "/api/view/team" && response.ok) {
+        const body = await response.json();
+        return answer(response.status, { account, team: { id: alpha, name: "Alpha Racing", role: body.role }, ...body });
+      }
+      return response;
     },
   };
   context.window = context;
   vm.createContext(context);
   vm.runInContext(read("common.js"), context, { filename: "common.js" });
-  vm.runInContext(read(`${page}.js`), context, { filename: `${page}.js` });
+  // The shared session handoff is tested with the app and Account. Stand in for its
+  // view helpers here so these tests exercise the Team page's use of that context.
+  Object.assign(context, {
+    currentView: () => current,
+    sameView: (held) => current?.view === held.view && current?.binding === held.binding,
+    watchView: (_held, onInvalid, onVisible) => {
+      invalidate = onInvalid;
+      refresh = onVisible;
+    },
+    hasViewBinding: () => binding,
+    openViewFromApp: async (page, signIn) => {
+      replaced.push("https://staging.inferno.racing/#" + (signIn ? "sign-in" : "open") + "=" + page);
+      return true;
+    },
+  });
+  vm.runInContext(read("members.js"), context, { filename: "members.js" });
   return {
     context,
     found,
     sent,
     replaced,
     asked,
+    setView(next) { current = next; },
+    invalidate() { invalidate(); },
+    resume() { refresh(); },
     shown: (id) => !found.get(id).hidden,
     text: (id) => textOf(found.get(id)),
     paths: () => sent.map((request) => request.path),
@@ -169,8 +194,9 @@ const teamPass = "T".repeat(42) + "w";
 
 const alpha = "0193a1b2-0000-7000-8000-00000000000a";
 const bravo = "0193a1b2-0000-7000-8000-00000000000b";
-const charlie = "0193a1b2-0000-7000-8000-00000000000c";
-const delta = "0193a1b2-0000-7000-8000-00000000000d";
+const account = "0193a1b2-0000-7000-8000-00000000000c";
+const otherAccount = "0193a1b2-0000-7000-8000-00000000000d";
+const view = { view: "V".repeat(42) + "w", binding: "B".repeat(42) + "w" };
 
 const markup = "<img src=x onerror=alert(1)>";
 
@@ -241,54 +267,31 @@ const whole = {
 
 const own = { role: "engineer", invitations: [whole.invitations[1]] };
 
-// The members page opened, signed in, and the teams answered as given.
-async function signedIn(teams, answers = {}, hash = "") {
-  const page = load("members", {
-    hash,
-    answers: {
-      "/api/sign-in/begin": answer(200, { ceremony: "c-1", options }),
-      "/api/sign-in/finish": answer(200, { pass, teams }),
-      "/api/sign-in/team": answer(200, { pass: teamPass }),
-      "/api/members/read": answer(200, whole),
-      ...answers,
-    },
-    get: async () => credential,
-  });
-  await settle();
-  page.found.get("sign-in").fire("click");
+const defaultAnswers = () => ({
+  "/api/web-app": answer(200, { webApp: "https://staging.inferno.racing" }),
+  "/api/view/team": answer(200, whole),
+  "/api/sign-in/begin": answer(200, { ceremony: "c-1", options }),
+  "/api/sign-in/finish": answer(200, { pass, account }),
+  "/api/sign-in/team": answer(200, { pass: teamPass }),
+});
+
+async function opened(answers = {}, now = () => 0) {
+  const page = load({ answers, now });
   await settle();
   return page;
 }
 
-test("a begin the service turned away as busy says so, and one that failed says it went wrong; each offers the retry", async () => {
-  for (const [status, said] of [
-    [503, /Too many sign-in attempts/],
-    [500, /The service is temporarily unavailable/],
-  ]) {
-    const page = load("members", { answers: { "/api/sign-in/begin": answer(status, { error: "busy" }) } });
-    await settle();
-    assert.deepEqual(page.paths(), ["/api/sign-in/begin", "/api/web-app"]);
-    assert.match(page.text("problem"), said);
-    assert.equal(page.shown("retry"), true);
-  }
-});
-
-test("an owner's one team is read with its pass, and every member and invitation is put in as text", async () => {
-  const page = await signedIn([
-    { id: alpha, name: "Alpha Racing", role: "owner" },
-    { id: bravo, name: "Bravo Racing", role: "driver" },
-  ]);
-
-  assert.deepEqual(page.paths(), ["/api/sign-in/begin", "/api/web-app", "/api/sign-in/finish", "/api/sign-in/team", "/api/members/read"]);
-  assert.deepEqual(page.sent[3].body, { pass, team: alpha });
-  assert.deepEqual(page.sent[4].body, { pass: teamPass });
-  assert.equal(page.shown("ready"), false);
-  assert.equal(page.shown("teams"), false);
+test("Team reads the active team on entry without a passkey or team chooser", async () => {
+  const page = await opened();
+  assert.deepEqual(page.paths(), ["/api/web-app", "/api/view/team"]);
+  assert.deepEqual(page.sent[1].body, view);
+  assert.equal(page.asked.length, 0);
+  assert.equal(page.found.get("account-link").href, "/account#binding=" + view.binding);
   assert.equal(page.shown("team"), true);
   assert.equal(page.text("team-name"), "Alpha Racing");
   assert.equal(page.text("role"), "the owner");
   assert.equal(page.shown("members-part"), true);
-  assert.equal(page.text("invitations-title"), "Pending invitations");
+  assert.equal(page.text("invitations-title"), "Pending");
   assert.equal(page.shown("no-invitations"), false);
 
   const members = page.found.get("members").children;
@@ -321,7 +324,7 @@ test("an owner's one team is read with its pass, and every member and invitation
 });
 
 test("an engineer's page has no members part, and the invitations are called theirs", async () => {
-  const page = await signedIn([{ id: alpha, name: "Alpha Racing", role: "engineer" }], { "/api/members/read": answer(200, own) });
+  const page = await opened({ "/api/view/team": answer(200, own) });
 
   assert.equal(page.shown("team"), true);
   assert.equal(page.text("role"), "an engineer");
@@ -331,113 +334,54 @@ test("an engineer's page has no members part, and the invitations are called the
   assert.equal(page.found.get("invitations").children.length, 1);
 });
 
-test("a team's id in the fragment is offered first and picks nothing; the teams it does not open for are not offered", async () => {
-  const page = await signedIn(
-    [
-      { id: alpha, name: "Alpha Racing", role: "owner" },
-      { id: bravo, name: "Bravo Racing", role: "admin" },
-      { id: charlie, name: markup, role: "engineer" },
-      { id: delta, name: "Delta Racing", role: "viewer" },
-    ],
-    {},
-    `#team=${bravo}`
-  );
-
-  assert.deepEqual(page.replaced, ["/members"]);
-  assert.deepEqual(page.paths(), ["/api/sign-in/begin", "/api/web-app", "/api/sign-in/finish"]);
-  assert.equal(page.shown("teams"), true);
-  const buttons = page.found.get("team-list").children.map((item) => item.children[0]);
-  assert.deepEqual(
-    buttons.map((button) => button.children[0].textContent),
-    ["Bravo Racing", "Alpha Racing", markup]
-  );
-
-  buttons[1].fire("click");
-  await settle();
-
-  assert.ok(buttons.every((button) => button.disabled));
-  assert.deepEqual(page.sent.at(-2).body, { pass, team: alpha });
-  assert.equal(page.text("team-name"), "Alpha Racing");
-});
-
-test("a fragment that is not a team's id is taken away and offers nothing first", async () => {
-  for (const hash of [`#team=${bravo}x`, "#team=Bravo", `#${bravo}`]) {
-    const page = await signedIn(
-      [
-        { id: alpha, name: "Alpha Racing", role: "owner" },
-        { id: bravo, name: "Bravo Racing", role: "admin" },
-      ],
-      {},
-      hash
-    );
-
-    assert.deepEqual(page.replaced, ["/members"], hash);
-    const first = page.found.get("team-list").children[0].children[0].children[0].textContent;
-    assert.equal(first, "Alpha Racing", hash);
-  }
-});
-
-test("an account that is no owner, admin or engineer of any team is told so and nothing is read", async () => {
-  const page = await signedIn([{ id: alpha, name: "Alpha Racing", role: "driver" }]);
-
+test("a role without Team access is turned away without asking for a passkey", async () => {
+  const page = await opened({ "/api/view/team": answer(403) });
   assert.equal(page.shown("no-team"), true);
-  assert.deepEqual(page.paths(), ["/api/sign-in/begin", "/api/web-app", "/api/sign-in/finish"]);
+  assert.equal(page.shown("team"), false);
+  assert.deepEqual(page.paths(), ["/api/web-app", "/api/view/team"]);
+  assert.equal(page.asked.length, 0);
 });
 
-test("members offers a safe return to the canonical app before verification", async () => {
-  const page = load("members", {
-    answers: {
-      "/api/sign-in/begin": answer(200, { ceremony: "c-1", options }),
-      "/api/web-app": answer(200, { webApp: "https://staging.inferno.racing" }),
-    },
-  });
+test("a direct visit uses the app's session and an expired view offers ordinary sign-in", async () => {
+  const direct = load({ initialView: null, binding: false });
   await settle();
-  assert.equal(page.shown("ready"), true);
-  assert.equal(page.shown("back-to-app"), true);
-  assert.equal(page.found.get("back-to-app").href, "https://staging.inferno.racing");
-  assert.deepEqual(page.sent.at(-1).body, {});
-});
+  assert.deepEqual(direct.paths(), ["/api/web-app"]);
+  assert.deepEqual(direct.replaced, ["https://staging.inferno.racing/#open=team"]);
+  assert.equal(direct.found.get("back-to-app").href, "https://staging.inferno.racing");
 
-test("a read refused says this team's members cannot be shown and asks for the press again", async () => {
-  for (const refused of [{ "/api/members/read": answer(400) }, { "/api/sign-in/team": answer(400) }]) {
-    const page = await signedIn([{ id: alpha, name: "Alpha Racing", role: "admin" }], refused);
-
+  for (const page of [await opened({ "/api/view/team": answer(400) }), load({ initialView: null })]) {
+    await settle();
     assert.equal(page.shown("team"), false);
-    assert.equal(page.shown("reading"), false);
-    assert.equal(page.text("problem"), "We couldn't open the team. Sign in again to continue.");
-    assert.equal(page.shown("ready"), true);
-    assert.equal(page.paths().at(-1), "/api/sign-in/begin");
+    assert.equal(page.shown("session-expired"), true);
+    assert.equal(page.asked.length, 0);
+    page.found.get("sign-in-again").fire("click");
+    await settle();
+    assert.deepEqual(page.replaced, ["https://staging.inferno.racing/#sign-in=team"]);
   }
 });
 
-test("a read the service could not answer says so", async () => {
-  const page = await signedIn([{ id: alpha, name: "Alpha Racing", role: "owner" }], { "/api/members/read": answer(503, { error: "unavailable" }) });
-
+test("a team read error can be retried without calling WebAuthn", async () => {
+  const page = await opened({ "/api/view/team": answer(503) });
   assert.equal(page.shown("team"), false);
   assert.match(page.text("problem"), /The service is temporarily unavailable/);
+  page.found.get("retry").fire("click");
+  await settle();
+  assert.deepEqual(page.paths(), ["/api/web-app", "/api/view/team", "/api/view/team"]);
+  assert.equal(page.asked.length, 0);
 });
 
-
-// The members page signed in to an owner's team, with the clock at what now() gives.
-async function opened(answers = {}, now = () => 0) {
-  const page = load("members", {
-    answers: {
-      "/api/sign-in/begin": answer(200, { ceremony: "c-1", options }),
-      "/api/sign-in/finish": answer(200, { pass, teams: [{ id: alpha, name: "Alpha Racing", role: "owner" }] }),
-      "/api/sign-in/team": answer(200, { pass: teamPass }),
-      "/api/members/read": answer(200, whole),
-      ...answers,
-    },
-    get: async () => credential,
-    now,
-  });
+test("a stale view discards a late team read and returns to the app", async () => {
+  let complete;
+  const page = load({ answers: { "/api/view/team": new Promise((resolve) => { complete = resolve; }) } });
+  page.setView({ ...view, binding: "different" });
+  page.invalidate();
+  complete(answer(200, whole));
   await settle();
-  page.found.get("sign-in").fire("click");
-  await settle();
-  return page;
-}
+  assert.equal(page.shown("team"), false);
+  assert.deepEqual(page.replaced, ["https://staging.inferno.racing"]);
+});
 
-// --- Steps on the team: the shared block (ask, change, reread, lost), on an entry of the test's own ---
+// --- Confirmation and protected changes ---
 
 const question = (entry) => entry.children.find((each) => each.className === "question");
 
@@ -471,19 +415,21 @@ test("one question is open at a time, and leaving it takes it away and sends not
 
   question(second).children[2].fire("click");
   assert.equal(question(second), undefined);
-  assert.equal(page.sent.length, sent);
+  assert.equal(page.sent.slice(sent).every(({ path }) => path === "/api/sign-in/begin"), true);
+  assert.equal(page.asked.length, 0);
 });
 
-test("a step's buttons are off while it runs; done, the team is read again with the same pass and shown afresh", async () => {
+test("a confirmed step uses its fresh team pass and rereads the team with the web view", async () => {
   let release;
   const after = { ...whole, members: [whole.members[0]] };
   let reads = 0;
   const page = await opened({
-    "/api/members/read": () => answer(200, reads++ === 0 ? whole : after),
+    "/api/view/team": () => answer(200, reads++ < 2 ? whole : after),
     "/api/members/step": () => new Promise((resolve) => (release = () => resolve(answer(200, { done: true })))),
   });
   const entry = page.found.get("members").children[1];
-  page.context.ask(entry, "Remove?", "Remove", () => page.context.change("/api/members/step", { membership: "m-2" }, "Removed."));
+  page.context.ask(entry, "Remove?", "Remove", (fresh) => page.context.change(fresh, "/api/members/step", { membership: "m-2" }, "Removed."));
+  await settle();
   const [, yes, no] = question(entry).children;
 
   yes.fire("click");
@@ -494,59 +440,91 @@ test("a step's buttons are off while it runs; done, the team is read again with 
   release();
   await settle();
 
-  assert.deepEqual(page.paths().slice(-2), ["/api/members/step", "/api/members/read"]);
-  assert.deepEqual(page.sent.at(-1).body, { pass: teamPass });
+  assert.deepEqual(page.paths().slice(-2), ["/api/members/step", "/api/view/team"]);
+  assert.deepEqual(page.sent.at(-1).body, view);
   assert.equal(page.found.get("members").children.length, 1);
   assert.equal(page.text("done"), "Removed.");
   assert.equal(page.shown("done"), true);
   assert.equal(page.shown("problem"), false);
 });
 
-test("a step refused and a pass at its end are told alike, with the way to sign in again", async () => {
-  const told = [];
-  for (const [answers, clock] of [
-    [{ "/api/members/step": answer(400) }, 0],
-    [{ "/api/members/step": answer(200, { done: true }) }, 5 * 60 * 1000 - 15 * 1000],
-  ]) {
-    let now = 0;
-    const page = await opened(answers, () => now);
-    now = clock;
-    await page.context.change("/api/members/step", { membership: "m-2" }, "Removed.");
-    await settle();
+test("a different account's passkey cannot authorize any team selection or write", async () => {
+  const page = await opened({ "/api/sign-in/finish": answer(200, { pass, account: otherAccount, teams: [{ id: alpha }] }) });
+  const entry = page.found.get("members").children[1];
+  page.context.ask(entry, "Remove?", "Remove", (fresh) => page.context.change(fresh, "/api/members/step", {}, "Removed."));
+  await settle();
+  question(entry).children[1].fire("click");
+  await settle();
 
-    assert.equal(page.shown("team"), false);
-    assert.equal(page.shown("ready"), true);
-    assert.equal(page.paths().at(-1), "/api/sign-in/begin");
-    assert.equal(page.paths().filter((path) => path === "/api/members/step").length, clock === 0 ? 1 : 0);
-    told.push(page.text("problem"));
-  }
-  assert.equal(told[0], "We couldn't make that change. Sign in again to see the latest team information.");
-  assert.equal(told[1], told[0]);
+  assert.equal(page.asked.length, 1);
+  assert.equal(page.shown("team"), true);
+  assert.match(page.text("problem"), /Use a passkey for the account signed in to the app/);
+  assert.ok(!page.paths().includes("/api/sign-in/team"));
+  assert.ok(!page.paths().includes("/api/members/step"));
+});
+
+test("a session change during verification prevents the team pass from being used", async () => {
+  let complete;
+  const page = await opened({ "/api/sign-in/team": new Promise((resolve) => { complete = resolve; }) });
+  const entry = page.found.get("members").children[1];
+  page.context.ask(entry, "Remove?", "Remove", (fresh) => page.context.change(fresh, "/api/members/step", {}, "Removed."));
+  await settle();
+  question(entry).children[1].fire("click");
+  await settle();
+  assert.deepEqual(page.sent.at(-1).body, { pass, team: alpha });
+  page.setView(null);
+  complete(answer(200, { pass: teamPass }));
+  await settle();
+
+  assert.ok(!page.paths().includes("/api/members/step"));
+  assert.equal(page.shown("team"), false);
+  assert.deepEqual(page.replaced, ["https://staging.inferno.racing"]);
+});
+
+test("a server-ended web session cannot make a change after verifying the passkey", async () => {
+  let status = 200;
+  const page = await opened({
+    "/api/view/team": () => answer(status, status === 200 ? whole : null),
+    "/api/sign-in/finish": () => {
+      status = 400;
+      return answer(200, { pass, account });
+    },
+  });
+  const entry = page.found.get("members").children[1];
+  page.context.ask(entry, "Remove?", "Remove", (fresh) => page.context.change(fresh, "/api/members/step", {}, "Removed."));
+  await settle();
+  question(entry).children[1].fire("click");
+  await settle();
+
+  assert.equal(page.asked.length, 1);
+  assert.equal(page.shown("session-expired"), true);
+  assert.deepEqual(page.paths().slice(-2), ["/api/sign-in/finish", "/api/view/team"]);
+  assert.ok(!page.paths().includes("/api/sign-in/team"));
+  assert.ok(!page.paths().includes("/api/members/step"));
 });
 
 test("a step done whose reading again is refused takes the team off the page and asks to sign in again", async () => {
   let reads = 0;
   const page = await opened({
-    "/api/members/read": () => (reads++ === 0 ? answer(200, whole) : answer(400)),
+    "/api/view/team": () => (reads++ === 0 ? answer(200, whole) : answer(400)),
     "/api/members/step": answer(200, { done: true }),
   });
 
-  await page.context.change("/api/members/step", {}, "Removed.");
+  await page.context.change(teamPass, "/api/members/step", {}, "Removed.");
   await settle();
 
   assert.equal(page.shown("team"), false);
-  assert.equal(page.text("problem"), "We couldn't open the team. Sign in again to continue.");
-  assert.equal(page.shown("ready"), true);
+  assert.equal(page.shown("session-expired"), true);
 });
 
 test("a step the service could not answer says so, and the team is read again", async () => {
   const page = await opened({ "/api/members/step": answer(503, { error: "unavailable" }) });
 
-  await page.context.change("/api/members/step", {}, "Removed.");
+  await page.context.change(teamPass, "/api/members/step", {}, "Removed.");
   await settle();
 
   assert.match(page.text("problem"), /The service is temporarily unavailable/);
-  assert.equal(page.paths().at(-1), "/api/members/read");
+  assert.equal(page.paths().at(-1), "/api/view/team");
   assert.equal(page.shown("team"), true);
   assert.equal(page.shown("done"), false);
 });
@@ -583,7 +561,7 @@ test("Revoke asks in the entry, naming the address, the role and the person, and
   yes.fire("click");
   await settle();
 
-  assert.deepEqual(page.paths().slice(-2), ["/api/members/invitation/revoke", "/api/members/read"]);
+  assert.deepEqual(page.paths().slice(-2), ["/api/members/invitation/revoke", "/api/view/team"]);
   assert.deepEqual(page.sent.at(-2).body, { invitation: "i-1", pass: teamPass });
   assert.equal(page.text("done"), "Invitation revoked for pat@example.com.");
 });
@@ -602,8 +580,8 @@ test("the owner may remove every member but the owner; an admin an engineer, a d
   const plain = { supportReason: null, endsAt: null, supportName: null };
   const admin = { ...whole.members[2], ...plain, membership: "m-4", name: "Bea Admin", role: "admin", address: "bea@example.com" };
   const engineer = { ...whole.members[2], ...plain, membership: "m-5", name: "Eli Engineer", role: "engineer", address: "eli@example.com" };
-  const asAdmin = await signedIn([{ id: alpha, name: "Alpha Racing", role: "admin" }], {
-    "/api/members/read": answer(200, { ...whole, role: "admin", members: [...whole.members, admin, engineer] }),
+  const asAdmin = await opened({
+    "/api/view/team": answer(200, { ...whole, role: "admin", members: [...whole.members, admin, engineer] }),
   });
   assert.deepEqual(
     asAdmin.found.get("members").children.map((entry) => removeOf(entry) !== undefined),
@@ -615,7 +593,7 @@ test("Remove asks in the entry, naming the person, the address and the team, and
   const viewer = { ...whole.members[2], name: "Sam Support", supportReason: null, endsAt: null, supportName: null };
   const page = await opened({
     "/api/members/remove": answer(200, { removed: true }),
-    "/api/members/read": answer(200, { ...whole, members: [whole.members[0], whole.members[1], viewer] }),
+    "/api/view/team": answer(200, { ...whole, members: [whole.members[0], whole.members[1], viewer] }),
   });
   const entry = page.found.get("members").children[2];
 
@@ -634,7 +612,7 @@ test("Remove asks in the entry, naming the person, the address and the team, and
   yes.fire("click");
   await settle();
 
-  assert.deepEqual(page.paths().slice(-2), ["/api/members/remove", "/api/members/read"]);
+  assert.deepEqual(page.paths().slice(-2), ["/api/members/remove", "/api/view/team"]);
   assert.deepEqual(page.sent.at(-2).body, { membership: "m-3", pass: teamPass });
   assert.equal(page.text("done"), "Sam Support was removed from Alpha Racing.");
 });
@@ -680,11 +658,10 @@ const roleCrew = (role) => ({
   invitations: [],
 });
 
-// The members page signed in to a team where the account has the role, and its crew read.
+// The Team page signed in to a team where the account has the role, and its crew read.
 const openedAsRole = (role, answers = {}) =>
   opened({
-    "/api/sign-in/finish": answer(200, { pass, teams: [{ id: alpha, name: "Alpha Racing", role }] }),
-    "/api/members/read": answer(200, roleCrew(role)),
+    "/api/view/team": answer(200, roleCrew(role)),
     ...answers,
   });
 
@@ -721,7 +698,7 @@ test("Change role offers the other roles; a role pressed asks in the entry, nami
   const after = roleCrew("owner");
   after.members[3] = { ...after.members[3], role: "viewer" };
   const page = await openedAsRole("owner", {
-    "/api/members/read": () => answer(200, reads++ === 0 ? roleCrew("owner") : after),
+    "/api/view/team": () => answer(200, reads++ < 2 ? roleCrew("owner") : after),
     "/api/members/role": answer(200, { changed: true }),
   });
   const entry = roleEntry(page, markup);
@@ -754,7 +731,7 @@ test("Change role offers the other roles; a role pressed asks in the entry, nami
   yes.fire("click");
   await settle();
 
-  assert.deepEqual(page.paths().slice(-2), ["/api/members/role", "/api/members/read"]);
+  assert.deepEqual(page.paths().slice(-2), ["/api/members/role", "/api/view/team"]);
   assert.deepEqual(page.sent.at(-2).body, { membership: "m-d", role: "viewer", pass: teamPass });
   assert.match(textOf(roleEntry(page, markup)), /, a viewer/);
   assert.equal(page.text("done"), markup + " is now a viewer.");
@@ -791,9 +768,9 @@ test("a change of role refused is told as every refused step is, with the way to
   question(entry).children[1].fire("click");
   await settle();
 
-  assert.equal(page.shown("team"), false);
-  assert.equal(page.text("problem"), "We couldn't make that change. Sign in again to see the latest team information.");
-  assert.equal(page.paths().at(-1), "/api/sign-in/begin");
+  assert.equal(page.shown("team"), true);
+  assert.equal(page.text("problem"), "We couldn't make that change. Check the latest team information and try again.");
+  assert.equal(page.paths().at(-1), "/api/view/team");
 });
 
 test("the question says what else a change takes away: the limit of a scoped member made an admin, and the invitations a lowered role could not have made", async () => {
@@ -823,6 +800,8 @@ test("the question says what else a change takes away: the limit of a scoped mem
 // --- Inviting someone by mail ---
 
 // A node of the tree under `root` that `holds`, depth first; undefined where none does.
+const reviewButton = (entry) => question(entry).children.find((each) => each.tag === "button");
+
 const findIn = (root, holds) => {
   if (typeof root !== "object") {
     return undefined;
@@ -846,11 +825,11 @@ const people = [
   { person: "p-x", name: markup },
 ];
 
-// The members page signed in to a team where the account has the role, its crew read with the
+// The Team page signed in to a team where the account has the role, its crew read with the
 // people who may be invited again (an owner's and an admin's page has them; an engineer's not).
 const openedToInvite = (role, answers = {}) =>
   openedAsRole(role, {
-    "/api/members/read": answer(200, role === "engineer" ? { role, invitations: [] } : { ...roleCrew(role), people }),
+    "/api/view/team": answer(200, role === "engineer" ? { role, invitations: [] } : { ...roleCrew(role), people }),
     ...answers,
   });
 
@@ -902,30 +881,134 @@ test("the invite block is offered as each role invites: the roles it may give, a
   assert.equal(page.shown("invite-part"), false);
 });
 
-test("Continue asks in the block, naming the person, the address, the team and the role, and sends nothing until Send invitation; then the invitation is sent with the kept pass and the team read again", async () => {
-  const page = await openedToInvite("owner", { "/api/members/invite": answer(200, { invited: true }) });
+test("returning to an authorized Team preserves a draft and losing access removes it", async () => {
+  let status = 200;
+  const page = await openedToInvite("owner", {
+    "/api/view/team": () => status === 200 ? answer(200, roleCrew("owner")) : answer(status),
+  });
+  const entry = page.found.get("invite-entry");
+  await pressIn(entry.children[0], "Invite someone");
+  byId(page, "invite-address").value = "alex@example.com";
+
+  page.resume();
+  await settle();
+  assert.equal(byId(page, "invite-address").value, "alex@example.com");
+  assert.equal(page.shown("team"), true);
+
+  status = 403;
+  page.resume();
+  await settle();
+  assert.equal(page.shown("team"), false);
+  assert.equal(page.shown("no-team"), true);
+  assert.equal(page.asked.length, 0);
+});
+
+test("returning to Team after a role change shows the authorized view without a passkey", async () => {
+  let state = roleCrew("owner");
+  const page = await opened({ "/api/view/team": () => answer(200, state) });
+  assert.equal(page.shown("members-part"), true);
+
+  state = own;
+  page.resume();
+  await settle();
+  assert.equal(page.shown("team"), true);
+  assert.equal(page.shown("members-part"), false);
+  assert.equal(page.shown("audit-part"), false);
+  assert.equal(page.asked.length, 0);
+});
+
+test("a role change during the passkey prompt invalidates the open confirmation", async () => {
+  let state = roleCrew("owner");
+  let complete;
+  const page = load({
+    answers: { "/api/view/team": () => answer(200, state) },
+    get: () => new Promise((resolve) => { complete = resolve; }),
+  });
+  await settle();
+  const entry = roleEntry(page, "Abe Admin");
+  await pressIn(handOverOf(entry), "Transfer ownership");
+  reviewButton(entry).fire("click");
+
+  state = own;
+  page.resume();
+  await settle();
+  complete(credential);
+  await settle();
+
+  assert.equal(page.text("role"), "an engineer");
+  assert.ok(!page.paths().includes("/api/sign-in/finish"));
+  assert.ok(!page.paths().includes("/api/members/hand-over"));
+});
+
+test("Team does not replace a previously displayed team when the browser resumes", async () => {
+  let response = whole;
+  const page = await opened({ "/api/view/team": () => answer(200, response) });
+
+  response = { ...whole, team: { id: bravo, name: "Bravo Racing", role: "owner" } };
+  page.resume();
+  await settle();
+  assert.equal(page.shown("team"), false);
+  assert.deepEqual(page.replaced, ["https://staging.inferno.racing"]);
+});
+
+test("invitation review replaces the form and Edit restores the draft unchanged", async () => {
+  const page = await openedToInvite("owner");
+  const entry = await inviteGoOn(page, { address: "dee@example.com", role: "driver", name: "Dee New" });
+  const [fields, controls, review] = entry.children;
+
+  assert.ok(fields.hidden && controls.hidden);
+  assert.deepEqual(review.children.map((each) => each.tag), ["p", "button", "button"]);
+  assert.equal(review.children[2].textContent, "Edit");
+  review.children[2].fire("click");
+  assert.equal(question(entry), undefined);
+  assert.ok(!fields.hidden && !controls.hidden);
+  assert.equal(byId(page, "invite-address").value, "dee@example.com");
+  assert.equal(byId(page, "invite-role").value, "driver");
+  assert.equal(byId(page, "invite-name").value, "Dee New");
+  assert.equal(page.asked.length, 0);
+});
+
+test("invitation review confirms the person, team and role before passkey verification and sending", async () => {
+  let sent = false;
+  const before = { ...roleCrew("owner"), people };
+  const pending = { ...whole.invitations[0], invitation: "i-3", address: "dee@example.com", role: "driver" };
+  const page = await openedToInvite("owner", {
+    "/api/view/team": () => answer(200, sent ? { ...before, invitations: [...before.invitations, pending] } : before),
+    "/api/members/invite": () => {
+      sent = true;
+      return answer(200, { invited: true });
+    },
+  });
+  const status = page.found.get("invitation-status");
+  assert.match(read("team.html"), /<p id="invitation-status" class="visually-hidden" role="status"><\/p>/);
+  assert.equal(status.hidden, false);
+  assert.equal(status.textContent, "");
 
   const entry = await inviteGoOn(page, { address: " dee@example.com ", role: "driver", name: markup });
 
   const [words, yes, no] = question(entry).children;
   assert.equal(
     words.textContent,
-    "Invite " + markup + " (dee@example.com) to Alpha Racing as a driver? They'll receive a one-time link by email that expires in 7 days. They'll use a passkey to join."
+    "Invite " + markup + " (dee@example.com) to Alpha Racing as a driver? They'll receive a one-time link by email that expires in 7 days."
   );
-  assert.deepEqual([yes.textContent, no.textContent], ["Send invitation", "Cancel"]);
+  assert.deepEqual([yes.textContent, no.textContent], ["Send invitation", "Edit"]);
   assert.equal(focused, no);
   assert.equal(page.paths().includes("/api/members/invite"), false);
 
   yes.fire("click");
   await settle();
 
-  assert.deepEqual(page.paths().slice(-2), ["/api/members/invite", "/api/members/read"]);
+  assert.deepEqual(page.paths().slice(-2), ["/api/members/invite", "/api/view/team"]);
   assert.deepEqual(page.sent.at(-2).body, { address: "dee@example.com", role: "driver", person: null, name: markup, scoped: false, guardianConsent: false, pass: teamPass });
-  assert.equal(page.text("done"), "Invitation sent to dee@example.com.");
+  assert.equal(page.shown("done"), false);
+  assert.equal(status.hidden, false);
+  assert.equal(status.textContent, "Invitation sent to dee@example.com.");
+  assert.match(page.text("invitations"), /dee@example\.com/);
   assert.deepEqual(page.found.get("invite-entry").children.map((each) => textOf(each)), ["Invite someone"]);
   // What it said goes when the form is opened again.
   await pressIn(page.found.get("invite-entry").children[0], "Invite someone");
   assert.equal(page.shown("done"), false);
+  assert.equal(status.textContent, "");
 });
 
 test("one of the team's people picked hides the name, and is sent by id with no name; Cancel in the form puts the button back and sends nothing", async () => {
@@ -934,7 +1017,7 @@ test("one of the team's people picked hides the name, and is sent by id with no 
   const entry = await inviteGoOn(page, { address: "fay@example.com", role: "viewer", person: "p-f", name: "typed then hidden" });
   assert.equal(findIn(entry, (each) => each.tag === "label" && each.children.includes(byId(page, "invite-name"))).hidden, true);
   assert.match(question(entry).children[0].textContent, /^Invite Fay Former \(fay@example.com\) to Alpha Racing as a viewer\? /);
-  question(entry).children[1].fire("click");
+  reviewButton(entry).fire("click");
   await settle();
   assert.deepEqual(page.sent.at(-2).body, { address: "fay@example.com", role: "viewer", person: "p-f", name: null, scoped: false, guardianConsent: false, pass: teamPass });
 
@@ -966,11 +1049,11 @@ test("the two marks: scoped, offered for every role but an admin's, and a guardi
   const entry = await inviteGoOn(page, { address: "kit@example.com", role: "driver", name: "Kit Junior", scoped: true, consent: true });
   assert.equal(
     question(entry).children[0].textContent,
-    "Invite Kit Junior (kit@example.com) to Alpha Racing as a driver? They'll receive a one-time link by email that expires in 7 days. They'll use a passkey to join. " +
+    "Invite Kit Junior (kit@example.com) to Alpha Racing as a driver? They'll receive a one-time link by email that expires in 7 days. " +
       "Their access will be limited. They won't be able to view team data. " +
       "You are confirming that they are under 16 and have a parent or guardian's consent."
   );
-  question(entry).children[1].fire("click");
+  reviewButton(entry).fire("click");
   await settle();
   assert.deepEqual(page.sent.at(-2).body, { address: "kit@example.com", role: "driver", person: null, name: "Kit Junior", scoped: true, guardianConsent: true, pass: teamPass });
 });
@@ -978,7 +1061,7 @@ test("the two marks: scoped, offered for every role but an admin's, and a guardi
 test("a scoped engineer's every invitation is scoped: the mark is ticked and fixed, with why, and sent so; an engineer who is not is offered it as anyone", async () => {
   const opened = (scoped) =>
     openedAsRole("engineer", {
-      "/api/members/read": answer(200, { role: "engineer", scoped, invitations: [] }),
+      "/api/view/team": answer(200, { role: "engineer", scoped, invitations: [] }),
       "/api/members/invite": answer(200, { invited: true }),
     });
   const page = await opened(true);
@@ -988,7 +1071,7 @@ test("a scoped engineer's every invitation is scoped: the mark is ticked and fix
   assert.deepEqual([box.checked, box.disabled, why?.textContent], [true, true, "Your access is limited, so everyone you invite will also have limited access."]);
   const entry = await inviteGoOn(page, { address: "kit@example.com", role: "driver", name: "Kit Junior" });
   assert.match(question(entry).children[0].textContent, / Their access will be limited\. /);
-  question(entry).children[1].fire("click");
+  reviewButton(entry).fire("click");
   await settle();
   assert.deepEqual(page.sent.at(-2).body, { address: "kit@example.com", role: "driver", person: null, name: "Kit Junior", scoped: true, guardianConsent: false, pass: teamPass });
 
@@ -1002,7 +1085,7 @@ test("an admin is never sent scoped, though the mark was ticked before the role 
   const page = await openedToInvite("owner", { "/api/members/invite": answer(200, { invited: true }) });
   const entry = await inviteGoOn(page, { address: "abe@example.com", role: "admin", name: "Abe", scoped: true });
   assert.doesNotMatch(question(entry).children[0].textContent, /limited access/);
-  question(entry).children[1].fire("click");
+  reviewButton(entry).fire("click");
   await settle();
   assert.deepEqual(page.sent.at(-2).body, { address: "abe@example.com", role: "admin", person: null, name: "Abe", scoped: false, guardianConsent: false, pass: teamPass });
 });
@@ -1039,23 +1122,23 @@ test("an invitation that cannot be sent now is said so, and the team read again;
   const sent = async (status) => {
     const page = await openedToInvite("engineer", { "/api/members/invite": answer(status, { error: "x" }) });
     const entry = await inviteGoOn(page, { address: "dee@example.com", name: "Dee" });
-    question(entry).children[1].fire("click");
+    reviewButton(entry).fire("click");
     await settle();
     return [page.shown("team"), page.text("problem"), page.paths().at(-1)];
   };
 
-  assert.deepEqual(await sent(429), [true, "We couldn't send the invitation. Check the team's pending invitations and try again later.", "/api/members/read"]);
+  assert.deepEqual(await sent(429), [true, "We couldn't send the invitation. Check the team's pending invitations and try again later.", "/api/view/team"]);
 
   // What it said is not the answer to the next invitation, and goes when its form is opened.
   const page = await openedToInvite("owner", { "/api/members/invite": answer(429, { error: "not-now" }) });
   const entry = await inviteGoOn(page, { address: "dee@example.com", name: "Dee" });
-  question(entry).children[1].fire("click");
+  reviewButton(entry).fire("click");
   await settle();
   assert.equal(page.shown("problem"), true);
   await pressIn(page.found.get("invite-entry").children[0], "Invite someone");
   assert.equal(page.shown("problem"), false);
-  assert.deepEqual(await sent(503), [true, "The service is temporarily unavailable. Try again in a minute.", "/api/members/read"]);
-  assert.deepEqual(await sent(400), [false, "We couldn't make that change. Sign in again to see the latest team information.", "/api/sign-in/begin"]);
+  assert.deepEqual(await sent(503), [true, "The service is temporarily unavailable. Try again in a minute.", "/api/view/team"]);
+  assert.deepEqual(await sent(400), [true, "We couldn't make that change. Check the latest team information and try again.", "/api/view/team"]);
 });
 
 test("the page says first what it holds of the address: to an owner or an admin, that it is a member's, and nothing is sent; to every reader, that a pending invitation they may not revoke keeps another from being sent, or that those they may are replaced", async () => {
@@ -1078,7 +1161,7 @@ test("the page says first what it holds of the address: to an owner or an admin,
   // What the reader is told after Continue: the words added to the question, or what stopped it.
   const told = async (reader, address) => {
     const read = reader === "engineer" ? { role: reader, invitations: pending } : { ...roleCrew(reader), invitations: pending, people };
-    const page = await openedToInvite(reader, { "/api/members/read": answer(200, read) });
+    const page = await openedToInvite(reader, { "/api/view/team": answer(200, read) });
     const entry = await inviteGoOn(page, { address, name: "Dee" });
     const missing = findIn(entry, (each) => each.className === "problem");
     assert.equal(page.paths().includes("/api/members/invite"), false);
@@ -1086,7 +1169,7 @@ test("the page says first what it holds of the address: to an owner or an admin,
       assert.equal(question(entry), undefined);
       return "stopped: " + missing.textContent;
     }
-    return question(entry).children[0].textContent.replace(/^.* They'll use a passkey to join\./, "");
+    return question(entry).children[0].textContent.replace(/^.* that expires in 7 days\./, "");
   };
 
   for (const reader of ["owner", "admin"]) {
@@ -1102,7 +1185,7 @@ test("the page says first what it holds of the address: to an owner or an admin,
   assert.equal(await told("engineer", "pat@example.com"), " This replaces the pending invitation for an engineer.");
 
   // Stopped, another address goes on to the question.
-  const page = await openedToInvite("owner", { "/api/members/read": answer(200, { ...roleCrew("owner"), invitations: pending, people }) });
+  const page = await openedToInvite("owner", { "/api/view/team": answer(200, { ...roleCrew("owner"), invitations: pending, people }) });
   const entry = await inviteGoOn(page, { address: "dan@example.com", name: "Dee" });
   assert.equal(question(entry), undefined);
   await inviteGoOn(page, { address: "dee@example.com", name: "Dee" });
@@ -1142,25 +1225,17 @@ test("a name typed for someone new is held to the service's rules before anythin
 
 const newTeamPass = "N".repeat(42) + "w";
 
-// The members page signed in to Alpha Racing as the role, its crew read; the passkey's dialog
-// answers as `get` says on each call after the first (the sign-in's), and the team's pass made
-// after a hand-over's passkey is a new one.
-async function handOverPage(role, answers = {}, { get = async () => credential, now = () => 0 } = {}) {
-  let gets = 0;
-  let picks = 0;
-  const page = load("members", {
+// An ownership transfer uses the fresh team pass returned after confirmation.
+async function handOverPage(role, answers = {}, { get, now } = {}) {
+  const page = load({
     answers: {
-      "/api/sign-in/begin": answer(200, { ceremony: "c-1", options }),
-      "/api/sign-in/finish": answer(200, { pass, teams: [{ id: alpha, name: "Alpha Racing", role }] }),
-      "/api/sign-in/team": () => answer(200, { pass: picks++ === 0 ? teamPass : newTeamPass }),
-      "/api/members/read": answer(200, roleCrew(role)),
+      "/api/sign-in/team": answer(200, { pass: newTeamPass }),
+      "/api/view/team": answer(200, roleCrew(role)),
       ...answers,
     },
-    get: () => (gets++ === 0 ? Promise.resolve(credential) : get()),
+    get,
     now,
   });
-  await settle();
-  page.found.get("sign-in").fire("click");
   await settle();
   return page;
 }
@@ -1185,7 +1260,7 @@ test("Transfer ownership asks in the entry, naming the person and the address an
   after.members[0] = { ...after.members[0], role: "admin" };
   after.members[3] = { ...after.members[3], role: "owner" };
   const page = await handOverPage("owner", {
-    "/api/members/read": () => answer(200, reads++ === 0 ? roleCrew("owner") : after),
+    "/api/view/team": () => answer(200, reads++ < 2 ? roleCrew("owner") : after),
     "/api/members/hand-over": answer(200, { handedOver: true, cannotOwnYet: false }),
   });
   const entry = roleEntry(page, markup);
@@ -1197,20 +1272,20 @@ test("Transfer ownership asks in the entry, naming the person and the address an
   assert.equal(
     words.textContent,
     markup + " (dan@example.com) will become the team owner immediately. You will become an admin. " +
-      "Only the new owner can transfer ownership back to you. Confirm with your passkey."
+      "Only the new owner can transfer ownership back to you."
   );
   assert.deepEqual([yes.textContent, yes.className, no.textContent, no.className], ["Transfer ownership", "", "Cancel", "second"]);
-  assert.equal(page.asked.length, 1);
+  assert.equal(page.asked.length, 0);
   assert.equal(page.paths().includes("/api/members/hand-over"), false);
 
   yes.fire("click");
-  assert.equal(page.asked.length, 2);
+  assert.equal(page.asked.length, 1);
   await settle();
 
-  assert.deepEqual(page.paths().slice(-4), ["/api/sign-in/finish", "/api/sign-in/team", "/api/members/hand-over", "/api/members/read"]);
+  assert.deepEqual(page.paths().slice(-5), ["/api/sign-in/finish", "/api/view/team", "/api/sign-in/team", "/api/members/hand-over", "/api/view/team"]);
   assert.deepEqual(page.sent.at(-3).body, { pass, team: alpha });
   assert.deepEqual(page.sent.at(-2).body, { pass: newTeamPass, membership: "m-d" });
-  assert.deepEqual(page.sent.at(-1).body, { pass: newTeamPass });
+  assert.deepEqual(page.sent.at(-1).body, view);
   assert.equal(page.text("role"), "an admin");
   assert.equal(page.text("done"), markup + " is now the team owner. You are an admin.");
   assert.equal(handOverOf(roleEntry(page, "Ada Owner")), undefined);
@@ -1222,7 +1297,7 @@ test("after a hand-over the team is read as an admin's, and the invite block off
   after.members[0] = { ...after.members[0], role: "admin" };
   after.members[3] = { ...after.members[3], role: "owner" };
   const page = await handOverPage("owner", {
-    "/api/members/read": () => answer(200, reads++ === 0 ? { ...roleCrew("owner"), people } : { ...after, people }),
+    "/api/view/team": () => answer(200, reads++ < 2 ? { ...roleCrew("owner"), people } : { ...after, people }),
     "/api/members/hand-over": answer(200, { handedOver: true, cannotOwnYet: false }),
   });
   const asOwner = await inviteGoOn(page, { address: "dee@example.com", role: "admin", name: "Dee New" });
@@ -1250,7 +1325,7 @@ test("after a hand-over the team is read as an admin's, and the invite block off
   const asked = await inviteGoOn(page, { address: "dee@example.com", role: "admin", name: "Dee New" });
   assert.equal(
     question(asked).children[0].textContent,
-    "Invite Dee New (dee@example.com) to Alpha Racing as an admin? They'll receive a one-time link by email that expires in 7 days. They'll use a passkey to join. " +
+    "Invite Dee New (dee@example.com) to Alpha Racing as an admin? They'll receive a one-time link by email that expires in 7 days. " +
       "Once they join, only the team owner can change their role."
   );
 });
@@ -1262,8 +1337,7 @@ test("the question says a scoped member loses the limit on what they see", async
   assert.equal(
     question(entry).children[0].textContent,
     "Eve Engineer (eve.engineer@example.com) will become the team owner immediately. You will become an admin. " +
-      "Only the new owner can transfer ownership back to you. Their access restrictions will be removed and they will be able to see all team data. " +
-      "Confirm with your passkey."
+      "Only the new owner can transfer ownership back to you. Their access restrictions will be removed and they will be able to see all team data."
   );
 });
 
@@ -1281,16 +1355,16 @@ test("a member who cannot own a team yet is said so, and not why; the reader is 
   assert.equal(page.text("role"), "the owner");
 });
 
-test("a hand-over refused is told as every refused step is, with the way to sign in again", async () => {
+test("a refused ownership transfer refreshes the signed-in team", async () => {
   const page = await handOverPage("owner", { "/api/members/hand-over": answer(400) });
   const entry = roleEntry(page, "Abe Admin");
   await pressIn(handOverOf(entry), "Transfer ownership");
   question(entry).children[1].fire("click");
   await settle();
 
-  assert.equal(page.shown("team"), false);
-  assert.equal(page.text("problem"), "We couldn't make that change. Sign in again to see the latest team information.");
-  assert.equal(page.paths().at(-1), "/api/sign-in/begin");
+  assert.equal(page.shown("team"), true);
+  assert.equal(page.text("problem"), "We couldn't make that change. Check the latest team information and try again.");
+  assert.equal(page.paths().at(-1), "/api/view/team");
 });
 
 test("a passkey cancelled sends nothing and leaves the team shown, saying nothing changed", async () => {
@@ -1304,7 +1378,7 @@ test("a passkey cancelled sends nothing and leaves the team shown, saying nothin
   assert.equal(page.paths().filter((path) => path === "/api/sign-in/finish").length, finishes);
   assert.equal(page.paths().includes("/api/members/hand-over"), false);
   assert.equal(page.shown("team"), true);
-  assert.equal(page.text("problem"), "Passkey verification was canceled or timed out. You are still the team owner.");
+  assert.equal(page.text("problem"), "Passkey verification was canceled or timed out. Try again.");
 });
 
 test("a ceremony four minutes old is not used: the dialog is not opened and the person presses again", async () => {
@@ -1316,9 +1390,9 @@ test("a ceremony four minutes old is not used: the dialog is not opened and the 
   question(entry).children[1].fire("click");
   await settle();
 
-  assert.equal(page.asked.length, 1);
+  assert.equal(page.asked.length, 0);
   assert.equal(page.paths().includes("/api/members/hand-over"), false);
-  assert.equal(page.text("problem"), "Select Sign in with a passkey again.");
+  assert.equal(page.text("problem"), "Verification expired. Try again when the button is ready.");
 });
 
 // --- Inferno Racing support (#434 B9) ---
@@ -1330,11 +1404,11 @@ const supportPeople = [
 
 const bySupportId = (page, id) => findIn(page.found.get("support-entry"), (each) => each.id === id);
 
-// The members page signed in to Alpha Racing as the role, its crew read with the support list
+// The Team page signed in to Alpha Racing as the role, its crew read with the support list
 // where the role's page has one (an owner's and an admin's).
 const openedForSupport = (role, answers = {}, listed = supportPeople) =>
   openedAsRole(role, {
-    "/api/members/read": answer(200, role === "engineer" ? { role, invitations: [] } : { ...roleCrew(role), supportPeople: listed }),
+    "/api/view/team": answer(200, role === "engineer" ? { role, invitations: [] } : { ...roleCrew(role), supportPeople: listed }),
     ...answers,
   });
 
@@ -1420,7 +1494,7 @@ test("Continue asks who, which team and until when; the second press lets them i
     })
   );
   const page = await openedForSupport("owner", {
-    "/api/members/read": () => answer(200, { ...(reads++ === 0 ? roleCrew("owner") : after), supportPeople }),
+    "/api/view/team": () => answer(200, { ...(reads++ < 2 ? roleCrew("owner") : after), supportPeople }),
     "/api/members/support/grant": answer(200, { granted: true }),
   });
 
@@ -1433,7 +1507,7 @@ test("Continue asks who, which team and until when; the second press lets them i
   yes.fire("click");
   await settle();
 
-  assert.deepEqual(page.paths().slice(-2), ["/api/members/support/grant", "/api/members/read"]);
+  assert.deepEqual(page.paths().slice(-2), ["/api/members/support/grant", "/api/view/team"]);
   assert.deepEqual(page.sent.at(-2).body, { supportPerson: "s-1", reason: "The lap times of Sunday", hours: 36, pass: teamPass });
   assert.equal(page.text("done"), "Sam has access to Alpha Racing until the time shown below. Contact them where you requested support.");
   const line = roleEntry(page, "Sam");
@@ -1441,21 +1515,21 @@ test("Continue asks who, which team and until when; the second press lets them i
   assert.deepEqual(actionsOf(line).children.map((each) => each.textContent), ["End access"]);
 });
 
-test("a grant the service refuses takes the team off the page, as any step's refusal does", async () => {
+test("a refused support grant leaves the signed-in team open", async () => {
   const page = await openedForSupport("owner", { "/api/members/support/grant": answer(400, { error: "refused" }) });
   const entry = await supportGoOn(page, { reason: "The lap times of Sunday" });
   question(entry).children[1].fire("click");
   await settle();
 
-  assert.equal(page.shown("team"), false);
-  assert.equal(page.text("problem"), "We couldn't make that change. Sign in again to see the latest team information.");
+  assert.equal(page.shown("team"), true);
+  assert.equal(page.text("problem"), "We couldn't make that change. Check the latest team information and try again.");
 });
 
 for (const role of ["owner", "admin"]) {
   test(`a break-glass says the operator let support in without the team's consent, and offers the ${role} no End access`, async () => {
     const crew = roleCrew(role);
     crew.members.push(roleMember("m-b", "Inferno Racing support (Bo)", "viewer", { supportReason: "An outage", endsAt: "2026-12-14T12:00:00+00:00", supportName: "Bo", byOperator: true }));
-    const page = await openedAsRole(role, { "/api/members/read": answer(200, crew) });
+    const page = await openedAsRole(role, { "/api/view/team": answer(200, crew) });
     const entry = page.found.get("members").children.at(-1);
 
     assert.equal(entry.children[0].textContent, "Inferno Racing support: Bo, granted emergency access without your team's consent.");
@@ -1473,7 +1547,7 @@ test("End access asks in the entry and ends support with the removal; a refusal 
   const after = roleCrew("owner");
   after.members = after.members.filter((each) => each.membership !== "m-s");
   const page = await openedAsRole("owner", {
-    "/api/members/read": () => answer(200, reads++ === 0 ? roleCrew("owner") : after),
+    "/api/view/team": () => answer(200, reads++ < 2 ? roleCrew("owner") : after),
     "/api/members/remove": answer(400, { error: "refused" }),
   });
   const entry = roleEntry(page, "Sam Support");
@@ -1485,7 +1559,7 @@ test("End access asks in the entry and ends support with the removal; a refusal 
   yes.fire("click");
   await settle();
 
-  assert.deepEqual(page.paths().slice(-2), ["/api/members/remove", "/api/members/read"]);
+  assert.deepEqual(page.paths().slice(-2), ["/api/members/remove", "/api/view/team"]);
   assert.deepEqual(page.sent.at(-2).body, { membership: "m-s", pass: teamPass });
   assert.equal(page.shown("team"), true);
   assert.equal(page.shown("done"), false);
@@ -1496,7 +1570,7 @@ test("End access asks in the entry and ends support with the removal; a refusal 
 test("End access that is refused, where the team cannot be read again either, takes the team off the page", async () => {
   let reads = 0;
   const page = await openedAsRole("owner", {
-    "/api/members/read": () => (reads++ === 0 ? answer(200, roleCrew("owner")) : answer(400, { error: "refused" })),
+    "/api/view/team": () => (reads++ < 2 ? answer(200, roleCrew("owner")) : answer(400, { error: "refused" })),
     "/api/members/remove": answer(400, { error: "refused" }),
   });
   const entry = roleEntry(page, "Sam Support");
@@ -1505,7 +1579,7 @@ test("End access that is refused, where the team cannot be read again either, ta
   await settle();
 
   assert.equal(page.shown("team"), false);
-  assert.equal(page.text("problem"), "We couldn't open the team. Sign in again to continue.");
+  assert.equal(page.shown("session-expired"), true);
 });
 
 test("End access that is done says the support person can no longer see the team", async () => {
@@ -1599,19 +1673,19 @@ test("the log is offered to an owner and an admin, closed, and read only when as
     assert.equal(page.shown("audit-part"), true);
     assert.deepEqual([page.shown("audit-show"), page.shown("audit-more"), page.shown("audit-none")], [true, false, false]);
     assert.equal(page.found.get("audit").children.length, 0);
-    assert.ok(!page.paths().includes("/api/members/audit"));
+    assert.ok(!page.paths().includes("/api/view/audit"));
   }
-  const engineer = await signedIn([{ id: alpha, name: "Alpha Racing", role: "engineer" }], { "/api/members/read": answer(200, own) });
+  const engineer = await opened({ "/api/view/team": answer(200, own) });
   assert.equal(engineer.shown("audit-part"), false);
 });
 
 test("Show activity reads the newest page with the team's pass, newest first, every entry put in as text in the page's words; an action or a kind it has no words for is shown as written; support is never named but as Inferno Racing support; what an entry says besides is put part by part in the page's words, a role as the members list says it, a time in the reader's clock, a person the team has no more as a former member, the person the entry names not said twice, and a part it has no words for labelled", async () => {
-  const page = await openedAsRole("owner", { "/api/members/audit": answer(200, { entries: auditEntries, more: false }) });
+  const page = await openedAsRole("owner", { "/api/view/audit": answer(200, { entries: auditEntries, more: false }) });
   page.found.get("audit-show").fire("click");
   await settle();
 
-  assert.equal(page.paths().at(-1), "/api/members/audit");
-  assert.deepEqual(page.sent.at(-1).body, { pass: teamPass, before: null });
+  assert.equal(page.paths().at(-1), "/api/view/audit");
+  assert.deepEqual(page.sent.at(-1).body, { ...view, before: null });
   assert.deepEqual(auditShown(page), [
     ["Support accessed team data", "By Inferno Racing support", "Reason: " + markup],
     ["Email address changed: Dan Driver", "By Dan Driver", "From dan@example.com to dan@example.org"],
@@ -1641,7 +1715,7 @@ test("Show activity reads the newest page with the team's pass, newest first, ev
 test("Show older activity asks for the page after the last entry shown and adds it below, and is offered only while there are older ones", async () => {
   let reads = 0;
   const page = await openedAsRole("admin", {
-    "/api/members/audit": () =>
+    "/api/view/audit": () =>
       reads++ === 0
         ? answer(200, { entries: auditEntries.slice(0, 2), more: true })
         : answer(200, { entries: auditEntries.slice(2, 3), more: false }),
@@ -1653,7 +1727,7 @@ test("Show older activity asks for the page after the last entry shown and adds 
   page.found.get("audit-more").fire("click");
   await settle();
 
-  assert.deepEqual(page.sent.at(-1).body, { pass: teamPass, before: "a-8" });
+  assert.deepEqual(page.sent.at(-1).body, { ...view, before: "a-8" });
   assert.deepEqual(
     auditShown(page).map((each) => each[0]),
     ["Support accessed team data", "Email address changed: Dan Driver", "Member added: Inferno Racing support (Bo)"],
@@ -1662,7 +1736,7 @@ test("Show older activity asks for the page after the last entry shown and adds 
 });
 
 test("a log with no entry says so", async () => {
-  const page = await openedAsRole("owner", { "/api/members/audit": answer(200, { entries: [], more: false }) });
+  const page = await openedAsRole("owner", { "/api/view/audit": answer(200, { entries: [], more: false }) });
   page.found.get("audit-show").fire("click");
   await settle();
 
@@ -1671,13 +1745,13 @@ test("a log with no entry says so", async () => {
 });
 
 test("a read of the log refused takes the team off the page and asks to sign in again; one the service could not answer says so and leaves the team shown", async () => {
-  const refused = await openedAsRole("owner", { "/api/members/audit": answer(400, { error: "refused" }) });
+  const refused = await openedAsRole("owner", { "/api/view/audit": answer(400, { error: "refused" }) });
   refused.found.get("audit-show").fire("click");
   await settle();
   assert.equal(refused.shown("team"), false);
-  assert.equal(refused.text("problem"), "We couldn't open the team. Sign in again to continue.");
+  assert.equal(refused.shown("session-expired"), true);
 
-  const failed = await openedAsRole("owner", { "/api/members/audit": answer(503, { error: "unavailable" }) });
+  const failed = await openedAsRole("owner", { "/api/view/audit": answer(503, { error: "unavailable" }) });
   failed.found.get("audit-show").fire("click");
   await settle();
   assert.equal(failed.shown("team"), true);
@@ -1685,21 +1759,28 @@ test("a read of the log refused takes the team off the page and asks to sign in 
   assert.equal(failed.shown("audit-show"), true);
 });
 
-test("a pass at its end is not sent for the log: the team is taken off the page", async () => {
-  let clock = 0;
-  const page = await opened({ "/api/members/audit": answer(200, { entries: [], more: false }) }, () => clock);
-  clock = 5 * 60 * 1000;
+test("losing audit access clears its contents and refreshes the team with the current role", async () => {
+  let reads = 0;
+  let auditReads = 0;
+  const page = await opened({
+    "/api/view/team": () => answer(200, reads++ === 0 ? whole : own),
+    "/api/view/audit": () => auditReads++ === 0 ? answer(200, { entries: [auditEntries[0]], more: true }) : answer(403),
+  });
   page.found.get("audit-show").fire("click");
   await settle();
+  page.found.get("audit-more").fire("click");
+  await settle();
 
-  assert.ok(!page.paths().includes("/api/members/audit"));
-  assert.equal(page.shown("team"), false);
+  assert.equal(page.shown("team"), true);
+  assert.equal(page.shown("audit-part"), false);
+  assert.equal(page.found.get("audit").children.length, 0);
+  assert.equal(page.asked.length, 0);
 });
 
 test("an open log is read again from its newest entry when the team is shown afresh after a step; a closed one is not read", async () => {
   const page = await openedAsRole("owner", {
     "/api/members/remove": answer(200, { removed: true }),
-    "/api/members/audit": answer(200, { entries: auditEntries.slice(0, 1), more: false }),
+    "/api/view/audit": answer(200, { entries: auditEntries.slice(0, 1), more: false }),
   });
   const end = async () => {
     const entry = roleEntry(page, "Sam Support");
@@ -1708,13 +1789,13 @@ test("an open log is read again from its newest entry when the team is shown afr
     await settle();
   };
   await end();
-  assert.deepEqual(page.paths().slice(-2), ["/api/members/remove", "/api/members/read"]);
+  assert.deepEqual(page.paths().slice(-2), ["/api/members/remove", "/api/view/team"]);
 
   page.found.get("audit-show").fire("click");
   await settle();
   await end();
 
-  assert.deepEqual(page.paths().slice(-3), ["/api/members/remove", "/api/members/read", "/api/members/audit"]);
-  assert.deepEqual(page.sent.at(-1).body, { pass: teamPass, before: null });
+  assert.deepEqual(page.paths().slice(-3), ["/api/members/remove", "/api/view/team", "/api/view/audit"]);
+  assert.deepEqual(page.sent.at(-1).body, { ...view, before: null });
   assert.equal(page.text("done"), "Sam Support no longer has access to Alpha Racing.");
 });

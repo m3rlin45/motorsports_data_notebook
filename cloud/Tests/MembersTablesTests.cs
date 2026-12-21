@@ -270,8 +270,8 @@ public sealed class MembersTablesTests(TestCluster cluster)
     /// either it is refused, whoever's row it is (the review before production, P3-1): a
     /// membership is never moved to another account, team or person, nor made a support
     /// membership or given another end, and a sign-in is never given to another account or team,
-    /// nor its token or times changed. The columns named are every column of the two tables, so
-    /// that a column a later file adds is named here too.
+    /// and its token, view proofs and times are fixed when it is made. The columns named are
+    /// every column of the two tables, so that a column a later file adds is named here too.
     /// </summary>
     [Fact]
     public async Task TheSignInServiceChangesAMembershipsRoleScopeAndConsentAndASignInsEndAlone()
@@ -280,7 +280,10 @@ public sealed class MembersTablesTests(TestCluster cluster)
         string[] membershipWritten = ["role", "scoped", "guardian_consent_at", "guardian_consent_by"];
         string[] membershipRefused = ["team_id", "id", "person_id", "user_id", "created_at", "ends_at", "support_reason", "by_operator"];
         string[] signInWritten = ["revoked_at"];
-        string[] signInRefused = ["id", "user_id", "team_id", "kind", "credential_hash", "device_name", "asserted_at", "created_at", "expires_at"];
+        string[] signInRefused =
+        [
+            "id", "user_id", "team_id", "kind", "credential_hash", "device_name", "asserted_at", "created_at", "expires_at", "view_hash", "view_binding_hash",
+        ];
         await using var look = cluster.AsSuperuser();
         string[] membershipColumns = [.. membershipWritten.Concat(membershipRefused).Order(StringComparer.Ordinal)];
         string[] signInColumns = [.. signInWritten.Concat(signInRefused).Order(StringComparer.Ordinal)];

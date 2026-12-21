@@ -103,9 +103,8 @@ public sealed class StatementCheckTests(TestCluster cluster)
 
     /// <summary>
     /// Raw text leaves the data layer only by its named doors: the way in's two texts, sent by
-    /// <see cref="TeamDatabase"/> alone, the roles a transaction takes, and the three literals the
-    /// data layer hands the driver itself (its answer to <c>/health</c>, a transaction's first line,
-    /// and the actor a transaction names, #433 ruling 90). The list is held exactly, so that a new
+    /// <see cref="TeamDatabase"/> alone, the roles a transaction takes, and the statements the
+    /// data layer hands the driver itself. The list is held exactly, so that a new
     /// door, or a new text through one, is a line here, seen in review.
     /// </summary>
     [Fact]
@@ -117,6 +116,7 @@ public sealed class StatementCheckTests(TestCluster cluster)
         Assert.Equal(
             [
                 "driver | MainDatabase | select 1",
+                "driver | MainDatabase | set transaction read only; set local role {role}",
                 "driver | MainDatabase | set transaction read write; set local role {role}",
                 "driver | Transaction | select set_config('audit.actor_kind', @kind, true), set_config('audit.actor_id', @id, true)",
                 "driver | Transaction | select set_config('lock_timeout', @most, true)",
@@ -828,7 +828,8 @@ internal static class PlantedRoles
     public static Task<int> NotALiteral(MainDatabase database, [ConstantExpected] string role) =>
         database.InTransactionAsync(role, _ => Task.FromResult(1), CancellationToken.None);
 
-    public static Func<string, Func<Transaction, Task<int>>, CancellationToken, Actor?, Task<int>> Delegate(MainDatabase database) => database.InTransactionAsync;
+    public static Func<string, Func<Transaction, Task<int>>, CancellationToken, Actor?, bool, Task<int>> Delegate(MainDatabase database) =>
+        database.InTransactionAsync;
 }
 
 /// <summary>Text handed to the driver itself.</summary>

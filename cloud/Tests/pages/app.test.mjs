@@ -259,12 +259,11 @@ class Tab {
   }
 
   // The tab goes to the sign-in host, with the challenge and the state in the fragment: to its
-  // sign-in page, or to its invitation page with the invitation as well; or to its members page,
-  // with the team.
+  // sign-in page, its invitation page, or its Account and Team views.
   leave(address) {
     const url = new URL(address);
     assert.equal(url.origin, this.browser.signInHost);
-    assert.ok(["/", "/account", "/invitation", "/members"].includes(url.pathname), url.pathname);
+    assert.ok(["/", "/account", "/invitation", "/team", "/recover"].includes(url.pathname), url.pathname);
     const given = new URLSearchParams(url.hash.slice(1));
     this.atSignInHost = {
       page: url.pathname,
@@ -392,7 +391,14 @@ function load(tab, name, hash) {
       hash,
       pathname: name === "index" ? "/" : `/${name}`,
       assign: (address) => navigate(() => tab.leave(address)),
-      replace: (address) => navigate(() => (address.startsWith("/") ? tab.go(address.slice(1) || "index") : tab.leave(address))),
+      replace: (address) => navigate(() => {
+        if (!address.startsWith("/")) {
+          tab.leave(address);
+          return;
+        }
+        const url = new URL(address, browser.origin);
+        tab.go(url.pathname.slice(1) || "index", url.hash);
+      }),
       reload() {
         page.reloads++;
         navigate(() => tab.go(name));
@@ -711,7 +717,7 @@ test("a code that comes back with a state this tab did not make is not redeemed,
   await settle();
 
   assert.deepEqual(page.sent, []);
-  assert.match(page.text("problem"), /Finish signing in in the tab where you started/);
+  assert.match(page.text("problem"), /Return to the tab where you started/);
   assert.equal(browser.cookie, null);
   assert.equal(browser.mark, null);
 });
@@ -748,7 +754,7 @@ for (const [what, set] of [
     assert.deepEqual(page.replaced, ["/invited"]);
     assert.deepEqual(page.sent, []);
     assert.equal(tab.atSignInHost, null);
-    assert.match(page.text("problem"), /reopen the link in your invitation email/);
+    assert.match(page.text("problem"), /reopen the link from your invitation email/);
     assert.equal(page.shown("back-to-app"), true);
     assert.equal(tab.session.getItem("inferno.sign-in"), null);
     assert.ok(!heldAnywhere(browser, tab).includes(invitedToken));
@@ -832,7 +838,37 @@ test("home shows the public brand when identity is off and offers sign-in when i
   assert.equal(tab.shows, "Alpha Racing");
 });
 
-test("Your account opens the sign-in host for every signed-in role without a team hint or token", async () => {
+const bindingFragment = (mark) => `binding=${createHash("sha256").update(`inferno-view-browser-v1\n${mark}`).digest("base64url")}`;
+
+test("an expired Account view can sign in again through Home and return to Account", async () => {
+  const browser = new Browser();
+  const tab = browser.tab();
+  const home = tab.go("index", "#sign-in=account");
+  await settle();
+  assert.deepEqual(home.replaced, ["/"]);
+  assert.equal(home.shown("signed-out"), true);
+  assert.equal(home.found.get("recover").href, "https://auth.staging.inferno.racing/recover");
+  home.click("sign-in");
+  await settle();
+  assert.equal(tab.atSignInHost.page, "/");
+  assert.doesNotMatch(tab.atSignInHost.fragment, /account/);
+  tab.signInAs("Alpha Racing");
+  await settle();
+  assert.equal(tab.atSignInHost.page, "/account");
+  assert.equal(tab.atSignInHost.fragment, bindingFragment(browser.mark));
+});
+
+test("a direct Account visit without a live web session returns to standalone Account", async () => {
+  const browser = new Browser();
+  const tab = browser.tab();
+  const home = tab.go("index", "#open=account");
+  await settle();
+  assert.deepEqual(home.replaced, ["/"]);
+  assert.equal(home.shown("signed-out"), false);
+  assert.deepEqual(tab.atSignInHost, { page: "/account", invitation: null, challenge: null, state: null, fragment: "standalone" });
+});
+
+test("Your account opens the sign-in host for every signed-in role with only the view binding", async () => {
   for (const role of ["owner", "admin", "engineer", "driver", "viewer"]) {
     const browser = new Browser();
     browser.server.role = role;
@@ -848,11 +884,12 @@ test("Your account opens the sign-in host for every signed-in role without a tea
 
     assert.deepEqual(page.sent.at(-1), { path: "/api/sign-in-host", mark: null }, role);
     assert.equal(tab.atSignInHost.page, "/account", role);
-    assert.equal(tab.atSignInHost.fragment, "", role);
+    assert.equal(tab.atSignInHost.fragment, bindingFragment(page.loadedWith), role);
   }
 });
 
-test("\"Members\" is offered to an owner, an admin and an engineer, and goes to the sign-in host's members page with the team's id alone", async () => {
+test("Team is offered to an owner, an admin and an engineer, and opens Team with only the view binding", async () => {
+  assert.match(read("index.html"), /<button id="members"[^>]*>Team<\/button>/);
   for (const role of ["owner", "admin", "engineer"]) {
     const browser = new Browser();
     browser.server.role = role;
@@ -869,12 +906,12 @@ test("\"Members\" is offered to an owner, an admin and an engineer, and goes to 
 
     assert.deepEqual(page.sent.slice(before), [{ path: "/api/sign-in-host", mark: null }], role);
     assert.equal(tab.page, null, role);
-    assert.equal(tab.atSignInHost.page, "/members", role);
-    assert.equal(tab.atSignInHost.fragment, "team=t", role);
+    assert.equal(tab.atSignInHost.page, "/team", role);
+    assert.equal(tab.atSignInHost.fragment, bindingFragment(page.loadedWith), role);
   }
 });
 
-test("\"Members\" is not offered to a driver or a viewer, and goes away when the page is signed out", async () => {
+test("Team is not offered to a driver or a viewer, and goes away when the page is signed out", async () => {
   for (const role of ["driver", "viewer"]) {
     const browser = new Browser();
     browser.server.role = role;

@@ -29,9 +29,10 @@ internal sealed class SignInSamples : SampleFile
                 .Or(new MemberAt(a.Team, b.Owner), new Taken(false))
                 .Or(new MemberAt(a.Team, world.Second), new Taken(false)),
             Writes(SignInSql.MakeCode, new NewCode(Guid.CreateVersion7(), a.Owner, a.Team, World.MadeUp(), World.MadeUp(), later), 1),
-            Reads(SignInSql.SpendCode, new CodeAt(a.CodeHash), new SpentCode(a.Owner, a.Team, a.Challenge)),
+            Reads(SignInSql.SpendCode, new CodeAt(a.CodeHash), new SpentCode(a.Owner, a.Team, a.Challenge, a.ViewHash)),
             Writes(SignInSql.MakeSignIn, new NewSignIn(Guid.CreateVersion7(), a.Owner, a.Team, World.MadeUp(), later), 1),
             Writes(SignInSql.MakeSignInUse, new SignInId(Guid.CreateVersion7()), 1),
+            Reads(SignInSql.ViewSession, new ViewAt(a.ViewHash, a.ViewBindingHash), new ViewSessionRow(a.Owner, a.Team, a.Name)),
             Writes(SignInSql.RecordSignIn, new SecurityEvent(Guid.CreateVersion7(), a.Owner, "{}"), 1),
             Reads(SignInSql.EndSignIn, new TokenAt(a.SignInHash), new EndedSignIn(a.SignIn, a.Owner, a.Team)),
             Writes(SignInSql.RecordSignOut, new SecurityEvent(Guid.CreateVersion7(), a.Owner, "{}"), 1),

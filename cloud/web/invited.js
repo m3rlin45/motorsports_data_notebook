@@ -31,7 +31,7 @@ const signInHosts = new Map([
 const messages = {
   noLink: "Open the link from your invitation email.",
   elsewhere: "This site can't accept invitations. Open the original link from your invitation email.",
-  cannotStart: "This browser couldn’t start sign-in. Allow site storage or try a different browser, then reopen the link in your invitation email.",
+  cannotStart: "Allow site storage or try another browser, then reopen the link from your invitation email.",
 };
 
 const invitation = readInvitation();

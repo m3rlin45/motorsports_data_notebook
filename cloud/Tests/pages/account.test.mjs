@@ -14,9 +14,17 @@ const read = (name) => readFileSync(new URL(`../../signin_web/${name}`, import.m
 // A node the page makes, or one of its HTML file's: text is only ever text.
 function node(tag, attributes = "") {
   const listeners = {};
+  const attrs = new Map([...attributes.matchAll(/([\w-]+)="([^"]*)"/g)].map(([, name, value]) => [name, value]));
   return {
     tag,
     hidden: /\shidden\b/.test(attributes),
+    open: false,
+    showModal() {
+      this.open = true;
+    },
+    close() {
+      this.open = false;
+    },
     disabled: false,
     textContent: "",
     value: "",
@@ -25,6 +33,16 @@ function node(tag, attributes = "") {
     href: /\bhref="([^"]*)"/.exec(attributes)?.[1] ?? "",
     children: [],
     listeners,
+    focusCount: 0,
+    focus() {
+      this.focusCount++;
+    },
+    getAttribute(name) {
+      return attrs.get(name) ?? null;
+    },
+    setAttribute(name, value) {
+      attrs.set(name, value);
+    },
     append(...added) {
       this.children.push(...added);
     },
@@ -59,13 +77,16 @@ const textOf = (shown) =>
 const answer = (status, body = null) => ({ status, ok: status >= 200 && status < 300, json: async () => body });
 
 // A page loaded: its elements, the requests it sent, and what it gave the passkey dialog.
-function load(page, { hash = "", answers = {}, get, create, browserCreate, parseCreation, now = () => 0 } = {}) {
+function load(page, { hash = "", answers = {}, get, create, browserCreate, parseCreation, now = () => 0, storage = new Map() } = {}) {
   const found = elements(read(`${page}.html`));
   const sent = [];
   const replaced = [];
   const asked = [];
   const created = [];
   const browserCreated = [];
+  const navigated = [];
+  const windowListeners = {};
+  const documentListeners = {};
   const timers = new Map(); // the timers set and not cleared, by id
   let timerId = 0;
   class CredentialsContainer {
@@ -96,6 +117,12 @@ function load(page, { hash = "", answers = {}, get, create, browserCreate, parse
         return now();
       }
     },
+    localStorage: {
+      getItem: (key) => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, value),
+      removeItem: (key) => storage.delete(key),
+    },
+    addEventListener: (type, listener) => ((windowListeners[type] ??= []).push(listener)),
     // Timers run only when a test fires them (a ceremony's renewal is minutes away).
     setTimeout: (run) => {
       timers.set(++timerId, run);
@@ -105,6 +132,8 @@ function load(page, { hash = "", answers = {}, get, create, browserCreate, parse
       timers.delete(id);
     },
     document: {
+      visibilityState: "visible",
+      addEventListener: (type, listener) => ((documentListeners[type] ??= []).push(listener)),
       getElementById(id) {
         const element = found.get(id);
         if (element === undefined) {
@@ -114,7 +143,7 @@ function load(page, { hash = "", answers = {}, get, create, browserCreate, parse
       },
       createElement: (tag) => node(tag),
     },
-    location: { hash, pathname: `/${page}` },
+    location: { hash, pathname: `/${page}`, replace: (address) => navigated.push(address) },
     history: { replaceState: (state, title, address) => replaced.push(address) },
     navigator: { credentials },
     CredentialsContainer: browserCreate === undefined ? undefined : CredentialsContainer,
@@ -143,6 +172,9 @@ function load(page, { hash = "", answers = {}, get, create, browserCreate, parse
     asked,
     created,
     browserCreated,
+    navigated,
+    fireWindow: (type, event) => windowListeners[type]?.forEach((listener) => listener(event)),
+    fireDocument: (type) => documentListeners[type]?.forEach((listener) => listener()),
     shown: (id) => !found.get(id).hidden,
     text: (id) => textOf(found.get(id)),
     paths: () => sent.map((request) => request.path),
@@ -200,6 +232,143 @@ const account = {
     event("<b>enrolled</b>", "<img src=x onerror=alert(1)>"),
   ],
 };
+
+const view = "V".repeat(42) + "w";
+const binding = "B".repeat(42) + "w";
+const viewRequest = { view, binding };
+const viewAccount = { ...account, account: rowId, teams: [inferno, bravo], deletingTeams: [] };
+const viewKey = "inferno.session.view";
+
+async function viewing(answers = {}, overrides = {}) {
+  const page = load("account", {
+    hash: `#binding=${binding}`,
+    storage: new Map([[viewKey, view]]),
+    answers: {
+      "/api/view/account": answer(200, viewAccount),
+      "/api/web-app": answer(200, { webApp: "https://staging.inferno.racing" }),
+      "/api/sign-in/begin": answer(200, { ceremony: "c-1", options }),
+      ...answers,
+    },
+    get: async () => credential,
+    ...overrides,
+  });
+  await settle();
+  return page;
+}
+
+test("a live web session opens Account without passkey verification and scrubs its binding", async () => {
+  const page = await viewing();
+  assert.deepEqual(page.replaced, ["/account"]);
+  assert.deepEqual(page.paths(), ["/api/view/account", "/api/web-app"]);
+  assert.deepEqual(page.sent[0].body, viewRequest);
+  assert.deepEqual(page.asked, []);
+  assert.equal(page.shown("ready"), false);
+  assert.equal(page.shown("account"), true);
+  assert.equal(page.text("address"), account.address);
+  assert.equal(page.found.get("passkeys").children.length, 2);
+  assert.equal(eventLabels(page)[0], "Email address changed");
+});
+
+test("a different browser view clears the old Account without opening the new one", async () => {
+  const storage = new Map([[viewKey, view]]);
+  const page = await viewing({}, { storage });
+  storage.set(viewKey, "W".repeat(42) + "w");
+  page.fireWindow("storage", { key: viewKey });
+  await settle();
+
+  assert.equal(page.shown("account"), false);
+  assert.equal(page.text("address"), "");
+  assert.equal(page.shown("sign-in-app"), true);
+  assert.deepEqual(page.paths(), ["/api/view/account", "/api/web-app"]);
+});
+
+test("an expired binding offers app sign-in and does not attempt standalone verification", async () => {
+  const page = await viewing({ "/api/view/account": answer(400) });
+  assert.equal(page.shown("sign-in-app"), true);
+  assert.equal(page.shown("sign-in"), false);
+  assert.equal(page.paths().includes("/api/sign-in/begin"), false);
+  page.found.get("sign-in-app").fire("click");
+  await settle();
+  assert.deepEqual(page.navigated, ["https://staging.inferno.racing/#sign-in=account"]);
+});
+
+test("Account links without the browser binding return to Home for the binding", async () => {
+  const page = await viewing({}, { hash: "" });
+  assert.deepEqual(page.navigated, ["https://staging.inferno.racing/#open=account"]);
+  assert.equal(page.paths().includes("/api/sign-in/begin"), false);
+  assert.equal(page.paths().includes("/api/view/account"), false);
+});
+
+test("returning from signed-out Home opens standalone Account even with a stale view in storage", async () => {
+  const page = await viewing({
+    "/api/sign-in/finish": answer(200, { pass, teams: [] }),
+    "/api/account/read": answer(200, account),
+    "/api/account/teams-deleting": answer(200, { teams: [] }),
+  }, { hash: "#standalone" });
+  assert.deepEqual(page.replaced, ["/account"]);
+  assert.deepEqual(page.navigated, []);
+  assert.equal(page.shown("ready"), true);
+  page.found.get("sign-in").fire("click");
+  await settle();
+  assert.equal(page.asked.length, 1);
+  assert.equal(page.shown("account"), true);
+  assert.equal(page.paths().includes("/api/view/account"), false);
+});
+
+test("verification for a different account cannot send an address request and leaves the input intact", async () => {
+  const page = await viewing({ "/api/sign-in/finish": answer(200, { account: formerTeam, pass: freshPass }) });
+  await enterAddress(page, "other@example.com");
+  page.found.get("ask").fire("click");
+  await settle();
+  assert.equal(page.asked.length, 1);
+  assert.equal(page.found.get("new-address").value, "other@example.com");
+  assert.match(page.text("problem"), /Use a passkey for this account/);
+  assert.equal(page.paths().includes("/api/account/address/ask"), false);
+  assert.equal(page.paths().includes("/api/account/read"), false);
+});
+
+test("a live Account rename uses one fresh pass and revalidates the view before writing", async () => {
+  const page = await viewing({
+    "/api/sign-in/finish": answer(200, { account: rowId, pass: freshPass }),
+    "/api/account/passkeys/rename": answer(200, { passkeys: [{ ...phone, name: "Renamed" }, key] }),
+  });
+  page.found.get("passkeys").children[0].children[2].fire("click");
+  await settle();
+  page.found.get("rename-name").value = "Renamed";
+  page.fireDocument("visibilitychange");
+  await settle();
+  assert.equal(page.found.get("rename-name").value, "Renamed");
+  page.found.get("rename-do").fire("click");
+  await settle();
+  assert.equal(page.asked.length, 1);
+  assert.deepEqual(page.paths().slice(-3), ["/api/sign-in/finish", "/api/view/account", "/api/account/passkeys/rename"]);
+  assert.deepEqual(page.sent.at(-1).body, { pass: freshPass, passkey: "p-1", name: "Renamed" });
+});
+
+test("revocation during the device prompt prevents an old Account tab from saving a new passkey", async () => {
+  let finishPrompt;
+  const pending = new Promise((resolve) => { finishPrompt = resolve; });
+  let revoked = false;
+  const page = await viewing({
+    "/api/view/account": () => revoked ? answer(400) : answer(200, viewAccount),
+    "/api/sign-in/finish": answer(200, { account: rowId, pass: freshPass }),
+    "/api/account/passkeys/begin": answer(200, { ceremony: "n-1", options: { challenge: "BBBB" } }),
+  }, { create: () => pending });
+  page.found.get("add").fire("click");
+  await settle();
+  await verifyAdd(page);
+  await settle();
+  page.found.get("add-make").fire("click");
+  assert.equal(page.created.length, 1);
+  revoked = true;
+  finishPrompt(made);
+  await settle();
+
+  assert.equal(page.asked.length, 1);
+  assert.equal(page.shown("account"), false);
+  assert.equal(page.shown("sign-in-app"), true);
+  assert.equal(page.paths().includes("/api/account/passkeys/finish"), false);
+});
 
 // The account page signed in: the ceremony opened, the button pressed, the pass given and the
 // account read with it.
@@ -264,20 +433,79 @@ test("login history uses current team names for stored IDs and keeps names recor
   assert.doesNotMatch(page.text("events"), /00000000-/);
 });
 
-test("a new address is asked for with the pass, and the page says one thing whatever became of it", async () => {
-  const page = await signedIn({ "/api/account/address/ask": answer(200, {}) });
-  page.found.get("new-address").value = "  Grace@Example.com ";
+async function enterAddress(page, address) {
+  page.found.get("change-email").fire("click");
+  const input = page.found.get("new-address");
+  input.value = address;
+  await settle();
+}
+
+test("Change email reveals the form without verifying, and Cancel discards the unsent address", async () => {
+  const page = await viewing();
+  const change = page.found.get("change-email");
+  const input = page.found.get("new-address");
+  assert.equal(page.shown("asking"), false);
+  assert.equal(change.getAttribute("aria-expanded"), "false");
+  assert.equal(change.getAttribute("aria-controls"), "asking");
+
+  await enterAddress(page, "grace@example.com");
+  assert.equal(page.shown("asking"), true);
+  assert.equal(change.getAttribute("aria-expanded"), "true");
+  assert.equal(input.focusCount, 1);
+  assert.equal(page.asked.length, 0);
+  assert.equal(page.paths().includes("/api/sign-in/finish"), false);
+  assert.equal(page.paths().includes("/api/account/address/ask"), false);
+
+  page.found.get("cancel-email").fire("click");
+  assert.equal(page.shown("asking"), false);
+  assert.equal(change.getAttribute("aria-expanded"), "false");
+  assert.equal(input.value, "");
+  assert.equal(change.focusCount, 1);
+});
+
+test("a pending email verification keeps the form and its address in place", async () => {
+  let finishPrompt;
+  const pending = new Promise((resolve) => { finishPrompt = resolve; });
+  const page = await viewing({}, { get: async () => pending });
+  const change = page.found.get("change-email");
+  const cancel = page.found.get("cancel-email");
+  const input = page.found.get("new-address");
+  await enterAddress(page, "grace@example.com");
+  page.found.get("ask").fire("click");
+  assert.equal(page.asked.length, 1);
+  assert.equal(input.disabled, true);
+  assert.equal(cancel.disabled, true);
+  assert.equal(change.getAttribute("aria-disabled"), "true");
+
+  cancel.fire("click");
+  change.fire("click");
+  assert.equal(page.shown("asking"), true);
+  assert.equal(input.value, "grace@example.com");
+
+  finishPrompt(null);
+  await settle();
+  assert.equal(input.disabled, false);
+  assert.equal(cancel.disabled, false);
+  assert.equal(change.getAttribute("aria-disabled"), "false");
+  assert.equal(input.value, "grace@example.com");
+  assert.equal(page.paths().includes("/api/account/address/ask"), false);
+});
+
+test("a new address requires fresh verification and the page says one thing whatever became of it", async () => {
+  const page = await signedIn({ "/api/sign-in/finish": finishing(), "/api/account/address/ask": answer(200, {}) });
+  await enterAddress(page, "  Grace@Example.com ");
 
   page.found.get("ask").fire("click");
-  assert.equal(page.shown("sending"), true);
   assert.equal(page.found.get("ask").disabled, true);
   await settle();
 
-  assert.deepEqual(page.sent.at(-1).path, "/api/account/address/ask");
-  assert.deepEqual(page.sent.at(-1).body, { pass, address: "Grace@Example.com" });
-  assert.equal(page.sent.at(-1).init.headers["X-Inferno"], "1");
+  const ask = page.sent.find(({ path }) => path === "/api/account/address/ask");
+  assert.deepEqual(ask.body, { pass: freshPass, address: "Grace@Example.com" });
+  assert.equal(ask.init.headers["X-Inferno"], "1");
   assert.equal(page.shown("sending"), false);
+  assert.equal(page.shown("asking"), false);
   assert.equal(page.shown("asked"), true);
+  assert.equal(page.found.get("change-email").focusCount, 1);
   assert.equal(page.found.get("new-address").value, "");
   assert.equal(page.shown("problem"), false);
 });
@@ -288,7 +516,7 @@ test("a refused ask is an address that cannot be mailed while the pass is still 
     "/api/account/address/ask": answer(400),
     "/api/account/read": () => (live ? answer(200, account) : answer(400)),
   });
-  page.found.get("new-address").value = "grace";
+  await enterAddress(page, "grace");
 
   page.found.get("ask").fire("click");
   await settle();
@@ -307,9 +535,9 @@ test("a refused ask is an address that cannot be mailed while the pass is still 
 test("a pass the page has held past its time is not sent: the session expired", async () => {
   let time = 0;
   const page = await signedIn({ "/api/account/address/ask": answer(200, {}) }, { now: () => time });
-  const before = page.sent.length;
   time = 5 * 60 * 1000;
-  page.found.get("new-address").value = "grace@example.com";
+  await enterAddress(page, "grace@example.com");
+  const before = page.sent.length;
 
   page.found.get("ask").fire("click");
   await settle();
@@ -321,9 +549,9 @@ test("a pass the page has held past its time is not sent: the session expired", 
 
 test("an ask the service had no room for says to try again in a moment, and an empty address is not sent", async () => {
   const page = await signedIn({ "/api/account/address/ask": answer(503, { error: "busy" }) });
+  await enterAddress(page, "  ");
   const before = page.sent.length;
 
-  page.found.get("new-address").value = "  ";
   page.found.get("ask").fire("click");
   await settle();
   assert.equal(page.sent.length, before);
@@ -486,9 +714,9 @@ test("the deletion is asked in the page, its red button shows only for the word,
   // The question says what goes and what stays, in the page's own HTML.
   const question = read("account.html").split('id="leave-question"')[1].split("</div>")[0].replace(/\s+/g, " ");
   assert.match(question, /Deleting your account permanently removes your email address, passkeys, login history, and team memberships/);
-  assert.match(question, /Each team keeps its records, including your name and contributions/);
+  assert.match(question, /Teams keep their records, including your name and contributions/);
   assert.match(question, /Transfer ownership of every team you own/);
-  assert.match(question, /activity logs keep the old and new addresses for up to 180 days from the change/);
+  assert.match(question, /activity logs keep your old and new email addresses for up to 180 days after a change/);
   assert.equal(page.shown("leave-do"), false);
   // A ceremony is opened for the passkey asked again, and nothing else is sent.
   assert.deepEqual(page.paths().slice(before), ["/api/sign-in/begin"]);
@@ -691,6 +919,65 @@ async function adding(answers, name = "  Spare key ", more = {}) {
   return page;
 }
 
+async function verifyAdd(page) {
+  page.found.get("add-create").fire("click");
+  await settle();
+  if (page.found.get("add-verification").open) {
+    page.found.get("add-confirm").fire("click");
+  }
+}
+
+test("Create passkey opens a modal that can be dismissed without verification", async () => {
+  const page = await adding({});
+  const create = page.found.get("add-create");
+  const dialog = page.found.get("add-verification");
+  assert.equal(dialog.tag, "dialog");
+  assert.equal(dialog.open, false);
+
+  create.fire("click");
+  await settle();
+  assert.equal(dialog.open, true);
+  assert.equal(page.asked.length, 1);
+  assert.equal(page.paths().filter((path) => path === "/api/sign-in/finish").length, 1);
+  page.found.get("add-verification-cancel").fire("click");
+  assert.equal(dialog.open, false);
+  assert.equal(create.focusCount, 1);
+
+  create.fire("click");
+  await settle();
+  let canceled = false;
+  dialog.fire("cancel", { preventDefault() { canceled = true; } });
+  assert.equal(canceled, true);
+  assert.equal(dialog.open, false);
+  assert.equal(create.focusCount, 2);
+  assert.equal(page.found.get("add-name").value, "  Spare key ");
+  assert.equal(page.asked.length, 1);
+  assert.equal(page.paths().includes("/api/account/passkeys/begin"), false);
+});
+
+test("the verification modal admits one prompt and stays open if verification is canceled", async () => {
+  let finishPrompt;
+  const pending = new Promise((resolve) => { finishPrompt = resolve; });
+  let assertions = 0;
+  const page = await adding({}, "Spare key", { get: () => assertions++ === 0 ? credential : pending });
+  await verifyAdd(page);
+  const dialog = page.found.get("add-verification");
+  const cancel = page.found.get("add-verification-cancel");
+  page.found.get("add-confirm").fire("click");
+  cancel.fire("click");
+  dialog.fire("cancel", { preventDefault() {} });
+  assert.equal(page.asked.length, 2);
+  assert.equal(cancel.disabled, true);
+  assert.equal(dialog.open, true);
+
+  finishPrompt(null);
+  await settle();
+  assert.equal(cancel.disabled, false);
+  assert.equal(dialog.open, true);
+  assert.match(page.text("add-verification-problem"), /verification was canceled/);
+  assert.equal(page.paths().includes("/api/account/passkeys/begin"), false);
+});
+
 test("regular passkey creation uses the instance method after verification", async () => {
   let added = false;
   const addedEvent = { ...event("passkey added", `passkey ${rowId}`), at: "2026-12-16T09:00:00+00:00" };
@@ -711,6 +998,8 @@ test("regular passkey creation uses the instance method after verification", asy
   assert.equal(eventLabels(page)[0], "Signed in to Inferno");
   assert.equal(page.shown("add-question"), true);
   assert.equal(page.shown("add-make"), false);
+  page.found.get("add-create").fire("click");
+  await settle();
   const before = page.sent.length;
 
   page.found.get("add-confirm").fire("click");
@@ -721,9 +1010,10 @@ test("regular passkey creation uses the instance method after verification", asy
   assert.deepEqual(page.sent[before + 2].body, { pass: freshPass, address: "ada@example.com", name: "Spare key" });
   // The browser's window is not called until its own press.
   assert.equal(page.created.length, 0);
-  assert.equal(page.shown("add-confirm"), false);
+  assert.equal(page.found.get("add-verification").open, false);
+  assert.equal(page.shown("add-create"), false);
   assert.equal(page.shown("add-make"), true);
-  assert.equal(page.text("add-make"), "Create new passkey");
+  assert.equal(page.text("add-make"), "Save passkey");
 
   page.found.get("add-make").fire("click");
   assert.deepEqual(JSON.parse(JSON.stringify(page.created)), [{ publicKey: { made: { challenge: "BBBB" } } }]);
@@ -789,19 +1079,23 @@ test("cancelling the manager prompt offers native creation on the next click wit
       browserCreate: () => (registrationAttempts++ === 0 ? first : Promise.resolve(made)),
     },
   );
-  page.found.get("add-confirm").fire("click");
+  await verifyAdd(page);
   await settle();
 
   assert.equal(page.asked.length, 2);
-  assert.equal(page.text("add-make"), "Create new passkey");
+  assert.equal(page.text("add-make"), "Save passkey");
   page.found.get("add-make").fire("click");
   await settle();
   assert.equal(page.browserCreated.length, 0);
   assert.equal(page.created.length, 1);
   assert.equal(page.paths().includes("/api/account/passkeys/finish"), false);
   assert.equal(page.text("add-make"), "Try another device");
+  assert.match(page.text("add-retry"), /Choose Try another device/);
+  assert.equal(page.shown("add-retry"), true);
+  assert.equal(page.shown("problem"), false);
 
   page.found.get("add-make").fire("click");
+  assert.equal(page.shown("add-retry"), false);
   assert.deepEqual(structuredClone(page.browserCreated[0].publicKey), {
     ...parsedOptions,
     hints: ["security-key", "hybrid"],
@@ -815,7 +1109,8 @@ test("cancelling the manager prompt offers native creation on the next click wit
 
   rejectFirst(Object.assign(new Error("cancelled"), { name: "NotAllowedError" }));
   await settle();
-  assert.match(page.text("problem"), /Choose Try another device/);
+  assert.match(page.text("add-retry"), /Choose Try another device/);
+  assert.equal(page.shown("problem"), false);
   assert.equal(page.paths().includes("/api/account/passkeys/finish"), false);
   for (const id of ["add-make", "add-keep"]) {
     assert.equal(page.found.get(id).disabled, false);
@@ -826,6 +1121,7 @@ test("cancelling the manager prompt offers native creation on the next click wit
   await settle();
 
   assert.equal(page.browserCreated.length, 2);
+  assert.equal(page.shown("add-retry"), false);
   assert.equal(page.created.length, 1);
   assert.equal(page.paths().filter((path) => path === "/api/account/passkeys/begin").length, 1);
   const finishes = page.sent.filter(({ path }) => path === "/api/account/passkeys/finish");
@@ -838,14 +1134,17 @@ test("a null result offers another device even when the browser has no native cr
     "Spare key",
     { create: async () => null },
   );
-  page.found.get("add-confirm").fire("click");
+  await verifyAdd(page);
   await settle();
 
   page.found.get("add-make").fire("click");
   await settle();
   assert.equal(page.text("add-make"), "Try another device");
   page.found.get("add-make").fire("click");
-  assert.match(page.text("problem"), /can’t open a prompt for another device/);
+  assert.match(page.text("add-retry"), /can’t open a prompt for another device/);
+  assert.equal(page.shown("problem"), false);
+  page.found.get("add-keep").fire("click");
+  assert.equal(page.shown("add-retry"), false);
   assert.equal(page.paths().includes("/api/account/passkeys/finish"), false);
   assert.deepEqual(structuredClone(page.created), [{ publicKey: { made: { challenge: "BBBB" } } }]);
 });
@@ -855,7 +1154,7 @@ test("a server refusal after creation asks the user to start again instead of cr
     "/api/account/passkeys/begin": answer(200, { ceremony: "n-1", options: { challenge: "BBBB" } }),
     "/api/account/passkeys/finish": answer(400),
   });
-  page.found.get("add-confirm").fire("click");
+  await verifyAdd(page);
   await settle();
   page.found.get("add-make").fire("click");
   await settle();
@@ -865,7 +1164,7 @@ test("a server refusal after creation asks the user to start again instead of cr
   assert.equal(page.browserCreated.length, 0);
   assert.equal(page.paths().filter((path) => path === "/api/account/passkeys/finish").length, 1);
   assert.equal(page.shown("add-question"), false);
-  assert.match(page.text("problem"), /We couldn't confirm that your new passkey was added/);
+  assert.match(page.text("problem"), /We couldn't confirm the new passkey/);
 });
 
 test("a passkey added with no name sends none", async () => {
@@ -877,7 +1176,7 @@ test("a passkey added with no name sends none", async () => {
     "   ",
   );
 
-  page.found.get("add-confirm").fire("click");
+  await verifyAdd(page);
   await settle();
   page.found.get("add-make").fire("click");
   await settle();
@@ -897,16 +1196,16 @@ test("a name that cannot be one is said before the passkey is asked, and nothing
     const page = await adding({}, name);
     const before = page.sent.length;
 
-    page.found.get("add-confirm").fire("click");
+    await verifyAdd(page);
     await settle();
 
     assert.equal(page.asked.length, 1, name);
     assert.equal(page.sent.length, before, name);
-    assert.match(page.text("problem"), /Use up to 60 characters on one line\. Remove any hidden characters/, name);
+    assert.match(page.text("add-retry"), /Use up to 60 characters on one line\. Remove any hidden characters/, name);
   }
   // Sixty characters, of which some are not one UTF-16 unit, is a name.
   const page = await adding({ "/api/account/passkeys/begin": answer(200, { ceremony: "n-1", options: {} }) }, "🔑".repeat(60));
-  page.found.get("add-confirm").fire("click");
+  await verifyAdd(page);
   await settle();
   assert.equal(page.paths().at(-1), "/api/account/passkeys/begin");
 });
@@ -916,11 +1215,13 @@ test("another account's passkey adds nothing: no ceremony is begun, and the page
     "/api/account/read": (body) => answer(200, body.pass === pass ? account : { ...account, address: "eve@example.com" }),
     "/api/sign-in/finish": finishing(),
   });
-  page.found.get("add-confirm").fire("click");
+  await verifyAdd(page);
   await settle();
 
   assert.equal(page.paths().includes("/api/account/passkeys/begin"), false);
-  assert.match(page.text("problem"), /Use a passkey for this account or sign in again/);
+  assert.equal(page.found.get("add-verification").open, true);
+  assert.match(page.text("add-verification-problem"), /Use a passkey for this account or sign in again/);
+  assert.equal(page.shown("problem"), false);
   assert.equal(page.shown("add-make"), false);
 });
 
@@ -938,12 +1239,12 @@ test("a window the device refuses, as one that holds a passkey of the account, s
       browserCreate: async () => made,
     },
   );
-  page.found.get("add-confirm").fire("click");
+  await verifyAdd(page);
   await settle();
 
   page.found.get("add-make").fire("click");
   await settle();
-  assert.match(page.text("problem"), /already holds a passkey for this account/);
+  assert.match(page.text("add-retry"), /already has a passkey for this account/);
   assert.equal(page.paths().includes("/api/account/passkeys/finish"), false);
   assert.equal(page.found.get("add-make").disabled, false);
   assert.equal(page.text("add-make"), "Try another device");
@@ -963,7 +1264,7 @@ test("a new passkey's ceremony held past its time is not used: the page says to 
     "Spare key",
     { now: () => time, create: async () => null, browserCreate: () => assert.fail("An expired ceremony must not open the chooser") },
   );
-  page.found.get("add-confirm").fire("click");
+  await verifyAdd(page);
   await settle();
   page.found.get("add-make").fire("click");
   await settle();
@@ -981,7 +1282,7 @@ test("a new passkey's ceremony held past its time is not used: the page says to 
 
 test("an add the service refuses says no passkey was added, and ten passkeys says the most", async () => {
   const page = await adding({ "/api/account/passkeys/begin": answer(400) });
-  page.found.get("add-confirm").fire("click");
+  await verifyAdd(page);
   await settle();
   assert.match(page.text("problem"), /We couldn't add a passkey/);
   assert.equal(page.shown("add-question"), false);
@@ -993,15 +1294,16 @@ test("an add the service refuses says no passkey was added, and ten passkeys say
     "/api/account/read": () => answer(200, full ? { ...account, passkeys: ten } : account),
   });
   full = true;
-  later.found.get("add-confirm").fire("click");
+  await verifyAdd(later);
   await settle();
   assert.match(later.text("problem"), /You have 10 passkeys/);
   assert.equal(later.shown("adding"), false);
 });
 
-test("a passkey is named with the pass the page holds, and the list drawn again", async () => {
-  const page = await signedIn({ "/api/account/passkeys/rename": answer(200, { passkeys: [phone, { ...key, name: "Desk key" }] }) });
+test("a passkey is named after fresh verification, and the list drawn again", async () => {
+  const page = await signedIn({ "/api/sign-in/finish": finishing(), "/api/account/passkeys/rename": answer(200, { passkeys: [phone, { ...key, name: "Desk key" }] }) });
   page.found.get("passkeys").children[1].children[2].fire("click");
+  await settle();
   assert.equal(page.shown("renaming"), true);
   assert.equal(page.text("rename-what"), "Unnamed passkey");
   assert.equal(page.found.get("rename-name").value, "");
@@ -1016,7 +1318,7 @@ test("a passkey is named with the pass the page holds, and the list drawn again"
   page.found.get("rename-do").fire("click");
   await settle();
 
-  assert.deepEqual(page.sent.at(-1).body, { pass, passkey: "p-2", name: "Desk key" });
+  assert.deepEqual(page.sent.at(-1).body, { pass: freshPass, passkey: "p-2", name: "Desk key" });
   assert.equal(page.found.get("passkeys").children[1].children[0].textContent, "Desk key");
   assert.equal(page.shown("renaming"), false);
   assert.match(page.text("passkey-done"), /Passkey renamed/);
@@ -1122,13 +1424,13 @@ test("an unconfirmed passkey addition explains how to check and retry", async ()
       "/api/account/passkeys/finish": finish,
       "/api/account/read": () => (reads++ < 2 ? answer(200, account) : read),
     });
-    page.found.get("add-confirm").fire("click");
+    await verifyAdd(page);
     await settle();
     page.found.get("add-make").fire("click");
     await settle();
 
     assert.equal(page.created.length, 1);
-    assert.match(page.text("problem"), /We couldn't confirm that your new passkey was added\. Reload the page and sign in to check your passkey list\. If the new passkey isn't listed, remove it from where you saved it/);
+    assert.match(page.text("problem"), /We couldn't confirm the new passkey\. Reload and sign in to check your passkeys\. If it's missing, remove it from where you saved it/);
     assert.equal(/Your session expired/.test(page.text("problem")), ended);
     assert.equal(page.shown("add-question"), false);
     assert.equal(page.shown("passkey-done"), false);

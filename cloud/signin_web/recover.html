@@ -16,9 +16,6 @@
       <noscript><p class="problem">Enable JavaScript to request a recovery link.</p></noscript>
 
       <section id="asking" class="asking">
-        <p>
-          Enter your account's email address to request a recovery link and set up a new passkey.
-        </p>
         <label for="address">Email address</label>
         <input id="address" type="email" autocomplete="email" maxlength="254" required>
         <button id="ask" type="button">Send recovery email</button>
@@ -28,9 +25,8 @@
 
       <section id="asked" hidden>
         <p>
-          If an account uses this email address, we'll send a one-time recovery link that expires
-          in 30 minutes. Check your spam folder if it doesn't arrive. You can request up to 3
-          links in 24 hours.
+          If an account uses this address, we’ll send a one-time link valid for 30 minutes.
+          Check spam if it doesn’t arrive. Limit 3 requests per 24 hours.
         </p>
         <button id="different-email" type="button">Use a different email</button>
       </section>
