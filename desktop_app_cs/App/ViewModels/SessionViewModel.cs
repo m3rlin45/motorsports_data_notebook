@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using InfernoAnalyzer.Core.Analysis;
 using InfernoAnalyzer.Core.Io;
 using InfernoAnalyzer.Core.Profiles;
 
@@ -268,17 +269,8 @@ public sealed partial class SessionViewModel : ObservableObject
     /// fastest. Also the laps a session's track regions are detected from, so that with the
     /// default ticks the region list and the Driver tab read the same corners off the same laps.
     /// </summary>
-    public static List<int> DefaultAnalysisLaps(LogFile log)
-    {
-        var timed = log.Laps.Where(l => l.LapTimeS > 0).ToList();
-        if (timed.Count == 0)
-        {
-            return new List<int>();
-        }
-
-        var best = timed.Min(l => l.LapTimeS);
-        return timed.Where(l => l.LapTimeS <= best * 1.03).Select(l => l.Num).ToList();
-    }
+    public static List<int> DefaultAnalysisLaps(LogFile log) =>
+        LapSelection.GetTopLaps(log.Laps).Select(l => l.Num).ToList();
 
     private void Clear()
     {
@@ -331,18 +323,19 @@ public sealed partial class SessionViewModel : ObservableObject
 
         Details = string.Join(" · ", parts);
 
-        var timed = log.Laps.Where(l => l.LapTimeS > 0).ToList();
-        var best = timed.Count > 0 ? timed.Min(l => l.LapTimeS) : (double?)null;
+        var byTime = LapSelection.EligibleLaps(log.Laps).OrderBy(l => l.LapTimeMs).ToList();
+        var eligibleNums = byTime.Select(l => l.Num).ToHashSet();
+        var best = byTime.FirstOrDefault()?.LapTimeMs;
         Laps.Clear();
         foreach (var lap in log.Laps)
         {
-            Laps.Add(new LapItemViewModel(lap, lap.LapTimeS > 0 && best is not null ? lap.LapTimeS - best.Value : null, OnLapToggled));
+            var gap = best is not null && eligibleNums.Contains(lap.Num) ? (lap.LapTimeMs - best) / 1000.0 : null;
+            Laps.Add(new LapItemViewModel(lap, gap, OnLapToggled));
         }
 
         // Defaults: the statistical tabs get every representative lap, the trace overlay the best two.
-        var byTime = timed.OrderBy(l => l.LapTimeS).Select(l => l.Num).ToList();
         _selected[LapScope.Analysis] = DefaultAnalysisLaps(log).ToHashSet();
-        _selected[LapScope.Traces] = byTime.Take(2).ToHashSet();
+        _selected[LapScope.Traces] = byTime.Take(2).Select(l => l.Num).ToHashSet();
         ShowScope();
 
         SessionLoaded?.Invoke();
@@ -419,27 +412,15 @@ public sealed partial class SessionViewModel : ObservableObject
     [RelayCommand]
     public void SelectBest()
     {
-        var best = BestLapNum();
-        if (best is not null)
-        {
-            SetAll(l => l.Num == best);
-        }
+        var best = Log is { } log ? LapSelection.FindBestLap(log.Laps) : null;
+        SetAll(l => l.Num == best?.Num);
     }
 
     /// <summary>Select the laps within 103 % of the fastest.</summary>
     [RelayCommand]
     public void SelectTop103()
     {
-        var best = BestLapNum();
-        if (best is null)
-        {
-            return;
-        }
-
-        var threshold = Laps.First(l => l.Num == best).Lap.LapTimeS * 1.03;
-        SetAll(l => l.Lap.LapTimeS > 0 && l.Lap.LapTimeS <= threshold);
+        var top = Log is { } log ? DefaultAnalysisLaps(log).ToHashSet() : new HashSet<int>();
+        SetAll(l => top.Contains(l.Num));
     }
-
-    private int? BestLapNum() =>
-        Laps.Where(l => l.Lap.LapTimeS > 0).OrderBy(l => l.Lap.LapTimeS).Select(l => (int?)l.Num).FirstOrDefault();
 }

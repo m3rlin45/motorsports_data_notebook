@@ -10,6 +10,7 @@ import pyarrow as pa  # type: ignore[import-untyped]
 from IPython.display import display
 
 from ._util import load_session
+from .channels import find_best_lap
 from .visualization import format_lap_time
 
 if TYPE_CHECKING:
@@ -96,22 +97,12 @@ class FileUpload:
         return self._default_file
 
 
-def _find_fastest_lap_index(laps: pd.DataFrame) -> Any:
-    """Index of the fastest lap, preferring typed full laps.
-
-    When the loader provides a ``lap_type`` column (libxrk ≥ 0.13), only
-    ``"full"`` laps compete; out/in laps are never the "fastest". Without
-    the column every row is a candidate — ``clean_laps`` has already removed
-    fractional laps, and the loader drops out/in laps by default.
-    """
-    if len(laps) == 0:
-        return None
-    candidates = laps
-    if "lap_type" in laps.columns:
-        full = laps[laps["lap_type"] == "full"]
-        if len(full) > 0:
-            candidates = full
-    return candidates["lap_time"].idxmin()
+def _format_picker_lap_time(lap_time: pd.Timedelta) -> str:
+    return (
+        format_lap_time(lap_time)
+        if pd.notna(lap_time) and lap_time > pd.Timedelta(0)
+        else "untimed"
+    )
 
 
 def _build_lap_options(laps: pd.DataFrame) -> tuple[list[tuple[str, Any]], Any]:
@@ -122,16 +113,15 @@ def _build_lap_options(laps: pd.DataFrame) -> tuple[list[tuple[str, Any]], Any]:
     table, because the real out/in laps are usually filtered out before the
     table reaches the widget.
     """
-    fastest_idx = _find_fastest_lap_index(laps)
-    has_type = "lap_type" in laps.columns
+    best = find_best_lap(laps)
+    fastest_idx = best.name if best is not None else None
     options: list[tuple[str, Any]] = []
     for idx, row in laps.iterrows():
-        label = f"Lap {int(row['num'])}: {format_lap_time(row['lap_time'])}"
+        label = f"Lap {int(row['num'])}: {_format_picker_lap_time(row['lap_time'])}"
         annotations = []
-        if has_type and row["lap_type"] == "out":
-            annotations.append("out lap")
-        if has_type and row["lap_type"] == "in":
-            annotations.append("in lap")
+        lap_type = row.get("lap_type")
+        if isinstance(lap_type, str) and lap_type in ("out", "in"):
+            annotations.append(f"{lap_type} lap")
         if len(laps) > 1 and idx == fastest_idx:
             annotations.append("fastest")
         if annotations:
@@ -144,8 +134,9 @@ class LapPicker:
     """Dropdown widget for selecting a lap to analyze.
 
     Provides a dropdown interface for lap selection with formatted lap times.
-    The fastest full lap is pre-selected by default. Out/in laps are
-    annotated when the laps table carries a ``lap_type`` column.
+    The fastest eligible lap is pre-selected by default. Out/in laps are
+    annotated when the laps table carries a ``lap_type`` column. If no timed
+    lap is eligible, the dropdown starts without a selection.
 
     Parameters
     ----------
@@ -170,16 +161,12 @@ class LapPicker:
         self._laps = laps.copy()
         self._widgets = widgets
 
-        # Build dropdown options
-        options = self._build_options()
-
-        # Find fastest middle lap for default selection
-        default_value = self._get_default_lap_index()
+        options, fastest_idx = _build_lap_options(self._laps)
 
         # Create dropdown widget
         self._dropdown = widgets.Dropdown(
             options=options,
-            value=default_value,
+            value=fastest_idx,
             description="Lap:",
             style={"description_width": "auto"},
         )
@@ -202,29 +189,14 @@ class LapPicker:
         if len(laps) == 0:
             raise ValueError("Laps DataFrame is empty")
 
-    def _build_options(self) -> list[tuple[str, Any]]:
-        """Build dropdown options with formatted labels."""
-        options, _ = _build_lap_options(self._laps)
-        return options
-
-    def _find_fastest_lap_index(self) -> Any:
-        """Find the index of the fastest lap (see ``_find_fastest_lap_index``)."""
-        return _find_fastest_lap_index(self._laps)
-
-    def _get_default_lap_index(self) -> Any:
-        """Get the default lap index to select."""
-        fastest_idx = self._find_fastest_lap_index()
-        if fastest_idx is not None:
-            return fastest_idx
-        # Fall back to first lap if not enough laps
-        return self._laps.index[0]
-
     def _get_status_html(self) -> str:
         """Generate status HTML for current selection."""
         idx = self._dropdown.value
+        if idx is None:
+            return "No eligible timed lap. Select a lap to analyze."
         row = self._laps.loc[idx]
         lap_num = int(row["num"])
-        lap_time_str = format_lap_time(row["lap_time"])
+        lap_time_str = _format_picker_lap_time(row["lap_time"])
         return f"<span style='color: #666;'>Selected: Lap {lap_num} ({lap_time_str})</span>"
 
     def _on_selection_change(self, change: dict) -> None:  # type: ignore[type-arg]
@@ -243,8 +215,15 @@ class LapPicker:
         pd.Series
             The row from the laps DataFrame corresponding to the selected lap.
             Contains columns: 'num', 'start_time', 'end_time', 'lap_time'.
+
+        Raises
+        ------
+        ValueError
+            If no lap is selected.
         """
         idx = self._dropdown.value
+        if idx is None:
+            raise ValueError("No lap selected")
         result: pd.Series[Any] = self._laps.loc[idx]
         return result
 
@@ -259,13 +238,11 @@ class LapPicker:
         self._validate_laps(laps)
         self._laps = laps.copy()
 
-        # Rebuild dropdown options
-        options = self._build_options()
-        default_value = self._get_default_lap_index()
+        options, fastest_idx = _build_lap_options(self._laps)
 
         # Update dropdown
         self._dropdown.options = options
-        self._dropdown.value = default_value
+        self._dropdown.value = fastest_idx
 
         # Update status
         self._status_label.value = self._get_status_html()
@@ -490,15 +467,16 @@ class SessionPicker:
     def _update_lap_dropdown(self) -> None:
         """Update the lap dropdown with current laps data."""
         if self._laps is None or len(self._laps) == 0:
-            self._lap_dropdown.options = [("No laps found", 0)]
+            self._lap_dropdown.options = []
             self._lap_dropdown.disabled = True
+            self._lap_status.value = "No laps found."
             return
 
         options, fastest_idx = _build_lap_options(self._laps)
 
         # Update dropdown
         self._lap_dropdown.options = options
-        self._lap_dropdown.value = fastest_idx if fastest_idx is not None else self._laps.index[0]
+        self._lap_dropdown.value = fastest_idx
         self._lap_dropdown.disabled = False
 
         # Update status
@@ -506,12 +484,15 @@ class SessionPicker:
 
     def _update_lap_status(self) -> None:
         """Update the lap status label."""
-        if self._laps is None:
+        if self._laps is None or self._laps.empty:
             return
         idx = self._lap_dropdown.value
+        if idx is None:
+            self._lap_status.value = "No eligible timed lap. Select a lap to analyze."
+            return
         row = self._laps.loc[idx]
         lap_num = int(row["num"])
-        lap_time_str = format_lap_time(row["lap_time"])
+        lap_time_str = _format_picker_lap_time(row["lap_time"])
         self._lap_status.value = (
             f"<span style='color: #666;'>Selected: Lap {lap_num} ({lap_time_str})</span>"
         )
@@ -584,10 +565,14 @@ class SessionPicker:
         ------
         RuntimeError
             If no file has been loaded successfully.
+        ValueError
+            If no lap is selected.
         """
         if self._laps is None:
             raise RuntimeError("No session loaded. Upload a file first.")
         idx = self._lap_dropdown.value
+        if self._laps.empty or idx is None:
+            raise ValueError("No lap selected")
         result: pd.Series[Any] = self._laps.loc[idx]
         return result
 

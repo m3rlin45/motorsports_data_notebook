@@ -390,6 +390,33 @@ class TestGenerateSessionReport:
         assert report.metadata.valid_laps == 4  # excludes lap 0
         assert len(report.lap_times.all_lap_times) == 4  # excludes lap 0
 
+    @patch("motorsports_data_notebook.report.get_profile_for_log", return_value=None)
+    @patch("motorsports_data_notebook.report.get_logger_id", return_value=None)
+    def test_report_and_picker_use_first_untyped_lap_when_fastest(self, mock_logger, mock_profile):
+        from motorsports_data_notebook.widgets import LapPicker
+
+        laps = pd.DataFrame(
+            {
+                "num": [1, 2, 3],
+                "start_time": [0, 90_000, 182_000],
+                "end_time": [90_000, 182_000, 277_000],
+                "lap_time": pd.to_timedelta([90, 92, 95], unit="s"),
+            }
+        )
+        report = generate_session_report(_make_log_mock(laps=laps), {})
+
+        assert report.lap_times.best_lap_num == LapPicker(laps).get_selected_lap()["num"] == 1
+        assert [lap["num"] for lap in report.lap_times.top_laps] == [1, 2]
+
+        laps.loc[2, "lap_time"] = pd.NaT
+        mixed = generate_session_report(_make_log_mock(laps=laps), {})
+        assert mixed.lap_times.best_lap_num == 1
+        assert [lap["num"] for lap in mixed.lap_times.all_lap_times] == [1, 2]
+
+        laps["lap_type"] = ["out", "partial", "in"]
+        with pytest.raises(ValueError, match="No eligible timed laps"):
+            generate_session_report(_make_log_mock(laps=laps), {})
+
 
 class TestSessionReportSerialization:
     """Tests for to_dict() and to_json() methods."""

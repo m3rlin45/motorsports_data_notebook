@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Callable, Literal
 import customtkinter as ctk
 from tkinterdnd2 import DND_FILES
 
+from motorsports_data_notebook.channels import find_best_lap, get_top_laps
 from motorsports_data_notebook.desktop.loader import load_session
 from motorsports_data_notebook.profiles import get_logger_id, get_vehicle_name
 
@@ -322,81 +323,26 @@ class SessionPanel(ctk.CTkFrame):
             self._on_selection_changed()
 
     def _select_best(self) -> None:
-        """Select only the best (fastest) lap."""
+        """Select only the best (fastest) eligible lap."""
         if self._log is None:
             return
 
-        laps_df = self._log.laps.to_pandas()
-        best_lap_num = self._get_best_lap_num(laps_df)
-
-        if best_lap_num is not None:
-            # Deselect all, then select only the best
-            for lap_num, var in self._lap_vars.items():
-                var.set(lap_num == best_lap_num)
-            if self._on_selection_changed:
-                self._on_selection_changed()
+        best = find_best_lap(self._log.laps.to_pandas())
+        self._select_laps({int(best["num"])} if best is not None else set())
 
     def _select_top_103(self) -> None:
-        """Select all laps within 103% of the best lap time."""
+        """Select eligible laps within 103% of the best lap time."""
         if self._log is None:
             return
 
-        laps_df = self._log.laps.to_pandas()
-        best_lap_num = self._get_best_lap_num(laps_df)
+        laps = get_top_laps(self._log.laps.to_pandas())
+        self._select_laps(set(laps["num"]))
 
-        if best_lap_num is None:
-            return
-
-        # Get best lap time
-        best_row = laps_df[laps_df["num"] == best_lap_num].iloc[0]
-        best_time = best_row.get("lap_time")
-
-        if best_time is None or not hasattr(best_time, "total_seconds"):
-            return
-
-        best_seconds = best_time.total_seconds()
-        threshold = best_seconds * 1.03
-
-        # Select all laps within threshold
-        for _, lap in laps_df.iterrows():
-            lap_num = int(lap["num"])
-            lap_time = lap.get("lap_time")
-
-            if lap_num in self._lap_vars:
-                if lap_time is not None and hasattr(lap_time, "total_seconds"):
-                    within_threshold = lap_time.total_seconds() <= threshold
-                    self._lap_vars[lap_num].set(within_threshold)
-                else:
-                    self._lap_vars[lap_num].set(False)
-
+    def _select_laps(self, lap_nums: set[int]) -> None:
+        for lap_num, var in self._lap_vars.items():
+            var.set(lap_num in lap_nums)
         if self._on_selection_changed:
             self._on_selection_changed()
-
-    def _get_best_lap_num(self, laps_df) -> int | None:
-        """Get the lap number with the fastest time.
-
-        Parameters
-        ----------
-        laps_df : pd.DataFrame
-            DataFrame with lap data.
-
-        Returns
-        -------
-        int | None
-            Lap number of the fastest lap, or None if no valid laps.
-        """
-        best_lap_num = None
-        best_time = None
-
-        for _, lap in laps_df.iterrows():
-            lap_time = lap.get("lap_time")
-            if lap_time is not None and hasattr(lap_time, "total_seconds"):
-                lap_seconds = lap_time.total_seconds()
-                if lap_seconds > 0 and (best_time is None or lap_seconds < best_time):
-                    best_time = lap_seconds
-                    best_lap_num = int(lap["num"])
-
-        return best_lap_num
 
     def get_selected_laps(self) -> list[int]:
         """Get list of selected lap numbers.

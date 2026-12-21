@@ -955,6 +955,32 @@ class TestSessionPickerLapLabels:
         assert "fastest" not in labels[3]
         assert picker._lap_dropdown.value == 2
 
+    def test_no_fastest_selection_still_allows_manual_out_and_in_laps(
+        self, mock_ipywidgets_session
+    ):
+        laps = pd.DataFrame(
+            {
+                "num": [0, 1, 2],
+                "start_time": [0, 50_000, 50_000],
+                "end_time": [50_000, 50_000, 90_000],
+                "lap_type": ["out", "full", "in"],
+                "lap_time": pd.to_timedelta([50, None, 40], unit="s"),
+            }
+        )
+        session = self._picker_with_laps(laps, mock_ipywidgets_session)
+        standalone = LapPicker(laps)
+        for picker, dropdown in (
+            (session, session._lap_dropdown),
+            (standalone, standalone._dropdown),
+        ):
+            assert dropdown.value is None
+            assert all("fastest" not in label for label, _ in dropdown.options)
+            with pytest.raises(ValueError, match="No lap selected"):
+                picker.get_selected_lap()
+            for index in (0, 2):
+                dropdown.value = index
+                assert picker.get_selected_lap()["num"] == index
+
     def test_untyped_table_has_no_out_in_annotations(self, mock_ipywidgets_session):
         laps = pd.DataFrame(
             {
