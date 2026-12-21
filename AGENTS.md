@@ -11,6 +11,7 @@ Before editing files in `desktop_app_cs/`, `tire_pressure_calculator/` or `works
 
 ## Cloud (cloud/, infra/)
 
+- Target two minutes of active CI time for cloud tests. Use the cheapest test that proves the behavior and start PostgreSQL only when the behavior depends on it.
 - `infra/README.md` is the description: read its section before changing that part, and write what a change does there. Read #433 before designing anything.
 - Nobody deploys by hand, and nothing in the database is changed by hand.
 - The repository is public: no key, token, password, account id or person's address in it, and no part of a build's log in an Actions log or an issue.
@@ -26,6 +27,7 @@ Before editing files in `desktop_app_cs/`, `tire_pressure_calculator/` or `works
 
 ## Conventions
 
+- Add a test only if it catches a meaningful regression in our code that existing tests would miss. Skip checks of upstream behavior alone.
 - Shell commands use absolute paths, or `cd` and the command in one invocation.
 - Prefer PyArrow tables and `pyarrow.compute` over pandas.
 - A new key in `DEFAULT_CHANNEL_NAMES` (`profiles.py`) is also added to every profile in `src/motorsports_data_notebook/data/builtin_profiles.yaml`.
