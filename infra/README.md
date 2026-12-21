@@ -1084,8 +1084,10 @@ it is in, which is a stated limit.
 **The account's page, and a change of address** (#434, "The email address, and recovery"; slice 5).
 `/account` on the sign-in host asks for one key touch (the sign-in ceremony, which gives an
 account's pass and names no team) and shows the account's address, its passkeys and its last 50
-security events, as text; a detail holds ids only (a sign-in's names its team by id). Below
-them, a new address can be asked for.
+security events as text under **Login history**. The page uses team names from sign-in to label
+enrollment, sign-in and sign-out events. It leaves out technical details and uses a general label
+when it has no team name. The page lets the person ask for a new address. The sign-in and members
+pages link to it as **Your account**.
 
 | | |
 |---|---|
