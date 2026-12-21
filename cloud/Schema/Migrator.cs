@@ -2,10 +2,6 @@ using Npgsql;
 
 namespace InfernoCloud.Schema;
 
-/// <summary>
-/// The migration did not run: the message says which file or which disagreement, for the run's
-/// log. Nothing was changed.
-/// </summary>
 public sealed class MigrationException(string message, Exception? inner = null) : Exception(message, inner);
 
 /// <summary>
@@ -29,34 +25,12 @@ public sealed class MigrationException(string message, Exception? inner = null) 
 /// </remarks>
 public static class Migrator
 {
-    /// <summary>The table of applied files, which is also the deploy's lock.</summary>
     public const string VersionTable = $"{Roles.OperatorSchema}.schema_version";
 
-    /// <summary>
-    /// The one row that says which policy script the database last ran: how the <c>guard</c> step
-    /// tells a release that changed the script from a grant or a policy changed by hand.
-    /// </summary>
     public const string PolicyTable = $"{Roles.OperatorSchema}.policy_script";
 
-    /// <summary>The search path a file runs with: none, so every name in a file says its schema.</summary>
     private const string SearchPath = "''";
 
-    /// <summary>Applies the files the database has not seen.</summary>
-    /// <param name="database">
-    /// A connection pool signed in as the migrator's login, with no statement timeout: a file may
-    /// run for longer than the driver's default allows.
-    /// </param>
-    /// <param name="files">Every file of the schema, applied or not.</param>
-    /// <param name="logins">The environment's logins, which the catalog test holds to the roles script.</param>
-    /// <param name="admin">The role the setup login works as (<see cref="Roles.Script"/>).</param>
-    /// <param name="say">Takes each line of the run's log as it happens.</param>
-    /// <exception cref="MigrationException">
-    /// The files and the database disagree (the database is ahead, a file is missing, a number is
-    /// skipped, an applied file was edited), a file holds one of the quotes the runner wraps it in
-    /// ($run$, or its own $file_ tag) or makes one where it meets them, a file failed, a file
-    /// left the transaction not as it found it, a statement of the policy script was refused, or
-    /// the catalog test found something. Nothing is changed.
-    /// </exception>
     public static async Task RunAsync(
         NpgsqlDataSource database,
         IReadOnlyList<MigrationFile> files,
@@ -92,8 +66,6 @@ public static class Migrator
             cancel
         );
 
-        // The deploy's lock is this table, which only the migrator's role can lock. An advisory
-        // lock would not do: any login can hold one, and a deploy would wait behind it.
         await Execute(
             connection,
             $"""
@@ -201,8 +173,6 @@ public static class Migrator
             throw new MigrationException($"The policy script does not settle. After it ran twice, {left}. Nothing is changed.");
         }
 
-        // A policy waits for the columns a later file adds; once the database is at that file it
-        // waits no more, and one still held back is a column misnamed, renamed or dropped.
         if (await HeldBackAsync(connection, files.Count, cancel) is { Count: > 0 } held)
         {
             throw new MigrationException(
@@ -251,11 +221,6 @@ public static class Migrator
         );
     }
 
-    /// <summary>
-    /// The policies of the policy script (<see cref="Policies.TablePolicies"/>) that wait for a
-    /// later file's columns (<see cref="TablePolicy.Later"/>), with the database at or past that
-    /// file, and whose table lacks one of them: each named, with the columns it lacks.
-    /// </summary>
     private static async Task<List<string>> HeldBackAsync(NpgsqlConnection connection, int version, CancellationToken cancel)
     {
         var held = new List<string>();
@@ -291,7 +256,6 @@ public static class Migrator
         return held;
     }
 
-    /// <summary>One pass of the policy script, as the tables' owner.</summary>
     private static async Task<int> Write(
         NpgsqlConnection connection,
         IReadOnlyList<Rule> policies,
@@ -309,16 +273,8 @@ public static class Migrator
         }
     }
 
-    /// <summary>
-    /// The file inside a block in which PostgreSQL itself refuses COMMIT, ROLLBACK and SAVEPOINT.
-    /// Run bare, a file that ended in <c>commit</c> left half a release committed.
-    /// </summary>
     private static string Contained(MigrationFile file)
     {
-        // Either quote inside the file would end the runner's own early: the outer one, $run$, as
-        // PostgreSQL's "unterminated dollar-quoted string", which does not say what is wrong. Each
-        // is looked for where PostgreSQL reads it, so also where the file meets the runner's quotes:
-        // a file that begins "run$" or ends "$run" makes $run$ with them.
         const string run = "$run$";
         var quote = $"$file_{file.Hash[..16]}$";
         if ((quote + file.Text + quote).Contains(run, StringComparison.Ordinal))
@@ -341,7 +297,6 @@ public static class Migrator
         return $"do {run} begin execute {quote}{file.Text}{quote}; end {run}";
     }
 
-    /// <summary>What a file must leave as it found it: the role, the lock timeout and the search path.</summary>
     private static async Task<string> State(NpgsqlConnection connection, CancellationToken cancel)
     {
         await using var command = new NpgsqlCommand(

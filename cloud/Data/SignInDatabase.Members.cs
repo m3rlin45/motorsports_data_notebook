@@ -1,23 +1,7 @@
 namespace InfernoCloud.Data;
 
-// The members page (#434 B4, B9; slice 6): who is in a team and who is invited, read with a team's
-// pass by a member the role lets see them; and the order in which a step of the page that changes
-// something takes its locks.
 public sealed partial class SignInDatabase
 {
-    /// <summary>
-    /// The members page read (#434 B4, B9; slice 6), with a team's pass that is unexpired: the
-    /// pass's account's row is shared and the pass read again (see the class's remarks), then the
-    /// account's live membership of the pass's team is read again with its role, since a pass
-    /// carries no role. An owner or an admin is answered every live member and every pending
-    /// invitation of the team, the team's people who may be invited again (none removed, none a
-    /// member, none invited), and the support list a team may let support in from (#434 B9); an engineer, the pending invitations they made and nothing else
-    /// (#433, ruling 93); any other role is refused. It takes no lock beyond the account's share:
-    /// a role changed while it reads can be answered once more as it was when it began.
-    /// </summary>
-    /// <param name="pass">The SHA-256 of the team's pass.</param>
-    /// <returns>What the page shows, or a refusal with its reason for the log.</returns>
-    /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
     public Task<SignInStep<MembersPage>> ReadMembersAsync(byte[] pass, CancellationToken cancel) =>
         database.InTransactionAsync(
             Role,
@@ -167,19 +151,14 @@ public sealed partial class SignInDatabase
     private static DateTimeOffset? Utc(DateTime? at) => at is { } given ? Utc(given) : null;
 }
 
-/// <summary>An account a step of the members page holds beside the pass's own, and how (<see cref="SignInDatabase.HoldMembersStepAsync"/>).</summary>
-/// <param name="Hold"><see cref="SignInSql.HoldAccount"/>, <see cref="SignInSql.HoldAccountWhole"/> or <see cref="SignInSql.ShareAccount"/>.</param>
 internal sealed record AccountHold(Guid Account, Statement<AccountId, AccountRow> Hold);
 
-/// <summary>Who acts on the members page: the account, the team, its membership and person there, its role and whether it is scoped, as read under the step's locks.</summary>
 internal sealed record ActingMember(Guid Account, Guid Team, Guid Membership, Guid Person, string Role, bool Scoped);
 
-/// <summary>What the members page shows, by the role of who reads it.</summary>
 public abstract record MembersPage
 {
     private MembersPage() { }
 
-    /// <summary>An owner's or an admin's: every live member, every pending invitation, the people who may be invited again, and the support list.</summary>
     public sealed record Whole(
         string Role,
         IReadOnlyList<Member> Members,
@@ -188,26 +167,12 @@ public abstract record MembersPage
         IReadOnlyList<SupportPerson> SupportPeople
     ) : MembersPage;
 
-    /// <summary>
-    /// An engineer's: whether they are scoped, so that the page can say every invitation they make
-    /// is scoped too, and the pending invitations they made, and nothing else (#433, ruling 93).
-    /// An owner and an admin are never scoped.
-    /// </summary>
+    // An engineer's: whether they are scoped, so that the page can say every invitation they make is scoped too,
+    // and the pending invitations they made, and nothing else (#433, ruling 93). An owner and an admin are never
+    // scoped.
     public sealed record OwnInvitations(string Role, bool Scoped, IReadOnlyList<PendingInvitation> Invitations) : MembersPage;
 }
 
-/// <summary>A live member as the members page shows them.</summary>
-/// <param name="Address">The account's address; null where no account has the membership's id.</param>
-/// <param name="SupportReason">A support membership's reason; null for any other.</param>
-/// <param name="EndsAt">When the membership ends; null where it does not.</param>
-/// <param name="LastActive">The latest last use of the account's sign-ins to the team; null where it has none.</param>
-/// <param name="LastRecovered">The account's last recovery; null where it was never recovered.</param>
-/// <param name="ByOperator">Whether the operator let a support membership in (a break-glass), not the team.</param>
-/// <param name="SupportName">
-/// A support membership's name on the support list (its latest row there, which the operator
-/// writes), never the person's name, which the web server can write; null for any other membership
-/// and where the account was never on the list.
-/// </param>
 public sealed record Member(
     Guid Membership,
     string Name,
@@ -222,11 +187,6 @@ public sealed record Member(
     string? SupportName
 );
 
-/// <summary>A pending invitation as the members page shows it.</summary>
-/// <param name="GuardianConsent">Whether it carries a guardian's consent: the mark, never when or by whom.</param>
-/// <param name="Person">The name of the person it names; null where it names none.</param>
-/// <param name="InvitedBy">The name of the person who invited; null where the id names nobody, or there is none.</param>
-/// <param name="MayRevoke">Whether the member who reads may revoke it (<see cref="SignInDatabase.MayRevoke"/>).</param>
 public sealed record PendingInvitation(
     Guid Invitation,
     string Address,
@@ -239,8 +199,6 @@ public sealed record PendingInvitation(
     bool MayRevoke
 );
 
-/// <summary>A person of the team who may be invited again: not removed, with no membership and no pending invitation.</summary>
 public sealed record InvitablePerson(Guid Person, string Name);
 
-/// <summary>A person on the support list a team may let in (#434 B9): the list's id and the name teams are shown.</summary>
 public sealed record SupportPerson(Guid Id, string Name);

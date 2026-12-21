@@ -3,16 +3,6 @@ using System.Text.RegularExpressions;
 
 namespace InfernoCloud.Data;
 
-/// <summary>
-/// A part of an audit entry's detail, as the members page puts words to it (#434 B9): what kind of
-/// part it is, and its text, the name of the team's person it names, or its time, as the kind has
-/// one. A part the service has no kind for is <see cref="AuditDetails.Other"/>, its text shown
-/// labelled, never left out. No part holds an id: an id is a person's name, or "an id".
-/// </summary>
-/// <param name="Kind">What the part says: one of the kinds of <see cref="AuditDetails"/>.</param>
-/// <param name="Text">Its text, for a role, a reason, a free text or a part not known; null for the others.</param>
-/// <param name="Name">The name of the team's person it names, for a member, a person, an owner or who confirmed; null where the team has no such person (a former member).</param>
-/// <param name="At">Its time, for an end or a guardian's consent; null for the others, and for a consent that says no time.</param>
 public sealed record AuditDetail(string Kind, string? Text, string? Name, DateTimeOffset? At);
 
 /// <summary>
@@ -37,52 +27,36 @@ public sealed record AuditDetail(string Kind, string? Text, string? Name, DateTi
 /// </summary>
 internal static partial class AuditDetails
 {
-    /// <summary>The account of a membership (<c>user</c>), by its person's name.</summary>
     internal const string Member = "member";
 
-    /// <summary>The person an invitation was made for.</summary>
     internal const string Person = "person";
 
-    /// <summary>The person a team was made with as its owner.</summary>
     internal const string Owner = "owner";
 
-    /// <summary>The owner invited by an invitation (whose id is not shown).</summary>
     internal const string ByInvitation = "by invitation";
 
-    /// <summary>A role: owner, admin, engineer, driver or viewer.</summary>
     internal const string Role = "role";
 
-    /// <summary>Scoped.</summary>
     internal const string Scoped = "scoped";
 
-    /// <summary>When a membership ends.</summary>
     internal const string Until = "until";
 
-    /// <summary>Why support was let in.</summary>
     internal const string Support = "support";
 
-    /// <summary>Support let in by Inferno Racing, in an entry the operator wrote.</summary>
     internal const string ByTheOperator = "by the operator";
 
-    /// <summary>A guardian's consent, and when it was confirmed where the part says.</summary>
     internal const string GuardiansConsent = "guardian's consent";
 
-    /// <summary>The person who confirmed a guardian's consent.</summary>
     internal const string ConfirmedBy = "confirmed by";
 
-    /// <summary>A free text, shown as it is (a change of address, an account recovered).</summary>
     internal const string Text = "text";
 
-    /// <summary>Why the support reader read the team.</summary>
     internal const string Why = "why";
 
-    /// <summary>A part with no kind here, shown labelled.</summary>
     internal const string Other = "other";
 
-    /// <summary>A person's id, by <c>team.person</c>.</summary>
     internal const string PersonId = "person";
 
-    /// <summary>An account's id, by its membership of the team.</summary>
     internal const string AccountId = "account";
 
     [GeneratedRegex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", RegexOptions.CultureInvariant)]
@@ -96,15 +70,9 @@ internal static partial class AuditDetails
 
     private const string SupportPrefix = "support: ";
 
-    /// <summary>Every id the details hold, to be named by the team's people.</summary>
     public static IEnumerable<Guid> Ids(string? detail) =>
         detail is null ? [] : AnId().Matches(detail).Select(found => Guid.Parse(found.Value, CultureInfo.InvariantCulture));
 
-    /// <summary>The parts of an entry's detail, in the order written; none where it says nothing.</summary>
-    /// <param name="action">The entry's action.</param>
-    /// <param name="actorKind">Who wrote it, by kind, as written.</param>
-    /// <param name="detail">Its detail, as written.</param>
-    /// <param name="names">The names of the team's people the details name, by the kind of id (<see cref="PersonId"/>, <see cref="AccountId"/>) and the id.</param>
     public static IReadOnlyList<AuditDetail> Of(string action, string actorKind, string? detail, IReadOnlyDictionary<(string Kind, Guid Id), string> names)
     {
         if (string.IsNullOrEmpty(detail))
@@ -122,7 +90,6 @@ internal static partial class AuditDetails
         };
     }
 
-    /// <summary>A membership's parts with its account and its person as one part, the member, where both are written.</summary>
     private static List<AuditDetail> OneMember(List<AuditDetail> parts)
     {
         var account = parts.FindIndex(part => part.Kind == Member);
@@ -215,7 +182,6 @@ internal static partial class AuditDetails
         return new(Other, Scrubbed(part, names), null, null);
     }
 
-    /// <summary>A time as the database writes one with its zone, as an instant; null for any other text.</summary>
     internal static DateTimeOffset? TimeOf(string text)
     {
         if (ATime().Match(text) is not { Success: true } found)
@@ -227,7 +193,6 @@ internal static partial class AuditDetails
         return DateTimeOffset.TryParseExact(written, "yyyy-MM-dd'T'HH:mm:ss.FFFFFFzzz", CultureInfo.InvariantCulture, DateTimeStyles.None, out var at) ? at : null;
     }
 
-    /// <summary>A text with every id in it put as the name of the team's person it is, or as "an id".</summary>
     internal static string Scrubbed(string text, IReadOnlyDictionary<(string Kind, Guid Id), string> names) =>
         AnId()
             .Replace(

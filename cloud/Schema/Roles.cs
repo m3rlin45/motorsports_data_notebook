@@ -2,24 +2,10 @@ using InfernoCloud.Data;
 
 namespace InfernoCloud.Schema;
 
-/// <summary>
-/// The database logins of an environment (#434 B4). Each is a service account that Cloud SQL
-/// knows as a database user (OpenTofu makes them); none has a password. The support reader's
-/// login is not among them: it is a person's, made by hand and named by no environment
-/// (<see cref="Roles.Reader"/>).
-/// </summary>
-/// <param name="Setup">The login of the <c>guard</c> step, which runs the roles script and nothing else.</param>
-/// <param name="Migrator">The login of the <c>migrate</c> step.</param>
-/// <param name="Server">The web server's login.</param>
-/// <param name="SignIn">The sign-in service's login.</param>
-/// <param name="Jobs">The job runner's login (#434 B8).</param>
-/// <param name="Master">The master tool's login (#434 B9; slice 8).</param>
 public sealed record Logins(string Setup, string Migrator, string Server, string SignIn, string Jobs, string Master)
 {
-    /// <summary>Every login that is not the setup login.</summary>
     public string[] Others => [Migrator, Server, SignIn, Jobs, Master];
 
-    /// <summary>Every login.</summary>
     public string[] All => [Setup, Migrator, Server, SignIn, Jobs, Master];
 }
 
@@ -42,65 +28,38 @@ public sealed record Logins(string Setup, string Migrator, string Server, string
 /// </remarks>
 public static class Roles
 {
-    /// <summary>The role that owns the tables. The migrator's login takes it inside a transaction.</summary>
     public const string Migrator = "migrator";
 
-    /// <summary>
-    /// The role that owns the guard's functions, which run with its rights. Nobody signs in as
-    /// it; the migrator's login takes it to write them.
-    /// </summary>
     public const string GuardOwner = "guard_owner";
 
-    /// <summary>The role of a request the guard has admitted to a team. The web server's login takes it.</summary>
     public const string Team = "team_role";
 
-    /// <summary>The role of the sign-in service: the one writer of accounts and of what a way in rests on.</summary>
     public const string SignIn = "signin_role";
 
-    /// <summary>
-    /// The role of the support reader (#434 B9): it reads one team's rows at a time, after an
-    /// entry the guard records, and writes nothing. The reader's login takes it.
-    /// </summary>
     public const string Support = "support_role";
 
-    /// <summary>
-    /// The role of the job runner (#434 B8): it deletes what has expired or been used in the
-    /// account tables, past its age, and reads of them only the columns that say so: no hash,
-    /// address or owner of a row. It clears the address of an invitation closed over 25 hours ago,
-    /// the only invitations it sees, and reads the registry's ids to go through the teams. The
-    /// runner's login takes it.
-    /// </summary>
+    // The role of the job runner (#434 B8): it deletes what has expired or been used in the account tables, past
+    // its age, and reads of them only the columns that say so: no hash, address or owner of a row. It clears the
+    // address of an invitation closed over 25 hours ago, the only invitations it sees, and reads the registry's
+    // ids to go through the teams. The runner's login takes it.
     public const string System = "system_role";
 
-    /// <summary>
-    /// The role of the master tool (#434 B9; slice 8): the operator's own accounts, keys, ceremonies
-    /// and sessions, and the registry of teams to read. The master tool's login takes it, in the
-    /// service and in its master-enrol command.
-    /// </summary>
     public const string Master = "master_role";
 
-    /// <summary>Every role of ours. None can sign in.</summary>
     public static readonly string[] All = [Migrator, GuardOwner, Team, SignIn, Support, System, Master];
 
-    /// <summary>The roles that own something, which the setup's role must be able to become.</summary>
     public static readonly string[] Owners = [Migrator, GuardOwner];
 
-    /// <summary>The schema of what belongs to the operator of the service; the version table is in it.</summary>
     public const string OperatorSchema = "operator";
 
-    /// <summary>The schema of the users' accounts, which belong to no team.</summary>
     public const string AccountSchema = "account";
 
-    /// <summary>The schema of the team tables: every table in it has a team and row-level security.</summary>
     public const string TeamSchema = "team";
 
-    /// <summary>The schema of the guard's functions.</summary>
     public const string GuardSchema = "guard";
 
-    /// <summary>The schema of the guard step's own record, made by <see cref="Guard"/> as the setup's role.</summary>
     public const string SetupSchema = "setup";
 
-    /// <summary>Each schema of ours with the role it belongs to.</summary>
     public static readonly (string Schema, string Owner)[] Schemas =
     [
         (OperatorSchema, Migrator),
@@ -109,7 +68,6 @@ public static class Roles
         (GuardSchema, GuardOwner),
     ];
 
-    /// <summary>Which login may take which role. Nothing else holds a role of ours.</summary>
     public static (string Role, string Login)[] Held(Logins logins) =>
         [
             (Migrator, logins.Migrator),
@@ -120,10 +78,6 @@ public static class Roles
             (Master, logins.Master),
         ];
 
-    /// <summary>
-    /// Each login's connection limit (<see cref="ConnectionBudget"/>), by login: one for every login
-    /// there is (<see cref="Logins.All"/>), which a test holds.
-    /// </summary>
     public static (string Login, int Connections)[] Limits(Logins logins) =>
         [
             (logins.Setup, ConnectionBudget.Step),
@@ -134,25 +88,12 @@ public static class Roles
             (logins.Master, ConnectionBudget.MasterLogin),
         ];
 
-    /// <summary>
-    /// The settings each login has stored on it, as PostgreSQL keeps them (<c>name=value</c>), in
-    /// every database: the job runner's timeouts (#650), so that a runner that hangs, or holds a
-    /// transaction open, lets go of the rows it locked. Every other login, a person's among them,
-    /// has none. They are its sessions' defaults, which a session of it may still change for
-    /// itself: they bound an accident, not whoever holds the login.
-    /// </summary>
     public static (string Login, string Name, string Value)[] Settings(Logins logins) =>
         [
             (logins.Jobs, "idle_in_transaction_session_timeout", "10s"),
             (logins.Jobs, "statement_timeout", "30s"),
         ];
 
-    /// <summary>
-    /// The logins of people: those Cloud SQL's API puts in <see cref="Catalog.PersonLogins"/>
-    /// when a Google account is made a database user, which no environment names. Each is held to
-    /// what holds every other login. None of ours counts, whatever role a hand put it in. A query
-    /// of one column, <c>login</c>, with the parameters <see cref="ReaderParameters"/>.
-    /// </summary>
     internal const string PersonLogins = """
         select distinct m.rolname as login
         from pg_auth_members am
@@ -166,12 +107,6 @@ public static class Roles
             )
         """;
 
-    /// <summary>
-    /// The support reader's login (#434 B9): the one person's login, where Cloud SQL's role for
-    /// them has exactly one member and it is that login. Every rule that gives the reader
-    /// anything reads it here, so that with two nothing is given to either: the guard commits
-    /// before the catalog test refuses them. A query of one column, <c>login</c>.
-    /// </summary>
     internal const string Reader = $"""
         select p.login
         from ({PersonLogins}) p
@@ -183,10 +118,6 @@ public static class Roles
         ) = 1
         """;
 
-    /// <summary>
-    /// The parameters of <see cref="PersonLogins"/> and <see cref="Reader"/>. Nothing in them
-    /// names the reader, so that its login coming or going does not change a script's hash.
-    /// </summary>
     internal static (string Name, object Value)[] ReaderParameters(Logins logins, string admin) =>
         [
             ("people", Catalog.PersonLogins),
@@ -194,13 +125,6 @@ public static class Roles
             ("ours", (string[])[.. All, .. logins.All, admin]),
         ];
 
-    /// <summary>The rules, in the order they are put right.</summary>
-    /// <param name="logins">The environment's logins.</param>
-    /// <param name="admin">
-    /// The role the setup login works as: Cloud SQL's <c>cloudsqlsuperuser</c>, which can make
-    /// roles and is not a superuser. A role belongs to whoever made it, so everything is made as
-    /// this one role and not as the login.
-    /// </param>
     public static IReadOnlyList<Rule> Script(Logins logins, string admin)
     {
         var held = Held(logins);
@@ -242,8 +166,6 @@ public static class Roles
                 ("roles", All)
             ),
             new(
-                // The setup's role made each role and so holds it, with the right to give it and
-                // no more; the roles that own something it can also become (the next rule).
                 "nobody holds a role of ours but its login and the setup's role, each in its one way",
                 $"""
                 select format('revoke %I from %I granted by %I', r.rolname, m.rolname, g.rolname)
@@ -290,7 +212,6 @@ public static class Roles
                 ("owners", Owners)
             ),
             new(
-                // The reader's login too, where there is exactly one.
                 "each login can become its role, and inherits nothing from it",
                 $"""
                 select format('grant %I to %I with set true, inherit false, admin false', want.role, want.login)
@@ -328,8 +249,6 @@ public static class Roles
                 ("owners", Schemas.Select(schema => schema.Owner).ToArray())
             ),
             new(
-                // PostgreSQL gives every role the use of the schema "public". Nothing of ours is
-                // in it and no login is to find anything there.
                 "nobody uses the schema public without being named",
                 """
                 select 'revoke all on schema public from public'
@@ -352,10 +271,6 @@ public static class Roles
                 """
             ),
             new(
-                // A person's login (the support reader's) connects through Cloud SQL's role for
-                // people, which it is in with what that role holds inherited, by Cloud SQL's own
-                // grant (a login's "noinherit" is only the default for later grants). So it holds
-                // no right of its own, and Cloud SQL can drop it. With no such role, nothing.
                 "each login may connect to the database",
                 """
                 select format('grant connect on database %I to %I', d.datname, r.rolname)
@@ -371,9 +286,6 @@ public static class Roles
                 [("logins", logins.All), ("people", Catalog.PersonLogins)]
             ),
             new(
-                // What a person's login may do comes to it through Cloud SQL's role for people and
-                // the support role. A right given to it by name would also keep Cloud SQL from
-                // dropping it: PostgreSQL drops no role that holds one.
                 "no person's login holds a right on the database by name",
                 $"""
                 select format('revoke all on database %I from %I', d.datname, person.login)
@@ -389,9 +301,6 @@ public static class Roles
                 reader
             ),
             new(
-                // The setup login's too. PostgreSQL itself lets no role but a superuser change a
-                // member of the role it works as; Cloud SQL lets its admin role's members change
-                // any login (asked of staging's instance on 2026-12-10).
                 "each login has its connection limit",
                 $"""
                 select format('alter role %I connection limit %s', r.rolname, want.connections)
@@ -514,6 +423,5 @@ public static class Roles
         ];
     }
 
-    /// <summary>What tells one version of the script from another (<see cref="Schema.Script.Hash"/>).</summary>
     public static string Hash(IReadOnlyList<Rule> script) => Schema.Script.Hash(script);
 }

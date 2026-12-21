@@ -4,12 +4,6 @@ using Npgsql;
 
 namespace InfernoCloud.Data;
 
-/// <summary>
-/// A service's own way to the main database, and the only thing of the data layer a service
-/// holds. The connections stay inside it: nothing outside the data layer is handed one, nor the
-/// pool they come from, so that no code but the data layer's can send the database a statement
-/// (#443 K10.4, the reference check).
-/// </summary>
 public sealed class MainDatabase : IAsyncDisposable
 {
     private readonly NpgsqlDataSource source;
@@ -21,14 +15,6 @@ public sealed class MainDatabase : IAsyncDisposable
         this.token = token;
     }
 
-    /// <summary>
-    /// The database the environment names, signed in to as the program's own service account; or
-    /// null where the environment has none (production, until its switch is on).
-    /// </summary>
-    /// <param name="pool">
-    /// The most connections it may hold: a service's (<see cref="ConnectionBudget.ServicePool"/>),
-    /// or a command's (<see cref="ConnectionBudget.Command"/>).
-    /// </param>
     public static MainDatabase? FromEnvironment(int pool = ConnectionBudget.ServicePool)
     {
         if (DatabaseSettings.FromEnvironment() is not { } settings)
@@ -51,10 +37,6 @@ public sealed class MainDatabase : IAsyncDisposable
         DatabaseSettings.FromLocal(Environment.GetEnvironmentVariable) is { } settings ? Open(settings, pool: pool) : null;
 #endif
 
-    /// <summary>The database at <paramref name="settings"/>.</summary>
-    /// <param name="settings">Where it is and as whom to sign in.</param>
-    /// <param name="password">Asked at each new connection; null where the server asks for none.</param>
-    /// <param name="pool">The most connections it may hold, as in <see cref="FromEnvironment"/>.</param>
     public static MainDatabase Open(
         DatabaseSettings settings,
         Func<CancellationToken, ValueTask<string>>? password = null,
@@ -70,13 +52,9 @@ public sealed class MainDatabase : IAsyncDisposable
     internal static MainDatabase Over(NpgsqlDataSource source) => new(source, null);
 #endif
 
-    /// <summary>
-    /// Signs in and asks the database for an answer, which is what <c>/health</c> reports.
-    /// </summary>
-    /// <returns>
-    /// Null when it answered; otherwise why it did not, for the service's own log. The reason
-    /// names the login and the database and is never part of a public answer.
-    /// </returns>
+    // Signs in and asks the database for an answer, which is what `/health` reports. Null when it answered;
+    // otherwise why it did not, for the service's own log. The reason names the login and the database and is
+    // never part of a public answer.
     public async Task<Exception?> SignInAsync(CancellationToken cancel)
     {
         try
@@ -162,7 +140,6 @@ public sealed class MainDatabase : IAsyncDisposable
         }
     }
 
-    /// <inheritdoc/>
     public async ValueTask DisposeAsync()
     {
         await source.DisposeAsync();

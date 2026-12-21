@@ -2,11 +2,6 @@ using Npgsql;
 
 namespace InfernoCloud.Schema;
 
-/// <summary>
-/// The guard could not put the roles right: a statement of the roles script was refused, a login
-/// is missing, or the script does not settle. Nothing was changed. The message names the rule and
-/// the statement, for the run's log.
-/// </summary>
 public sealed class GuardException(string message, Exception? inner = null) : Exception(message, inner);
 
 /// <summary>
@@ -37,22 +32,10 @@ public static class Guard
 {
     private const string ScriptName = "roles";
 
-    /// <summary>Runs the roles script as the setup login.</summary>
-    /// <param name="database">A connection pool signed in as the setup login.</param>
-    /// <param name="logins">The environment's logins.</param>
-    /// <param name="admin">The role the setup login works as (<see cref="Roles.Script"/>).</param>
-    /// <param name="say">
-    /// Takes each line of the run's log as it happens, so that a run that fails has said how far
-    /// it came.
-    /// </param>
-    /// <returns>
-    /// False when the run must stop: something was changed by hand and is put back.
-    /// </returns>
-    /// <exception cref="GuardException">
-    /// A login is not a database user; a statement was refused; or the script does not settle:
-    /// run a second time in the same transaction it still found something to change, which is the
-    /// script and the instance disagreeing about what is there. Nothing is changed in any of them.
-    /// </exception>
+    // Runs the roles script as the setup login. False when the run must stop: something was changed by hand and is
+    // put back. GuardException: A login is not a database user; a statement was refused; or the script does not
+    // settle: run a second time in the same transaction it still found something to change, which is the script
+    // and the instance disagreeing about what is there. Nothing is changed in any of them.
     public static async Task<bool> RunAsync(
         NpgsqlDataSource database,
         Logins logins,
@@ -67,19 +50,13 @@ public static class Guard
         await using var connection = await database.OpenConnectionAsync(cancel);
         await using var transaction = await connection.BeginTransactionAsync(cancel);
 
-        // What the run found, before it changes anything: what a failure is read against.
         foreach (var (what, query) in Found)
         {
             var found = await Texts(connection, query, cancel, ("logins", logins.All), ("admin", admin));
             say($"found: {what}: {(found.Count == 0 ? "none" : string.Join("; ", found))}");
         }
 
-        // Everything is made as the one role, so that another member of it can manage it later.
         await Schema.Script.Become(connection, admin, cancel);
-        // A second guard waits this long for the first, and no longer. The policy script reads
-        // policies and triggers as PostgreSQL prints them, which leaves out a schema's name where
-        // the search path finds it: with none, every name is printed whole, as in the migrate
-        // step, whatever the database or the setup's role was given.
         await Execute(connection, "set local lock_timeout = '10s'; set local search_path = ''", cancel);
 
         var missing = await Texts(
@@ -130,9 +107,6 @@ public static class Guard
             throw new GuardException($"The roles script does not settle. After it ran, {left}. Nothing is changed.");
         }
 
-        // The grants and policies, which the migrate step writes and records. With the script
-        // the database last ran, a difference was made by hand: it is put back here, before any
-        // file runs. With another script the differences are the release's, and migrate's to make.
         var policies = Policies.Script();
         var policiesHash = Policies.Hash(policies);
         await Schema.Script.Become(connection, Roles.Migrator, cancel);
@@ -204,10 +178,6 @@ public static class Guard
         return !byHand && putBack == 0;
     }
 
-    /// <summary>
-    /// What a run says of the database before it touches it: the logins and the setup's role as
-    /// they are, who holds what, whose the database is, and how full the instance is.
-    /// </summary>
     private static readonly (string What, string Query)[] Found =
     [
         (

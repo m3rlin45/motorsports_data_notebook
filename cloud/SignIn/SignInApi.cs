@@ -35,189 +35,124 @@ namespace InfernoCloud.SignIn;
 /// </remarks>
 public static partial class SignInApi
 {
-    /// <summary>The routes of the pages, within their group.</summary>
     private const string OpenRoute = "/invitation/open";
 
-    /// <inheritdoc cref="OpenRoute"/>
     private const string AcceptRoute = "/invitation/accept";
 
-    /// <inheritdoc cref="OpenRoute"/>
     private const string WebAppRoute = "/web-app";
 
-    /// <inheritdoc cref="OpenRoute"/>
     private const string BeginRoute = "/sign-in/begin";
 
-    /// <inheritdoc cref="OpenRoute"/>
     private const string FinishRoute = "/sign-in/finish";
 
-    /// <inheritdoc cref="OpenRoute"/>
     private const string TeamRoute = "/sign-in/team";
 
-    /// <inheritdoc cref="OpenRoute"/>
     private const string CodeRoute = "/sign-in/code";
 
-    /// <inheritdoc cref="OpenRoute"/>
     private const string AskRecoveryRoute = "/recovery/ask";
 
-    /// <inheritdoc cref="OpenRoute"/>
     private const string OpenRecoveryRoute = "/recovery/open";
 
-    /// <inheritdoc cref="OpenRoute"/>
     private const string FinishRecoveryRoute = "/recovery/finish";
 
-    /// <inheritdoc cref="OpenRoute"/>
     private const string ReadAccountRoute = "/account/read";
 
-    /// <inheritdoc cref="OpenRoute"/>
     private const string AskAddressRoute = "/account/address/ask";
 
-    /// <inheritdoc cref="OpenRoute"/>
     private const string ConfirmAddressRoute = "/account/address/confirm";
 
-    /// <inheritdoc cref="OpenRoute"/>
     private const string ReadMembersRoute = "/members/read";
 
-    /// <inheritdoc cref="OpenRoute"/>
     private const string ReadAuditLogRoute = "/members/audit";
 
-    /// <inheritdoc cref="OpenRoute"/>
     private const string RevokeInvitationRoute = "/members/invitation/revoke";
 
-    /// <inheritdoc cref="OpenRoute"/>
     private const string RemoveMemberRoute = "/members/remove";
 
-    /// <inheritdoc cref="OpenRoute"/>
     private const string ChangeRoleRoute = "/members/role";
 
-    /// <inheritdoc cref="OpenRoute"/>
     private const string InviteMemberRoute = "/members/invite";
 
-    /// <summary>An account deleted by its own fresh pass (#434 B8, slice 6).</summary>
     private const string DeleteAccountRoute = "/account/delete";
 
-    /// <inheritdoc cref="OpenRoute"/>
     private const string HandOverRoute = "/members/hand-over";
 
     private const string GrantSupportRoute = "/members/support/grant";
 
-    /// <summary>A passkey added to the account, given another name, or removed, on the account's page (#434 B2).</summary>
     private const string BeginPasskeyRoute = "/account/passkeys/begin";
 
-    /// <inheritdoc cref="BeginPasskeyRoute"/>
     private const string FinishPasskeyRoute = "/account/passkeys/finish";
 
-    /// <inheritdoc cref="BeginPasskeyRoute"/>
     private const string RenamePasskeyRoute = "/account/passkeys/rename";
 
-    /// <inheritdoc cref="BeginPasskeyRoute"/>
     private const string RemovePasskeyRoute = "/account/passkeys/remove";
 
-    /// <summary>The routes' paths.</summary>
     public const string OpenPath = ApiRoutes.PagesPrefix + OpenRoute;
 
-    /// <inheritdoc cref="OpenPath"/>
     public const string AcceptPath = ApiRoutes.PagesPrefix + AcceptRoute;
 
-    /// <inheritdoc cref="OpenPath"/>
     public const string WebAppPath = ApiRoutes.PagesPrefix + WebAppRoute;
 
-    /// <inheritdoc cref="OpenPath"/>
     public const string BeginPath = ApiRoutes.PagesPrefix + BeginRoute;
 
-    /// <inheritdoc cref="OpenPath"/>
     public const string FinishPath = ApiRoutes.PagesPrefix + FinishRoute;
 
-    /// <inheritdoc cref="OpenPath"/>
     public const string TeamPath = ApiRoutes.PagesPrefix + TeamRoute;
 
-    /// <inheritdoc cref="OpenPath"/>
     public const string CodePath = ApiRoutes.PagesPrefix + CodeRoute;
 
-    /// <inheritdoc cref="OpenPath"/>
     public const string AskRecoveryPath = ApiRoutes.PagesPrefix + AskRecoveryRoute;
 
-    /// <inheritdoc cref="OpenPath"/>
     public const string OpenRecoveryPath = ApiRoutes.PagesPrefix + OpenRecoveryRoute;
 
-    /// <inheritdoc cref="OpenPath"/>
     public const string FinishRecoveryPath = ApiRoutes.PagesPrefix + FinishRecoveryRoute;
 
-    /// <inheritdoc cref="OpenPath"/>
     public const string ReadAccountPath = ApiRoutes.PagesPrefix + ReadAccountRoute;
 
-    /// <inheritdoc cref="OpenPath"/>
     public const string AskAddressPath = ApiRoutes.PagesPrefix + AskAddressRoute;
 
-    /// <inheritdoc cref="OpenPath"/>
     public const string ConfirmAddressPath = ApiRoutes.PagesPrefix + ConfirmAddressRoute;
 
-    /// <inheritdoc cref="OpenPath"/>
     public const string ReadMembersPath = ApiRoutes.PagesPrefix + ReadMembersRoute;
 
-    /// <inheritdoc cref="OpenPath"/>
     public const string ReadAuditLogPath = ApiRoutes.PagesPrefix + ReadAuditLogRoute;
 
-    /// <inheritdoc cref="OpenPath"/>
     public const string RevokeInvitationPath = ApiRoutes.PagesPrefix + RevokeInvitationRoute;
 
-    /// <inheritdoc cref="OpenPath"/>
     public const string RemoveMemberPath = ApiRoutes.PagesPrefix + RemoveMemberRoute;
 
-    /// <inheritdoc cref="OpenPath"/>
     public const string ChangeRolePath = ApiRoutes.PagesPrefix + ChangeRoleRoute;
 
-    /// <inheritdoc cref="OpenPath"/>
     public const string InviteMemberPath = ApiRoutes.PagesPrefix + InviteMemberRoute;
 
-    /// <summary>The path of <see cref="DeleteAccountRoute"/>, as a request names it.</summary>
     public const string DeleteAccountPath = ApiRoutes.PagesPrefix + DeleteAccountRoute;
 
-    /// <summary>The word the account's page asks to be typed before an account is deleted, and the route asks for again.</summary>
     public const string AccountDeletionWord = "delete";
 
-    /// <inheritdoc cref="OpenPath"/>
     public const string HandOverPath = ApiRoutes.PagesPrefix + HandOverRoute;
 
-    /// <summary>Support let in to the team by its owner or an admin (#434 B9), from the members page.</summary>
     public const string GrantSupportPath = ApiRoutes.PagesPrefix + GrantSupportRoute;
 
-    /// <inheritdoc cref="OpenPath"/>
     public const string BeginPasskeyPath = ApiRoutes.PagesPrefix + BeginPasskeyRoute;
 
-    /// <inheritdoc cref="OpenPath"/>
     public const string FinishPasskeyPath = ApiRoutes.PagesPrefix + FinishPasskeyRoute;
 
-    /// <inheritdoc cref="OpenPath"/>
     public const string RenamePasskeyPath = ApiRoutes.PagesPrefix + RenamePasskeyRoute;
 
-    /// <inheritdoc cref="OpenPath"/>
     public const string RemovePasskeyPath = ApiRoutes.PagesPrefix + RemovePasskeyRoute;
 
-    /// <summary>Why a passkey's name is refused, for the log: never the name itself.</summary>
     private const string NameRefused = "the passkey's name is not 1 to 60 characters with no control or format character";
 
-    /// <summary>How many of an account's security events its page shows, the newest.</summary>
     public const int EventsShown = 50;
 
-    /// <summary>
-    /// The web app's page a sign-in returns to, on <see cref="Deployment.WebOrigin"/>, with the code
-    /// and the web app's own state in its fragment: compiled in, never taken from a request.
-    /// </summary>
     public const string SignedInPath = "/signed-in";
 
-    /// <summary>How long a pass lasts (#434 B2): one key touch per sitting (<see cref="PassTimes.Lifetime"/>).</summary>
     public static readonly TimeSpan PassLifetime = PassTimes.Lifetime;
 
-    /// <summary>How long the web app's one-time code can be redeemed (#434 B2).</summary>
     public static readonly TimeSpan CodeLifetime = TimeSpan.FromSeconds(60);
 
-    /// <summary>The longest a sign-in lasts (#434 B2: 90 days at most).</summary>
     public static readonly TimeSpan SessionLifetime = TimeSpan.FromDays(90);
 
-    /// <param name="app">The service's application.</param>
-    /// <param name="deployment">The environment it was told it runs in.</param>
-    /// <param name="database">Its database.</param>
-    /// <param name="mail">What sends a recovery's link, and a change of address's link and notice.</param>
     internal static void MapSignInApi(this WebApplication app, Deployment deployment, MainDatabase database, IMailSender mail)
     {
         var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("InfernoCloud.SignIn.Api");
@@ -230,13 +165,9 @@ public static partial class SignInApi
         // The pages' writes come from the sign-in host's own origin.
         app.UseApiChecks(deployment.SignInOrigin);
 
-        // Every route of the pages is mapped through this group, and every route of the web
-        // app's server through the next; no other way.
         var api = app.MapPagesGroup();
         var server = app.MapServerGroup();
 
-        // The invitation's page, opened from its link: a ceremony bound to it, a registration or,
-        // where an account has its address, an assertion for that account's passkey.
         api.MapPost(
             OpenRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -292,10 +223,6 @@ public static partial class SignInApi
             }
         );
 
-        // The browser's answer: the membership, the account with its passkey where it is new, and
-        // the account's pass, or nothing.
-        // The pass is the account's, as finish gives one: the page goes on with it to the team and
-        // the web app's code by the sign-in's own routes (#433 rulings 88, 101).
         api.MapPost(
             AcceptRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -313,8 +240,6 @@ public static partial class SignInApi
                     return Refused;
                 }
 
-                // Both or neither; a date that is not one, or a country not written as a code is,
-                // is refused as any malformed request. Neither is ever logged or answered.
                 Declared? declared = null;
                 if (request.BirthDate is not null || request.Country is not null)
                 {
@@ -369,10 +294,6 @@ public static partial class SignInApi
                     : Results.Json(new WebAppAnswer(deployment.WebOrigin), SignInJson.Strict.WebAppAnswer)
         );
 
-        // The sign-in page, opened: an assertion ceremony for a discoverable passkey, for nobody.
-        // Anyone may ask, with nothing, so the instance's bucket (Begins) is taken from first,
-        // before the body is read or the database touched; past it, the one answer that says the
-        // service is busy, and the log says how many, a line a minute at most, and nothing else.
         api.MapPost(
             BeginRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -415,7 +336,6 @@ public static partial class SignInApi
             }
         );
 
-        // The browser's answer: the account's pass and its teams, or nothing.
         api.MapPost(
             FinishRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -461,7 +381,6 @@ public static partial class SignInApi
             }
         );
 
-        // The team picked: a pass for the account and that team.
         api.MapPost(
             TeamRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -489,7 +408,6 @@ public static partial class SignInApi
             }
         );
 
-        // The web app's one-time code, for the team's pass, and the address it goes back to.
         api.MapPost(
             CodeRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -528,18 +446,12 @@ public static partial class SignInApi
             }
         );
 
-        // Recovery by email (#434, "The email address, and recovery"; slice 5): the address
-        // asked for, which answers the same, in the same time, whether or not an account has it.
-        // An instance takes at most Asks.AtOnce asks at once, of a recovery and of a change of
-        // address together, decided before the body is read, so that the gate's answer says
-        // nothing of any address.
         api.MapPost(
             AskRecoveryRoute,
             (HttpContext http, CancellationToken cancel) =>
                 InHandAsync(asks, AskKind.Recovery, logger, () => AskRecoveryAsync(http, signIn, mail, deployment, clock, logger, cancel))
         );
 
-        // The recovery's page, opened from its link: a registration ceremony bound to it.
         api.MapPost(
             OpenRecoveryRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -580,8 +492,6 @@ public static partial class SignInApi
             }
         );
 
-        // The browser's answer: the new passkey, every earlier one removed and every sign-in
-        // ended; or nothing. It does not sign in.
         api.MapPost(
             FinishRecoveryRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -673,18 +583,12 @@ public static partial class SignInApi
             }
         );
 
-        // A change of the account's address asked for (#434, "The email address, and recovery";
-        // slice 5): with a live account pass, the same answer at the same time whatever the
-        // address and whatever came of the ask; taken in hand with the asks for a recovery.
         api.MapPost(
             AskAddressRoute,
             (HttpContext http, CancellationToken cancel) =>
                 InHandAsync(asks, AskKind.AddressChange, logger, () => AskAddressChangeAsync(http, signIn, mail, deployment, clock, logger, cancel))
         );
 
-        // The change's link, opened and confirmed with the account's passkey: the page signs in
-        // afresh, for a pass made after the change was asked for. The address is changed and the
-        // old address is told, both or neither.
         api.MapPost(
             ConfirmAddressRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -704,7 +608,6 @@ public static partial class SignInApi
                     return RefusedFor(logger, "address confirm", "the token is not 32 bytes in base64url");
                 }
 
-                // Set where the notice's own budget gave its send up.
                 var noticeCut = false;
                 try
                 {
@@ -775,9 +678,6 @@ public static partial class SignInApi
             }
         );
 
-        // The members page (#434 B4, B9; slice 6): who is in the team and who is invited, given the
-        // team's pass, as the reader's role, read again here, lets them see. The team is the
-        // pass's; no request names one.
         api.MapPost(
             ReadMembersRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -872,8 +772,6 @@ public static partial class SignInApi
             }
         );
 
-        // A member removed (#434 B4, B8; #443 K8; #433, ruling 91), given the team's pass and the
-        // membership: the reader's role, read again under the step's locks, says whether they may.
         api.MapPost(
             RemoveMemberRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -1065,7 +963,6 @@ public static partial class SignInApi
 
                 var token = InvitationLink.NewToken();
                 var now = clock.GetUtcNow();
-                // Set where the mail's own budget gave its send up.
                 var sendCut = false;
                 try
                 {
@@ -1180,9 +1077,6 @@ public static partial class SignInApi
             }
         );
 
-        // The account deleted by its own act (#434 B8; #443 K8; slice 6), given a pass its passkey made
-        // within the last two minutes and the word typed on the page: all of it or, where the
-        // account owns a team, nothing, which the answer says.
         api.MapPost(
             DeleteAccountRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -1241,9 +1135,6 @@ public static partial class SignInApi
             }
         );
 
-        // A passkey added to the account (#434 B2): the page asks for its passkey again and sends
-        // the pass that touch gave, with the address it showed and the name typed (or none); a
-        // ceremony bound to the account is opened, its options excluding the account's passkeys.
         api.MapPost(
             BeginPasskeyRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -1295,8 +1186,6 @@ public static partial class SignInApi
             }
         );
 
-        // The browser's answer: the passkey saved in the account's lowest free place, with the name
-        // typed (or none), or nothing. Nothing else is ended.
         api.MapPost(
             FinishPasskeyRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -1344,7 +1233,6 @@ public static partial class SignInApi
             }
         );
 
-        // A passkey of the account given another name, with a live pass of the account.
         api.MapPost(
             RenamePasskeyRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -1381,9 +1269,6 @@ public static partial class SignInApi
             }
         );
 
-        // A passkey of the account removed, given a pass its passkey made within the last two
-        // minutes: and with it every pass, code and sign-in of the account, so the answer carries
-        // the passkeys that remain. The last is not removed, which the answer says.
         api.MapPost(
             RemovePasskeyRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -1437,7 +1322,6 @@ public static partial class SignInApi
                 }
             }
         );
-        // The teams the account is deleting, restored or purged now on its page (#433, ruling 107).
         MapTeamDeletion(api, signIn, logger);
         MapViews(api, signIn, logger);
 
@@ -1497,7 +1381,6 @@ public static partial class SignInApi
             }
         );
 
-        // The web app's server redeems the code with the PKCE verifier: a sign-in, and its token once.
         server.MapPost(
             ApiRoutes.TokenRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -1535,8 +1418,6 @@ public static partial class SignInApi
             }
         );
 
-        // The web app's server signs out: the sign-in its token names is ended. The answer is the
-        // same whether or not the token names one.
         server.MapPost(
             ApiRoutes.RevokeRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -1564,28 +1445,15 @@ public static partial class SignInApi
         );
     }
 
-    /// <summary>The reason logged for a body that is not the route's JSON.</summary>
     private const string NotTheRoutes = "the body is not the route's JSON";
 
-    /// <summary>What an ask answered at the floor is called in the log, and what its work writes.</summary>
-    /// <param name="Of">The ask's kind, as in "an ask for …".</param>
-    /// <param name="Thing">What its work writes, as in "… is made".</param>
-    /// <param name="Written">What is done to it.</param>
     private sealed record AskKind(string Of, string Thing, string Written)
     {
-        /// <summary>An ask for a recovery's link.</summary>
         public static AskKind Recovery { get; } = new("a recovery", "the recovery", "made");
 
-        /// <summary>An ask for a change of address.</summary>
         public static AskKind AddressChange { get; } = new("a change of address", "the change", "written");
     }
 
-    /// <summary>
-    /// An ask taken in hand by the instance's one gate (<see cref="Asks.AtOnce"/>, of both kinds
-    /// together) before its body is read, and given back when it is answered (once read, at its
-    /// floor, whether or not its asker is still there); or, with the gate full, turned away unread
-    /// with the one answer that says the service is busy.
-    /// </summary>
     private static async Task<IResult> InHandAsync(InHand asks, AskKind kind, ILogger logger, Func<Task<IResult>> ask)
     {
         if (!asks.TryTake())
@@ -1682,10 +1550,6 @@ public static partial class SignInApi
             }
             catch (Exception failed)
             {
-                // The send, which only an ask whose link is mailed reaches, is most of what can
-                // throw here: answered at once, such an ask would say so by its status and by when
-                // its place is given back. Its type alone is logged: what it says could hold the
-                // address.
                 logger.LogError(
                     "An ask for {Of} failed in a way its work does not answer ({Failure}): what became of it is unknown.",
                     kind.Of,
@@ -1724,43 +1588,27 @@ public static partial class SignInApi
         return Results.Json(Nothing.Value, ApiJson.Strict.Nothing);
     }
 
-    /// <summary>Where an ask is.</summary>
     private enum AskStep
     {
-        /// <summary>Composing the message, or in the database.</summary>
         Work,
 
-        /// <summary>Sending the link, what it is for written.</summary>
         Send,
 
-        /// <summary>Its work done, waiting for the floor.</summary>
         Floor,
     }
 
-    /// <summary>
-    /// Where an ask is, and the step in which its asker was first found gone: looked for at the
-    /// end of each step, on the ask's own way.
-    /// </summary>
-    /// <remarks>
-    /// Not by a callback on the request's cancellation, which runs on the thread that cancels,
-    /// beside the ask, and could read a step as it is moved on.
-    /// </remarks>
-    /// <param name="asker">The request's own cancellation: requested once its asker went away.</param>
     private sealed class AskProgress(CancellationToken asker)
     {
         private AskStep? wentAway;
 
-        /// <summary>The step the ask is in.</summary>
         public AskStep Step { get; private set; } = AskStep.Work;
 
-        /// <summary>Moves the ask on to <paramref name="next"/>, the step it leaves noted if its asker is gone.</summary>
         public void MoveTo(AskStep next)
         {
             WentAway();
             Step = next;
         }
 
-        /// <summary>The step in which the asker was first found gone, or null while it is there.</summary>
         public AskStep? WentAway()
         {
             if (wentAway is null && asker.IsCancellationRequested)
@@ -1772,12 +1620,6 @@ public static partial class SignInApi
         }
     }
 
-    /// <summary>
-    /// An ask for a recovery's link (#434, slice 5), taken in hand: the address read, and the
-    /// ask answered at the floor (<see cref="AnswerAtFloorAsync"/>) whether or not an account has
-    /// it.
-    /// </summary>
-    /// <param name="cancel">The request's own cancellation: it stops the reading of the body, and nothing after it.</param>
     private static async Task<IResult> AskRecoveryAsync(
         HttpContext http,
         SignInDatabase signIn,
@@ -1793,8 +1635,6 @@ public static partial class SignInApi
             return RefusedFor(logger, "recovery ask", NotTheRoutes);
         }
 
-        // No account can have an address that is not a plain one: refusing it at once says nothing
-        // of any account.
         if (MailAddresses.AsKept(request.Address) is not { } address)
         {
             return RefusedFor(logger, "recovery ask", "the address is not a plain one");
@@ -1811,21 +1651,6 @@ public static partial class SignInApi
         );
     }
 
-    /// <summary>
-    /// An ask for a recovery's link, done: a recovery of the account the address names, if it may
-    /// have one now, and its link mailed to the address, each outcome logged.
-    /// </summary>
-    /// <remarks>
-    /// The message is composed before anything is asked of the database, for any address, so that
-    /// whatever composing it throws is thrown alike. The recovery is committed before the link is
-    /// sent, so that no connection is held while the mail service answers; a send that fails still
-    /// counts against the limits, since a send that was not answered may have arrived. A database
-    /// that fails and a send that fails are each the same answer, with the failure in the log as an
-    /// error.
-    /// </remarks>
-    /// <param name="read">When the address was read: what the counts' windows are taken from.</param>
-    /// <param name="progress">Where the ask is, moved on as the link is sent.</param>
-    /// <param name="budget">The ask's budget, which alone cuts its work.</param>
     private static async Task DoRecoveryAskAsync(
         SignInDatabase signIn,
         IMailSender mail,
@@ -1883,8 +1708,6 @@ public static partial class SignInApi
                     );
                     return;
                 case RecoveryAsking.Made made:
-                    // The time a send takes is what the floor is tuned from. A revision's first
-                    // send also reads the mail key (ResendMail).
                     progress.MoveTo(AskStep.Send);
                     var sent = clock.GetTimestamp();
                     var id = await mail.SendAsync(message, budget);
@@ -1909,14 +1732,6 @@ public static partial class SignInApi
         }
     }
 
-    /// <summary>
-    /// An ask for a change of the account's address (#434, slice 5), taken in hand: the pass and
-    /// the address read; a malformed address, and a pass that is not a live account pass, refused
-    /// at once (which tells the asker of nothing but their own pass); and the ask answered at the
-    /// floor (<see cref="AnswerAtFloorAsync"/>) whatever the address, whether it is free, another
-    /// account's or the account's own, and whatever came of the ask.
-    /// </summary>
-    /// <param name="cancel">The request's own cancellation: it stops the reading of the body and the pass's check, and nothing after them.</param>
     private static async Task<IResult> AskAddressChangeAsync(
         HttpContext http,
         SignInDatabase signIn,
@@ -1965,19 +1780,6 @@ public static partial class SignInApi
         );
     }
 
-    /// <summary>
-    /// An ask for a change of address, done: the change written, with the address where it can be
-    /// had and its link mailed to it, or ended where it cannot and nothing mailed; each outcome
-    /// logged, without the address.
-    /// </summary>
-    /// <remarks>
-    /// As a recovery's ask (<see cref="DoRecoveryAskAsync"/>): the message composed first, the
-    /// change committed before the link is sent, a send that fails still counted, a database or a
-    /// send that fails the same answer with the failure in the log.
-    /// </remarks>
-    /// <param name="read">When the ask was read: what the counts' windows are taken from.</param>
-    /// <param name="progress">Where the ask is, moved on as the link is sent.</param>
-    /// <param name="budget">The ask's budget, which alone cuts its work.</param>
     private static async Task DoAddressAskAsync(
         SignInDatabase signIn,
         IMailSender mail,
@@ -2059,15 +1861,10 @@ public static partial class SignInApi
         }
     }
 
-    /// <summary>
-    /// How many requests of one kind an instance has in hand, up to a most: one is taken before
-    /// its work and given back after it.
-    /// </summary>
     private sealed class InHand(int most)
     {
         private int count;
 
-        /// <summary>Takes one, if fewer than the most are in hand.</summary>
         public bool TryTake()
         {
             if (Interlocked.Increment(ref count) <= most)
@@ -2079,30 +1876,25 @@ public static partial class SignInApi
             return false;
         }
 
-        /// <summary>Gives back one taken.</summary>
         public void Give() => Interlocked.Decrement(ref count);
     }
 
-    /// <summary>The answer to an ask an instance has no room for, and to a begin past its bucket: the same whatever the request holds, since it is not read.</summary>
     private static IResult Busy { get; } = Results.Json(Refusal.Busy, ApiJson.Strict.Refusal, statusCode: 503);
 
     private static IResult Refused { get; } = Results.Json(Refusal.Refused, ApiJson.Strict.Refusal, statusCode: 400);
 
-    /// <summary>An account's passkeys, as the account's page is answered them.</summary>
     private static AccountEventAnswer[] EventsOf(IReadOnlyList<AccountEvent> events) =>
         [.. events.Select(each => new AccountEventAnswer(each.Kind, each.At, each.Detail))];
 
     private static PasskeyAnswer[] ListOf(IReadOnlyList<AccountPasskey> passkeys) =>
         [.. passkeys.Select(each => new PasskeyAnswer(each.Id, each.Name, each.AddedAt, each.LastUsedAt))];
 
-    /// <summary>The plain refusal, with its reason in the log.</summary>
     private static IResult RefusedFor(ILogger logger, string step, string why)
     {
         logger.LogWarning("A sign-in step was refused at {Step}: {Why}.", step, why);
         return Refused;
     }
 
-    /// <summary>A step's answer: what it made, or the plain refusal with its reason in the log.</summary>
     private static IResult Answered<T>(SignInStep<T> step, string at, ILogger logger, Func<T, IResult> done) =>
         step switch
         {
@@ -2111,7 +1903,6 @@ public static partial class SignInApi
             _ => throw new InvalidOperationException($"A step of signing in ended as {step.GetType().Name}, which is neither done nor refused."),
         };
 
-    /// <summary>The members page as the reader's role shows it: an engineer's answer has no members at all.</summary>
     private static IResult MembersAnswered(MembersPage page) =>
         page switch
         {
@@ -2139,32 +1930,10 @@ public static partial class SignInApi
     }
 }
 
-/// <summary>What the invitation's page sends from its link: the team and the token, as the fragment holds them.</summary>
 internal sealed record OpenRequest(string Team, string Token);
 
-/// <summary>The browser's answer to a ceremony, with the link it was opened from.</summary>
-/// <param name="Credential">The credential, as the browser's <c>PublicKeyCredential.toJSON()</c> writes it.</param>
-/// <param name="BirthDate">
-/// A new account's birth date, <c>yyyy-MM-dd</c> (#434 B7; #433, ruling 94); sent with a
-/// registration's answer and never with an account's passkey.
-/// </param>
-/// <param name="Country">A new account's country of residence, two upper-case letters of ISO 3166-1; as <paramref name="BirthDate"/>.</param>
 internal sealed record AcceptRequest(string Team, string Token, Guid Ceremony, JsonElement Credential, string? BirthDate = null, string? Country = null);
 
-/// <summary>A ceremony for the invitation, with what the page shows.</summary>
-/// <param name="Options">
-/// The options, in WebAuthn's JSON form: for <c>navigator.credentials.create</c>, or where
-/// <paramref name="HasAccount"/> for <c>navigator.credentials.get</c>, naming no account and listing
-/// no passkey.
-/// </param>
-/// <param name="HasAccount">
-/// Whether an account has the invitation's address, which accepts it with its passkey (#433,
-/// ruling 97): all the page learns of that account.
-/// </param>
-/// <param name="GuardianConsent">
-/// Whether the invitation carries a guardian's consent: what the page needs to say, before a
-/// passkey is made, that someone under 16 cannot join by it (#433, ruling 95).
-/// </param>
 internal sealed record OpenAnswer(
     Guid Ceremony,
     JsonElement Options,
@@ -2176,200 +1945,122 @@ internal sealed record OpenAnswer(
     bool HasAccount
 );
 
-/// <summary>
-/// The invitation accepted: the account's pass, which ends as finish's does, and the team it is now a
-/// member of, which the page picks with that pass. An invitation accepted by an account that exists
-/// answers the same.
-/// </summary>
 internal sealed record AcceptAnswer(string Pass, Guid Team);
 
-/// <summary>The web app's origin.</summary>
 internal sealed record WebAppAnswer(string WebApp);
 
-/// <summary>An assertion ceremony, for nobody.</summary>
-/// <param name="Options">The options for <c>navigator.credentials.get</c>, in WebAuthn's JSON form.</param>
 internal sealed record BeginAnswer(Guid Ceremony, JsonElement Options);
 
-/// <summary>The browser's answer to an assertion ceremony.</summary>
-/// <param name="Credential">The credential, as the browser's <c>PublicKeyCredential.toJSON()</c> writes it.</param>
 internal sealed record FinishRequest(Guid Ceremony, JsonElement Credential);
 
 /// <summary>The account's pass, and the teams it may pick.</summary>
 /// <param name="Deleting">The account's teams that are marked for deletion (#433, ruling 107), which cannot be picked.</param>
 internal sealed record FinishAnswer(string Pass, TeamAnswer[] Teams, TeamDeletingAnswer[] Deleting, Guid Account);
 
-/// <summary>A team the account may pick: its id, its name and the account's role there.</summary>
 internal sealed record TeamAnswer(Guid Id, string Name, string Role);
 
-/// <summary>The account's pass and the team picked.</summary>
 internal sealed record TeamRequest(string Pass, Guid Team);
 
-/// <summary>A pass.</summary>
 internal sealed record PassAnswer(string Pass);
 
-/// <summary>A team's pass and the web app's PKCE challenge.</summary>
 internal sealed record CodeRequest(string Pass, string Challenge);
 
 /// <summary>The redirect code and destination, and the separate read-only secret kept at the sign-in origin.</summary>
 internal sealed record CodeAnswer(string Code, string ReturnTo, string View);
 
-/// <summary>The address a recovery's link is asked for, as it was typed.</summary>
 internal sealed record AskRecoveryRequest(string Address);
 
-/// <summary>What the recovery's page sends from its link: the token, as the fragment holds it.</summary>
 internal sealed record OpenRecoveryRequest(string Token);
 
-/// <summary>A ceremony for the recovery, and the account's address, which the page shows.</summary>
-/// <param name="Options">The options for <c>navigator.credentials.create</c>, in WebAuthn's JSON form.</param>
 internal sealed record OpenRecoveryAnswer(Guid Ceremony, JsonElement Options, string Address);
 
-/// <summary>The browser's answer to a recovery's ceremony, with the link it was opened from.</summary>
-/// <param name="Credential">The credential, as the browser's <c>PublicKeyCredential.toJSON()</c> writes it.</param>
 internal sealed record FinishRecoveryRequest(string Token, Guid Ceremony, JsonElement Credential);
 
-/// <summary>The new passkey is saved, and every earlier one removed. Recovering does not sign in.</summary>
 internal sealed record RecoveredAnswer(bool Recovered);
 
-/// <summary>An account's pass.</summary>
 internal sealed record AccountRequest(string Pass);
 
-/// <summary>The account's address, its latest security events, newest first, and its passkeys, in the order of their places.</summary>
 internal sealed record AccountAnswer(string Address, AccountEventAnswer[] Events, PasskeyAnswer[] Passkeys);
 
 /// <summary>A security event: what happened, when, and what it concerned (null where there is nothing more).</summary>
 internal sealed record AccountEventAnswer(string Kind, DateTimeOffset At, string? Detail);
 
-/// <summary>An account's pass, and the address it asks to have, as it was typed.</summary>
 internal sealed record AskAddressRequest(string Pass, string Address);
 
-/// <summary>An account's pass, and the token of a change's link, as the fragment holds it.</summary>
 internal sealed record ConfirmAddressRequest(string Pass, string Token);
 
-/// <summary>The account has the new address, and the old one was told.</summary>
 internal sealed record AddressChangedAnswer(bool Changed);
 
-/// <summary>A team's pass.</summary>
 internal sealed record MembersRequest(string Pass);
 
-/// <summary>A team's pass, and the id of the last entry of the audit log's page before (null for the first page).</summary>
 internal sealed record AuditLogRequest(string Pass, Guid? Before);
 
-/// <summary>A page of the team's audit log: its entries, newest first, and whether there are older ones.</summary>
 internal sealed record AuditLogAnswer(AuditEntryAnswer[] Entries, bool More);
 
-/// <summary>
-/// An entry of the team's audit log: who acted by kind, and by the name of the team's person where
-/// that is who acted; what was done; the person it was done to, where there is one; and what the
-/// entry says besides, in parts, with no id in them. The page puts the words to it.
-/// </summary>
 internal sealed record AuditEntryAnswer(Guid Id, DateTimeOffset At, string ActorKind, string? ActorName, string Action, string? Target, AuditDetailAnswer[] Details)
 {
     public static AuditEntryAnswer Of(AuditEntry entry) =>
         new(entry.Id, entry.At, entry.ActorKind, entry.ActorName, entry.Action, entry.Target, [.. entry.Details.Select(AuditDetailAnswer.Of)]);
 }
 
-/// <summary>A part of an audit entry's detail (<see cref="AuditDetail"/>): its kind, and its text, the name of the team's person it names, or its time.</summary>
 internal sealed record AuditDetailAnswer(string Kind, string? Text, string? Name, DateTimeOffset? At)
 {
     public static AuditDetailAnswer Of(AuditDetail detail) => new(detail.Kind, detail.Text, detail.Name, detail.At);
 }
 
-/// <summary>A team's pass, and the membership of its team to remove.</summary>
 internal sealed record RemoveMemberRequest(string Pass, Guid Membership);
 
-/// <summary>The membership was removed, with every way in its account had to the team.</summary>
 internal sealed record MemberRemovedAnswer(bool Removed);
 
-/// <summary>A member's role to change: the team's pass, the membership, and the role it is given.</summary>
 internal sealed record ChangeRoleRequest(string Pass, Guid Membership, string Role);
 
-/// <summary>A member's role was changed.</summary>
 internal sealed record RoleChangedAnswer(bool Changed);
 
-/// <summary>An owner's or an admin's members page: the reader's role, every live member, every pending invitation, the people who may be invited again, and the support list (#434 B9).</summary>
 internal sealed record MembersAnswer(string Role, MemberAnswer[] Members, InvitationAnswer[] Invitations, PersonAnswer[] People, SupportPersonAnswer[] SupportPeople);
 
-/// <summary>A person on the support list a team may let in: the list's id and the name teams are shown.</summary>
 internal sealed record SupportPersonAnswer(Guid Id, string Name);
 
-/// <summary>Support to let in: the team's pass, the person on the support list, why, and for how many hours (1 to 72).</summary>
 internal sealed record GrantSupportRequest(string Pass, Guid SupportPerson, string Reason, int Hours);
 
-/// <summary>Support was let in.</summary>
 internal sealed record SupportGrantedAnswer(bool Granted);
 
-/// <summary>A person of the team who may be invited again: not removed, with no membership and no pending invitation.</summary>
 internal sealed record PersonAnswer(Guid Person, string Name);
 
-/// <summary>
-/// A member to invite: the team's pass, the role, the address, and either a new person's name or
-/// one of the team's people who may be invited (the other null); whether they are to be scoped
-/// (never an admin: ruling 103), and whether the inviter says they are under 16 and a parent or
-/// guardian has agreed (ruling 95). Either left out is false.
-/// </summary>
 internal sealed record InviteMemberRequest(string Pass, string Role, string Address, string? Name, Guid? Person, bool Scoped = false, bool GuardianConsent = false);
 
-/// <summary>The invitation was made and mailed.</summary>
 internal sealed record InvitedAnswer(bool Invited);
 
-/// <summary>What the account's page sends to delete the account: a pass its passkey made just before, the address the page showed, and the word typed.</summary>
 internal sealed record DeleteAccountRequest(string Pass, string Address, string Confirmation);
 
-/// <summary>What came of it: deleted, or not, because the account owns a team (nothing was changed).</summary>
 internal sealed record AccountDeletedAnswer(bool Deleted, bool OwnsTeam);
 
-/// <summary>The team to hand over: a team's pass its owner's passkey made just before, and the membership of the member who is to own it.</summary>
 internal sealed record HandOverRequest(string Pass, Guid Membership);
 
-/// <summary>Whether the team was handed over, or the member cannot own a team yet (#433, ruling 94; never why).</summary>
 internal sealed record HandedOverAnswer(bool HandedOver, bool CannotOwnYet);
 
 /// <summary>A passkey of the account, as its page lists it: its id, the name its user gave it (null where none was given), when it was added and when it was last used (null where never).</summary>
 internal sealed record PasskeyAnswer(Guid Id, string? Name, DateTimeOffset AddedAt, DateTimeOffset? LastUsedAt);
 
-/// <summary>
-/// A passkey to add to the account: a pass its passkey made just before, the address the page
-/// showed, and the name typed (null or blank where none was).
-/// </summary>
 internal sealed record BeginPasskeyRequest(string Pass, string Address, string? Name);
 
-/// <summary>The ceremony to add a passkey, and the options the page hands the browser.</summary>
 internal sealed record BeginPasskeyAnswer(Guid Ceremony, JsonElement Options);
 
-/// <summary>The browser's answer to a ceremony that adds a passkey, with the account's pass and the name typed.</summary>
-/// <param name="Credential">The credential, as the browser's <c>PublicKeyCredential.toJSON()</c> writes it.</param>
 internal sealed record FinishPasskeyRequest(string Pass, Guid Ceremony, JsonElement Credential, string? Name);
 
-/// <summary>The account's passkeys, in the order of their places.</summary>
 internal sealed record PasskeysAnswer(PasskeyAnswer[] Passkeys);
 
-/// <summary>A passkey of the account to give another name, by its id, with a live pass of the account.</summary>
 internal sealed record RenamePasskeyRequest(string Pass, Guid Passkey, string Name);
 
-/// <summary>A passkey of the account to remove, by its id, with a pass its passkey made just before.</summary>
 internal sealed record RemovePasskeyRequest(string Pass, Guid Passkey);
 
-/// <summary>
-/// What came of a removal: removed, or not, because it is the account's last passkey (nothing
-/// was changed); and the passkeys the account has, since a removal deletes the page's pass.
-/// </summary>
 internal sealed record PasskeyRemovedAnswer(bool Removed, bool Last, PasskeyAnswer[] Passkeys, AccountEventAnswer[] Events);
 
-/// <summary>An engineer's members page: the reader's role, whether they are scoped, and the pending invitations they made (#433, ruling 93).</summary>
 internal sealed record OwnInvitationsAnswer(string Role, bool Scoped, InvitationAnswer[] Invitations);
 
-/// <summary>A team's pass, and the pending invitation of its team to revoke.</summary>
 internal sealed record RevokeInvitationRequest(string Pass, Guid Invitation);
 
-/// <summary>The invitation is revoked: its link no longer opens anything.</summary>
 internal sealed record RevokedAnswer(bool Revoked);
 
-/// <summary>
-/// A live member: the membership, the person's name, the role, whether it is scoped, the account's
-/// address, a support membership's reason, when it ends, the last activity in the team and the
-/// account's last recovery (each null where there is none); whether the operator let a support
-/// membership in rather than the team, and its name on the support list (null where it has none).
-/// </summary>
 internal sealed record MemberAnswer(
     Guid Membership,
     string Name,
@@ -2400,12 +2091,10 @@ internal sealed record MemberAnswer(
         );
 }
 
-/// <summary>
-/// A pending invitation: its address, role, its two marks (scoped, a guardian's consent: so that
-/// whoever replaces or revokes it sees what it carried), the person it names, who
-/// invited (each name null where there is none), when it expires, and whether the reader may
-/// revoke it (the step decides again when it is asked; this spares the page a useless button).
-/// </summary>
+// A pending invitation: its address, role, its two marks (scoped, a guardian's consent: so that whoever replaces
+// or revokes it sees what it carried), the person it names, who invited (each name null where there is none), when
+// it expires, and whether the reader may revoke it (the step decides again when it is asked; this spares the page
+// a useless button).
 internal sealed record InvitationAnswer(
     Guid Invitation,
     string Address,
@@ -2432,7 +2121,6 @@ internal sealed record InvitationAnswer(
         );
 }
 
-/// <summary>The sign-in API's own records, read and written strictly (<see cref="StrictJson.Options"/>).</summary>
 [JsonSerializable(typeof(OpenRequest))]
 [JsonSerializable(typeof(AcceptRequest))]
 [JsonSerializable(typeof(OpenAnswer))]
@@ -2483,6 +2171,5 @@ internal sealed record InvitationAnswer(
 [JsonSerializable(typeof(PasskeyRemovedAnswer))]
 internal sealed partial class SignInJson : JsonSerializerContext
 {
-    /// <summary>The context, with the strict options.</summary>
     public static SignInJson Strict { get; } = new(StrictJson.Options());
 }

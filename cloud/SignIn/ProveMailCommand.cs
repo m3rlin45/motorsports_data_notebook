@@ -2,60 +2,20 @@ using InfernoCloud.Service;
 
 namespace InfernoCloud.SignIn;
 
-/// <summary>
-/// <c>prove-mail</c>, TEMPORARY (#434, slice 5; it passed on staging on 2026-12-12 and stays until
-/// production's switch decides whether production's key is proved with it): proves on staging
-/// that staging's mail key sends and can do nothing more. A
-/// command of the sign-in service's program, run as the Cloud Run job <c>prove-mail</c> under the
-/// service's own account, started by hand (<c>infra/bootstrap/prove_mail.sh staging ADDRESS</c>):
-/// <code>signin/InfernoCloud.SignIn.dll prove-mail ADDRESS</code>
-/// It reads the key as a send does (<see cref="ResendMail"/>), then takes three steps, one line
-/// each, in this order, so that a key that can do more than it should sends nothing:
-/// <list type="bullet">
-/// <item>(b) the key may only send: Resend refuses it the list of the account's domains, with
-/// 401 <c>restricted_api_key</c>, the answer its errors page gives a send-only key;</item>
-/// <item>(c) the key is tied to staging's domain: Resend refuses a message to ADDRESS from
-/// production's sender (<see cref="Deployment.Production"/>, the apex, of which staging's domain is
-/// a subdomain) with the one refusal that says so: 403 in the words Resend has for a key that is
-/// not authorized for the sender's domain (<see cref="MailFailed.KeyNotForSendersDomain"/>,
-/// measured on staging). Any other refusal is not a proof: a 403 <c>validation_error</c> (what a
-/// domain not verified in the account gets) or any other name, other words, any other status;</item>
-/// <item>(a) a test message to ADDRESS from staging's sender, which holds no link, is accepted:
-/// Resend's id of it is printed.</item>
-/// </list>
-/// A 2xx to (b) or (c) is said loudly (<c>!!!</c>) and ends the run. Anything else that is not
-/// the answer a step needs (another refusal, no answer, a 5xx, a 429) ends it too, as not proved.
-/// The last line begins <c>prove-mail: result:</c>. It prints Resend's status and error name where
-/// Resend refused, and never the address, the key, a token, a message or Resend's words. It opens
-/// no database. It ends with 0 only when every step held, 1 otherwise or when it is refused, 2 when
-/// it is not given one argument. Told any environment but staging, it refuses before doing
-/// anything.
-/// </summary>
 public static class ProveMailCommand
 {
-    /// <summary>The command's name, the first argument the image is started with after the program.</summary>
     public const string Name = "prove-mail";
 
-    /// <summary>The test message's subject.</summary>
     public const string Subject = "Inferno Racing staging: test message";
 
-    /// <summary>The test message's text, which holds no link.</summary>
     public const string Text = """
         This is a test message from the sign-in service of Inferno Racing's
         staging environment, sent to prove that it can send mail. It holds no
         link and asks nothing of you.
         """;
 
-    /// <summary>What the last line of every run begins with, which the script waits for.</summary>
     public const string Result = $"{Name}: result: ";
 
-    /// <summary>Runs the command.</summary>
-    /// <param name="arguments">What follows the command's name: the address to send the test message to.</param>
-    /// <param name="deployment">The environment the job was told it runs in, or null when it was told none.</param>
-    /// <param name="key">Where the job was told the mail key is kept, or null when it was told nowhere.</param>
-    /// <param name="resend">Makes the Resend sender of a key: the network's, or a test's.</param>
-    /// <param name="output">Where it says what it did: the job's log.</param>
-    /// <returns>The program's exit code.</returns>
     public static async Task<int> RunAsync(
         IReadOnlyList<string> arguments,
         Deployment? deployment,
@@ -71,8 +31,6 @@ public static class ProveMailCommand
             return 2;
         }
 
-        // TEMPORARY, with the command: staging's alone, which is the key proved; anywhere else,
-        // nothing at all.
         if (deployment is not { } here || here != Deployment.Staging)
         {
             output.WriteLine(
@@ -108,7 +66,6 @@ public static class ProveMailCommand
             return NotTried(output, "the key was not read");
         }
 
-        // (b) The key may only send.
         var asked = await mail.AskForDomainsAsync(cancel);
         if (asked.Status is >= 200 and < 300)
         {
@@ -128,9 +85,6 @@ public static class ProveMailCommand
 
         output.WriteLine($"{Name}: (b) the key may only send: Resend refused it the account's domains (401 restricted_api_key), as it must.");
 
-        // (c) The key is tied to staging's domain: a message from production's sender, on the apex
-        // of which staging's domain is a subdomain, is refused as a key not for that domain is, and
-        // in no other way.
         var elsewhere = Domain(Deployment.Production.SenderAddress);
         var own = Domain(here.SenderAddress);
         try
@@ -167,7 +121,6 @@ public static class ProveMailCommand
             return NotTried(output, "(c) was not proved", "(a)");
         }
 
-        // (a) The test message, from staging's sender.
         try
         {
             var id = await mail.SendOnceAsync(OutgoingMail.Write(here, address, Subject, Text), cancel);
@@ -182,7 +135,6 @@ public static class ProveMailCommand
         return Done(output, true);
     }
 
-    /// <summary>The domain of an address, which for a sender is the environment's sending domain.</summary>
     private static string Domain(string address) => address[(address.IndexOf('@', StringComparison.Ordinal) + 1)..];
 
     private static int NotTried(TextWriter output, string why, string steps = "(b), (c), (a)")

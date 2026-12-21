@@ -3,29 +3,12 @@ using InfernoCloud.Service;
 
 namespace InfernoCloud.SignIn;
 
-/// <summary>
-/// The two messages of a change of an account's address (#434, "The email address, and recovery";
-/// slice 5): the link, to the new address, and the notice, to the old one. Plain text in English,
-/// with no name in either (the only names known are a team's) and neither address in the other's
-/// message.
-/// </summary>
 public static class AddressChangeMail
 {
-    /// <summary>The link's subject: a constant.</summary>
     public const string LinkSubject = "Confirm your new address for Inferno Racing";
 
-    /// <summary>The notice's subject: a constant.</summary>
     public const string NoticeSubject = "The address of your Inferno Racing account was changed";
 
-    /// <summary>
-    /// The link, to the address asked for: what it is, the link, that it works once and for
-    /// <see cref="AddressChange.Lifetime"/>, that it needs the account's passkey, and that nothing
-    /// changes if it is ignored.
-    /// </summary>
-    /// <param name="from">The environment: its sender, and the sign-in host the link is on.</param>
-    /// <param name="address">The address asked for, plain (<see cref="MailAddresses.IsPlain"/>).</param>
-    /// <param name="token">The link's token as it is given out, which the message holds once.</param>
-    /// <exception cref="ArgumentException">A value is refused (<see cref="OutgoingMail.Write"/>): the message says which, never the value.</exception>
     public static OutgoingMail Link(Deployment from, string address, string token)
     {
         var text = $"""
@@ -47,15 +30,6 @@ public static class AddressChangeMail
         return OutgoingMail.Write(from, address, LinkSubject, text);
     }
 
-    /// <summary>
-    /// The notice, to the address the account had: that the account has another address (which it
-    /// does not name), when, that signing in is unchanged, and whom to tell if it was not the
-    /// address's holder (no mailbox of ours takes mail).
-    /// </summary>
-    /// <param name="from">The environment: its sender.</param>
-    /// <param name="address">The address the account had, plain (<see cref="MailAddresses.IsPlain"/>).</param>
-    /// <param name="at">When the change was made.</param>
-    /// <exception cref="ArgumentException">A value is refused (<see cref="OutgoingMail.Write"/>): the message says which, never the value.</exception>
     public static OutgoingMail Notice(Deployment from, string address, DateTimeOffset at)
     {
         var when = at.UtcDateTime.ToString("d MMMM yyyy 'at' HH:mm 'UTC'", CultureInfo.InvariantCulture);

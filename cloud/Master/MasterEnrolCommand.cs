@@ -22,27 +22,16 @@ namespace InfernoCloud.Master;
 /// </summary>
 public static class MasterEnrolCommand
 {
-    /// <summary>The command's name, the first argument the image is started with after the program.</summary>
     public const string Name = "enrol";
 
-    /// <summary>The job's name, as its lines begin.</summary>
     private const string Job = "master-enrol";
 
-    /// <summary>What a run's last line begins with when the enrolment is made, which the script waits for.</summary>
     public const string Made = $"{Job}: enrolment made";
 
-    /// <summary>The word that asks for an account's keys to be replaced.</summary>
     public const string Replace = "replace";
 
-    /// <summary>The longest name an operator account is given (0011's check).</summary>
     public const int NameLength = 100;
 
-    /// <summary>Runs the command.</summary>
-    /// <param name="arguments">What follows the command's name: the operator's name, the token's SHA-256 in hex, and <c>replace</c> or nothing.</param>
-    /// <param name="open">Opens the main database as the program's login, or answers null where there is none.</param>
-    /// <param name="output">Where it says what it did: the job's log.</param>
-    /// <param name="cancel">Cancels the run.</param>
-    /// <returns>The program's exit code.</returns>
     public static async Task<int> RunAsync(IReadOnlyList<string> arguments, Func<MainDatabase?> open, TextWriter output, CancellationToken cancel)
     {
         bool replace;
@@ -60,8 +49,6 @@ public static class MasterEnrolCommand
                 return 2;
         }
 
-        // The name is printed to the job's log, so it may not be an address (the repository's rule):
-        // no '@'.
         if (name.Length is 0 or > NameLength || name != name.Trim() || name.Any(c => char.IsControl(c) || c == '@'))
         {
             output.WriteLine(

@@ -6,52 +6,33 @@ using InfernoCloud.Data;
 
 namespace InfernoCloud.SignIn;
 
-/// <summary>
-/// The operator's log (#434 B9; infra/modules/platform/operator_log.tf): a bucket whose entries are
-/// each written once, under a name no entry has yet, and never replaced; with its retention locked,
-/// nobody removes one before its time, the project's owner included. A command of the operator's
-/// writes its entry before its transaction commits, so a step that is made has its entry; an entry
-/// therefore names an act begun ("opening", "ending"), which the team's audit row shows made or not.
-/// An entry holds ids and times, never a reason, a name or an address.
-/// </summary>
+// The operator's log (#434 B9; infra/modules/platform/operator_log.tf): a bucket whose entries are each written
+// once, under a name no entry has yet, and never replaced; with its retention locked, nobody removes one before
+// its time, the project's owner included. A command of the operator's writes its entry before its transaction
+// commits, so a step that is made has its entry; an entry therefore names an act begun ("opening", "ending"),
+// which the team's audit row shows made or not. An entry holds ids and times, never a reason, a name or an
+// address.
 public interface IOperatorLog
 {
-    /// <summary>Writes an entry under <paramref name="name"/>, which no entry may have yet.</summary>
-    /// <exception cref="OperatorLogFailed">The entry cannot be said to be written: why, and nothing of it.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancel"/> was cancelled.</exception>
     Task WriteAsync(string name, byte[] entry, CancellationToken cancel);
 }
 
-/// <summary>An entry of the operator's log that cannot be said to be written: why, by status alone, with no inner exception.</summary>
 public sealed class OperatorLogFailed(string message) : Exception(message);
 
-/// <summary>
-/// The operator's log in Cloud Storage: one upload per entry by Storage's JSON API, with the
-/// program's own token from the metadata server, that succeeds only if no object of that name
-/// exists (<c>ifGenerationMatch=0</c>). The sign-in service's account may create objects in the
-/// bucket and do nothing else there, so it neither reads, replaces nor deletes an entry.
-/// </summary>
 public sealed class StorageOperatorLog : IOperatorLog, IDisposable
 {
-    /// <summary>What a command is told the bucket's name by.</summary>
     public const string Variable = "INFERNO_OPERATOR_LOG";
 
-    /// <summary>The scope an object's upload asks for: Storage's read and write, of which the account's role allows creating alone.</summary>
     internal const string StorageScope = "https://www.googleapis.com/auth/devstorage.read_write";
 
-    /// <summary>The metadata server's token for the account Cloud Run runs the program as.</summary>
     internal const string MetadataToken = $"http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token?scopes={StorageScope}";
 
-    /// <summary>Storage's upload endpoint.</summary>
     internal const string Upload = "https://storage.googleapis.com/upload/storage/v1/b/";
 
-    /// <summary>The longest token taken: Google's are well under it.</summary>
     private const int TokenLength = 4096;
 
     private readonly HttpClient client;
 
-    /// <summary>The log in <paramref name="bucket"/>, through <paramref name="handler"/>: the network's, or a test's.</summary>
-    /// <exception cref="ArgumentException">The bucket's name is not one Storage gives.</exception>
     public StorageOperatorLog(string bucket, HttpMessageHandler handler)
     {
         if (!IsBucket(bucket))
@@ -63,23 +44,19 @@ public sealed class StorageOperatorLog : IOperatorLog, IDisposable
         client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) };
     }
 
-    /// <summary>The bucket's name.</summary>
     public string Bucket { get; }
 
-    /// <summary>The log the environment names (<see cref="Variable"/>), over the network, or null where it names none.</summary>
     public static StorageOperatorLog? FromEnvironment() =>
         Environment.GetEnvironmentVariable(Variable) is { Length: > 0 } bucket
             ? new StorageOperatorLog(bucket, ResendMail.Handler())
             : null;
 
-    /// <summary>Whether <paramref name="bucket"/> is a bucket's name as the log's is made: no dot, so never a domain's.</summary>
     internal static bool IsBucket(string bucket) =>
         bucket.Length is >= 3 and <= 63
         && bucket.All(c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '-' or '_')
         && char.IsAsciiLetterOrDigit(bucket[0])
         && char.IsAsciiLetterOrDigit(bucket[^1]);
 
-    /// <inheritdoc/>
     public async Task WriteAsync(string name, byte[] entry, CancellationToken cancel)
     {
         string token;
@@ -111,7 +88,6 @@ public sealed class StorageOperatorLog : IOperatorLog, IDisposable
         }
     }
 
-    /// <summary>Sends <paramref name="request"/>; a failure to reach <paramref name="whom"/> is said by its kind alone.</summary>
     private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, string whom, CancellationToken cancel)
     {
         try
@@ -128,7 +104,6 @@ public sealed class StorageOperatorLog : IOperatorLog, IDisposable
         }
     }
 
-    /// <summary>The metadata server's answer: a token of the form a bearer token has.</summary>
     private static async Task<string?> ReadTokenAsync(HttpResponseMessage response, CancellationToken cancel)
     {
         try
@@ -145,29 +120,17 @@ public sealed class StorageOperatorLog : IOperatorLog, IDisposable
         }
     }
 
-    /// <inheritdoc/>
     public void Dispose() => client.Dispose();
 }
 
-/// <summary>An entry of the operator's log: what was done, to what, when, and by which execution; ids and times alone.</summary>
 public static class OperatorLogEntry
 {
-    /// <summary>
-    /// The entry, as JSON, of a break-glass being opened or ended, and its name: the membership's
-    /// id, which is time-ordered, and the action; an ending's name carries a fresh id of the attempt
-    /// too, as an end rolled back after its entry was written ends the same membership when run
-    /// again, and the log never replaces an entry (an opening makes a new membership each time). It is written before the transaction commits, so
-    /// it names an act begun, not one made: the team's audit row (the membership made or removed,
-    /// by the operator) says whether it was, and the run's last line says so too.
-    /// </summary>
-    /// <param name="action">"break-glass opening" or "break-glass ending".</param>
-    /// <param name="team">The team.</param>
-    /// <param name="supportPerson">The person on the support list.</param>
-    /// <param name="account">The support account.</param>
-    /// <param name="membership">The membership made or ended.</param>
-    /// <param name="at">When the command wrote it.</param>
-    /// <param name="endsAt">When the break-glass ends, where it was opened.</param>
-    /// <param name="execution">The job's execution, where it runs as one.</param>
+    // The entry, as JSON, of a break-glass being opened or ended, and its name: the membership's id, which is
+    // time-ordered, and the action; an ending's name carries a fresh id of the attempt too, as an end rolled back
+    // after its entry was written ends the same membership when run again, and the log never replaces an entry (an
+    // opening makes a new membership each time). It is written before the transaction commits, so it names an act
+    // begun, not one made: the team's audit row (the membership made or removed, by the operator) says whether it
+    // was, and the run's last line says so too.
     public static (string Name, byte[] Entry) BreakGlass(
         string action,
         Guid team,
@@ -213,20 +176,9 @@ public static class OperatorLogEntry
     }
 }
 
-/// <summary>An entry of the operator's log of an action of the master tool's that the job operator-action took.</summary>
 public static class OperatorActionEntry
 {
-    /// <summary>
-    /// The entry, as JSON, of an action the command took (slice 8, part C), and its name: the
-    /// action's id, which is taken once and never again. Written before the action's step, so it
-    /// names an act begun, as the break-glass's do: the action's row says how it ended, and a
-    /// break-glass's step writes its own entries besides. An action ended at its taking, never
-    /// done, has its entry too, with the command's own words for why. Ids, the kind, the hours and
-    /// times: never a name, a reason or an address.
-    /// </summary>
-    /// <param name="action">The action, as the command took it.</param>
-    /// <param name="at">When the command wrote it.</param>
-    /// <param name="execution">The job's execution.</param>
+    // Key the log by action ID and write it before taking the action. The entry records an attempt.
     public static (string Name, byte[] Entry) Of(ActionTaken action, DateTimeOffset at, string execution)
     {
         using var buffer = new MemoryStream();
@@ -269,7 +221,6 @@ public static class OperatorActionEntry
     }
 }
 
-/// <summary>The metadata server's answer to a token's request.</summary>
 internal sealed record LogToken([property: JsonPropertyName("access_token")] string? AccessToken);
 
 [JsonSerializable(typeof(LogToken))]

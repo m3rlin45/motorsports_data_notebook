@@ -45,8 +45,6 @@ public sealed partial class SignInDatabase
                     return Refuse<MemberRemoved>("the pass is not a team's pass that is unexpired");
                 }
 
-                // Read without a lock, so that a reader who may remove nobody has no account held
-                // for them; the step's locks read the role again.
                 if (await transaction.ReadOptionalAsync(SignInSql.ActingMember, new MemberAt(team, reader)) is not { Role: "owner" or "admin" })
                 {
                     return Refuse<MemberRemoved>("the pass's account is no live owner or admin of its team");
@@ -127,11 +125,6 @@ public sealed partial class SignInDatabase
             cancel
         );
 
-    /// <summary>
-    /// Whether a member of the role <paramref name="actor"/> may remove a membership of the role
-    /// <paramref name="target"/> (#433, ruling 91): the owner any but the owner's, an admin an
-    /// engineer's, a driver's or a viewer's, and nobody else any.
-    /// </summary>
     private static bool MayRemove(string actor, string target) =>
         (actor, target) switch
         {
@@ -142,9 +135,4 @@ public sealed partial class SignInDatabase
         };
 }
 
-/// <summary>A member removed: the team, the membership and its account, and how many of each way in went with it.</summary>
-/// <param name="Passes">The account's passes for the team, removed.</param>
-/// <param name="Codes">The account's codes for the team not yet redeemed, used.</param>
-/// <param name="SignIns">The account's sign-ins to the team, ended.</param>
-/// <param name="Invitations">The team's pending invitations that named the person, were to the account's address or were made by the person, revoked, each once.</param>
 public sealed record MemberRemoved(Guid Team, Guid Membership, Guid Account, int Passes, int Codes, int SignIns, int Invitations);

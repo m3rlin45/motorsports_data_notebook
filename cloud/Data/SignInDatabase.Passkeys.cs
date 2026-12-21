@@ -1,26 +1,9 @@
 namespace InfernoCloud.Data;
 
-// Several passkeys for one account (#434 B2): a passkey added on the account's page, given another
-// name, or removed. The account's row is held first, as a recovery and a deletion of the account
-// hold it (see the class's remarks), so that these steps and those run in a line.
 public sealed partial class SignInDatabase
 {
-    /// <summary>How many passkeys an account may have: its places, 1 to 10 (0003).</summary>
     public const int MostPasskeys = 10;
 
-    /// <summary>
-    /// Opens a ceremony to add a passkey to the account of <paramref name="pass"/>, in one
-    /// transaction: the account's row held (<c>for no key update</c>) and the pass read again
-    /// under it, which must be the account's own, unexpired, and made by its passkey within the last
-    /// two minutes (<see cref="PassTimes.FreshFor"/>); <paramref name="address"/> must be the
-    /// account's address as it is now, so that another account's passkey, offered on a shared
-    /// device, opens nothing for it; the account must have fewer than ten passkeys. Then
-    /// <paramref name="begin"/> (the passkey library) is given the account and makes the options,
-    /// which name its passkeys as excluded, and its state; the ceremony keeps the state, bound to
-    /// the account, single use, until <paramref name="ends"/>.
-    /// </summary>
-    /// <returns>The ceremony and its options, or a refusal with its reason for the log; nothing is written then.</returns>
-    /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
     public Task<SignInStep<NewPasskeyOpening>> BeginNewPasskeyAsync(
         byte[] pass,
         string address,
@@ -140,9 +123,6 @@ public sealed partial class SignInDatabase
                     is not { } placed
                 )
                 {
-                    // A place is not met under the hold, where the count was read: the place's key
-                    // is the cap. The credential's id is met where another step saved it after the
-                    // library looked: refused all the same, the ceremony spent.
                     return await transaction.ReadOptionalAsync(SignInSql.AccountOfCredential, new CredentialKey(passkey.CredentialId)) is null
                         ? Refuse<PasskeyAdded>("the account has no free place for a passkey")
                         : Refuse<PasskeyAdded>("the passkey's credential id is saved already");
@@ -154,15 +134,10 @@ public sealed partial class SignInDatabase
             cancel
         );
 
-    /// <summary>
-    /// Gives a passkey of the account of <paramref name="pass"/> another name: the account's row
-    /// shared, as the account's page shares it, and the pass read again, which must be the
-    /// account's own and unexpired; then the passkey's row, which must be the account's. No event
-    /// is written.
-    /// </summary>
-    /// <param name="label">The name, trimmed and held to its rules by the caller.</param>
-    /// <returns>The account's passkeys, or a refusal with its reason for the log; nothing is written then.</returns>
-    /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
+    // Gives a passkey of the account of `pass` another name: the account's row shared, as the account's page
+    // shares it, and the pass read again, which must be the account's own and unexpired; then the passkey's row,
+    // which must be the account's. No event is written. The account's passkeys, or a refusal with its reason for
+    // the log; nothing is written then. DatabaseException: The database refused or could not be reached.
     public Task<SignInStep<AccountPasskeys>> RenamePasskeyAsync(byte[] pass, Guid passkey, string label, CancellationToken cancel) =>
         database.InTransactionAsync(
             Role,
@@ -265,7 +240,6 @@ public sealed partial class SignInDatabase
             cancel
         );
 
-    /// <summary>The account's passkeys, as its page lists them.</summary>
     private static async Task<IReadOnlyList<AccountPasskey>> PasskeysAsync(Transaction transaction, AccountId account) =>
         [
             .. (await transaction.ReadAsync(SignInSql.PasskeysOfAccount, account)).Select(row => new AccountPasskey(
@@ -277,23 +251,14 @@ public sealed partial class SignInDatabase
         ];
 }
 
-/// <summary>A passkey of an account, as its page lists it: its id, the name its user gave it (none where none was given), when it was saved and when it was last used.</summary>
 public sealed record AccountPasskey(Guid Id, string? Name, DateTimeOffset AddedAt, DateTimeOffset? LastUsedAt);
 
-/// <summary>An account's passkeys, in the order of their places.</summary>
 public sealed record AccountPasskeys(Guid Account, IReadOnlyList<AccountPasskey> Passkeys);
 
-/// <summary>A ceremony opened to add a passkey to an account: its id and the options the page hands the browser.</summary>
 public sealed record NewPasskeyOpening(Guid Account, Guid Ceremony, string OptionsJson);
 
-/// <summary>A passkey added: its id, its place (1 to 10), and the account's passkeys with it.</summary>
 public sealed record PasskeyAdded(Guid Account, Guid Passkey, int Place, IReadOnlyList<AccountPasskey> Passkeys);
 
-/// <summary>
-/// What came of a removal: removed, with what was ended with it, or not, because it was the
-/// account's last passkey (nothing was changed); and the account's passkeys and newest events as
-/// they are.
-/// </summary>
 public sealed record PasskeyRemoval(
     Guid Account,
     bool Removed,

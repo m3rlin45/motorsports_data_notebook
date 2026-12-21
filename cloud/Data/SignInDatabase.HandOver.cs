@@ -148,8 +148,4 @@ public sealed partial class SignInDatabase
     }
 }
 
-/// <summary>A hand-over: the team, the former owner's membership, the new owner's and the role it had.</summary>
-/// <param name="Made">Whether the team was handed over; false where the member may not own a team (#433, ruling 94), and nothing was written.</param>
-/// <param name="Unscoped">Whether the new owner's membership was scoped, and is no longer.</param>
-/// <param name="Invitations">How many of the former owner's pending invitations were revoked, their new role unable to make them.</param>
 public sealed record HandOver(Guid Team, Guid From, Guid To, string ToRole, bool Made, bool Unscoped, int Invitations);

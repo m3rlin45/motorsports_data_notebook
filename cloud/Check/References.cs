@@ -28,16 +28,10 @@ namespace InfernoCloud.Check;
 /// </summary>
 public static class References
 {
-    /// <summary>The database's driver, and the library statements are sent through.</summary>
     private static readonly string[] Driver = ["Npgsql", "Dapper"];
 
-    /// <summary>
-    /// The data layer: how a program reaches the database (<c>Data</c>), and the run's two steps
-    /// on it (<c>Schema</c>). With the driver itself, the only assemblies that may refer to it.
-    /// </summary>
     private static readonly string[] DataLayer = ["InfernoCloud.Data", "InfernoCloud.Schema"];
 
-    /// <summary>The framework's calls that load code by name.</summary>
     private static readonly string[] ByName =
     [
         "System.Reflection.Assembly.Load",
@@ -49,16 +43,6 @@ public static class References
         "System.Runtime.Loader.AssemblyLoadContext.LoadFromAssemblyPath",
     ];
 
-    /// <summary>
-    /// The names of what a run at a desk has and the image must not (<c>#if DEBUG</c>): the local
-    /// environment's entry in the table, its database reached with no password, the pages the
-    /// two services serve themselves, and its mail, printed in place of sending it (#434, slice 5).
-    /// A type, method, property or field of ours by one of them.
-    /// </summary>
-    /// <remarks>
-    /// This list and <see cref="DeskStrings"/> are the one place the check learns them: a new name
-    /// or literal that only a desk's run may hold is added here in the commit that adds it.
-    /// </remarks>
     private static readonly string[] DeskNames =
     [
         "Local",
@@ -72,11 +56,6 @@ public static class References
         "DeskMail",
     ];
 
-    /// <summary>
-    /// The same, as the text of a literal in our code: the environment's name, the names of its
-    /// variables, its addresses (the loopback the service listens on, the desk's two origins), the
-    /// name and the address its mail is printed under, and the line printed before each message.
-    /// </summary>
     private static readonly string[] DeskStrings =
     [
         "local",
@@ -91,17 +70,8 @@ public static class References
         "mail, printed at a desk in place of sending it:",
     ];
 
-    /// <summary>How a finding of <see cref="DeskNames"/> or <see cref="DeskStrings"/> ends.</summary>
     public const string DeskOnly = "which only a Debug build may hold (a run at a desk)";
 
-    /// <summary>Checks one program as published.</summary>
-    /// <param name="folder">The folder <c>dotnet publish</c> wrote: its assemblies and its manifest.</param>
-    /// <param name="listed">The committed list of assemblies that may be shipped.</param>
-    /// <param name="manifest">
-    /// The build's manifest of the program. Null takes the folder's one <c>*.deps.json</c>, which
-    /// is what a published program has; a folder with several is refused.
-    /// </param>
-    /// <returns>What was found, one line each; empty when the program is clean.</returns>
     public static List<string> Check(string folder, IReadOnlySet<string> listed, string? manifest = null)
     {
         var findings = new List<string>();
@@ -178,7 +148,6 @@ public static class References
         return findings;
     }
 
-    /// <summary>What of a run at a desk an assembly of ours holds, by name or by literal.</summary>
     private static IEnumerable<string> DeskFindings(string name, MetadataReader metadata)
     {
         var names = metadata
@@ -206,10 +175,6 @@ public static class References
         }
     }
 
-    /// <summary>
-    /// What the build's manifest says of a program: which assemblies are our own projects, and
-    /// the file name of every assembly it ships.
-    /// </summary>
     private static (HashSet<string> Ours, HashSet<string> Named) Manifest(string path)
     {
         using var manifest = JsonDocument.Parse(File.ReadAllBytes(path));

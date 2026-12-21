@@ -4,23 +4,13 @@ using Npgsql;
 
 namespace InfernoCloud.Schema;
 
-/// <summary>
-/// One rule of a script: something that must hold in the database, written as a query that
-/// answers the statements that would make it hold. A rule that holds answers no row.
-/// </summary>
-/// <param name="What">The rule in words, for the run's log.</param>
-/// <param name="Query">A query of one text column: the statements to run, in order.</param>
-/// <param name="Parameters">The query's named parameters.</param>
+// One rule of a script: something that must hold in the database, written as a query that answers the statements
+// that would make it hold. A rule that holds answers no row.
 public sealed record Rule(string What, string Query, params (string Name, object Value)[] Parameters)
 {
-    /// <summary>
-    /// The role the rule's statements run as, where that is not the role the script itself runs
-    /// as: a grant on a thing is its owner's to give.
-    /// </summary>
     public string? As { get; init; }
 }
 
-/// <summary>A statement of a rule was refused by the database.</summary>
 internal sealed class RefusedException(Rule rule, string statement, PostgresException refused)
     : Exception(
         $"Refused ({refused.SqlState} {refused.MessageText}"
@@ -32,19 +22,8 @@ internal sealed class RefusedException(Rule rule, string statement, PostgresExce
     public PostgresException Refused { get; } = refused;
 }
 
-/// <summary>
-/// How a script of rules is run (the roles script, <see cref="Roles"/>; the policy script,
-/// <see cref="Policies"/>): each rule's query is asked, and what it answers is run. A script
-/// changes only what differs, so a run that finds everything in place changes nothing and takes
-/// no lock (#443 K10.2: stated again at every deploy, it locked every table and failed behind one
-/// open request).
-/// </summary>
 internal static class Script
 {
-    /// <summary>
-    /// What tells one version of a script from another: the database records it, and that is how
-    /// a release that changed the script is told from a change made by hand.
-    /// </summary>
     public static string Hash(IReadOnlyList<Rule> script)
     {
         var text = new StringBuilder();
@@ -66,10 +45,6 @@ internal static class Script
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())));
     }
 
-    /// <summary>Runs what each rule asks for, saying each statement first.</summary>
-    /// <param name="home">The role the script runs as, which a rule with a role of its own comes back to.</param>
-    /// <returns>How many statements were run.</returns>
-    /// <exception cref="RefusedException">The database refused a statement.</exception>
     public static async Task<int> ApplyAsync(
         NpgsqlConnection connection,
         IReadOnlyList<Rule> script,
@@ -109,11 +84,9 @@ internal static class Script
         return changed;
     }
 
-    /// <summary>
-    /// What the script still asks for: after a run, nothing, or the script and the database
-    /// disagree about what is there and it would "repair" at every deploy.
-    /// </summary>
-    /// <returns>Null when every rule holds; otherwise the first that does not, with its statements.</returns>
+    // What the script still asks for: after a run, nothing, or the script and the database disagree about what is
+    // there and it would "repair" at every deploy. Null when every rule holds; otherwise the first that does not,
+    // with its statements.
     public static async Task<string?> LeftAsync(
         NpgsqlConnection connection,
         IReadOnlyList<Rule> script,
@@ -131,11 +104,9 @@ internal static class Script
         return null;
     }
 
-    /// <summary>Takes a role for the rest of the transaction.</summary>
     public static Task Become(NpgsqlConnection connection, string role, CancellationToken cancel) =>
         Execute(connection, "select set_config('role', @role, true)", cancel, ("role", role));
 
-    /// <summary>The answers of a query of one text column.</summary>
     public static async Task<List<string>> Texts(
         NpgsqlConnection connection,
         string query,

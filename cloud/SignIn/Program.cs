@@ -3,32 +3,14 @@ using InfernoCloud.Service;
 
 namespace InfernoCloud.SignIn;
 
-/// <summary>
-/// The sign-in service (#434 B2): the service behind the sign-in host, apart from the web server,
-/// with an account of its own. The pipeline's two routes, and where the service was told both its
-/// environment and its database, the sign-in host's JSON API (<see cref="SignInApi"/>): enrolling
-/// by invitation, signing in, the web app's code and token, and recovery by email, whose links it
-/// mails (<see cref="MailSenders.For"/>; the deploy step tells a revision its mail key with the
-/// database's settings, so an environment has both or neither). Told its environment and its
-/// database but no mail key, it does not start. In a run at a desk it also serves the host's pages
-/// (<c>LocalPages</c>, a Debug build's only), and prints the mail it would send.
-/// <para>
-/// The same program holds the operator's commands (#434 B9, B10), each started by its name as the
-/// first argument and ended when it is done: <c>make-team</c> (<see cref="MakeTeamCommand"/>),
-/// <c>support-person</c> (<see cref="SupportPersonCommand"/>), <c>break-glass</c> (<see cref="BreakGlassCommand"/>), <c>operator-action</c> (<see cref="OperatorActionCommand"/>), which the master tool starts, and <c>prove-mail</c> (<see cref="ProveMailCommand"/>, TEMPORARY). Started with no command, it is
-/// the service.
-/// </para>
-/// </summary>
 public sealed class SignInService
 {
     private SignInService() { }
 
-    /// <summary>The entry point, in a named class so that the tests can host the service in-process.</summary>
     public static int Main(string[] args)
     {
         if (args is [MakeTeamCommand.Name, .. var arguments])
         {
-            // The environment's sender, made from what the job was told, as prove-mail's is.
             var told = Deployment.FromEnvironment();
             var mail = MailSenders.For(told, MailKeySecret.FromEnvironment(), Console.Out);
             using (mail as IDisposable)
@@ -41,11 +23,9 @@ public sealed class SignInService
 
         if (args is [OperatorActionCommand.Name, .. var none])
         {
-            // As make-team: the environment's sender, made from what the job was told.
             var told = Deployment.FromEnvironment();
             var mail = MailSenders.For(told, MailKeySecret.FromEnvironment(), Console.Out);
             var execution = Environment.GetEnvironmentVariable(OperatorActionCommand.ExecutionVariable) is { Length: > 0 } named ? named : "a run by hand";
-            // The operator's log, which a support person's removal that ends a break-glass writes to.
             using var log = StorageOperatorLog.FromEnvironment();
             using (mail as IDisposable)
             {
@@ -57,7 +37,6 @@ public sealed class SignInService
 
         if (args is [SupportPersonCommand.Name, .. var listed])
         {
-            // The operator's log, which a removal that ends a break-glass writes to.
             using var log = StorageOperatorLog.FromEnvironment();
             return Command(cancel =>
                 SupportPersonCommand.RunAsync(
@@ -74,7 +53,6 @@ public sealed class SignInService
 
         if (args is [BreakGlassCommand.Name, .. var breaking])
         {
-            // The environment's sender and the operator's log, made from what the job was told.
             var told = Deployment.FromEnvironment();
             var mail = MailSenders.For(told, MailKeySecret.FromEnvironment(), Console.Out);
             using var log = StorageOperatorLog.FromEnvironment();
@@ -96,7 +74,6 @@ public sealed class SignInService
             }
         }
 
-        // TEMPORARY, with the command (#434, slice 5).
         if (args is [ProveMailCommand.Name, .. var proof])
         {
             return Command(cancel =>
@@ -107,8 +84,6 @@ public sealed class SignInService
         var app = ServiceApp.CreateBuilder(args).Build();
         app.MapPipelineRoutes("signin");
 
-        // Read from the built application, which holds what the environment told the service (and
-        // what a test put in its place).
         var deployment = app.Services.GetService<Deployment>();
 #if DEBUG
         // A run at a desk serves the pages Hosting serves elsewhere (a Debug build only).
@@ -118,8 +93,6 @@ public sealed class SignInService
         }
 #endif
 
-        // The sender is the service's own, made from what the revision was told, unless a test put
-        // one in its place.
         IMailSender? made = null;
         if (deployment is not null && app.Services.GetService<MainDatabase>() is { } database)
         {
@@ -141,7 +114,6 @@ public sealed class SignInService
         return 0;
     }
 
-    /// <summary>An operator's command, run to its end; Ctrl+C cancels it.</summary>
     private static int Command(Func<CancellationToken, Task<int>> run)
     {
         using var stop = new CancellationTokenSource();
@@ -153,10 +125,6 @@ public sealed class SignInService
         return run(stop.Token).GetAwaiter().GetResult();
     }
 
-    /// <summary>
-    /// The database an operator's command opens: Cloud Run's settings; in a Debug build told the
-    /// local environment, the one a run at a desk names.
-    /// </summary>
     private static MainDatabase? CommandDatabase()
     {
 #if DEBUG

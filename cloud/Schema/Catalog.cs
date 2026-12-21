@@ -2,13 +2,6 @@ using Npgsql;
 
 namespace InfernoCloud.Schema;
 
-/// <summary>
-/// One clause of the catalog test: a query that answers what it refuses, one line each. A clause
-/// that finds nothing answers no row.
-/// </summary>
-/// <param name="What">The clause in words, which begins each of its findings.</param>
-/// <param name="Query">A query of one text column: the findings.</param>
-/// <param name="Parameters">The query's named parameters.</param>
 public sealed record Check(string What, string Query, params (string Name, object Value)[] Parameters);
 
 /// <summary>
@@ -32,10 +25,6 @@ public sealed record Check(string What, string Query, params (string Name, objec
 /// </remarks>
 public static class Catalog
 {
-    /// <summary>
-    /// The table list: every table is in <c>team</c>, where the clauses on team tables hold it,
-    /// or is named here.
-    /// </summary>
     public static readonly string[] NamedTables =
     [
         $"{Roles.AccountSchema}.user_account",
@@ -63,33 +52,18 @@ public static class Catalog
         $"{Roles.SetupSchema}.script",
     ];
 
-    /// <summary>The team's anchor table, the one team table whose key is the team alone.</summary>
     public const string Anchor = "team";
 
-    /// <summary>Every table of ours, and no table of the system's.</summary>
     private const string Ours = "n.nspname !~ '^pg_' and n.nspname <> 'information_schema'";
 
-    /// <summary>Every team table.</summary>
     private const string TeamTables = """
         from pg_class c
         join pg_namespace n on n.oid = c.relnamespace
         where n.nspname = @team and c.relkind in ('r', 'p')
         """;
 
-    /// <summary>
-    /// Cloud SQL's role for a login that is a service account. Its API puts every such login in
-    /// it and refuses to have one taken out (asked of staging's instance on 2026-12-10: "grant or
-    /// revoke of role cloudsqliamserviceaccount is not allowed"). It is a member of nothing, and
-    /// the lists here give it nothing of ours.
-    /// </summary>
     public const string InstanceLogins = "cloudsqliamserviceaccount";
 
-    /// <summary>
-    /// Cloud SQL's role for a login that is a person's Google account, which its API is expected
-    /// to put every such login in, as it puts a service account's in <see cref="InstanceLogins"/>.
-    /// The support reader's login is the one login in it (<see cref="Roles.Reader"/>): it is made
-    /// by hand and named by no environment, so this is how it is known.
-    /// </summary>
     public const string PersonLogins = "cloudsqliamuser";
 
     private static readonly (Function Function, string Role)[] MayRun =
@@ -97,9 +71,6 @@ public static class Catalog
         .. Function.All.SelectMany(function => function.MayRun.Select(role => (function, role))),
     ];
 
-    /// <summary>The clauses.</summary>
-    /// <param name="logins">The environment's logins.</param>
-    /// <param name="admin">The role the setup login works as, whose the guard step's own schema is.</param>
     public static IReadOnlyList<Check> Checks(Logins logins, string admin)
     {
         (string Schema, string Owner)[] schemas = [.. Roles.Schemas, (Roles.SetupSchema, admin)];
@@ -107,10 +78,6 @@ public static class Catalog
         return
         [
             new(
-                // The instance's own are Cloud SQL's (their names begin "cloudsql", and
-                // "postgres", which it makes with no password) and PostgreSQL's (pg_). A login
-                // made by hand, or through Cloud SQL's API, is none of them, unless it is a login
-                // in Cloud SQL's role for a person's, which the clauses after this hold to one.
                 "a role that is not ours, a login of ours or the instance's own",
                 """
                 select quote_ident(r.rolname) || case when r.rolcanlogin then ', which can sign in' else '' end
@@ -131,9 +98,6 @@ public static class Catalog
                 ("people", PersonLogins)
             ),
             new(
-                // The support reader is the one login of a person's (#434 B9). With two, or with
-                // a role in it that is not a person's login, the roles script gives none of them
-                // anything; this refuses them.
                 $"a role in {PersonLogins} that is not the support reader's one login",
                 $"""
                 with members as (
@@ -172,8 +136,6 @@ public static class Catalog
                 [.. Roles.ReaderParameters(logins, admin), ("support", Roles.Support)]
             ),
             new(
-                // Role 10 is the one the instance was made as (Cloud SQL's cloudsqladmin), which
-                // nobody signs in as from outside it.
                 "a role that is a superuser or passes row-level security",
                 """
                 select quote_ident(r.rolname)
@@ -390,8 +352,6 @@ public static class Catalog
                 ("owners", Roles.Owners)
             ),
             new(
-                // The reader's login is in it, by Cloud SQL's own grant and with what it holds
-                // inherited: given anything, it would give that to the reader, as its own.
                 $"a role held by {PersonLogins}, which the support reader's login is in",
                 """
                 select quote_ident(r.rolname)
@@ -404,8 +364,6 @@ public static class Catalog
                 ("people", PersonLogins)
             ),
             new(
-                // Every login is in it, by Cloud SQL's own grant and with what it holds
-                // inherited: given anything, it would give that to every login at once.
                 $"a role held by {InstanceLogins}, which every login is in",
                 """
                 select quote_ident(r.rolname)
@@ -460,10 +418,6 @@ public static class Catalog
                 ("columns", Policies.TableGrants.Select(grant => grant.Columns).ToArray())
             ),
             new(
-                // The web server and the support reader read what a way in rests on without its
-                // token's hash (#434 B4), whatever the lists give them: a team table with a hash
-                // that is not withheld (Policies.Withheld) is refused, by any right either role
-                // holds, its own or everyone's.
                 "a token's hash in a team table that the web server's or the support reader's role may read",
                 """
                 select format('%s.%s (%s) to %s', n.nspname, c.relname, a.attname, r.rolname)
@@ -479,8 +433,6 @@ public static class Catalog
                 ("roles", (string[])[Roles.Team, Roles.Support])
             ),
             new(
-                // One of a listed name that is not as written is the policy script's, which
-                // makes it again and says so.
                 "a policy that is not on the list",
                 """
                 select format('%I on %s.%s', p.polname, n.nspname, c.relname)
@@ -516,9 +468,6 @@ public static class Catalog
                 ("names", Trigger.All.Select(trigger => trigger.Name).ToArray())
             ),
             new(
-                // PostgreSQL's own included: a foreign key's triggers switched off keep the key
-                // in the catalog and do nothing, the anchor row's cascade among them. A listed
-                // trigger switched off is the policy script's, which has made it again by now.
                 "a trigger that is switched off",
                 $"""
                 select format('%I on %s.%s', t.tgname, n.nspname, c.relname) || coalesce(', for ' || quote_ident(k.conname), '')
@@ -542,8 +491,6 @@ public static class Catalog
                 order by 1
                 """
             ),
-            // The team tables (#443 K1, rule 5): every one carries its team, is keyed by it, and
-            // hangs from the team's anchor row.
             new(
                 "a team table without team_id as a uuid that is never null",
                 $"""
@@ -578,11 +525,6 @@ public static class Catalog
                 ("anchor", Anchor)
             ),
             new(
-                // A key without the team can be satisfied, or broken, by another team's row. An
-                // exclusion constraint is a key of another shape: its index is not marked unique.
-                // Of an index only the key counts: a column it includes is carried, not compared.
-                // Of a foreign key only the columns that point at the other table's team_id: a
-                // team_id that points at its id finds another team's row.
                 "a unique key, an exclusion constraint or a foreign key of a team table that leaves team_id out",
                 $"""
                 select format('%I on %s.%s', k.name, n.nspname, c.relname)
@@ -610,9 +552,6 @@ public static class Catalog
                 ("team", Roles.TeamSchema)
             ),
             new(
-                // Deleting the anchor row is the purge of a team's rows: a table that does not
-                // hang from it would keep them. A key that is not enforced (PostgreSQL 18) is
-                // kept in the catalog and does nothing, the cascade included.
                 "a team table whose team_id does not point at the team's anchor row, with cascade",
                 $"""
                 select n.nspname || '.' || c.relname
@@ -635,8 +574,6 @@ public static class Catalog
                 ("anchor", Anchor)
             ),
             new(
-                // Between account, operator and the team tables a reference is a bare id
-                // (#443 K1, rule 9).
                 "a foreign key that crosses from one schema to another",
                 $"""
                 select format('%I on %s.%s to %s', f.conname, n.nspname, c.relname, f.confrelid::regclass)
@@ -651,10 +588,6 @@ public static class Catalog
         ];
     }
 
-    /// <summary>Everything the test refuses in the database as the transaction sees it.</summary>
-    /// <param name="logins">The environment's logins.</param>
-    /// <param name="admin">The role the setup login works as.</param>
-    /// <returns>The findings, each beginning with its clause; empty when the test passes.</returns>
     public static async Task<List<string>> FindingsAsync(
         NpgsqlConnection connection,
         Logins logins,
@@ -664,8 +597,6 @@ public static class Catalog
     {
         var findings = new List<string>();
 
-        // The roles, the memberships, the logins' limits and stored settings, who may connect:
-        // each is a rule of the roles script, and a rule that holds asks for nothing.
         foreach (var rule in Roles.Script(logins, admin))
         {
             foreach (var statement in await Script.Texts(connection, rule.Query, cancel, rule.Parameters))

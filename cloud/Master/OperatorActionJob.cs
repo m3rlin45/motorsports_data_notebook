@@ -6,39 +6,20 @@ using Microsoft.Extensions.Logging;
 
 namespace InfernoCloud.Master;
 
-/// <summary>
-/// What starts the command operator-action once an operator has approved an action (#434 B9; slice
-/// 8, part C): an execution of the one Cloud Run job, with no arguments and nothing overridden.
-/// </summary>
 public interface IOperatorActionJob
 {
-    /// <summary>Starts an execution of the job; false where it could not be started, which the log says.</summary>
     Task<bool> StartAsync(CancellationToken cancel);
 }
 
-/// <summary>
-/// The job started through Cloud Run's Admin API (<c>jobs.run</c>, with an empty body: no
-/// override), as the master tool's own service account, whose one right there is the invoker's on
-/// that one job (infra/modules/platform/master.tf): it can start that job and no other, and give it
-/// nothing. The token is the service account's, asked of the metadata server each time, as starts
-/// are few; nothing is kept.
-/// </summary>
-/// <param name="http">The client, which sends to the metadata server and to Cloud Run.</param>
-/// <param name="job">The job's full name: <c>projects/PROJECT/locations/REGION/jobs/operator-action</c>.</param>
-/// <param name="logger">Where a start that fails is said, with its status and nothing it was sent.</param>
 public sealed partial class CloudRunActionJob(HttpClient http, string job, ILogger logger) : IOperatorActionJob
 {
-    /// <summary>The variable the deploy names the job in (master.tf).</summary>
     public const string Variable = "OPERATOR_ACTION_JOB";
 
-    /// <summary>Where the metadata server answers the service account's token, for Google's APIs.</summary>
     public const string TokenAddress =
         "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token?scopes=https://www.googleapis.com/auth/cloud-platform";
 
-    /// <summary>Cloud Run's Admin API.</summary>
     public const string RunApi = "https://run.googleapis.com/v2/";
 
-    /// <summary>The job told in <see cref="Variable"/>, where it is one of the form; null otherwise.</summary>
     public static string? JobOf(string? told) => told is not null && JobName().IsMatch(told) ? told : null;
 
     public async Task<bool> StartAsync(CancellationToken cancel)

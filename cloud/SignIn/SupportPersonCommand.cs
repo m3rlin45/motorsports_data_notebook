@@ -28,21 +28,10 @@ namespace InfernoCloud.SignIn;
 /// </summary>
 public static class SupportPersonCommand
 {
-    /// <summary>The command's name, the first argument the image is started with after the program.</summary>
     public const string Name = "support-person";
 
-    /// <summary>What the last line of a run that did what it was asked begins with, which the script waits for.</summary>
     public const string Done = $"{Name}: done:";
 
-    /// <summary>Runs the command.</summary>
-    /// <param name="arguments">What follows the command's name.</param>
-    /// <param name="open">Opens the main database as the program's login, or answers null where there is none.</param>
-    /// <param name="log">The operator's log, or null where the environment names none: a removal that ends a break-glass is then refused.</param>
-    /// <param name="execution">The job's execution, written in each entry, where known.</param>
-    /// <param name="output">Where it says what it did: the job's log.</param>
-    /// <param name="clock">The time an entry is given.</param>
-    /// <param name="cancel">Cancels the run.</param>
-    /// <returns>The program's exit code.</returns>
     public static async Task<int> RunAsync(
         IReadOnlyList<string> arguments,
         Func<MainDatabase?> open,
@@ -102,7 +91,6 @@ public static class SupportPersonCommand
                             id,
                             async ended =>
                             {
-                                // Before the commit: what this throws rolls the removal back.
                                 if (ended.Count == 0)
                                 {
                                     return;
@@ -180,7 +168,6 @@ public static class SupportPersonCommand
         }
     }
 
-    /// <summary>The database opened and given to the work, or the refusal or failure said, with the operator's log's entries of work rolled back.</summary>
     private static async Task<int> WithDatabaseAsync(
         Func<MainDatabase?> open,
         TextWriter output,

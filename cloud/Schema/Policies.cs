@@ -1,39 +1,10 @@
 namespace InfernoCloud.Schema;
 
 /// <summary>A policy of row-level security on a team table, as the policy script writes it.</summary>
-/// <param name="Table">The team table, or <see cref="Policies.Every"/> for every one.</param>
-/// <param name="Name">Its name.</param>
-/// <param name="Command"><c>all</c>, <c>select</c>, <c>insert</c>, <c>update</c> or <c>delete</c>.</param>
-/// <param name="Role">The one role it is for.</param>
-/// <param name="Using">Which rows the role sees, as written; null where the command has none.</param>
-/// <param name="Check">Which rows the role may leave, as written; null where the command has none.</param>
-/// <param name="Later">
-/// The columns its expressions name that a file after the table's own added, and that file: a
-/// table is given the policy once it has them all, as a right on a column is given once the column
-/// is there. Held back past that file, it is a finding of the migration's (Migrator.cs), never a
-/// policy quietly missing. Null where they are the table's from the start.
-/// </param>
 public sealed record TablePolicy(string Table, string Name, string Command, string Role, string? Using, string? Check, LaterColumns? Later = null);
 
-/// <summary>Columns a policy names that a file after its table's own added (<see cref="TablePolicy.Later"/>).</summary>
-/// <param name="File">The file that adds them, by its number.</param>
-/// <param name="Names">The columns.</param>
 public sealed record LaterColumns(int File, params string[] Names);
 
-/// <summary>A right on a table, as the policy script gives it.</summary>
-/// <param name="Schema">The table's schema.</param>
-/// <param name="Table">
-/// The table; in <c>team</c> also <see cref="Policies.Every"/> (every team table),
-/// <see cref="Policies.Written"/> (every team table the web server writes) or
-/// <see cref="Policies.Open"/> (every team table with no column withheld).
-/// </param>
-/// <param name="Role">The role given it.</param>
-/// <param name="Privilege"><c>select</c>, <c>insert</c>, <c>update</c> or <c>delete</c>.</param>
-/// <param name="Columns">
-/// Null for the whole table; a column's name; or every column but one (<see cref="Policies.AllBut"/>):
-/// <see cref="Policies.NotTeam"/>, so that a row cannot be moved to another team, or a column
-/// withheld (<see cref="Policies.Withheld"/>).
-/// </param>
 public sealed record TableGrant(string Schema, string Table, string Role, string Privilege, string? Columns = null);
 
 /// <summary>
@@ -58,40 +29,22 @@ public sealed record TableGrant(string Schema, string Table, string Role, string
 /// </remarks>
 public static class Policies
 {
-    /// <summary>In place of a table's name: every team table.</summary>
     public const string Every = "*";
 
-    /// <summary>In place of a table's name: every team table the web server writes.</summary>
     public const string Written = "+";
 
-    /// <summary>In place of a table's name: every team table with no column withheld (<see cref="Withheld"/>).</summary>
     public const string Open = "=";
 
-    /// <summary>In place of a column's name: every column but <c>team_id</c>.</summary>
     public const string NotTeam = "-team_id";
 
-    /// <summary>In place of a column's name: every column but the one named.</summary>
     public static string AllBut(string column) => "-" + column;
 
-    /// <summary>
-    /// Who may use each schema: the exact list. Using a schema lets a role name the things in it
-    /// and gives it none of them.
-    /// </summary>
-    /// <remarks>
-    /// The web server's role is given nothing on <c>account</c> or <c>operator</c> (#434 B4): it
-    /// reaches a sign-in only through the guard's functions, which run as their owner.
-    /// </remarks>
     public static readonly (string Schema, string Role)[] SchemaUse =
     [
         (Roles.TeamSchema, Roles.Team),
         (Roles.TeamSchema, Roles.SignIn),
         (Roles.TeamSchema, Roles.GuardOwner),
-        // The support reader names the team tables and the guard's two functions of its own, and
-        // nothing in account or operator: its entries are the guard's to write and read.
         (Roles.TeamSchema, Roles.Support),
-        // The job runner sweeps the account tables, clears the address of a closed invitation and
-        // deletes the audit entries past their 180 days in team, and reads the registry's ids in
-        // operator to go through the teams one by one.
         (Roles.TeamSchema, Roles.System),
         (Roles.AccountSchema, Roles.SignIn),
         (Roles.AccountSchema, Roles.GuardOwner),
@@ -99,103 +52,55 @@ public static class Policies
         (Roles.OperatorSchema, Roles.SignIn),
         (Roles.OperatorSchema, Roles.GuardOwner),
         (Roles.OperatorSchema, Roles.System),
-        // The master tool names its own tables and the registry, and nothing in account or team.
         (Roles.OperatorSchema, Roles.Master),
         (Roles.GuardSchema, Roles.Team),
         (Roles.GuardSchema, Roles.Support),
-        // The job runner names two functions of the guard's, which delete the operator's records
-        // past their ages (#674) and the support reader's entries past their 180 days (#678); it
-        // is given nothing on them.
         (Roles.GuardSchema, Roles.System),
         // The tables' owner writes the policies, which name the guard's function; it is given
         // no right to run one.
         (Roles.GuardSchema, Roles.Migrator),
     ];
 
-    /// <summary>
-    /// The team tables the web server only reads, or only adds to: what a way in rests on
-    /// (#433, ruling 65), its team's anchor row, and the audit outbox. Every other team table is
-    /// the web server's to write, with no line here.
-    /// </summary>
     public static readonly string[] Unwritten = ["team", "membership", "audit_outbox", "invitation"];
 
-    /// <summary>
-    /// The team tables with a column that only the sign-in service reads: a token's hash, which a
-    /// way in is found by (#434 B4: the server reads invitations "without the token hashes"; the
-    /// support reader reads what the server reads). The web server's and the support reader's
-    /// roles are given every other team table whole (<see cref="Open"/>) and these every column
-    /// but that one, by a line of their own. The catalog test refuses a hash either role could
-    /// read, so that a new team table with one is withheld on purpose.
-    /// </summary>
     public static readonly string[] Withheld = ["invitation"];
 
-    /// <summary>The team of the transaction, read once per statement: written bare, it ran once per row.</summary>
     private const string OwnTeam = "team_id = (select guard.team_id())";
 
-    /// <summary>The same as PostgreSQL prints it, which is what a policy in place is compared with.</summary>
     private const string OwnTeamPrinted = "(team_id = ( SELECT guard.team_id() AS team_id))";
 
-    /// <summary>The team the support reader has entered, read once per statement.</summary>
     private const string SupportTeam = "team_id = (select guard.support_team_id())";
 
-    /// <summary>The same as PostgreSQL prints it.</summary>
     private const string SupportTeamPrinted = "(team_id = ( SELECT guard.support_team_id() AS support_team_id))";
 
-    /// <summary>
-    /// An invitation closed a day and an hour ago: not accepted, revoked or expired, and made over
-    /// 25 hours ago, past the 24 hours an address's invitations are counted over (Invitations.cs),
-    /// an hour to spare for the sign-in service's clock against the database's. All the job runner
-    /// sees of the invitations.
-    /// </summary>
+    // Wait 25 hours after creation before clearing a closed invitation's address. Rate limits count it for 24
+    // hours, with another hour allowed for clock differences.
     private const string Closed =
         "accepted_at is null and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours'";
 
-    /// <summary>The same as PostgreSQL prints it.</summary>
     private const string ClosedPrinted =
         "((accepted_at IS NULL) AND ((revoked_at IS NOT NULL) OR (expires_at < now())) AND ((now() - created_at) > '25:00:00'::interval))";
 
-    /// <summary>
-    /// Of those, the ones whose address is not yet cleared: all the job runner may write. Its
-    /// update cannot test the address, which it may not read (a policy's expression needs no right
-    /// on the columns it names); this leaves the invitations it cleared already out of every update.
-    /// Only here: on the select policy, an invitation it has just cleared would no longer pass, and
-    /// PostgreSQL refuses the update that left it so.
-    /// </summary>
     private const string ClosedWithAddress = Closed + " and email is not null";
 
-    /// <summary>The same as PostgreSQL prints it.</summary>
     private const string ClosedWithAddressPrinted =
         "((accepted_at IS NULL) AND ((revoked_at IS NOT NULL) OR (expires_at < now())) AND ((now() - created_at) > '25:00:00'::interval) AND (email IS NOT NULL))";
 
-    /// <summary>What the job runner may leave of an invitation's address: none.</summary>
     private const string Cleared = "email is null";
 
-    /// <summary>The same as PostgreSQL prints it.</summary>
     private const string ClearedPrinted = "(email IS NULL)";
 
-    /// <summary>
-    /// An audit entry written over 180 days ago, which the audit log keeps no longer (#433, ruling
-    /// 39), by the database's own clock, which wrote it: all the job runner sees of the audit
-    /// outbox, and all it may delete.
-    /// </summary>
     private const string Aged = "now() - at > interval '180 days'";
 
-    /// <summary>The same as PostgreSQL prints it.</summary>
     private const string AgedPrinted = "((now() - at) > '180 days'::interval)";
 
-    /// <summary>Every policy: the exact list.</summary>
     public static readonly TablePolicy[] TablePolicies =
     [
-        // A request the guard has admitted sees and leaves its own team's rows, in every table.
         new(Every, "team_p", "all", Roles.Team, OwnTeam, OwnTeam),
         // The tables' owner is held to row-level security like anyone, so that nothing passes it
         // by being the owner; its policy sees every row, for a file that alters a table.
         new(Every, "migrator_p", "all", Roles.Migrator, "true", "true"),
-        // What a way in rests on is the sign-in service's alone to write (#433, ruling 65), in
-        // every team: it is what admits a user to a team in the first place.
         new("membership", "signin_p", "all", Roles.SignIn, "true", "true"),
-        // The guard reads a membership to admit a request, before any team is entered, and its
-        // person, which the team may have removed.
         new("membership", "guard_p", "select", Roles.GuardOwner, "true", null),
         new("person", "guard_p", "select", Roles.GuardOwner, "true", null),
         // An invitation is the sign-in service's alone to write too, in every team (but for the
@@ -206,20 +111,14 @@ public static class Policies
         // and writes the person of an owner or of an invitation that names none.
         new("person", "signin_read", "select", Roles.SignIn, "true", null),
         new("person", "signin_insert", "insert", Roles.SignIn, null, "true"),
-        // make-team writes a new team's anchor row (#434 B9), and the audit trigger of a
-        // membership looks for it, with the writer's rights.
         new("team", "signin_read", "select", Roles.SignIn, "true", null),
         new("team", "signin_insert", "insert", Roles.SignIn, null, "true"),
-        // The audit entry of a membership's write is written with it.
         new("audit_outbox", "signin_insert", "insert", Roles.SignIn, null, "true"),
         // The members page shows a team's audit log to its owner and admins (#434 B9), read by the
         // sign-in service as it reads memberships, in every team: the statement binds the team
         // and holds the reader's role (SignInSql.AuditLog).
         new("audit_outbox", "signin_read", "select", Roles.SignIn, "true", null),
-        // The support reader reads the rows of the team it has entered, in every table, and
-        // writes none (#434 B9).
         new(Every, "support_p", "select", Roles.Support, SupportTeam, null),
-        // The guard writes the audit entry of the reader's entry, with the entry.
         new("audit_outbox", "guard_insert", "insert", Roles.GuardOwner, null, "true"),
         // The job runner sees, of every team's invitations, those closed over a day ago, and
         // only clears their address, which it cannot read. Its update's policy is all that keeps
@@ -227,26 +126,12 @@ public static class Policies
         // no right to read it, and the select policy does not apply to it.
         new("invitation", "system_read", "select", Roles.System, Closed, null, new(6, "revoked_at")),
         new("invitation", "system_clear", "update", Roles.System, ClosedWithAddress, Cleared, new(6, "revoked_at")),
-        // It sees, of every team's audit entries, those written over 180 days ago, and only
-        // deletes them. Its delete's policy is all that keeps a younger entry from a delete that
-        // names no column, which needs no right to read one, and to which the select policy does
-        // not apply.
         new("audit_outbox", "system_read", "select", Roles.System, Aged, null),
         new("audit_outbox", "system_delete", "delete", Roles.System, Aged, null),
     ];
 
-    /// <summary>
-    /// The columns of an action the guard's deletion of the operator's records reads (#674,
-    /// <see cref="TableGrants"/>): its id and the times that make it due; nothing it says.
-    /// </summary>
     public static readonly string[] ForgetsBy = ["id", "asked_at", "approved_at", "started_at", "ended_at"];
 
-    /// <summary>
-    /// The columns of an action the master tool writes as it asks for the action
-    /// (<see cref="TableGrants"/>): what the action is and the touch it waits for; never when it was
-    /// asked, which is the database's own (0012's default), nor its
-    /// approval, which it updates, nor what the command writes.
-    /// </summary>
     public static readonly string[] ActionAsked =
     [
         "id",
@@ -261,7 +146,6 @@ public static class Policies
         "state",
     ];
 
-    /// <summary>Every right on a table: the exact list.</summary>
     public static readonly TableGrant[] TableGrants =
     [
         // The web server, inside a team: it reads every team table and writes the ordinary ones,
@@ -272,32 +156,18 @@ public static class Policies
         new(Roles.TeamSchema, Written, Roles.Team, "delete"),
         new(Roles.TeamSchema, Written, Roles.Team, "update", NotTeam),
         new(Roles.TeamSchema, "audit_outbox", Roles.Team, "insert", AllBut("at")),
-        // The sign-in service: the accounts, and what a way in rests on.
         new(Roles.AccountSchema, "user_account", Roles.SignIn, "select"),
         new(Roles.AccountSchema, "user_account", Roles.SignIn, "insert"),
-        // An account's address and the time it was verified (enrolling, a change of address); no
-        // other column (Withdrawn). Its birth date and country (#434 B7) are written once, when the
-        // account is made, and no step changes either.
         new(Roles.AccountSchema, "user_account", Roles.SignIn, "update", "email"),
         new(Roles.AccountSchema, "user_account", Roles.SignIn, "update", "email_verified_at"),
         new(Roles.AccountSchema, "user_account", Roles.SignIn, "delete"),
         new(Roles.AccountSchema, "sign_in", Roles.SignIn, "select"),
         new(Roles.AccountSchema, "sign_in", Roles.SignIn, "insert"),
-        // A sign-in is ended, and nothing else of it changed (Withdrawn): its account, team, kind,
-        // token and times are written when it is made. Its last use is a row of its own, which
-        // the guard moves.
         new(Roles.AccountSchema, "sign_in", Roles.SignIn, "update", "revoked_at"),
         new(Roles.AccountSchema, "sign_in", Roles.SignIn, "delete"),
         new(Roles.AccountSchema, "sign_in_use", Roles.SignIn, "select"),
         new(Roles.AccountSchema, "sign_in_use", Roles.SignIn, "insert"),
         new(Roles.AccountSchema, "sign_in_use", Roles.SignIn, "delete"),
-        // Enrolling and signing in (#434 B2), each right a step of them: a passkey is added, found
-        // by its id and its counter and last use written, and given the name its user gives it; a
-        // ceremony is begun and used once; a pass is made for the account, and another for the
-        // account and the team the user picks, and none is changed; a code is made and redeemed
-        // once; an event is written. A recovery (#434, slice 5) deletes the account's passkeys and
-        // passes, a removal of one passkey deletes it and the account's passes, and nothing else
-        // here is deleted but with its account.
         new(Roles.AccountSchema, "credential", Roles.SignIn, "select"),
         new(Roles.AccountSchema, "credential", Roles.SignIn, "insert"),
         new(Roles.AccountSchema, "credential", Roles.SignIn, "update", "sign_count"),
@@ -314,27 +184,17 @@ public static class Policies
         new(Roles.AccountSchema, "auth_code", Roles.SignIn, "insert"),
         new(Roles.AccountSchema, "auth_code", Roles.SignIn, "update", "used_at"),
         new(Roles.AccountSchema, "user_security_event", Roles.SignIn, "insert"),
-        // The account's page shows its user the account's events (#434, slice 5).
         new(Roles.AccountSchema, "user_security_event", Roles.SignIn, "select"),
-        // Recovery by email (#434, slice 5): a recovery is made, found by its hash, used once, and
-        // ended unused when a later one of the account is made or used.
         new(Roles.AccountSchema, "recovery", Roles.SignIn, "select"),
         new(Roles.AccountSchema, "recovery", Roles.SignIn, "insert"),
         new(Roles.AccountSchema, "recovery", Roles.SignIn, "update", "used_at"),
         new(Roles.AccountSchema, "recovery", Roles.SignIn, "update", "ended_at"),
-        // A change of address (#434, slice 5): a change is asked for, found by its hash, used
-        // once, and ended unused when a later one of the account is asked for or made, or the
-        // account is recovered.
         new(Roles.AccountSchema, "address_change", Roles.SignIn, "select"),
         new(Roles.AccountSchema, "address_change", Roles.SignIn, "insert"),
         new(Roles.AccountSchema, "address_change", Roles.SignIn, "update", "used_at"),
         new(Roles.AccountSchema, "address_change", Roles.SignIn, "update", "ended_at"),
         new(Roles.OperatorSchema, "team", Roles.SignIn, "select"),
         new(Roles.OperatorSchema, "team", Roles.SignIn, "insert"),
-        // A team's mark of deletion (#433, rulings 107 and 108; 0010): the restore and purge now,
-        // and the mark, each a move the trigger operator.team_status_moves allows the sign-in
-        // service alone. A lock on the registry's row (the restore's, the mark's and an
-        // acceptance's) needs the right to update a column of it.
         new(Roles.OperatorSchema, "team", Roles.SignIn, "update", "status"),
         new(Roles.OperatorSchema, "team", Roles.SignIn, "update", "deleted_at"),
         new(Roles.OperatorSchema, "team", Roles.SignIn, "update", "purge_after"),
@@ -350,11 +210,6 @@ public static class Policies
         new(Roles.TeamSchema, "person", Roles.SignIn, "insert"),
         new(Roles.TeamSchema, "membership", Roles.SignIn, "select"),
         new(Roles.TeamSchema, "membership", Roles.SignIn, "insert"),
-        // A membership's role, its scope and a guardian's consent are changed (a change of role, a
-        // hand-over), and no other column (Withdrawn): whose it is, its team, its person, and a
-        // support membership's reason, mark and end are written when it is made, so that no
-        // statement can move a membership to another account or make one a support membership.
-        // Holding a membership's row needs one of these.
         new(Roles.TeamSchema, "membership", Roles.SignIn, "update", "role"),
         new(Roles.TeamSchema, "membership", Roles.SignIn, "update", "scoped"),
         new(Roles.TeamSchema, "membership", Roles.SignIn, "update", "guardian_consent_at"),
@@ -368,9 +223,6 @@ public static class Policies
         new(Roles.TeamSchema, "invitation", Roles.SignIn, "update", "email"),
         new(Roles.TeamSchema, "invitation", Roles.SignIn, "update", "revoked_at"),
         new(Roles.TeamSchema, "audit_outbox", Roles.SignIn, "insert", AllBut("at")),
-        // The audit log on the members page (#434 B9): the columns the page shows or the statement
-        // reads to show them (who acted and the person it was done to, by id, to find their names),
-        // each by name, so that a column added to the table is not read until it is listed here.
         new(Roles.TeamSchema, "audit_outbox", Roles.SignIn, "select", "team_id"),
         new(Roles.TeamSchema, "audit_outbox", Roles.SignIn, "select", "id"),
         new(Roles.TeamSchema, "audit_outbox", Roles.SignIn, "select", "at"),
@@ -388,27 +240,12 @@ public static class Policies
         new(Roles.OperatorSchema, "team", Roles.GuardOwner, "select"),
         new(Roles.TeamSchema, "membership", Roles.GuardOwner, "select"),
         new(Roles.TeamSchema, "person", Roles.GuardOwner, "select"),
-        // The support reader's entry, which the guard writes and reads, with the team's audit
-        // entry (#434 B9).
         new(Roles.OperatorSchema, "support_entry", Roles.GuardOwner, "select"),
         new(Roles.OperatorSchema, "support_entry", Roles.GuardOwner, "insert"),
-        // The guard's deletion of the entries past their 180 days, which the job runner runs (#678):
-        // the right is on the whole table, and the age is the function's alone.
         new(Roles.OperatorSchema, "support_entry", Roles.GuardOwner, "delete"),
         new(Roles.TeamSchema, "audit_outbox", Roles.GuardOwner, "insert", AllBut("at")),
-        // The support reader reads every team table, its policy the entered team's rows, as the
-        // web server reads them, without a token's hash; and writes nothing anywhere.
         new(Roles.TeamSchema, Open, Roles.Support, "select"),
         new(Roles.TeamSchema, "invitation", Roles.Support, "select", AllBut("token_hash")),
-        // The job runner's sweep (#434 B8): of the account tables, what has expired or been used
-        // and is past its age is found and deleted; a sign-in's last use is deleted where no
-        // sign-in has its id, which is all the runner reads of a sign-in. It reads only the columns
-        // its statements test (SystemSql.cs): no hash, address, account or team of a row, so a
-        // runner taken over learns nothing of whose a row is. Each delete of the account tables is
-        // on the whole table, and a trigger on each (Functions.cs, #702, #709) refuses it any row
-        // the sweep would not take. Nothing is updated or added here, and no account, passkey or
-        // event is read; of the team tables and the operator's records, only what the clearing and
-        // the deletion of old audit entries below read.
         new(Roles.AccountSchema, "webauthn_ceremony", Roles.System, "select", "id"),
         new(Roles.AccountSchema, "webauthn_ceremony", Roles.System, "select", "expires_at"),
         new(Roles.AccountSchema, "webauthn_ceremony", Roles.System, "select", "used_at"),
@@ -441,10 +278,6 @@ public static class Policies
         new(Roles.AccountSchema, "sign_in", Roles.System, "select", "revoked_at"),
         new(Roles.AccountSchema, "sign_in", Roles.System, "select", "expires_at"),
         new(Roles.AccountSchema, "sign_in", Roles.System, "delete"),
-        // Its clearing of a closed invitation's address (its policies above): of an invitation
-        // what tells it is closed, and its address, which it may only clear and not read; of the
-        // registry the teams' ids, which it goes through one by one. No address, token's hash,
-        // role, person or inviter, and nothing of a team's name or state.
         new(Roles.TeamSchema, "invitation", Roles.System, "select", "team_id"),
         new(Roles.TeamSchema, "invitation", Roles.System, "select", "created_at"),
         new(Roles.TeamSchema, "invitation", Roles.System, "select", "expires_at"),
@@ -452,22 +285,10 @@ public static class Policies
         new(Roles.TeamSchema, "invitation", Roles.System, "select", "revoked_at"),
         new(Roles.TeamSchema, "invitation", Roles.System, "update", "email"),
         new(Roles.OperatorSchema, "team", Roles.System, "select", "id"),
-        // Its deletion of the audit entries past their 180 days (its policies above): of an entry
-        // its team and when it was written, which its statement tests, and its id, by which a
-        // statement takes at most a thousand; nothing of what it says, who acted or on what, and no
-        // entry added.
         new(Roles.TeamSchema, "audit_outbox", Roles.System, "select", "team_id"),
         new(Roles.TeamSchema, "audit_outbox", Roles.System, "select", "id"),
         new(Roles.TeamSchema, "audit_outbox", Roles.System, "select", "at"),
         new(Roles.TeamSchema, "audit_outbox", Roles.System, "delete"),
-        // The master tool (#434 B9; slice 8): its own accounts, keys, enrolments, sessions and
-        // ceremonies, and the registry of teams to read. An account is made by its command, and
-        // of it the tool may update one column, removed_at, which no statement writes yet: a step
-        // holds the account (select ... for update) before its keys, sessions and enrolments, and
-        // a row lock asks for an update right on a column. A key is added, its counter and last use moved, and removed only when an
-        // enrolment replaces the account's keys; an enrolment, a ceremony and a session are made
-        // and then only used or ended. Nothing of an account, of a team's rows or of a way into
-        // either is the tool's.
         new(Roles.OperatorSchema, "operator_account", Roles.Master, "select"),
         new(Roles.OperatorSchema, "operator_account", Roles.Master, "insert"),
         new(Roles.OperatorSchema, "operator_account", Roles.Master, "update", "removed_at"),
@@ -514,9 +335,6 @@ public static class Policies
         new(Roles.OperatorSchema, "operator_account", Roles.SignIn, "select", "removed_at"),
         new(Roles.OperatorSchema, "operator_credential", Roles.SignIn, "select", "id"),
         new(Roles.OperatorSchema, "operator_credential", Roles.SignIn, "select", "operator_id"),
-        // The guard's deletion of the operator's records past their ages, which the job runner
-        // runs (#674): it reads of each table only the times that make a row due (and of an
-        // address, its action), and deletes on the whole table: the ages are the function's alone.
         .. ForgetsBy.Select(column => new TableGrant(Roles.OperatorSchema, "operator_action", Roles.GuardOwner, "select", column)),
         new(Roles.OperatorSchema, "operator_action", Roles.GuardOwner, "delete"),
         new(Roles.OperatorSchema, "operator_action_address", Roles.GuardOwner, "select", "action_id"),
@@ -529,45 +347,23 @@ public static class Policies
         new(Roles.OperatorSchema, "operator_enrolment", Roles.GuardOwner, "delete"),
     ];
 
-    /// <summary>
-    /// The rights on a whole table or a column that an earlier release gave and this one does not,
-    /// each taken back where it is found: on a database that release deployed, or given again by a
-    /// hand. A new database never has one, so it is told nothing. Taking a right on a whole table
-    /// back takes the role's rights on its columns with it, so these are taken back before the
-    /// rights of the list are given (<see cref="TableGrants"/>), which gives the columns again. A
-    /// right here is never one the list gives: not on the whole table, nor, of a column's, on that
-    /// column. A column's is named by its name alone.
-    /// </summary>
     public static readonly TableGrant[] Withdrawn =
     [
         // A security review found that the sign-in service could change every column of an
         // account, where it writes two: the address and when it was verified (#434, slice 6).
         new(Roles.AccountSchema, "user_account", Roles.SignIn, "update"),
-        // The release before let the sign-in service change an account's birth date and country
-        // (#434 B7, slice 6), which are written once, when the account is made, and changed by no
-        // step.
         new(Roles.AccountSchema, "user_account", Roles.SignIn, "update", "birth_date"),
         new(Roles.AccountSchema, "user_account", Roles.SignIn, "update", "country"),
-        // The release before let the sign-in service change every column of a membership, where
-        // it writes four, and every column of a sign-in, where it writes one: an update of a
-        // membership's account would have given the team to another account (review P3-1).
         new(Roles.TeamSchema, "membership", Roles.SignIn, "update"),
         new(Roles.AccountSchema, "sign_in", Roles.SignIn, "update"),
-        // An audit entry's time is the database's own (#643): the roles that add entries were given
-        // the insert of the whole outbox, and so could write an entry's time, backdating it into
-        // the job runner's deletion or postdating it past its 180 days. Each now adds every column
-        // but the time (above), which the database writes.
         new(Roles.TeamSchema, "audit_outbox", Roles.Team, "insert"),
         new(Roles.TeamSchema, "audit_outbox", Roles.SignIn, "insert"),
         new(Roles.TeamSchema, "audit_outbox", Roles.GuardOwner, "insert"),
     ];
 
-    /// <summary>The rules, in the order they are put right.</summary>
     public static IReadOnlyList<Rule> Script() =>
         [
             .. Roles.Owners.Select(SchemaUseOf),
-            // Functions first, then who may run them, then the policies that call them, then the
-            // triggers that run them.
             .. Roles.Owners.Select(NoRightToRunByDefault),
             .. Roles.Owners.Select(NoOtherFunction),
             .. Function.All.Select(Written_),
@@ -583,7 +379,6 @@ public static class Policies
             .. Trigger.All.Select(TriggerOf),
         ];
 
-    /// <summary>What tells one version of the script from another (<see cref="Schema.Script.Hash"/>).</summary>
     public static string Hash(IReadOnlyList<Rule> script) => Schema.Script.Hash(script);
 
     private static Rule SchemaUseOf(string owner)
@@ -610,10 +405,6 @@ public static class Policies
         };
     }
 
-    /// <summary>
-    /// PostgreSQL lets everyone run a new function. A function of ours is run by the roles it
-    /// names, from the moment it is made (#443 K1, rule 8).
-    /// </summary>
     private static Rule NoRightToRunByDefault(string owner) =>
         new(
             $"a function {owner} makes can be run by nobody until it says who",
@@ -637,10 +428,6 @@ public static class Policies
     private static string[] SchemasOf(string owner) =>
         [.. Roles.Schemas.Where(schema => schema.Owner == owner).Select(schema => schema.Schema)];
 
-    /// <summary>
-    /// A release that changes a function's arguments makes a new function and leaves the old
-    /// one; one made by hand is as much on no list.
-    /// </summary>
     private static Rule NoOtherFunction(string owner) =>
         new(
             $"{owner} has no function but the listed ones",
@@ -667,11 +454,7 @@ public static class Policies
             As = owner,
         };
 
-    /// <summary>
-    /// The function as written: its body, its result, whose rights it runs with, its setting. A
-    /// changed result cannot be replaced in place, so the function is dropped first; one the
-    /// policies call keeps its signature for good.
-    /// </summary>
+    // PostgreSQL requires a drop to change a function's return type. Policy functions keep their signatures.
     private static Rule Written_(Function function) =>
         new(
             $"the function {function.Schema}.{function.Name} is as written",
@@ -716,11 +499,6 @@ public static class Policies
             As = function.Owner,
         };
 
-    /// <summary>
-    /// The owner takes back what the owner gave. A right to everyone given by another role, with
-    /// a right to give it that is on no list, is not the owner's to take back: asked for here, it
-    /// was asked for again after every run. The catalog test names both.
-    /// </summary>
     private static Rule NobodyRunsUnnamed(string owner) =>
         new(
             $"nobody runs a function of {owner}'s without being named",
@@ -786,10 +564,6 @@ public static class Policies
             As = Roles.Migrator,
         };
 
-    /// <summary>
-    /// A policy of the list on each table it is for: made where it is missing, and made again
-    /// where one of its name is not as written (loosened, or for another role).
-    /// </summary>
     private static Rule PolicyOf(TablePolicy policy) =>
         new(
             policy.Table == Every
@@ -848,7 +622,6 @@ public static class Policies
             As = Roles.Migrator,
         };
 
-    /// <summary>A policy's command as the catalog keeps it.</summary>
     internal static string CommandLetter(string command) =>
         command switch
         {
@@ -860,7 +633,6 @@ public static class Policies
             _ => throw new ArgumentOutOfRangeException(nameof(command), command, "Not a policy's command."),
         };
 
-    /// <summary>An expression of a policy as PostgreSQL prints it.</summary>
     private static string? Printed(string? written) =>
         written switch
         {
@@ -875,10 +647,6 @@ public static class Policies
             _ => throw new ArgumentOutOfRangeException(nameof(written), written, "No printed form is known for this."),
         };
 
-    /// <summary>
-    /// The tables a right of the list is on. Used by the rule that gives it and by the catalog
-    /// test's clause that refuses any other, so that the two read the list the same way.
-    /// </summary>
     internal const string GrantIsOn = """
         (
             want.tbl = held.relname
@@ -888,7 +656,6 @@ public static class Policies
         )
         """;
 
-    /// <summary>The columns a right of the list is on, read the same way by the rule and the clause.</summary>
     internal const string ColumnIsIn = """
         (want.cols = held.attname or (left(want.cols, 1) = '-' and held.attname <> substr(want.cols, 2)))
         """;
@@ -967,11 +734,6 @@ public static class Policies
             };
     }
 
-    /// <summary>
-    /// A right withdrawn (<see cref="Withdrawn"/>): taken back from the role where it holds it on
-    /// the whole table, or on the column named. Only the tables' owner gives a right on them, so it
-    /// is the owner's to take.
-    /// </summary>
     private static Rule WithdrawnOf(TableGrant grant) =>
         grant.Columns is null ? WithdrawnOfTable(grant) : WithdrawnOfColumn(grant);
 
@@ -1023,10 +785,6 @@ public static class Policies
             As = Roles.Migrator,
         };
 
-    /// <summary>
-    /// With statistics the planner's estimates for one team's query are made from every team's
-    /// values (#433, ruling 55): off on every column, from the table's first deploy.
-    /// </summary>
     private static readonly Rule NoStatistics = new(
         "no statistics are gathered on a column of a team table",
         """
@@ -1044,11 +802,6 @@ public static class Policies
         As = Roles.Migrator,
     };
 
-    /// <summary>
-    /// An index on an expression keeps statistics of the expression's values, gathered from
-    /// every team's rows like a column's (#433, ruling 55): off too. A column of an index that
-    /// is a column of the table has none, and cannot be given a target.
-    /// </summary>
     private static readonly Rule NoIndexStatistics = new(
         "no statistics are gathered on an expression of a team table's index",
         """
@@ -1068,11 +821,6 @@ public static class Policies
         As = Roles.Migrator,
     };
 
-    /// <summary>
-    /// A trigger of the list: made where it is missing, and made again where one of its name is
-    /// not as written or is switched off. The query reads the catalog's tables and names none
-    /// of ours, so the guard's login, which may use no schema of ours, can ask it too.
-    /// </summary>
     private static Rule TriggerOf(Trigger trigger) =>
         new(
             $"{trigger.Schema}.{trigger.Table} has the trigger {trigger.Name}, as written",

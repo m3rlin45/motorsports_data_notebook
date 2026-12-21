@@ -57,8 +57,6 @@ public sealed partial class SignInDatabase
                     return Refuse<SupportGranted>("the pass is not a team's pass that is unexpired");
                 }
 
-                // Read without a lock, so that a reader who may let nobody in has no account held
-                // for them; the step's locks read the role again.
                 if (await transaction.ReadOptionalAsync(SignInSql.ActingMember, new MemberAt(team, reader)) is not { Role: "owner" or "admin" })
                 {
                     return Refuse<SupportGranted>("the pass's account is no live owner or admin of its team");
@@ -117,8 +115,6 @@ public sealed partial class SignInDatabase
                     + (await transaction.ReadAsync(SignInSql.EndTeamCodes, account)).Count
                     + (await transaction.ReadAsync(SignInSql.EndTeamSignIns, account)).Count;
 
-                // The team's person of this support person, found by the list's id it keeps; made,
-                // with that id, where there is none (the first grant, or the person removed since).
                 Guid person;
                 if (await transaction.ReadOptionalAsync(SignInSql.SupportTeamPerson, new SupportPersonAt(team, supportPerson)) is { } kept)
                 {
@@ -152,15 +148,10 @@ public sealed partial class SignInDatabase
             cancel
         );
 
-    /// <summary>
-    /// An account put on the support list (the operator's command, #434 B9), by its address, which
-    /// must be an account's whose address is verified; the account's row is held, so that two runs
-    /// for one account are one after the other, and an account on the list now is refused.
-    /// </summary>
-    /// <param name="address">The account's address, as an account keeps it.</param>
-    /// <param name="name">The name teams are shown.</param>
-    /// <returns>The list's row, or why not.</returns>
-    /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
+    // An account put on the support list (the operator's command, #434 B9), by its address, which must be an
+    // account's whose address is verified; the account's row is held, so that two runs for one account are one
+    // after the other, and an account on the list now is refused. The list's row, or why not. DatabaseException:
+    // The database refused or could not be reached.
     public Task<SupportAdding> AddSupportPersonAsync(string address, string name, CancellationToken cancel) =>
         database.InTransactionAsync<SupportAdding>(
             Role,
@@ -184,23 +175,6 @@ public sealed partial class SignInDatabase
             Actor.Operator
         );
 
-    /// <summary>
-    /// A person taken off the support list (the operator's command, #434 B9), and let out of every
-    /// team at once: a plain read of the list names the account, which is held
-    /// (<see cref="SignInSql.HoldAccount"/>) where it still exists; the list's row is held for
-    /// update and must still be on the list and that account's; the account's support memberships,
-    /// live or ended, are read across teams, and each team's lock taken in the order of the teams'
-    /// ids (<see cref="SignInSql.HoldTeam"/>). Then, named to the database as the operator, each
-    /// membership is removed, the account's passes for each of those teams removed, its codes used
-    /// and its sign-ins ended, an event written to the account for each team, and the row taken
-    /// off the list. Last, before the commit, <paramref name="beforeCommit"/> is given the live
-    /// break-glasses it ended (the operator's log's entries): what it throws rolls everything back.
-    /// A grant takes the same account first, so the two are one after the other.
-    /// </summary>
-    /// <param name="id">The list's id.</param>
-    /// <param name="beforeCommit">Given the live break-glasses ended, an empty list included, before the commit.</param>
-    /// <returns>What was ended, or that nobody on the list has the id.</returns>
-    /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
     public Task<SupportRemoval> RemoveSupportPersonAsync(
         Guid id,
         Func<IReadOnlyList<BreakGlassEndedByRemoval>, Task> beforeCommit,
@@ -270,8 +244,6 @@ public sealed partial class SignInDatabase
             Actor.Operator
         );
 
-    /// <summary>The whole support list, those taken off included, oldest first, with no address (the operator's command, #434 B9).</summary>
-    /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
     public Task<IReadOnlyList<SupportListEntry>> SupportListAsync(CancellationToken cancel) =>
         database.InTransactionAsync<IReadOnlyList<SupportListEntry>>(
             Role,
@@ -289,22 +261,16 @@ public sealed partial class SignInDatabase
         );
 }
 
-/// <summary>What a team's grant of support is held to (#434 B9), here and on the members page.</summary>
 public static class SupportGrants
 {
-    /// <summary>The most hours a grant lasts, which the table's check holds as well.</summary>
     public const int MostHours = 72;
 
-    /// <summary>The hours the members page offers first.</summary>
     public const int UsualHours = 24;
 
-    /// <summary>The fewest characters of a reason, which the table's check holds as well.</summary>
     public const int ReasonLeast = 10;
 
-    /// <summary>The most characters of a reason, as the support reader's entry takes.</summary>
     public const int ReasonMost = 500;
 
-    /// <summary>What the person a grant makes is called: the name on the list, marked as support.</summary>
     public static string PersonName(string listed) => $"Inferno Racing support ({listed})";
 
     /// <summary>Why a reason or a length is refused, or null where neither is; never the reason itself.</summary>
@@ -327,42 +293,28 @@ public static class SupportGrants
     }
 }
 
-/// <summary>
-/// Support let in: the team, the membership, the support account and its person on the list, when
-/// it ends, whether an ended one was replaced, and how many of the account's earlier ways into the
-/// team (passes, codes, sign-ins) were ended with it.
-/// </summary>
 public sealed record SupportGranted(Guid Team, Guid Membership, Guid Account, Guid SupportPerson, DateTimeOffset EndsAt, bool Replaced, int EarlierWaysInEnded);
 
-/// <summary>What came of putting an account on the support list.</summary>
 public abstract record SupportAdding
 {
     private SupportAdding() { }
 
-    /// <summary>On the list, by the list's id.</summary>
     public sealed record Added(Guid Id) : SupportAdding;
 
-    /// <summary>No account has the address verified.</summary>
     public sealed record NoAccount : SupportAdding;
 
-    /// <summary>The account is on the list already.</summary>
     public sealed record AlreadyOnList : SupportAdding;
 }
 
-/// <summary>A live break-glass that a removal from the support list ended: its team, its membership and the support account, for the operator's log.</summary>
 public sealed record BreakGlassEndedByRemoval(Guid Team, Guid Membership, Guid Account);
 
-/// <summary>What came of taking a person off the support list.</summary>
 public abstract record SupportRemoval
 {
     private SupportRemoval() { }
 
-    /// <summary>Taken off: the name, the support memberships removed and their teams, the passes, codes and sign-ins ended there, and how many of the memberships were live break-glasses.</summary>
     public sealed record Removed(string Name, int Memberships, int Teams, int Passes, int Codes, int SignIns, int BreakGlasses) : SupportRemoval;
 
-    /// <summary>Nobody on the list now has the id.</summary>
     public sealed record NotOnList : SupportRemoval;
 }
 
-/// <summary>A row of the support list as the command lists it: no address.</summary>
 public sealed record SupportListEntry(Guid Id, string Name, DateTimeOffset AddedAt, DateTimeOffset? RemovedAt, bool HasAccount);

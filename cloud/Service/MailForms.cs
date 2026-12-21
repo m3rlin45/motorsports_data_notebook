@@ -3,29 +3,12 @@ using System.Text;
 
 namespace InfernoCloud.Service;
 
-/// <summary>The form of an address mail is sent to or from.</summary>
 public static class MailAddresses
 {
-    /// <summary>The longest address there is (RFC 5321: a path of 256 octets, less its brackets).</summary>
     public const int Length = 254;
 
-    /// <summary>
-    /// An address as an account keeps it, or null when it is not one: plain (<see cref="IsPlain"/>,
-    /// so ASCII), then lower-cased. make-team holds the owner's address to this before it stores
-    /// it in the invitation, enrolling copies the invitation's into the account, and the database
-    /// holds both to their lower case (a check) and an account's to one account an address (a
-    /// unique key on it as kept); so an address typed in any case finds the one account it names.
-    /// </summary>
     public static string? AsKept(string given) => IsPlain(given) ? given.ToLowerInvariant() : null;
 
-    /// <summary>
-    /// A plain address, as it may stand alone in a header with nothing to quote or escape: at most
-    /// <see cref="Length"/> characters; a local part of 1 to 64 ASCII letters, digits and
-    /// <c>. _ + -</c>, with no dot at either end and no two together; one <c>@</c>; a domain of at
-    /// least two labels of 1 to 63 ASCII letters, digits and hyphens, no hyphen at either end of a
-    /// label. Narrower than RFC 5322 on purpose: no comma, angle bracket, quote, parenthesis,
-    /// space, control character or anything beyond ASCII can be in one.
-    /// </summary>
     public static bool IsPlain(string address)
     {
         if (address.Length > Length)
@@ -53,17 +36,13 @@ public static class MailAddresses
     }
 }
 
-/// <summary>What a team or the operator wrote, held to what may go into a message's text.</summary>
 public static class MailText
 {
-    /// <summary>
-    /// Why <paramref name="value"/> may not go into a message, or null when it may; never the value.
-    /// Refused: empty or only white space; a control character (a line end, a tab and NUL among
-    /// them); a line or paragraph separator; a character that turns the direction of the text
-    /// around it (the bidirectional embeddings, overrides and isolates, U+202A to U+202E and
-    /// U+2066 to U+2069); half of a surrogate pair. Refused, not cleaned: a name is shown to the
-    /// person as written or not at all.
-    /// </summary>
+    // Why `value` may not go into a message, or null when it may; never the value. Refused: empty or only white
+    // space; a control character (a line end, a tab and NUL among them); a line or paragraph separator; a
+    // character that turns the direction of the text around it (the bidirectional embeddings, overrides and
+    // isolates, U+202A to U+202E and U+2066 to U+2069); half of a surrogate pair. Refused, not cleaned: a name is
+    // shown to the person as written or not at all.
     public static string? Refusal(string value)
     {
         if (string.IsNullOrWhiteSpace(value))
@@ -99,19 +78,6 @@ public static class MailText
         return null;
     }
 
-    /// <summary>
-    /// Why <paramref name="name"/> could be read by a mail program as an address or a link, or
-    /// null when it could not; never the value. Refused: an @; "://"; and a full stop (the ASCII
-    /// one, or one that browsers take for it: U+3002, U+FF0E and U+FF61) that follows a letter or a
-    /// digit and is followed by two or more letters, as a host name has. A mail program makes a
-    /// link of a host name or a scheme, and so a name would carry a stranger's link in our mail.
-    /// The name is read with every format character (Unicode category Cf: a soft hyphen, a zero
-    /// width space or joiner, U+2060, U+FEFF) left out, as a browser reads a host name, and its
-    /// letters and digits by code point, so that mathematical letters count as letters. A name that
-    /// holds such a character and looks like no link passes: some scripts need the joiners.
-    /// "J.R. Smith", "Team 2.0", "Racing: Blue" and "Team A/B" pass; so does a bare IP address,
-    /// which some mail programs make a link of.
-    /// </summary>
     public static string? LinkRefusal(string name)
     {
         var runes = name.EnumerateRunes().Where(each => Rune.GetUnicodeCategory(each) != UnicodeCategory.Format).ToArray();
@@ -142,15 +108,12 @@ public static class MailText
         return null;
     }
 
-    /// <summary>The longest name a team or a person is given by the operator.</summary>
     public const int NameLength = 100;
 
-    /// <summary>
-    /// Why a name the operator gives (a team's, its owner's, a support person's) is refused, or null
-    /// when it is not; never the value: its own limits, then what keeps it out of a message's text
-    /// (<see cref="Refusal"/>) and from being read as an address or a link (<see cref="LinkRefusal"/>).
-    /// The sign-in service's commands and the master tool hold a name to this one rule.
-    /// </summary>
+    // Why a name the operator gives (a team's, its owner's, a support person's) is refused, or null when it is
+    // not; never the value: its own limits, then what keeps it out of a message's text (`Refusal`) and from being
+    // read as an address or a link (`LinkRefusal`). The sign-in service's commands and the master tool hold a name
+    // to this one rule.
     public static string? NameRefusal(string name) =>
         name.Length == 0 || string.IsNullOrWhiteSpace(name) ? "is empty"
         : name.Length > NameLength ? $"is longer than {NameLength} characters"

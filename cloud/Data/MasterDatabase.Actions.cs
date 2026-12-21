@@ -29,18 +29,6 @@ namespace InfernoCloud.Data;
 /// </remarks>
 public sealed partial class MasterDatabase
 {
-    /// <summary>
-    /// Asks for an action, in a live session of an operator with <see cref="KeysBeforeAnything"/>
-    /// keys: <paramref name="begin"/> (the passkey library) makes the options of an assertion by one
-    /// of the operator's keys, and the action is written with its state, waiting for the touch,
-    /// with its address in a row of its own. A support person named must be on the list now, and a
-    /// team named in the registry.
-    /// </summary>
-    /// <param name="sessionHash">The session's token's hash.</param>
-    /// <param name="asked">The action, its values already held to the command's own rules by the caller.</param>
-    /// <param name="begin">The passkey library, given the operator and what it may ask of the database.</param>
-    /// <returns>The action, the sentence to show before the touch, and the assertion's options.</returns>
-    /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
     public Task<MasterStep<ActionOpened>> AskActionAsync(
         byte[] sessionHash,
         ActionAsked asked,
@@ -98,7 +86,6 @@ public sealed partial class MasterDatabase
                     await transaction.RunAsync(MasterSql.AskAddress, new NewActionAddress(id, email, asked.OwnerName));
                 }
 
-                // The sentence from the rows as written, as the approval and the command read them.
                 var stored =
                     await transaction.ReadOptionalAsync(MasterSql.HoldActionToApprove, new ActionToApprove(id, session.OperatorId, session.Id))
                     ?? throw new DatabaseException("an action written in this transaction was not read back");
@@ -107,17 +94,13 @@ public sealed partial class MasterDatabase
             cancel
         );
 
-    /// <summary>
-    /// Approves an action, in order: the session's account is held, and the session must be live,
-    /// of an operator with <see cref="KeysBeforeAnything"/> keys; the action is held, and must be
-    /// that operator's, asked in that session, unapproved and unexpired, with its address where its
-    /// kind has one, its support person still on the list and its team still in the registry;
-    /// <paramref name="verify"/> must accept the answer against the action's own state, by a key of
-    /// the operator's, whose counter must rise; then the action is approved with that key. A refusal
-    /// writes nothing: the action waits for another touch until it expires.
-    /// </summary>
-    /// <returns>The sentence approved.</returns>
-    /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
+    // Approves an action, in order: the session's account is held, and the session must be live, of an operator
+    // with `KeysBeforeAnything` keys; the action is held, and must be that operator's, asked in that session,
+    // unapproved and unexpired, with its address where its kind has one, its support person still on the list and
+    // its team still in the registry; `verify` must accept the answer against the action's own state, by a key of
+    // the operator's, whose counter must rise; then the action is approved with that key. A refusal writes
+    // nothing: the action waits for another touch until it expires. The sentence approved. DatabaseException: The
+    // database refused or could not be reached.
     public Task<MasterStep<string>> ApproveActionAsync(
         byte[] sessionHash,
         Guid action,
@@ -181,11 +164,6 @@ public sealed partial class MasterDatabase
             cancel
         );
 
-    /// <summary>
-    /// The record, in a live session of an operator with <see cref="KeysBeforeAnything"/> keys: the
-    /// operator's own latest actions, and the support list now. Nothing is written.
-    /// </summary>
-    /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
     public Task<MasterStep<ActionRecord>> ActionsAsync(byte[] sessionHash, CancellationToken cancel) =>
         database.InTransactionAsync<MasterStep<ActionRecord>>(
             Role,
@@ -225,19 +203,12 @@ public sealed partial class MasterDatabase
         );
 }
 
-/// <summary>
-/// An action as the tool asks for it (0012): its kind and the columns that kind carries, the
-/// address and the owner's name among them; every other column null.
-/// </summary>
 public sealed record ActionAsked(string Kind, Guid? TeamId, Guid? SupportPersonId, string? Name, string? OwnerName, string? Email, string? Reason, short? Hours);
 
-/// <summary>An action asked for: its id, the sentence the operator approves, and the assertion's options.</summary>
 public sealed record ActionOpened(Guid Action, string Sentence, string OptionsJson);
 
-/// <summary>A person on the support list.</summary>
 public sealed record ListedPerson(Guid Id, string Name);
 
-/// <summary>An action as the record shows it: what it was for, who asked, when each thing happened, and how it ended.</summary>
 public sealed record ActionRow(
     Guid Id,
     string Kind,
@@ -256,5 +227,4 @@ public sealed record ActionRow(
     string? TeamName
 );
 
-/// <summary>The record: the latest actions and the support list now.</summary>
 public sealed record ActionRecord(IReadOnlyList<ActionRow> Actions, IReadOnlyList<ListedPerson> SupportList);

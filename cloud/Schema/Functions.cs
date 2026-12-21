@@ -2,26 +2,9 @@ using InfernoCloud.Data;
 
 namespace InfernoCloud.Schema;
 
-/// <summary>
-/// One function of ours, as the policy script writes it (<see cref="Policies"/>). All are
-/// PL/pgSQL, whose body is not looked into when the function is made: the script's first pass
-/// runs before the tables of a new database exist. Each runs with no search path of the
-/// caller's, so that every name in a body resolves the same for every caller.
-/// </summary>
-/// <param name="Schema">Its schema, whose owner is the function's.</param>
-/// <param name="Name">Its name.</param>
-/// <param name="Arguments">
-/// Its arguments as PostgreSQL prints them (<c>pg_get_function_arguments</c>), which is also how
-/// they are written: <c>hash bytea, OUT role text</c>.
-/// </param>
-/// <param name="Result">Its result as PostgreSQL prints it: <c>uuid</c>, <c>record</c>, <c>trigger</c>.</param>
-/// <param name="Volatility"><c>volatile</c> or <c>stable</c>.</param>
-/// <param name="Definer">
-/// True when it runs with its owner's rights and not the caller's. Only the guard's do: they
-/// read what the caller's role is given nothing on.
-/// </param>
-/// <param name="Body">The body, between the quotes.</param>
-/// <param name="MayRun">The roles that may call it. Nobody else may, the public included.</param>
+// The first policy pass runs before tables exist, so use PL/pgSQL for deferred body validation. Clear
+// search_path so callers cannot change name resolution. Only guard functions run as owner, and execution is
+// limited to the listed roles.
 public sealed record Function(
     string Schema,
     string Name,
@@ -33,23 +16,14 @@ public sealed record Function(
     params string[] MayRun
 )
 {
-    /// <summary>The setting every function of ours carries.</summary>
     public const string Config = "search_path=pg_catalog, pg_temp";
 
-    /// <summary>The role the function belongs to: its schema's.</summary>
     public string Owner => Roles.Schemas.Single(schema => schema.Schema == Schema).Owner;
 
-    /// <summary>The statement that makes it, or replaces its body where the signature is the same.</summary>
     public string Create =>
         $"create or replace function {Schema}.{Name}({Arguments}) returns {Result} language plpgsql {Volatility} "
         + $"security {(Definer ? "definer" : "invoker")} set search_path = pg_catalog, pg_temp as $function${Body}$function$";
 
-    /// <summary>
-    /// The guard's functions (#443 K10.3), the two triggers' on memberships (#434 B4, B9), the one
-    /// on a person that a break-glass names (#434 B9), the six that bound the job runner's
-    /// deletions to the rows its sweep takes (#702, #709), and the one that bounds its deletion of
-    /// sign-ins (#615).
-    /// </summary>
     public static readonly Function[] All =
     [
         // What the guard keeps for a transaction is stamped with the transaction's start, so that
@@ -324,27 +298,6 @@ public sealed record Function(
             """,
             Roles.Support
         ),
-        // The deletion of the operator's records past their ages (#674), for the job runner, which
-        // is given nothing on them: in one call, of every operator, a removed one's among them.
-        // The ages are fixed here and the caller gives nothing that widens them; each is counted
-        // from a time of the row's by the database's clock, a day being 24 hours whatever the
-        // session's time zone. An action's address goes a day after its approval, or, never
-        // approved, a day after its touch expired (five minutes after it was asked, as the master
-        // tool's approval counts them): an approved action starts within the hour or never
-        // (OperatorActions.StartWithin), and one that ended deleted its address itself. An action
-        // never approved goes 180 days after its touch expired, so that an ask made with no touch,
-        // the trace a held master session would leave, is kept as long as the rest of the record;
-        // any other 180 days after its latest time, the audit log's age (#433, ruling 39). A
-        // ceremony and an enrolment go a day after they expired, used or not; a session 180 days
-        // after it expired, which is never more than ten minutes after it ended. Each table in the
-        // order the steps that write its rows hold them, so that a step and the deletion never wait
-        // for each other crosswise: an action before its address, as the operator-action command
-        // ends one (SignInDatabase); a session before an enrolment, as the master tool's enrolment
-        // ends and closes them (MasterDatabase). The addresses of the actions deleted go with them
-        // by the cascade, and are counted; a ceremony goes before the session, enrolment or
-        // approving ceremony it hangs on, but one that comes due a few minutes after it goes with
-        // it, by the cascade and uncounted. It answers how many rows it deleted. Nothing else of
-        // the guard's deletes these.
         new(
             Roles.GuardSchema,
             "operator_forget",
@@ -446,13 +399,6 @@ public sealed record Function(
 
             """
         ),
-        // A break-glass is the operator's to end (#434 B9): the web server, which may remove a
-        // person of its own team (ruling 65), may not remove one that a live break-glass names, as
-        // that would shut the break-glass out of the guard and hide it from the members page while
-        // its membership stayed live. Ordinary members and a team's own grant of support keep the
-        // removal as it is; once the break-glass has ended (by the operator, by its time, or with
-        // its person taken off the support list) the person may be removed. It reads with the
-        // writer's rights: the web server reads its own team's memberships.
         new(
             Roles.TeamSchema,
             "person_break_glass_kept",
@@ -846,12 +792,6 @@ public sealed record Function(
     ];
 }
 
-/// <summary>A trigger of ours, as the policy script writes it.</summary>
-/// <param name="Schema">The schema of its table.</param>
-/// <param name="Table">The table it is on.</param>
-/// <param name="Name">Its name.</param>
-/// <param name="Create">The statement that makes it.</param>
-/// <param name="Printed">The trigger as PostgreSQL prints it (<c>pg_get_triggerdef</c>).</param>
 public sealed record Trigger(string Schema, string Table, string Name, string Create, string Printed)
 {
     public static readonly Trigger[] All =

@@ -107,8 +107,6 @@ public sealed partial class SignInDatabase
                     return Refuse<BreakGlassOpened>("the support account has a membership of the team that is no ended support membership");
                 }
 
-                // Whom it is mailed to, and whether the day's invitations have room, before anything
-                // is written.
                 var recipients = await transaction.ReadAsync(SignInSql.BreakGlassRecipients, new TeamAt(team));
                 if (recipients.Count == 0)
                 {
@@ -132,7 +130,6 @@ public sealed partial class SignInDatabase
                     return Refuse<BreakGlassOpened>("the ended support membership read under the account's hold was not the one removed");
                 }
 
-                // Every way into the team the account still holds, ended, as a team's grant ends them.
                 var account = new AccountInTeam(team, listed.UserId);
                 var waysIn =
                     (await transaction.ReadAsync(SignInSql.RemoveTeamPasses, account)).Count
@@ -186,26 +183,6 @@ public sealed partial class SignInDatabase
             Actor.Operator
         );
 
-    /// <summary>
-    /// A break-glass ended by the operator, in one transaction named to the database as the
-    /// operator: a plain read of the list names the support person's account, which is held
-    /// (<see cref="SignInSql.HoldAccount"/>); then the team's lock (<see cref="SignInSql.HoldTeam"/>),
-    /// and the account's membership of the team held for update, which must be live and the
-    /// operator's: a team's own grant is the team's to end. It is removed, the account's passes for
-    /// the team removed, its codes used and its sign-ins ended, as a removal does, and the account's
-    /// event written. Last, before the commit, <paramref name="beforeCommit"/>: the operator's log
-    /// entry; what it throws rolls everything back.
-    /// </summary>
-    /// <remarks>
-    /// The account first and the team's lock after, as the opening takes them. A sign-in that picks
-    /// the team holds the account first too, so it waits and then finds no membership, or is waited
-    /// for, and what it made is ended with the rest.
-    /// </remarks>
-    /// <param name="team">The team, by its id.</param>
-    /// <param name="supportPerson">The person on the support list, by the list's id.</param>
-    /// <param name="beforeCommit">What is done before the commit: the log's entry.</param>
-    /// <returns>What was ended, or a refusal with its reason for the log, with nothing written.</returns>
-    /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
     public Task<SignInStep<BreakGlassEnded>> EndBreakGlassAsync(Guid team, Guid supportPerson, Func<BreakGlassEnded, Task> beforeCommit, CancellationToken cancel) =>
         database.InTransactionAsync(
             Role,
@@ -262,12 +239,6 @@ public sealed partial class SignInDatabase
         );
 }
 
-/// <summary>
-/// A break-glass opened: the team and its name, the membership, the support account and its person
-/// on the list with the list's name, when it ends, whether an ended support membership was replaced,
-/// how many of the account's earlier ways in were ended, and the addresses of the owner and admins
-/// to mail, which are never printed.
-/// </summary>
 public sealed record BreakGlassOpened(
     Guid Team,
     string TeamName,
@@ -281,5 +252,4 @@ public sealed record BreakGlassOpened(
     IReadOnlyList<string> Recipients
 );
 
-/// <summary>A break-glass ended: the team and its name, the membership, the support account and its person on the list, and the passes, codes and sign-ins ended.</summary>
 public sealed record BreakGlassEnded(Guid Team, string TeamName, Guid Membership, Guid Account, Guid SupportPerson, int Passes, int Codes, int SignIns);
