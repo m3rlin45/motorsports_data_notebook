@@ -13,6 +13,15 @@ public sealed class WebServer
 
         builder.Services.AddSingleton<ISignInService>(services => new SignInClient(services.GetRequiredService<Deployment>()));
 
+        if (Deployment.FromEnvironment() == Deployment.Staging && builder.Configuration[UploadStorage.Variable] is { Length: > 0 } bucket)
+        {
+            // Do not let an HTTP logging handler record a resumable session URL.
+            builder.Services.AddSingleton(_ => new HttpClient(SignInClient.Handler()) { Timeout = TimeSpan.FromSeconds(45) });
+            builder.Services.AddSingleton<IUploadStorage>(services =>
+                new UploadStorage(services.GetRequiredService<HttpClient>(), bucket, Deployment.Staging.WebOrigin)
+            );
+        }
+
         var app = builder.Build();
         app.MapPipelineRoutes("server");
 

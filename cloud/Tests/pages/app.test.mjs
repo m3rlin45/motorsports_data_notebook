@@ -1090,6 +1090,62 @@ test("a lost final data response resumes by finding the completed object and com
   assert.deepEqual(uploadRequests(tab.page).map((request) => request.path), ["/api/upload/init", "/api/upload/commit"]);
 });
 
+for (const failure of [404, 410, 422]) {
+  test(`retry restarts after a ${failure === 422 ? "checksum mismatch" : "dead session (" + failure + ")"}`, async () => {
+    const browser = new Browser();
+    browser.server.uploadsEnabled = true;
+    const fresh = {
+      id: "00000000-0000-0000-0000-000000000002",
+      status: "uploading",
+      url: uploadUrl + "-fresh",
+    };
+    let attempts = 0;
+    browser.server.upload = (path, body) => {
+      if (path.endsWith("/init")) return [200, ++attempts === 1 ? uploading : fresh];
+      if (body.id === uploadId) return [failure === 422 ? 422 : 409];
+      assert.equal(body.id, fresh.id);
+      return [200, { id: fresh.id, status: "stored" }];
+    };
+    browser.storagePut = (url, { headers }) => {
+      const probe = headers["Content-Range"].startsWith("bytes *");
+      if (url === uploadUrl) {
+        if (failure === 404 || failure === 410 && !probe) return storageResponse(failure);
+      } else {
+        assert.equal(url, fresh.url);
+      }
+      return storageResponse(probe ? 308 : 200);
+    };
+    const tab = await signedInForUploads(browser);
+    const page = tab.page;
+    chooseFiles(page, [new File(["race"], "race.xrk")]);
+    await settle();
+    const row = uploadRows(page)[0];
+    assert.equal(row.retry.hidden, false);
+    assert.match(row.status.textContent, /Retry to start again/);
+    assert.equal(row.progress.value, 0);
+    assert.equal(attempts, 1);
+    assert.deepEqual(uploadRequests(page).map(({ path }) => path), ["/api/upload/init", "/api/upload/commit"]);
+    row.retry.fire("click");
+    await settle();
+    assert.equal(attempts, 2);
+    assert.equal(row.status.textContent, "Stored");
+    assert.equal(row.retry.hidden, true);
+    assert.deepEqual(uploadRequests(page).map(({ path }) => path), ["/api/upload/init", "/api/upload/commit", "/api/upload/init", "/api/upload/commit"]);
+  });
+}
+
+test("a dead storage URL can still refer to completed bytes", async () => {
+  const browser = new Browser();
+  browser.server.uploadsEnabled = true;
+  browser.server.upload = (path) => path.endsWith("/init") ? [200, uploading] : [200, stored];
+  browser.storagePut = () => storageResponse(410);
+  const tab = await signedInForUploads(browser);
+  chooseFiles(tab.page, [new File(["race"], "race.xrk")]);
+  await settle();
+  assert.equal(uploadRows(tab.page)[0].status.textContent, "Stored");
+  assert.deepEqual(uploadRequests(tab.page).map(({ path }) => path), ["/api/upload/init", "/api/upload/commit"]);
+});
+
 test("an invalid upload URI and a quota refusal are shown without revealing their response bodies", async () => {
   const browser = new Browser();
   browser.server.uploadsEnabled = true;

@@ -13,6 +13,7 @@ internal sealed class WebServerSamples : SampleFile
             Reads(TeamSql.PersonName, new PersonAt(world.OwnerPerson), new Named("Owner of alpha")),
             Reads(TeamSql.LockUploads, None.Value, new UploadLock(world.A.Team)),
             Writes(TeamSql.ExpireRawUpload, new RawHash(TwoTeams.ExpiredHash), 1),
+            Writes(TeamSql.RetireRawUpload, new RawAccess(world.Upload, world.OwnerPerson), 1),
             Reads(TeamSql.RawUploadByHash, new RawHashForPerson(TwoTeams.RawHash, world.OwnerPerson), upload),
             Reads(TeamSql.RawQuota, new RawQuotaRequest(50, 150), new RawQuota(true))
                 .Or(new RawQuotaRequest(51, 150), new RawQuota(false)),

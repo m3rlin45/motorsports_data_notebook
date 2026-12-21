@@ -2711,6 +2711,17 @@ TeamSql.ReserveRawUpload
     | insert into team.raw_file (team_id, id, sha256, size, name, modified_ms, person_id, created_at, expires_at, state)
     | values (@team, @Id, @Sha256, @Size, @Name, @ModifiedMs, @Person, @CreatedAt, @ExpiresAt, 'uploading')
 
+TeamSql.RetireRawUpload
+  file Data/TeamSql.cs
+  arguments RawAccess
+    @Id uuid
+    @Person uuid
+    @team uuid
+  row None
+  text
+    | delete from team.raw_file where team_id = @team and id = @Id and person_id = @Person
+    | and state = 'uploading'
+
 TeamSql.StoreRawUpload
   file Data/TeamSql.cs
   arguments RawAccess

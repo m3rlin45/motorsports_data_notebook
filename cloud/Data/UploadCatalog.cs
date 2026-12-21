@@ -81,6 +81,18 @@ public static class UploadCatalog
         return await ReadAsync(request, id);
     }
 
+    public static async Task<RawUpload?> RetireAsync(TeamRequest request, Guid id)
+    {
+        if (!CanUpload(request))
+        {
+            return null;
+        }
+
+        await request.ReadOneAsync(TeamSql.LockUploads, None.Value);
+        await request.RunAsync(TeamSql.RetireRawUpload, new RawAccess(id, request.Person));
+        return await ReadAsync(request, id);
+    }
+
     public static async Task<RawUpload?> MarkStoredAsync(TeamRequest request, Guid id)
     {
         if (!CanUpload(request))

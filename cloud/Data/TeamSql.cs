@@ -14,6 +14,13 @@ public static class TeamSql
         "update team.raw_file set state = 'closed' where team_id = @team and sha256 = @Sha256 and state = 'uploading' and (@Stored or expires_at <= clock_timestamp())"
     );
 
+    public static readonly Statement<RawAccess, None> RetireRawUpload = Statement<RawAccess, None>.Of(
+        """
+        delete from team.raw_file where team_id = @team and id = @Id and person_id = @Person
+        and state = 'uploading'
+        """
+    );
+
     public static readonly Statement<RawHashForPerson, RawUpload> RawUploadByHash = Statement<RawHashForPerson, RawUpload>.Of(
         """
         select id, sha256, size, name, modified_ms, person_id as person, created_at, expires_at, state,
