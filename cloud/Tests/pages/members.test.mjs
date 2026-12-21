@@ -67,7 +67,7 @@ const textOf = (shown) =>
 const answer = (status, body = null) => ({ status, ok: status >= 200 && status < 300, json: async () => body });
 
 // A page loaded: its elements, the requests it sent, and what it gave the passkey dialog.
-function load({ answers = {}, get = async () => credential, now = () => 0, initialView = view, binding = true } = {}) {
+function load({ answers = {}, get = async () => credential, nativeGet = get, now = () => 0, initialView = view, binding = true } = {}) {
   const found = elements(read("team.html"));
   const sent = [];
   const replaced = [];
@@ -106,6 +106,12 @@ function load({ answers = {}, get = async () => credential, now = () => 0, initi
           return get();
         },
       },
+    },
+    CredentialsContainer: class {
+      get(options) {
+        asked.push(options);
+        return nativeGet();
+      }
     },
     PublicKeyCredential: { parseRequestOptionsFromJSON: (json) => ({ parsed: json }) },
     async fetch(path, init) {
@@ -401,6 +407,56 @@ test("one question is open at a time, and leaving it takes it away and sends not
   assert.equal(question(second), undefined);
   assert.equal(page.sent.slice(sent).every(({ path }) => path === "/api/sign-in/begin"), true);
   assert.equal(page.asked.length, 0);
+});
+
+test("replacing a question discards its pending challenge and ignores a late refusal", async () => {
+  let complete;
+  let begins = 0;
+  const page = await opened({
+    "/api/sign-in/begin": () => ++begins === 1
+      ? new Promise((resolve) => { complete = resolve; })
+      : answer(200, { ceremony: "current", options }),
+  });
+  const [first, second] = page.found.get("members").children;
+  page.context.ask(first, "First?", "Confirm", async () => {});
+  const oldButton = question(first).children[1];
+  page.context.ask(second, "Second?", "Confirm", async () => {});
+  const currentButton = question(second).children[1];
+  await settle();
+
+  complete(answer(503));
+  await settle();
+  assert.equal(page.shown("problem"), false);
+  assert.equal(oldButton.disabled, true);
+  assert.equal(currentButton.disabled, false);
+  oldButton.fire("click");
+  assert.equal(page.asked.length, 0);
+  currentButton.fire("click");
+  assert.equal(page.asked.length, 1);
+  await settle();
+  assert.equal(page.sent.find(({ path }) => path === "/api/sign-in/finish").body.ceremony, "current");
+});
+
+test("a busy service lets confirmation prepare another challenge before the next prompt", async () => {
+  let begins = 0;
+  const page = await opened({
+    "/api/sign-in/begin": () => ++begins === 1 ? answer(503) : answer(200, { ceremony: "current", options }),
+  });
+  const entry = page.found.get("members").children[1];
+  page.context.ask(entry, "Remove?", "Remove", async () => {});
+  await settle();
+
+  const yes = question(entry).children[1];
+  assert.equal(page.text("problem"), "Too many sign-in attempts. Try again in a minute.");
+  assert.equal(yes.disabled, false);
+  yes.fire("click");
+  await settle();
+  assert.equal(begins, 2);
+  assert.equal(page.asked.length, 0);
+  yes.fire("click");
+  assert.equal(page.asked.length, 1);
+  await settle();
+  assert.equal(page.sent.find(({ path }) => path === "/api/sign-in/finish").body.ceremony, "current");
 });
 
 test("a confirmed step uses its fresh team pass and rereads the team with the web view", async () => {
@@ -913,6 +969,34 @@ test("a role change during the passkey prompt invalidates the open confirmation"
   assert.ok(!page.paths().includes("/api/members/hand-over"));
 });
 
+test("a late write response leaves the current role's confirmation alone", async () => {
+  let state = roleCrew("owner");
+  let complete;
+  const page = await opened({
+    "/api/view/team": () => answer(200, state),
+    "/api/members/hand-over": new Promise((resolve) => { complete = resolve; }),
+  });
+  const entry = roleEntry(page, "Abe Admin");
+  await pressIn(handOverOf(entry), "Transfer ownership");
+  reviewButton(entry).fire("click");
+  await settle();
+  assert.equal(page.paths().at(-1), "/api/members/hand-over");
+
+  state = own;
+  page.resume();
+  await settle();
+  const invitation = await inviteGoOn(page, { address: "dee@example.com", role: "driver", name: "Dee New" });
+  assert.equal(reviewButton(invitation).disabled, false);
+  const sent = page.paths();
+  complete(answer(400));
+  await settle();
+
+  assert.deepEqual(page.paths(), sent);
+  assert.equal(page.text("role"), "an engineer");
+  assert.equal(reviewButton(invitation).disabled, false);
+  assert.equal(page.shown("problem"), false);
+});
+
 test("Team does not replace a previously displayed team when the browser resumes", async () => {
   let response = whole;
   const page = await opened({ "/api/view/team": () => answer(200, response) });
@@ -1194,7 +1278,7 @@ test("a name typed for someone new is held to the service's rules before anythin
 const newTeamPass = "N".repeat(42) + "w";
 
 // An ownership transfer uses the fresh team pass returned after confirmation.
-async function handOverPage(role, answers = {}, { get, now } = {}) {
+async function handOverPage(role, answers = {}, { get, nativeGet, now } = {}) {
   const page = load({
     answers: {
       "/api/sign-in/team": answer(200, { pass: newTeamPass }),
@@ -1202,6 +1286,7 @@ async function handOverPage(role, answers = {}, { get, now } = {}) {
       ...answers,
     },
     get,
+    nativeGet,
     now,
   });
   await settle();
@@ -1335,18 +1420,33 @@ test("a refused ownership transfer refreshes the signed-in team", async () => {
   assert.equal(page.paths().at(-1), "/api/view/team");
 });
 
-test("a passkey cancelled sends nothing and leaves the team shown, saying nothing changed", async () => {
-  const page = await handOverPage("owner", {}, { get: () => Promise.reject(Object.assign(new Error("no"), { name: "NotAllowedError" })) });
+test("a canceled passkey offers another device for the same confirmed change", async () => {
+  const page = await handOverPage("owner", { "/api/members/hand-over": answer(200, { handedOver: true }) }, {
+    get: async () => {
+      throw Object.assign(new Error("no"), { name: "NotAllowedError" });
+    },
+    nativeGet: async () => credential,
+  });
   const entry = roleEntry(page, "Abe Admin");
   await pressIn(handOverOf(entry), "Transfer ownership");
-  const finishes = page.paths().filter((path) => path === "/api/sign-in/finish").length;
-  question(entry).children[1].fire("click");
+  const yes = reviewButton(entry);
+  const before = page.paths();
+  yes.fire("click");
+  assert.equal(page.asked.length, 1);
   await settle();
 
-  assert.equal(page.paths().filter((path) => path === "/api/sign-in/finish").length, finishes);
-  assert.equal(page.paths().includes("/api/members/hand-over"), false);
+  assert.deepEqual(page.paths(), before);
   assert.equal(page.shown("team"), true);
-  assert.equal(page.text("problem"), "Passkey verification was canceled or timed out. Try again.");
+  assert.equal(page.shown("problem"), true);
+  assert.equal(yes.textContent, "Try another device to transfer ownership");
+  yes.fire("click");
+  assert.equal(page.asked.length, 2);
+  assert.deepEqual(Array.from(page.asked[1].publicKey.hints), ["security-key", "hybrid"]);
+  await settle();
+
+  assert.equal(page.sent.find(({ path }) => path === "/api/sign-in/finish").body.ceremony, "c-1");
+  assert.equal(page.paths().filter((path) => path === "/api/sign-in/begin").length, 1);
+  assert.deepEqual(page.sent.find(({ path }) => path === "/api/members/hand-over").body, { membership: "m-a", pass: newTeamPass });
 });
 
 test("a ceremony four minutes old is not used: the dialog is not opened and the person presses again", async () => {

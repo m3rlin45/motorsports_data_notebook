@@ -131,7 +131,9 @@ function stepButton(label, pressed, second = false) {
   if (second) {
     button.className = "second";
   }
-  button.addEventListener("click", pressed);
+  if (pressed !== undefined) {
+    button.addEventListener("click", pressed);
+  }
   return button;
 }
 
@@ -152,101 +154,68 @@ function ask(entry, words, doIt, act, draft = null) {
       section.hidden = !visible;
     }
   }
-  const close = () => {
+  function close() {
     question.remove();
     showDraft(true);
     if (closeQuestion === close) {
       closeQuestion = null;
     }
-  };
-  let ceremony;
-  let openedAt;
-  const prepare = async () => {
-    ceremony = null;
-    yes.disabled = true;
-    try {
-      const fresh = await openSignIn();
-      if (closeQuestion === close && checkView()) {
-        ceremony = fresh;
-        openedAt = Date.now();
-        yes.disabled = false;
+    keeper.reset();
+  }
+  const isCurrent = () => closeQuestion === close && opened === target && checkView();
+  const yes = stepButton(doIt);
+  const no = stepButton(draft === null ? "Cancel" : "Edit", () => {
+    if (!no.disabled && isCurrent()) {
+      close();
+      draft?.focus();
+    }
+  }, true);
+  const keeper = keepCeremony({
+    button: yes,
+    open: openSignIn,
+    failed: (error) => {
+      problem(beginFailure(error, messages.unavailable));
+      yes.disabled = false;
+    },
+    isCurrent,
+    check: () => passkeysAvailable() ? null : messages.noPasskeys,
+    busy: (busy) => {
+      changing = busy;
+      no.disabled = busy;
+      if (busy) {
+        note(null);
       }
-    } catch (error) {
-      if (closeQuestion === close && checkView()) {
-        problem(beginFailure(error, messages.unavailable));
-        yes.disabled = false;
-      }
-    }
-  };
-  const yes = stepButton(doIt, async () => {
-    if (yes.disabled || changing || opened !== target || closeQuestion !== close || !checkView()) {
-      return;
-    }
-    if (!passkeysAvailable()) {
-      problem(messages.noPasskeys);
-      return;
-    }
-    if (ceremony === null || Date.now() - openedAt >= 4 * 60 * 1000) {
-      problem(messages.pressAgain);
-      await prepare();
-      return;
-    }
-
-    const used = ceremony;
-    changing = true;
-    yes.disabled = true;
-    no.disabled = true;
-    problem(null);
-    note(null);
-    try {
-      let credential;
-      try {
-        credential = await navigator.credentials.get({ publicKey: requestOptions(used.options) });
-      } catch {
-        credential = null;
-      }
-      if (!checkView() || opened !== target) {
+    },
+    messages,
+    retryLabel: "Try another device to " + doIt[0].toLowerCase() + doIt.slice(1),
+    answer: async (used, credential) => {
+      const pass = await confirmTeam(target, isCurrent, used, credential);
+      if (!isCurrent()) {
         return;
       }
-      if (credential === null) {
-        problem(messages.cancelled);
+      if (pass === null) {
+        keeper.renew();
         return;
       }
-      ceremony = null;
-      const pass = await confirmTeam(target, used, credential);
-      if (pass !== null) {
-        await act(pass);
+      await act(pass);
+      if (isCurrent()) {
         close();
       }
-    } finally {
-      changing = false;
-      if (closeQuestion === close) {
-        no.disabled = false;
-        if (ceremony === null) {
-          prepare();
-        } else {
-          yes.disabled = false;
-        }
-      }
-    }
+    },
   });
-  const no = stepButton(draft === null ? "Cancel" : "Edit", () => {
-    close();
-    draft?.focus();
-  }, true);
   question.append(text, yes, no);
   showDraft(false);
   entry.append(question);
   closeQuestion = close;
   no.focus();
-  prepare();
+  keeper.renew();
 }
 
 // The credential must belong to the account shown by the active web session. The
 // sign-in service binds the fresh pass to the exact team before any write is sent.
-async function confirmTeam(target, ceremony, credential) {
-  const answered = await posted("/api/sign-in/finish", { ceremony: ceremony.id, credential: credentialJson(credential) });
-  if (!checkView() || opened !== target) {
+async function confirmTeam(target, isCurrent, ceremony, credential) {
+  const answered = await finishSignIn(ceremony, credential);
+  if (!isCurrent()) {
     return null;
   }
   if (answered?.status !== 200) {
@@ -259,11 +228,11 @@ async function confirmTeam(target, ceremony, credential) {
   }
   // A sign-out on the web app can end this view without changing the sign-in host's
   // browser storage. Check the service before requesting a pass for the write.
-  if (!(await reread(true)) || opened !== target) {
+  if (!(await reread(true)) || !isCurrent()) {
     return null;
   }
   const picked = await posted("/api/sign-in/team", { pass: answered.body.pass, team: target.team.id });
-  if (!checkView() || opened !== target) {
+  if (!isCurrent()) {
     return null;
   }
   if (picked?.status !== 200) {
@@ -276,11 +245,12 @@ async function confirmTeam(target, ceremony, credential) {
 // A sensitive change uses the fresh team pass from this confirmation. The next
 // page read uses the existing web session, including after a refused change.
 async function change(pass, path, body, done, said = {}, refusedRereads = false) {
+  const target = opened;
   if (!checkView()) {
     return;
   }
   const answered = await posted(path, { ...body, pass });
-  if (!checkView()) {
+  if (!checkView() || opened !== target) {
     return;
   }
   if (answered?.status === 400) {

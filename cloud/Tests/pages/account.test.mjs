@@ -55,8 +55,12 @@ function node(tag, attributes = "") {
 
 function elements(html) {
   const found = new Map();
-  for (const [, tag, attributes] of html.matchAll(/<([a-z0-9]+)\b([^>]*\bid="[^"]+"[^>]*)>/g)) {
-    found.set(/\bid="([^"]+)"/.exec(attributes)[1], node(tag, attributes));
+  for (const [, tag, attributes, plainText] of html.matchAll(/<([a-z0-9]+)\b([^>]*\bid="[^"]+"[^>]*)>([^<]*)/g)) {
+    const element = node(tag, attributes);
+    if (tag === "button") {
+      element.textContent = plainText.trim();
+    }
+    found.set(/\bid="([^"]+)"/.exec(attributes)[1], element);
   }
   return found;
 }
@@ -67,11 +71,12 @@ const textOf = (shown) =>
 const answer = (status, body = null) => ({ status, ok: status >= 200 && status < 300, json: async () => body });
 
 // A page loaded: its elements, the requests it sent, and what it gave the passkey dialog.
-function load(page, { hash = "", answers = {}, get, create, browserCreate, parseCreation, now = () => 0, storage = new Map() } = {}) {
+function load(page, { hash = "", answers = {}, get, browserGet, create, browserCreate, parseCreation, now = () => 0, storage = new Map() } = {}) {
   const found = elements(read(`${page}.html`));
   const sent = [];
   const replaced = [];
   const asked = [];
+  const browserAsked = [];
   const created = [];
   const browserCreated = [];
   const navigated = [];
@@ -80,6 +85,11 @@ function load(page, { hash = "", answers = {}, get, create, browserCreate, parse
   const timers = new Map(); // the timers set and not cleared, by id
   let timerId = 0;
   class CredentialsContainer {
+    get(options) {
+      assert.equal(this, credentials);
+      browserAsked.push(options);
+      return browserGet(options);
+    }
     create(options) {
       assert.equal(this, credentials);
       browserCreated.push(options);
@@ -136,7 +146,7 @@ function load(page, { hash = "", answers = {}, get, create, browserCreate, parse
     location: { hash, pathname: `/${page}`, replace: (address) => navigated.push(address) },
     history: { replaceState: (state, title, address) => replaced.push(address) },
     navigator: { credentials },
-    CredentialsContainer: browserCreate === undefined ? undefined : CredentialsContainer,
+    CredentialsContainer: browserCreate === undefined && browserGet === undefined ? undefined : CredentialsContainer,
     PublicKeyCredential: {
       parseRequestOptionsFromJSON: (json) => ({ parsed: json }),
       parseCreationOptionsFromJSON: parseCreation ?? ((json) => ({ made: json })),
@@ -160,6 +170,7 @@ function load(page, { hash = "", answers = {}, get, create, browserCreate, parse
     sent,
     replaced,
     asked,
+    browserAsked,
     created,
     browserCreated,
     navigated,
@@ -675,8 +686,8 @@ test("a page opened without a token asks for the mail's link and sends nothing",
 
 
 
-async function leaving(answers, typed = "delete") {
-  const page = await signedIn(answers);
+async function leaving(answers, typed = "delete", more = {}) {
+  const page = await signedIn(answers, more);
   page.found.get("leave").fire("click");
   await settle();
   page.found.get("leave-word").value = typed;
@@ -739,6 +750,107 @@ test("the red button asks for the passkey, checks the fresh pass is this account
   assert.equal(page.shown("deleted"), true);
   assert.equal(page.shown("problem"), false);
   assert.equal(page.shown("ready"), false);
+});
+
+test("deletion keeps its intent on device retry and writes only after verified proof", async () => {
+  let attempts = 0;
+  let finishPrompt;
+  const prompt = new Promise((resolve) => { finishPrompt = resolve; });
+  const page = await leaving({
+    "/api/account/delete": answer(200, { deleted: true }),
+  }, "delete", {
+    get: () => ++attempts === 1 ? credential : null,
+    browserGet: () => prompt,
+  });
+  const confirm = page.found.get("leave-do");
+  const input = page.found.get("leave-word");
+  const cancel = page.found.get("leave-keep");
+  const before = page.sent.length;
+  assert.equal(confirm.textContent, "Verify identity and delete my account");
+
+  confirm.fire("click");
+  await settle();
+  assert.deepEqual(page.paths().slice(before), []);
+  assert.equal(input.value, "delete");
+  assert.equal(cancel.disabled, false);
+  assert.equal(confirm.textContent, "Try another device to delete my account");
+  assert.equal(page.browserAsked.length, 0);
+
+  confirm.fire("click");
+  confirm.fire("click");
+  cancel.fire("click");
+  assert.equal(page.asked.length, 2);
+  assert.equal(page.browserAsked.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(page.browserAsked[0].publicKey.hints)), ["security-key", "hybrid"]);
+  assert.equal(input.disabled, true);
+  assert.equal(cancel.disabled, true);
+  assert.equal(page.shown("leave-question"), true);
+  assert.deepEqual(page.paths().slice(before), []);
+
+  finishPrompt(credential);
+  await settle();
+  assert.deepEqual(page.paths().slice(before), ["/api/sign-in/finish", "/api/account/read", "/api/account/delete"]);
+  assert.deepEqual(page.sent.at(-1).body, { pass, address: account.address, confirmation: "delete" });
+  assert.equal(page.shown("deleted"), true);
+});
+
+test("canceling the deletion question discards its device retry and restores its initial action", async () => {
+  let attempts = 0;
+  const page = await leaving({}, "delete", { get: () => ++attempts === 1 ? credential : null });
+  const confirm = page.found.get("leave-do");
+  confirm.fire("click");
+  await settle();
+  assert.equal(confirm.textContent, "Try another device to delete my account");
+
+  page.found.get("leave-keep").fire("click");
+  confirm.fire("click");
+  await settle();
+  assert.equal(page.shown("leave-question"), false);
+  assert.equal(confirm.textContent, "Verify identity and delete my account");
+  assert.equal(page.asked.length, 2);
+  assert.equal(page.paths().includes("/api/account/delete"), false);
+  page.found.get("leave").fire("click");
+  await settle();
+  assert.equal(confirm.textContent, "Verify identity and delete my account");
+  assert.equal(page.found.get("leave-word").value, "");
+});
+
+test("deletion ignores late verification when the typed word or live account session changes", async () => {
+  for (const reason of ["word changed", "session changed"]) {
+    let finishSignIn;
+    const storage = new Map([[viewKey, view]]);
+    const page = await viewing({
+      "/api/sign-in/finish": () => new Promise((resolve) => { finishSignIn = resolve; }),
+      "/api/account/delete": answer(200, { deleted: true }),
+    }, { storage });
+    const input = page.found.get("leave-word");
+    const confirm = page.found.get("leave-do");
+    page.found.get("leave").fire("click");
+    await settle();
+    confirm.fire("click");
+    await settle();
+    assert.equal(page.asked.length, 0, "A hidden confirmation cannot start verification");
+
+    input.value = "delete";
+    input.fire("input");
+    confirm.fire("click");
+    await settle();
+    assert.equal(typeof finishSignIn, "function");
+    assert.equal(page.paths().includes("/api/account/delete"), false);
+    if (reason === "word changed") {
+      input.value = "";
+      input.fire("input");
+    } else {
+      storage.set(viewKey, "W".repeat(42) + "w");
+      page.fireWindow("storage", { key: viewKey });
+    }
+    finishSignIn(answer(200, { pass: freshPass, account: rowId }));
+    await settle();
+    assert.equal(page.paths().includes("/api/account/delete"), false, reason);
+    assert.equal(page.shown("leave-do"), false, reason);
+    assert.equal(page.shown("leave-question"), reason === "word changed");
+    assert.equal(input.disabled, false, reason);
+  }
 });
 
 test("a passkey of another account deletes nothing", async () => {
@@ -978,13 +1090,19 @@ test("verification closes the popup before the passkey prompt and cancellation r
   let popupOpenAtGet;
   const page = await adding({
     "/api/account/passkeys/begin": answer(200, { ceremony: "n-1", options: {} }),
-  }, "Spare key", { get() {
-    if (++assertions === 1) {
+  }, "Spare key", {
+    get() {
+      if (++assertions === 1) {
+        return credential;
+      }
+      popupOpenAtGet = page.found.get("add-popup").open;
+      return pending;
+    },
+    browserGet() {
+      popupOpenAtGet = page.found.get("add-popup").open;
       return credential;
-    }
-    popupOpenAtGet = page.found.get("add-popup").open;
-    return assertions === 2 ? pending : credential;
-  } });
+    },
+  });
   const popup = page.found.get("add-popup");
   const confirm = page.found.get("add-confirm");
   const cancel = page.found.get("add-keep");
@@ -1009,12 +1127,16 @@ test("verification closes the popup before the passkey prompt and cancellation r
   assert.equal(page.text("add-reviewed-name"), "Spare key");
   assert.equal(name.value, "Spare key");
   assert.equal(confirm.focusCount, 1);
-  assert.match(page.text("add-popup-problem"), /verification was canceled.*Try again/);
+  assert.equal(confirm.textContent, "Try another device");
+  assert.equal(page.text("add-popup-problem"), "Passkey verification didn’t complete.");
   assert.equal(page.paths().includes("/api/account/passkeys/begin"), false);
 
   confirm.fire("click");
   await settle();
-  assert.equal(page.asked.length, 3);
+  assert.equal(page.asked.length, 2);
+  assert.equal(page.browserAsked.length, 1);
+  assert.equal(popupOpenAtGet, false);
+  assert.equal(confirm.textContent, "Verify identity");
   assert.equal(popup.open, false);
   assert.equal(page.shown("add-retry"), false);
   assert.equal(page.shown("add-make"), true);
@@ -1500,7 +1622,7 @@ test("an unconfirmed passkey addition explains how to check and retry", async ()
 
 const marked = { team: "t-1", name: "Alpha Racing", status: "deleted", deletedAt: "2026-12-10T10:00:00+00:00", purgeAfter: "2026-12-24T10:00:00+00:00" };
 
-async function deleting(answers = {}) {
+async function deleting(answers = {}, more = {}) {
   let finished = 0;
   let moved = false;
   const page = await signedIn({
@@ -1509,7 +1631,7 @@ async function deleting(answers = {}) {
     "/api/account/restore-team": () => ((moved = true), answer(200, { done: true })),
     "/api/account/purge-team-now": () => ((moved = true), answer(200, { done: true })),
     ...answers,
-  });
+  }, more);
   return page;
 }
 
@@ -1583,6 +1705,42 @@ test("purging now shows its button only for the team's name as it is, and sends 
   assert.deepEqual(page.sent.find((request) => request.path === "/api/account/purge-team-now").body, { pass: freshPass, team: "t-1", name: "Alpha Racing" });
   assert.equal(page.paths().includes("/api/account/restore-team"), false);
   assert.equal(page.text("team-moved"), "Alpha Racing will be permanently deleted within an hour.");
+});
+
+test("a device retry keeps the reviewed team action and never writes on provider cancellation", async () => {
+  for (const [purge, action, label] of [
+    [false, "restore-team", "Try another device to restore this team"],
+    [true, "purge-team-now", "Try another device to permanently delete this team"],
+  ]) {
+    let prompts = 0;
+    const page = await deleting({}, {
+      get: () => ++prompts === 1 ? credential : null,
+      browserGet: () => credential,
+    });
+    teamItem(page).children[purge ? 4 : 3].fire("click");
+    await settle();
+    if (purge) {
+      page.found.get("team-name").value = marked.name;
+      page.found.get("team-name").fire("input");
+    }
+    const confirm = page.found.get("team-do");
+    const initialLabel = confirm.textContent;
+    confirm.fire("click");
+    await settle();
+    assert.equal(confirm.textContent, label);
+    assert.equal(page.paths().includes("/api/account/" + action), false);
+
+    confirm.fire("click");
+    await settle();
+    assert.equal(page.browserAsked.length, 1);
+    assert.equal(confirm.textContent, initialLabel);
+    const moved = page.sent.filter((request) => request.path === "/api/account/" + action);
+    assert.equal(moved.length, 1);
+    assert.deepEqual(moved[0].body, {
+      pass: freshPass, team: marked.team, ...(purge ? { name: marked.name } : {}),
+    });
+    assert.equal(page.shown("team-question"), false);
+  }
 });
 
 test("a refused step says the team can no longer be restored and shows the list as it is; leaving it as it is sends nothing", async () => {

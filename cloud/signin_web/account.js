@@ -14,8 +14,6 @@ const messages = {
   unavailable: "The service is temporarily unavailable. Try again in a minute.",
   ownsTeam:
     "Transfer ownership of every team you own before deleting your account.",
-  otherAccount:
-    "We couldn't confirm it's you. Use a passkey for this account or sign in again.",
   notDeleted: "We couldn't delete your account. Sign in again to continue.",
 };
 
@@ -98,8 +96,8 @@ function rememberTeams(teams) {
   teamsById = new Map(teams.map(({ id, name }) => [id.toLowerCase(), name]));
 }
 
-function hold({ pass, teams = [] }) {
-  held = { pass, at: Date.now() };
+function hold({ pass, account = null, teams = [] }) {
+  held = { pass, account, at: Date.now() };
   rememberTeams(teams);
 }
 
@@ -110,8 +108,6 @@ function pass() {
   return held?.pass ?? null;
 }
 
-const open = openSignIn;
-
 function failed(error) {
   show("opening", false);
   show("ready", false);
@@ -121,30 +117,21 @@ function failed(error) {
 
 const keeper = keepCeremony({
   button: document.getElementById("sign-in"),
-  open,
+  open: openSignIn,
   ready() {
     show("opening", false);
     show("ready", held === null);
   },
   refused: failed,
   failed,
-  ask(options) {
-    return navigator.credentials.get({ publicKey: requestOptions(options) });
-  },
   answer: finish,
   messages,
 });
 
 async function finish(used, credential) {
-  let answered;
-  try {
-    answered = await post("/api/sign-in/finish", { ceremony: used.id, credential: credentialJson(credential) });
-  } catch {
-    problem(messages.unavailable);
-    return keeper.renew();
-  }
-  if (answered.status !== 200) {
-    problem(answered.status === 400 ? messages.notSignedIn : messages.unavailable);
+  const answered = await finishSignIn(used, credential);
+  if (answered?.status !== 200) {
+    problem(answered?.status === 400 ? messages.notSignedIn : messages.unavailable);
     return keeper.renew();
   }
   hold(answered.body);
@@ -198,7 +185,7 @@ async function read() {
 }
 
 function showAccount(account) {
-  accountId = account.account ?? null;
+  accountId = account.account ?? held?.account ?? null;
   if (account.teams !== undefined) {
     rememberTeams(account.teams);
   }
@@ -272,10 +259,10 @@ function closeAccount() {
   teamsDeleting = [];
   showTeamsDeleting();
   closeQuestions();
-  if (questionOpen) {
+  if (deletion !== null) {
     closeQuestion();
   }
-  if (teamQuestionOpen) {
+  if (chosen !== null) {
     closeTeamQuestion();
   }
   show("opening", false);
@@ -303,62 +290,116 @@ const input = document.getElementById("new-address");
 const askButton = document.getElementById("ask");
 const changeEmailButton = document.getElementById("change-email");
 const cancelEmailButton = document.getElementById("cancel-email");
-let addressOpen = false;
-let addressBusy = false;
+let addressDraft = null;
 
-function verifyChange(button, isOpen, check, answer, busy) {
-  return keepCeremony({
+// Capture the reviewed form before opening the browser prompt. It can outlive either the form
+// or the signed-in view, so both must still match before an action can use the fresh pass.
+function verifyChange({
+  button, draft, value = () => undefined, check, beforeAsk, answer, busy,
+  report = problem, retryLabel, pressAgain = "Select the button again to verify.", renewStandalone = true,
+}) {
+  let pending = null;
+  const verifier = keepCeremony({
     button,
-    open: () => (isOpen() ? open() : Promise.resolve(null)),
+    open: openSignIn,
+    isCurrent: () => draft() !== null && sameAccountView(activeView),
     ready() {},
-    refused() {},
+    refused() {
+      report(messages.unavailable);
+    },
     failed(error) {
-      if (isOpen()) {
-        problem(beginFailure(error, messages.unavailable));
-      }
+      report(beginFailure(error, messages.unavailable));
     },
     check,
-    busy,
-    ask(options) {
-      return navigator.credentials.get({ publicKey: requestOptions(options) });
+    beforeAsk() {
+      const target = draft();
+      const typed = value();
+      const view = activeView;
+      const account = accountId;
+      const shown = displayedAddress();
+      const attempt = {
+        target, typed, view, account, shown,
+        sameDraft() {
+          return pending === attempt && draft() === target && view === activeView &&
+            account === accountId && shown === displayedAddress() && sameAccountView(view);
+        },
+        current() {
+          return attempt.sameDraft() && value() === typed;
+        },
+      };
+      pending = attempt;
+      beforeAsk?.();
     },
-    answer,
-    messages: { ...messages, pressAgain: "Select the button again to verify." },
+    busy(active) {
+      if (!active) {
+        pending = null;
+      }
+      busy?.(active);
+    },
+    async answer(used, credential) {
+      const attempt = pending;
+      const fresh = attempt?.current() ? await taken(used, credential, attempt, renewStandalone) : null;
+      if (fresh !== null && attempt.current()) {
+        return answer(fresh, attempt);
+      }
+      if (attempt?.sameDraft()) {
+        verifier.renew();
+      }
+    },
+    report,
+    get retryLabel() {
+      return typeof retryLabel === "function" ? retryLabel() : retryLabel;
+    },
+    messages: { ...messages, pressAgain },
   });
+  return verifier;
 }
 
-const addressVerifier = verifyChange(askButton, () => addressOpen, () => input.value.trim() === "" ? messages.empty : null, ask, setAddressBusy);
+function displayedAddress() {
+  return document.getElementById("address").textContent;
+}
+
+const addressVerifier = verifyChange({
+  button: askButton,
+  draft: () => addressDraft,
+  value: () => input.value.trim(),
+  check: () => input.value.trim() === "" ? messages.empty : null,
+  answer: ask,
+  busy: setAddressBusy,
+});
 
 function setAddressBusy(busy) {
-  addressBusy = busy;
   input.disabled = busy;
   cancelEmailButton.disabled = busy;
   changeEmailButton.setAttribute("aria-disabled", String(busy));
+  if (!busy) {
+    show("sending", false);
+  }
 }
 
 function closeAddressForm(returnFocus = false) {
-  if (!addressOpen) {
+  if (addressDraft === null) {
     return;
   }
-  addressOpen = false;
+  addressDraft = null;
   input.value = "";
   changeEmailButton.setAttribute("aria-expanded", "false");
   show("asking", false);
-  addressVerifier.renew();
+  addressVerifier.reset();
   if (returnFocus) {
     changeEmailButton.focus?.();
   }
 }
 
 changeEmailButton.addEventListener("click", () => {
-  if (addressBusy) {
+  if (input.disabled) {
     return;
   }
-  if (addressOpen) {
+  if (addressDraft !== null) {
     closeAddressForm(true);
     return;
   }
-  addressOpen = true;
+  addressDraft = {};
   changeEmailButton.setAttribute("aria-expanded", "true");
   show("asked", false);
   show("asking", true);
@@ -367,7 +408,7 @@ changeEmailButton.addEventListener("click", () => {
 });
 
 cancelEmailButton.addEventListener("click", () => {
-  if (!addressBusy) {
+  if (!input.disabled) {
     closeAddressForm(true);
   }
 });
@@ -375,14 +416,13 @@ cancelEmailButton.addEventListener("click", () => {
 // A new address asked for. The service answers the same whatever the address and whatever it
 // did, so the page says one thing; a refusal is a malformed address or a pass no longer taken,
 // which the account read again tells apart.
-async function ask(used, credential) {
-  const address = input.value.trim();
+async function ask(fresh, attempt) {
   show("asked", false);
-  show("sending", true);
-  const fresh = await taken(used, credential, document.getElementById("address").textContent);
-  const answered = fresh.pass === undefined ? null : await posted("/api/account/address/ask", { pass: fresh.pass, address });
-  show("sending", false);
-  if (!addressOpen) {
+  show("sending", fresh.pass !== undefined);
+  const answered = fresh.pass === undefined ? null : await posted("/api/account/address/ask", {
+    pass: fresh.pass, address: attempt.typed,
+  });
+  if (!attempt.current()) {
     return;
   }
   if (answered?.status === 200) {
@@ -405,7 +445,7 @@ async function ask(used, credential) {
 }
 
 input.addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && addressOpen && !addressBusy) {
+  if (event.key === "Enter" && addressDraft !== null && !input.disabled) {
     event.preventDefault();
     addressVerifier.press();
   }
@@ -424,32 +464,27 @@ const keepButton = document.getElementById("leave-keep");
 const wordInput = document.getElementById("leave-word");
 const doButton = document.getElementById("leave-do");
 
-let questionOpen = false;
+let deletion = null;
 
-const leaver = keepCeremony({
+const leaver = verifyChange({
   button: doButton,
-  open: () => (questionOpen ? open() : Promise.resolve(null)),
-  ready() {},
-  refused() {
-    if (questionOpen) {
-      problem(messages.unavailable);
+  draft: () => deletion,
+  value: () => wordInput.value.trim(),
+  check: () => wordInput.value.trim() === word ? null : "Type delete to continue.",
+  busy(busy) {
+    keepButton.disabled = busy;
+    wordInput.disabled = busy;
+    if (!busy) {
+      show("deleting", false);
     }
-  },
-  failed(error) {
-    if (questionOpen) {
-      problem(beginFailure(error, messages.unavailable));
-    }
-  },
-  ask(options) {
-    return navigator.credentials.get({ publicKey: requestOptions(options) });
   },
   answer: leave,
-  messages,
+  retryLabel: "Try another device to delete my account",
 });
 
 function closeQuestion() {
-  questionOpen = false;
-  leaver.renew();
+  deletion = null;
+  leaver.reset();
   wordInput.value = "";
   show("leave-question", false);
   show("leave-do", false);
@@ -458,10 +493,11 @@ function closeQuestion() {
   leaveButton.focus?.();
 }
 
-let shownAddress = null;
-
 leaveButton.addEventListener("click", () => {
-  shownAddress = document.getElementById("address").textContent;
+  if (deletion !== null) {
+    return;
+  }
+  deletion = {};
   problem(null);
   wordInput.value = "";
   show("leave", false);
@@ -469,11 +505,14 @@ leaveButton.addEventListener("click", () => {
   show("leave-question", true);
   keepButton.disabled = false;
   keepButton.focus?.();
-  questionOpen = true;
   leaver.renew();
 });
 
-keepButton.addEventListener("click", closeQuestion);
+keepButton.addEventListener("click", () => {
+  if (!keepButton.disabled) {
+    closeQuestion();
+  }
+});
 
 wordInput.addEventListener("input", () => {
   show("leave-do", wordInput.value.trim() === word);
@@ -487,27 +526,19 @@ async function posted(path, body) {
   }
 }
 
-async function leave(used, credential) {
-  const typed = wordInput.value.trim();
-  const shown = shownAddress;
-  keepButton.disabled = true;
-  show("deleting", true);
-  const done = (message, renew) => {
-    show("deleting", false);
-    keepButton.disabled = false;
-    problem(message);
-    if (renew) {
-      leaver.renew();
-    }
-  };
-
-  const view = activeView;
-  const fresh = await taken(used, credential, shown);
+async function leave(fresh, attempt) {
+  const { view, typed, shown } = attempt;
   if (fresh.pass === undefined) {
-    return done(fresh.message === messages.otherPasskey ? messages.otherAccount : fresh.message, true);
+    problem(fresh.message);
+    leaver.renew();
+    return;
   }
 
+  show("deleting", true);
   const deleted = await posted("/api/account/delete", { pass: fresh.pass, address: shown, confirmation: typed });
+  if (!attempt.current()) {
+    return;
+  }
   if (deleted !== null && deleted.status === 200 && deleted.body.deleted === true) {
     if (view !== null) {
       forgetView(view);
@@ -520,18 +551,18 @@ async function leave(used, credential) {
     return;
   }
   if (deleted !== null && deleted.status === 200 && deleted.body.ownsTeam === true) {
-    done(ownsTeamMessage(), false);
+    problem(ownsTeamMessage());
     closeQuestion();
     return;
   }
   if (deleted !== null && deleted.status === 400) {
-    done(null, false);
     closeQuestion();
     ended(view !== null);
     problem(messages.notDeleted);
     return;
   }
-  done(messages.unavailable, true);
+  problem(messages.unavailable);
+  leaver.renew();
 }
 
 // --- The account's passkeys ------------------------------------------------------------------
@@ -638,9 +669,8 @@ function said(text) {
   show("passkey-done", text !== null);
 }
 
-async function taken(used, credential, shown, renewStandalone = true) {
-  const view = activeView;
-  const expected = accountId;
+async function taken(used, credential, attempt, renewStandalone) {
+  const { view, account, shown } = attempt;
   if (view === null && reconnect) {
     return { message: messages.ended };
   }
@@ -648,15 +678,18 @@ async function taken(used, credential, shown, renewStandalone = true) {
     ended();
     return { message: messages.ended };
   }
-  const signed = await posted("/api/sign-in/finish", { ceremony: used.id, credential: credentialJson(credential) });
-  if (signed === null || signed.status !== 200) {
+  const signed = await finishSignIn(used, credential);
+  if (!attempt.current()) {
+    return { message: messages.ended };
+  }
+  if (signed?.status !== 200) {
     return { message: signed?.status === 400 ? messages.notSignedIn : messages.unavailable };
   }
   const fresh = signed.body.pass;
+  if ((account !== null || view !== null) && signed.body.account !== account) {
+    return { message: messages.otherPasskey };
+  }
   if (view !== null) {
-    if (signed.body.account !== expected || expected === null) {
-      return { message: messages.otherPasskey };
-    }
     const current = await viewAccount(view);
     if (current === null) {
       return { message: messages.ended };
@@ -664,12 +697,15 @@ async function taken(used, credential, shown, renewStandalone = true) {
     if (current.status !== 200) {
       return { message: messages.unavailable };
     }
-    if (current.body.account !== expected || current.body.address !== shown) {
+    if (account === null || current.body.account !== account || current.body.address !== shown) {
       return { message: messages.otherPasskey };
     }
     return { pass: fresh };
   }
   const own = await posted("/api/account/read", { pass: fresh });
+  if (!attempt.current()) {
+    return { message: messages.ended };
+  }
   if (own?.status === 400) {
     ended();
     return { message: messages.ended };
@@ -701,11 +737,22 @@ function closeQuestions() {
 
 const renameInput = document.getElementById("rename-name");
 const renameButton = document.getElementById("rename-do");
+const renameKeep = document.getElementById("rename-keep");
 let renaming = null; // the passkey being named
-const renameVerifier = verifyChange(renameButton, () => renaming !== null, () => {
-  const name = keptName(renameInput.value);
-  return name === null ? messages.badName : name === "" ? messages.noName : null;
-}, rename);
+const renameVerifier = verifyChange({
+  button: renameButton,
+  draft: () => renaming,
+  value: () => keptName(renameInput.value),
+  check() {
+    const name = keptName(renameInput.value);
+    return name === null ? messages.badName : name === "" ? messages.noName : null;
+  },
+  busy(busy) {
+    renameInput.disabled = busy;
+    renameKeep.disabled = busy;
+  },
+  answer: rename,
+});
 
 function openRename(passkey) {
   closeQuestions();
@@ -722,29 +769,22 @@ function openRename(passkey) {
 function closeRename() {
   if (renaming !== null) {
     renaming = null;
-    renameVerifier.renew();
+    renameVerifier.reset();
   }
   renameInput.value = "";
   show("renaming", false);
 }
 
-async function rename(used, credential) {
-  const asked = renaming;
-  if (asked === null) {
-    return;
-  }
-  const name = keptName(renameInput.value);
-  const fresh = await taken(used, credential, document.getElementById("address").textContent);
-  if (renaming !== asked) {
-    return;
-  }
+async function rename(fresh, attempt) {
   if (fresh.pass === undefined) {
     problem(fresh.message);
     renameVerifier.renew();
     return;
   }
-  const answered = await posted("/api/account/passkeys/rename", { pass: fresh.pass, passkey: asked.id, name });
-  if (renaming !== asked) {
+  const answered = await posted("/api/account/passkeys/rename", {
+    pass: fresh.pass, passkey: attempt.target.id, name: attempt.typed,
+  });
+  if (!attempt.current()) {
     return;
   }
   if (answered !== null && answered.status === 200) {
@@ -761,7 +801,11 @@ async function rename(used, credential) {
   problem(messages.unavailable);
 }
 
-document.getElementById("rename-keep").addEventListener("click", closeRename);
+renameKeep.addEventListener("click", () => {
+  if (!renameKeep.disabled) {
+    closeRename();
+  }
+});
 renameInput.addEventListener("keydown", (event) => {
   if (event.key === "Enter") {
     event.preventDefault();
@@ -772,27 +816,19 @@ renameInput.addEventListener("keydown", (event) => {
 
 const removeButton = document.getElementById("remove-do");
 const removeKeep = document.getElementById("remove-keep");
-let removing = null; // { passkey, shown }: the passkey asked about, and the address shown then
+let removing = null;
 
-const remover = keepCeremony({
+const remover = verifyChange({
   button: removeButton,
-  open: () => (removing !== null ? open() : Promise.resolve(null)),
-  ready() {},
-  refused() {
-    if (removing !== null) {
-      problem(messages.unavailable);
+  draft: () => removing,
+  busy(busy) {
+    removeKeep.disabled = busy;
+    if (!busy) {
+      show("removing-wait", false);
     }
-  },
-  failed() {
-    if (removing !== null) {
-      problem(messages.unavailable);
-    }
-  },
-  ask(options) {
-    return navigator.credentials.get({ publicKey: requestOptions(options) });
   },
   answer: removeIt,
-  messages,
+  retryLabel: "Try another device to remove this passkey",
 });
 
 function openRemove(passkey) {
@@ -802,7 +838,7 @@ function openRemove(passkey) {
     problem(messages.lastPasskey);
     return;
   }
-  removing = { passkey, shown: document.getElementById("address").textContent };
+  removing = passkey;
   document.getElementById("remove-what").textContent = nameOf(passkey);
   removeKeep.disabled = false;
   show("removing", true);
@@ -815,28 +851,22 @@ function closeRemove() {
     return;
   }
   removing = null;
-  remover.renew();
+  remover.reset();
   show("removing", false);
 }
 
-async function removeIt(used, credential) {
-  const asked = removing;
-  if (asked === null) {
-    return;
-  }
-  removeKeep.disabled = true;
-  show("removing-wait", true);
-  const view = activeView;
-  const fresh = await taken(used, credential, asked.shown);
+async function removeIt(fresh, attempt) {
+  const { view } = attempt;
   if (fresh.pass === undefined) {
-    show("removing-wait", false);
-    removeKeep.disabled = false;
     problem(fresh.message);
     remover.renew();
     return;
   }
-  const answered = await posted("/api/account/passkeys/remove", { pass: fresh.pass, passkey: asked.passkey.id });
-  show("removing-wait", false);
+  show("removing-wait", true);
+  const answered = await posted("/api/account/passkeys/remove", { pass: fresh.pass, passkey: attempt.target.id });
+  if (!attempt.current()) {
+    return;
+  }
   closeRemove();
   if (answered !== null && answered.status === 200) {
     if (answered.body.removed === true && view !== null) {
@@ -864,7 +894,11 @@ async function removeIt(used, credential) {
   problem(messages.unavailable);
 }
 
-removeKeep.addEventListener("click", closeRemove);
+removeKeep.addEventListener("click", () => {
+  if (!removeKeep.disabled) {
+    closeRemove();
+  }
+});
 
 
 const addName = document.getElementById("add-name");
@@ -876,75 +910,40 @@ const addVerifiedName = document.getElementById("add-verified-name");
 const addConfirm = document.getElementById("add-confirm");
 const addMake = document.getElementById("add-make");
 const addKeep = document.getElementById("add-keep");
-let adding = null; // { shown, name }: null name while editing, validated name while creating
-let verifying = null; // the draft and view captured when verification starts
+let adding = null; // null name while editing, validated name while creating
 let making = null; // the new passkey's ceremony and whether to use the browser's device chooser
 
-const adder = keepCeremony({
+const adder = verifyChange({
   button: addConfirm,
-  open: () => (adding?.name != null && making === null ? open() : Promise.resolve(null)),
-  ready() {},
-  refused() {
-    if (adding?.name != null) {
-      showAddRetry(messages.unavailable);
-    }
-  },
-  failed(error) {
-    if (adding?.name != null) {
-      showAddRetry(beginFailure(error, messages.unavailable));
-    }
-  },
-  check() {
-    if (!addPopup.open || adding?.name == null || making !== null || !sameAccountView(activeView)) {
-      return messages.ended;
-    }
-    return null;
-  },
-  report(message) {
-    if (adding?.name != null && (verifying === null || currentAddVerification())) {
-      showAddRetry(message);
-    }
-  },
+  draft: () => adding?.name != null && making === null ? adding : null,
+  value: () => adding?.name,
+  check: () => addPopup.open ? null : messages.ended,
+  report: showAddRetry,
   busy(busy) {
-    if (!busy) {
-      const retry = currentAddVerification() && making === null;
-      verifying = null;
-      addButton.disabled = false;
-      addKeep.disabled = false;
-      show("adding-wait", false);
-      if (retry) {
-        const message = document.getElementById("add-retry").textContent;
-        showAddRetry(null);
-        openAddPopup(message || null);
-      }
+    addButton.disabled = busy;
+    addKeep.disabled = busy;
+    show("adding-wait", busy);
+    if (!busy && adding?.name != null && making === null && !addPopup.open) {
+      const message = document.getElementById("add-retry").textContent;
+      showAddRetry(null);
+      openAddPopup(message || null);
     }
   },
-  ask(options) {
-    verifying = { draft: adding, view: activeView };
-    addButton.disabled = true;
-    addKeep.disabled = true;
+  beforeAsk() {
     addPopup.close();
-    show("adding-wait", true);
-    return navigator.credentials.get({ publicKey: requestOptions(options) });
   },
   answer: beginAdding,
-  messages: {
-    ...messages,
-    pressAgain: "Select Verify identity again.",
-  },
+  pressAgain: "Select Verify identity again.",
+  renewStandalone: false,
 });
 
-function currentAddVerification() {
-  return verifying !== null && adding === verifying.draft && sameAccountView(verifying.view);
-}
-
 addButton.addEventListener("click", () => {
-  if (verifying !== null || !sameAccountView(activeView)) {
+  if (addButton.disabled || !sameAccountView(activeView)) {
     return;
   }
   closeQuestions();
   said(null);
-  adding = { shown: document.getElementById("address").textContent, name: null };
+  adding = { name: null };
   making = null;
   addName.value = "";
   addKeep.disabled = false;
@@ -991,7 +990,7 @@ function closeAdd() {
     showAddRetry(null);
     addPopup.close();
   }
-  adder.renew();
+  adder.reset();
   showAddRetry(null);
   addName.value = "";
   addReviewedName.textContent = "";
@@ -1008,7 +1007,7 @@ function editAddName() {
   }
   adding.name = null;
   making = null;
-  adder.renew();
+  adder.reset();
   show("add-creation", false);
   show("add-draft", true);
   show("add-keep", true);
@@ -1034,7 +1033,7 @@ document.addEventListener("keydown", (event) => {
 });
 
 addKeep.addEventListener("click", () => {
-  if (adding === null || addKeep.disabled || verifying !== null) {
+  if (adding === null || addKeep.disabled) {
     return;
   }
   if (adding.name === null) {
@@ -1045,16 +1044,8 @@ addKeep.addEventListener("click", () => {
   }
 });
 
-async function beginAdding(used, credential) {
-  if (!currentAddVerification()) {
-    return;
-  }
-  const { draft, view } = verifying;
-  const { name } = draft;
-  const fresh = await taken(used, credential, draft.shown, false);
-  if (!currentAddVerification()) {
-    return;
-  }
+async function beginAdding(fresh, attempt) {
+  const { typed: name, view, shown } = attempt;
   if (fresh.pass === undefined) {
     const message = fresh.message === messages.notSignedIn
       ? "We couldn't verify that passkey. Try again."
@@ -1065,10 +1056,10 @@ async function beginAdding(used, credential) {
   }
   const begun = await posted("/api/account/passkeys/begin", {
     pass: fresh.pass,
-    address: draft.shown,
+    address: shown,
     name: name === "" ? null : name,
   });
-  if (!currentAddVerification()) {
+  if (!attempt.current()) {
     return;
   }
   if (begun !== null && begun.status === 200) {
@@ -1279,30 +1270,29 @@ function ownsTeamMessage() {
   );
 }
 
-let teamQuestionOpen = false;
-
-const mover = keepCeremony({
+const mover = verifyChange({
   button: teamDo,
-  open: () => (teamQuestionOpen ? open() : Promise.resolve(null)),
-  ready() {},
-  refused() {
-    if (teamQuestionOpen) {
-      problem(messages.unavailable);
+  draft: () => chosen,
+  value: () => teamName.value,
+  check: () => chosen?.purge && teamName.value !== chosen.name
+    ? "Type the team’s name to continue." : null,
+  busy(busy) {
+    teamKeep.disabled = busy;
+    teamName.disabled = busy;
+    if (!busy) {
+      show("team-moving", false);
     }
-  },
-  failed() {
-    if (teamQuestionOpen) {
-      problem(messages.unavailable);
-    }
-  },
-  ask(options) {
-    return navigator.credentials.get({ publicKey: requestOptions(options) });
   },
   answer: moveTeam,
-  messages,
+  retryLabel: () => chosen?.purge
+    ? "Try another device to permanently delete this team"
+    : "Try another device to restore this team",
 });
 
 function askTeam(team, purge) {
+  if (chosen !== null) {
+    return;
+  }
   chosen = { team: team.team, name: team.name, purge };
   problem(null);
   show("team-moved", false);
@@ -1317,51 +1307,46 @@ function askTeam(team, purge) {
   show("deleting-list", false);
   show("team-question", true);
   teamKeep.disabled = false;
-  teamQuestionOpen = true;
   mover.renew();
 }
 
 function closeTeamQuestion() {
-  teamQuestionOpen = false;
-  mover.renew();
-  teamName.value = "";
   chosen = null;
+  mover.reset();
+  teamName.value = "";
   show("team-question", false);
   show("team-do", false);
   show("deleting-list", true);
 }
 
-teamKeep.addEventListener("click", closeTeamQuestion);
+teamKeep.addEventListener("click", () => {
+  if (!teamKeep.disabled) {
+    closeTeamQuestion();
+  }
+});
 teamName.addEventListener("input", () => {
   show("team-do", chosen !== null && teamName.value === chosen.name);
 });
 
-async function moveTeam(used, credential) {
-  const target = chosen;
-  if (target === null) {
-    return;
-  }
-  const typed = teamName.value;
-  const shown = document.getElementById("address").textContent;
-  teamKeep.disabled = true;
-  show("team-moving", true);
+async function moveTeam(fresh, attempt) {
+  const { target, typed } = attempt;
   const stop = (message) => {
-    show("team-moving", false);
-    teamKeep.disabled = false;
     problem(message);
     mover.renew();
   };
 
-  const fresh = await taken(used, credential, shown);
   if (fresh.pass === undefined) {
     return stop(fresh.message === messages.otherPasskey ? teamMessages.otherAccount : fresh.message);
   }
 
+  show("team-moving", true);
   const moved = target.purge
     ? await posted("/api/account/purge-team-now", { pass: fresh.pass, team: target.team, name: typed })
     : await posted("/api/account/restore-team", { pass: fresh.pass, team: target.team });
+  if (!attempt.current()) {
+    return;
+  }
   if (moved !== null && (moved.status === 200 || moved.status === 400)) {
-    show("team-moving", false);
     closeTeamQuestion();
     await read();
     if (moved.status === 200) {

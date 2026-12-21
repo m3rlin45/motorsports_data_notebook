@@ -57,6 +57,7 @@ function load({
   answers = {},
   create = async () => credential,
   get = async () => assertion,
+  nativeGet,
   signalled = [],
   birthDate = adult.birthDate,
   country = adult.country,
@@ -77,6 +78,10 @@ function load({
   const sent = [];
   const replaced = [];
   const went = [];
+  class CredentialsContainer {}
+  if (nativeGet !== undefined) {
+    CredentialsContainer.prototype.get = nativeGet;
+  }
   const context = {
     atob,
     btoa,
@@ -113,6 +118,7 @@ function load({
         get: (asked) => get(asked),
       },
     },
+    CredentialsContainer,
     PublicKeyCredential: {
       parseCreationOptionsFromJSON: (json) => ({ parsed: json }),
       parseRequestOptionsFromJSON: (json) => ({ parsedRequest: json }),
@@ -354,6 +360,29 @@ test("an address that has an account: its passkey is asked for, and the person i
   assert.deepEqual(holding(page, token), ["/api/invitation/open", "/api/invitation/accept"]);
   assert.equal(page.shown("joined"), false);
   assert.equal(page.shown("saved"), false);
+});
+
+test("an existing invite can retry with another device without opening registration", async () => {
+  const native = [];
+  const page = load({
+    hash: fromTheApp(), answers: withAccount(),
+    create: () => assert.fail("An existing account never registers a passkey"),
+    get: () => null,
+    nativeGet: (options) => { native.push(options.publicKey); return assertion; },
+  });
+  await settle();
+  page.press();
+  await settle();
+  assert.equal(page.text("save"), "Try another device");
+  assert.deepEqual(native, []);
+  assert.deepEqual(paths(page), ["/api/invitation/open"]);
+
+  page.press();
+  assert.deepEqual(structuredClone(native), [{ parsedRequest: assertionOptions, hints: ["security-key", "hybrid"] }]);
+  await settle();
+  assert.equal(page.text("save"), "Join team");
+  assert.equal(page.sent[1].body.ceremony, "c-1");
+  assert.deepEqual(page.went, [`${returnTo}#code=${code}&state=${state}`]);
 });
 
 test("joining with an existing account stands if the app sign-in code is refused", async () => {
