@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""Regenerate tire_pressure_calculator/Tests/Fixtures/python_predictions.json
+"""Regenerate tire_pressure_calculator/web/tests/fixtures/python_predictions.json
 against the current tire model (data/tire_dataset/tire_model.json).
 
-Run after retraining the tire model to keep the C# parity test in sync:
+Run after retraining the tire model to keep the JavaScript parity test in sync:
 
     uv run scripts/regen_tire_predict_fixture.py
 
-The case list mirrors the scenarios the C# `Predict_MatchesPythonOutputOnVendoredFixture`
-test cares about: dry/wet at multiple lap counts, a different track+car pair,
-and an explicit cold-tire-temp override. Each case also pins the provenance of
-the entry rows read (``sim`` / ``logged``), whether GSI's attribution shows, and
-a simulated pace curve's status, which both ports must reproduce.
+The cases cover dry and wet conditions at different lap counts, several track
+and car pairs, and an explicit cold tire temperature. Each case also pins the
+provenance of the entries read (``sim`` or ``logged``), whether GSI attribution
+shows, and the simulated pace curve's status.
 """
 
 from __future__ import annotations
@@ -29,7 +28,12 @@ from motorsports_data_notebook.tire_model.predict import (
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 FIXTURE_PATH = (
-    REPO_ROOT / "tire_pressure_calculator" / "Tests" / "Fixtures" / "python_predictions.json"
+    REPO_ROOT
+    / "tire_pressure_calculator"
+    / "web"
+    / "tests"
+    / "fixtures"
+    / "python_predictions.json"
 )
 
 # Each case is the input dict that lands in the fixture's "inputs" block

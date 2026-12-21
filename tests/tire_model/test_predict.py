@@ -1290,31 +1290,31 @@ def test_the_averaged_fallbacks_read_logged_rows_only() -> None:
     assert _lookup_lap_time(model, "track_a", "Nobody", "dry") == (90.0, 0, "global")
 
 
-def test_the_refactored_lookups_answer_as_before_on_the_committed_artifact() -> None:
-    """The one chain walker leaves every lookup's answer where it was: the
-    committed artifact reads as logged everywhere and its predictions match
-    the parity fixture the ports are pinned to."""
+def test_committed_model_matches_web_parity_fixture() -> None:
+    """The checked-in fixture matches the reference predictor on the deployed model."""
     from motorsports_data_notebook.tire_etl.paths import default_dataset_root
 
     path = default_dataset_root() / "tire_model.json"
     fixture = (
         Path(__file__).resolve().parents[2]
         / "tire_pressure_calculator"
-        / "Tests"
-        / "Fixtures"
+        / "web"
+        / "tests"
+        / "fixtures"
         / "python_predictions.json"
     )
-    if not path.exists() or not fixture.exists():
-        pytest.skip("no committed tire_model.json or parity fixture")
     model = json.loads(path.read_text())
-    if any("source" in r for r in model["g2_typ_by_track_car_cond"]):
-        pytest.skip("the committed artifact has simulated entries")
     for case in json.loads(fixture.read_text()):
         inputs = dict(case["inputs"])
         target = inputs.pop("target_hot_pressure_bar")
         got = predict_cold_pressure(
             target_hot_pressure_bar={c: target for c in CORNERS}, _model=model, **inputs
         )
-        for c in CORNERS:
-            assert got[c].cold_pressure_bar == case["corners"][c]["cold_pressure_bar"]
-            assert not got[c].uses_simulation and got[c].pace_status is None
+        for corner in CORNERS:
+            prediction = got[corner]
+            label = (case["label"], corner)
+            assert (
+                prediction.cold_pressure_bar == case["corners"][corner]["cold_pressure_bar"]
+            ), label
+            assert prediction.uses_simulation == case["uses_simulation"], label
+            assert prediction.pace_status == case["pace_status"], label

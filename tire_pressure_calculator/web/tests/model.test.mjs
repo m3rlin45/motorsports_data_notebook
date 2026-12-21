@@ -1,9 +1,8 @@
 // Model-logic tests for the web calculator. Run with:
 //   node --test tire_pressure_calculator/web/tests/
 //
-// The parity suite pins the JS port against the same Python-generated
-// fixture the C# tests use (Tests/Fixtures/python_predictions.json),
-// evaluated against the committed production model artifact.
+// The parity suite compares the JS port with the Python-generated predictions
+// in fixtures/python_predictions.json for the committed production model.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -16,11 +15,13 @@ import {
   CAR_K_X_MULTIPLIER,
 } from '../js/model.js';
 
+import { STRINGS, SUPPORTED_LANGUAGES } from '../js/strings.js';
+
 const readJson = (relPath) =>
   JSON.parse(readFileSync(new URL(relPath, import.meta.url), 'utf8'));
 
 const modelDto = readJson('../../../data/tire_dataset/tire_model.json');
-const fixture = readJson('../../Tests/Fixtures/python_predictions.json');
+const fixture = readJson('./fixtures/python_predictions.json');
 
 test('parity with Python predictor fixture', () => {
   const model = new TireModel(modelDto);
@@ -338,7 +339,7 @@ test('current tire temp moves the predicted hot temperature by the decayed start
   assert.ok(warm.coldPressureBar > base.coldPressureBar);
 });
 
-test('manual-mode adjusted hot temp matches TireCornerViewModel', () => {
+test('manual-mode adjustment scales the hot temperature', () => {
   // Adjustment is applied in Kelvin space, rounded to 0.1 °C.
   assert.equal(adjustedHotTempC(80, 0), 80);
   const expected = (80 + 273.15) * 1.05 - 273.15;
@@ -353,13 +354,12 @@ test('manual-mode cold pressure matches known values', () => {
   assert.equal(cornerColdPressureBar(1.8, -280, 20), 0);
 });
 
-test('roundTo uses banker\'s rounding like C# Math.Round', () => {
+test('roundTo rounds exact halves to even', () => {
   assert.equal(roundTo(0.5, 0), 0);
   assert.equal(roundTo(1.5, 0), 2);
   assert.equal(roundTo(2.5, 0), 2);
   assert.equal(roundTo(-2.5, 0), -2);
-  // Values not exactly representable round by their true double value,
-  // same as .NET Core's Math.Round.
+  // Values that are not exact halves round to the nearer value.
   assert.equal(roundTo(1.2345, 3), 1.234); // stored as 1.23449999…
   assert.equal(roundTo(80.05, 1), 80);     // stored as 80.04999…
   assert.equal(roundTo(80.15, 1), 80.2);   // stored as 80.15000000000000568…
@@ -386,7 +386,7 @@ test('car aliases resolve raw names to the pooled label', () => {
 // A synthetic v5 model whose 'Car' pools two raw cars, RawA and RawB:
 // RawA has its own dry entry at 'synth' (heat, lap time, pace curve,
 // out-lap), RawB has none; the pooled car also has a wet entry (heat and
-// lap time, no out-lap). Same numbers as the C# and Python tests.
+// lap time, no out-lap). Same numbers as the Python tests.
 function rawCarModel() {
   const dto = syntheticV5Model();
   dto.car_aliases = { RawA: 'Car', RawB: 'Car' };
@@ -820,8 +820,9 @@ test('the bundled artifact\'s entry_coverage is what the lookups answer', (t) =>
 test('the artifact\'s GSI attribution is the UI string', (t) => {
   const attribution = modelDto.simulation?.attribution;
   if (!attribution) { t.skip('the bundled artifact has no simulation block'); return; }
-  const strings = readJson('../../Core/Localization/strings.json');
-  for (const lang of ['en', 'ja']) assert.equal(strings[lang].GsiAttribution, attribution[lang], lang);
+  for (const lang of SUPPORTED_LANGUAGES) {
+    assert.equal(STRINGS[lang].GsiAttribution, attribution[lang], lang);
+  }
 });
 
 test('a saved pooled car is flagged for the hint only where its raw cars are offered', () => {

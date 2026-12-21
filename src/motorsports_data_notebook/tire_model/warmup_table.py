@@ -9,7 +9,7 @@ passes (see the plan / Model section), and writes two artifacts side-by-side:
 
 - ``data/tire_dataset/warmup_table.parquet`` — fast-load Python format.
 - ``data/tire_dataset/tire_model.json`` — schema-versioned JSON for the
-  predictor + future C# integration.
+  Python predictor and web calculator.
 
 The Python predictor reads either; the JSON is the canonical hand-off.
 """

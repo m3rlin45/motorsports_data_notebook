@@ -1,16 +1,39 @@
-// Guards against drift between the web app's strings and the .NET heads'
-// Core/Localization/strings.json — the two UIs must present identical text.
-
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 
-import { STRINGS, resolveLanguage } from '../js/strings.js';
+import { STRINGS, SUPPORTED_LANGUAGES, resolveLanguage } from '../js/strings.js';
 
-test('web strings match Core/Localization/strings.json exactly', () => {
-  const core = JSON.parse(readFileSync(
-    new URL('../../Core/Localization/strings.json', import.meta.url), 'utf8'));
-  assert.deepEqual(STRINGS, core);
+const REQUIRED_KEYS = [
+  'LanguageLabel', 'LanguageAuto', 'LanguageEnglish', 'LanguageJapanese',
+  'ModeLabel', 'ModeManual', 'ModePrediction', 'ModelUnavailable',
+  'CurrentTemp', 'TargetTempCorr', 'PredictedHotTemp', 'TargetBar', 'SetCold',
+  'ResetButton', 'Track', 'Car', 'Condition', 'LapWithinStint', 'Ambient',
+  'CloudCover', 'TargetLapTime', 'Compound', 'ConditionDry', 'ConditionWet',
+  'ConditionHint', 'TempAdjustZero', 'TempAdjustFormat', 'PredictedHotPrefix',
+  'LastUpdatedFormat', 'PreviewButton', 'SetupButton', 'ChartLapAxis', 'ChartOutLap',
+  'GsiAttribution', 'PaceOutsideSupport', 'PaceNoSolution', 'PickRawCarHint',
+];
+
+test('each supported language has the same keys and all required messages', () => {
+  assert.deepEqual(Object.keys(STRINGS).sort(), [...SUPPORTED_LANGUAGES].sort());
+  const keys = Object.keys(STRINGS.en).sort();
+  for (const lang of SUPPORTED_LANGUAGES) {
+    assert.deepEqual(Object.keys(STRINGS[lang]).sort(), keys, lang);
+    for (const key of keys) {
+      assert.ok(STRINGS[lang][key]?.trim(), `${lang}: ${key}`);
+    }
+  }
+  for (const key of REQUIRED_KEYS) assert.ok(Object.hasOwn(STRINGS.en, key), key);
+});
+
+test('Japanese translates the main controls and both languages keep format placeholders', () => {
+  for (const key of ['ModeManual', 'ResetButton', 'Track']) {
+    assert.notEqual(STRINGS.ja[key], STRINGS.en[key], key);
+  }
+  for (const lang of SUPPORTED_LANGUAGES) {
+    assert.match(STRINGS[lang].TempAdjustFormat, /\{0\}/);
+    assert.match(STRINGS[lang].LastUpdatedFormat, /\{0\}/);
+  }
 });
 
 test('language preference resolution', () => {

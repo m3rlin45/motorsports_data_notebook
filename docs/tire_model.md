@@ -1278,9 +1278,7 @@ P_hot_abs = target_hot_pressure_bar + 1.0
 P_cold    = P_hot_abs · (T_cold_K / T_hot_K) − 1.0
 ```
 
-Matches the C# tire-pressure calculator's convention exactly
-(`tire_pressure_calculator/Core/ViewModels/TireCornerViewModel.cs:77-89`)
-so round-trip is bit-identical within float rounding. **Note `T_cold` uses
+The web calculator applies the same inversion in `web/js/model.js`. **Note `T_cold` uses
 `T_air` only, not the road-blended `T_eff`** — cold tires sitting in the
 pits aren't being cooled by hot asphalt; they equilibrate to whatever air
 they're sitting in.
@@ -1326,7 +1324,7 @@ tables again per raw car (`*_by_track_raw_car_cond`, §2.7), from the pooled
 entries' own builders on each raw car's laps alone (the pace curve through
 the pooled car's shares). A raw car has a row only where it has its own heat
 at the cell; its lap time, curve and out-lap come with it. The lookups
-(`predict._entry_row`, the web and C# ports alike) walk the condition chain
+(`predict._entry_row` in Python and its JavaScript port) walk the condition chain
 and at each step read the raw car's own row before the pooled car's, so the
 condition comes first: a KK-F wet session with no KK-F wet entry reads the
 FJ wet entry, not the KK-F dry one. Each table walks the chain alone, so an
@@ -1397,10 +1395,10 @@ difference; MDE = 2.8 × 0.06 × the rms change in predictions, #386):
 **Decision.** On by the owner (2026-11-26: "ok, do it with the retrain"),
 by the gate written beforehand, which passed; the gain is under what the
 holdout resolves. Until a retrain writes the tables nothing changes. After
-one, the raw names read their own entries in every predictor (the Python
-CLI, the web and C# ports, the parity fixture's KK-SII cases), and the
-calculators' car picker lists the raw cars (Inferno 86, KK-F, KK-F-V2,
-KK-SII) in place of the FJ; a saved FJ keeps working on the pooled entries
+one, the raw names read their own entries in the Python and web predictors
+(pinned by the parity fixture's KK-SII cases), and the web car picker lists the
+raw cars (Inferno 86, KK-F, KK-F-V2, KK-SII) in place of the FJ. A saved FJ
+keeps working on the pooled entries
 and stays in the list while it is selected; an artifact without the tables
 lists the pooled cars as before. The constants and the prefills (compounds,
 corner defaults, hot-pressure targets) resolve a raw name to the FJ.
@@ -1952,9 +1950,8 @@ Config + provenance:
 
 Typical file size: tens of KB. Diff-friendly — when new sessions land, the
 artifact updates in lockstep and the JSON diff shows reviewers exactly which
-buckets gained samples or changed coefficients. All three calculators read
-this same file: the Python CLI, the C# Avalonia heads (embedded at build),
-and the static web app (fetched at deploy).
+buckets gained samples or changed coefficients. The Python CLI and static
+web app use this same fitted artifact. The web build copies it into the site.
 
 ### 2.10 Target lap time: the simulated faster lap
 
@@ -2036,8 +2033,7 @@ without compound support ignore the table).
 
 Prediction: ``predict_cold_pressure(compound=...)`` (CLI ``--compound``)
 swaps in the compound K on every corner (``predict._lookup_compound_k``,
-``lookupCompoundK`` in the web app, ``TireModel.LookupCompoundK`` in C#), in
-this order: the compound's own K of the condition; in the wet, the car's
+``lookupCompoundK`` in the web app), in this order: the compound's own K of the condition; in the wet, the car's
 fitted wet K (a ``K_buckets`` entry, not a prior) times the compound's
 multiplier (1 without one), source ``(car, compound, corner, wet,
 car_k_x_multiplier)`` with the car bucket's stderr and sample count; then
@@ -7377,8 +7373,8 @@ is driven.
   model and the solver and drives the lap it is asked for: at the lap
   time typed in (the knob solved for it), or at the car's fed use where
   none is typed, with the out-lap driven from the pit exit's join; the
-  heat chain then runs on that lap. In the browser this is the solver
-  ported to JavaScript (and to C# for the desktop and Android heads).
+  heat chain then runs on that lap. The browser implementation would
+  require porting the solver to JavaScript.
 
 What B can take that A cannot, and so where the two can differ beyond
 A's interpolation (0.9 % of a tyre's heat at most between knots, 0.24
@@ -7931,7 +7927,7 @@ direct solve.
   - The Python commit carries the code, the export and the tests, with
     `tire_model.json` untouched. predict.py reads today's artifact as
     before, pinned to the parity fixture by
-    `test_the_refactored_lookups_answer_as_before_on_the_committed_artifact`.
+    `test_committed_model_matches_web_parity_fixture`.
   - The calculators' commit carries the ports, which read `source` in the
     §9 order, the artifact regenerated with simulated entries, and the
     parity fixture.
@@ -8554,13 +8550,12 @@ In rough priority order:
 
 ### v2 — calculator integration (done)
 
-The committed `tire_model.json` was the integration hand-off, and all
-three planned pieces shipped: a versioned loader on the C# side
-(`Core/Services/Modeling/TireModelLoader.cs`, plus the same in
-`web/js/model.js`), prediction-panel inputs (track → car → tire →
-condition → lap → ambient → cloud → target lap time), and model-driven
-prefill of the corner-card targets from
-`corner_defaults_by_car_corner_cond` (still overridable).
+The web calculator has a versioned loader in `web/js/model.js`, a prediction
+panel (track → car → tire → condition → lap → ambient → cloud → target lap
+time), and editable corner targets prefilled from
+`corner_defaults_by_car_corner_cond`. The Python predictor is the reference
+for the JavaScript model. Regenerate its fixture and run `just tire-web-test`
+after prediction changes or retraining.
 
 ## 6. CLI reference
 
@@ -8655,7 +8650,7 @@ two-node pressure/tread residuals, and the fitted constants per fold. See
 | `data/tire_dataset/tire_model.json` | The committed fitted artifact (diff-friendly) |
 | `data/tire_dataset/tire_compounds.yaml` | Human-curated compound history: per-session `compound:`, `wheel_sets`, `condition_seeds` |
 | `data/tire_dataset/sensor_blacklist.yaml` | Human-curated list of broken (session, corner) channels |
-| `scripts/regen_tire_predict_fixture.py` | Regenerates the Python-parity fixture pinned by the C# and web test suites |
+| `scripts/regen_tire_predict_fixture.py` | Regenerates the Python-to-JavaScript fixture in `tire_pressure_calculator/web/tests/fixtures/` |
 | `tests/tire_model/test_energy_balance.py` | Physics functions in isolation |
 | `tests/tire_model/test_warmup_table.py` | Lookup builders, anchors, blacklist, pace scaling on synthetic laps |
 | `tests/tire_model/test_compound_infer.py` | EM recovery on synthetic mixtures: pinned labels, latent posteriors, forced selection |
