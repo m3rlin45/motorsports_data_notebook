@@ -526,6 +526,18 @@ async function posted(path, body) {
   }
 }
 
+// Close the confirmation and refresh the state before the user can initiate a new change.
+async function reportProtection(answered, close) {
+  const message = protectionFailure(answered);
+  if (message === null) {
+    return false;
+  }
+  close?.();
+  await read();
+  problem(message);
+  return true;
+}
+
 async function leave(fresh, attempt) {
   const { view, typed, shown } = attempt;
   if (fresh.pass === undefined) {
@@ -559,6 +571,9 @@ async function leave(fresh, attempt) {
     closeQuestion();
     ended(view !== null);
     problem(messages.notDeleted);
+    return;
+  }
+  if (await reportProtection(deleted, closeQuestion)) {
     return;
   }
   problem(messages.unavailable);
@@ -891,6 +906,9 @@ async function removeIt(fresh, attempt) {
     await refused(messages.notRemoved);
     return;
   }
+  if (await reportProtection(answered)) {
+    return;
+  }
   problem(messages.unavailable);
 }
 
@@ -1185,6 +1203,9 @@ async function made(used, creating) {
     await read();
     return;
   }
+  if (await reportProtection(finished)) {
+    return;
+  }
   const going = finished !== null && finished.status === 400 ? await read() : true;
   problem(going ? messages.notSaved : `${messages.notSaved} ${messages.ended}`);
 }
@@ -1357,6 +1378,9 @@ async function moveTeam(fresh, attempt) {
     } else {
       problem(teamMessages.notMoved);
     }
+    return;
+  }
+  if (await reportProtection(moved, closeTeamQuestion)) {
     return;
   }
   stop(messages.unavailable);
