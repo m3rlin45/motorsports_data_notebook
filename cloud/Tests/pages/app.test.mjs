@@ -36,6 +36,17 @@ function node(tag, attributes = "") {
     hidden: /\shidden\b/.test(attributes),
     disabled: false,
     textContent: "",
+    children: [],
+    attributes: {},
+    append(...children) {
+      this.children.push(...children);
+    },
+    replaceChildren(...children) {
+      this.children = children;
+    },
+    setAttribute(name, value) {
+      this.attributes[name] = value;
+    },
     className: /\bclass="([^"]+)"/.exec(attributes)?.[1] ?? "",
     href: /\bhref="([^"]+)"/.exec(attributes)?.[1] ?? "",
     addEventListener(type, listener) {
@@ -65,6 +76,8 @@ class Server {
   made = 0;
 
   role = "owner";
+  uploadsEnabled = undefined;
+  upload = null;
 
   code(team, challenge) {
     const code = padded(`code${++this.made}`);
@@ -104,7 +117,10 @@ class Server {
       return [401];
     }
     if (path === "/api/session/read") {
-      return [200, { team: { id: "t", name: session.team }, person: { id: "p", name: "Ada Owner" }, role: this.role }];
+      return [200, { team: { id: "t", name: session.team }, person: { id: "p", name: "Ada Owner" }, role: this.role, uploadsEnabled: this.uploadsEnabled }];
+    }
+    if (path.startsWith("/api/upload/")) {
+      return this.upload(path, body);
     }
     session.live = false;
     browser.cookie = null;
@@ -188,6 +204,8 @@ class Browser {
   storing = true;
   subtle = true;
   digestFails = false;
+  storagePut = null;
+  holdRetryTimers = false;
 
   tab() {
     const tab = new Tab(this);
@@ -293,12 +311,16 @@ function load(tab, name, hash) {
   const found = elements(read(`${name}.html`));
   const windowListeners = {};
   const documentListeners = {};
+  const timers = new Map();
   const page = {
     name,
     found,
     loadedWith: browser.mark,
     sent: [],
     bodies: [],
+    storageSent: [],
+    retryDelays: [],
+    timers,
     replaced: [],
     reloads: 0,
     document: null,
@@ -324,6 +346,7 @@ function load(tab, name, hash) {
     });
   page.document = {
     visibilityState: "visible",
+    createElement: (tag) => node(tag),
     getElementById(id) {
       const element = found.get(id);
       if (element === undefined) {
@@ -341,6 +364,23 @@ function load(tab, name, hash) {
     URL,
     URLSearchParams,
     TextEncoder,
+    AbortController,
+    setTimeout(callback, delay) {
+      const timer = {};
+      page.retryDelays.push(delay);
+      timers.set(timer, callback);
+      if (!browser.holdRetryTimers) {
+        setImmediate(() => {
+          const fire = timers.get(timer);
+          timers.delete(timer);
+          fire?.();
+        });
+      }
+      return timer;
+    },
+    clearTimeout(timer) {
+      timers.delete(timer);
+    },
     crypto: !browser.subtle
       ? { getRandomValues: crypto.getRandomValues }
       : browser.digestFails
@@ -373,6 +413,10 @@ function load(tab, name, hash) {
       (windowListeners[type] ??= []).push(listener);
     },
     async fetch(path, init) {
+      if (/^https:\/\//.test(path)) {
+        page.storageSent.push({ path, init });
+        return browser.storagePut(path, init);
+      }
       const mark = init.headers["X-Inferno-Session"] ?? null;
       page.sent.push({ path, mark });
       page.bodies.push(init.body);
@@ -391,6 +435,9 @@ function load(tab, name, hash) {
   context.window = context;
   vm.createContext(context);
   vm.runInContext(read("session.js"), context, { filename: "session.js" });
+  if (name === "index") {
+    vm.runInContext(read("upload.js"), context, { filename: "upload.js" });
+  }
   vm.runInContext(read(name === "index" ? "app.js" : `${name}.js`), context, { filename: `${name}.js` });
   return page;
 }
@@ -885,4 +932,315 @@ test("Team is not offered to a driver or a viewer, and goes away when the page i
   await settle();
   assert.equal(tab.page.shown("signed-out"), true);
   assert.equal(tab.page.shown("members"), false);
+});
+
+const uploadId = "00000000-0000-0000-0000-000000000001";
+const uploadUrl = "https://storage.googleapis.com/fixture-bucket/object?upload_id=test";
+const uploading = { id: uploadId, status: "uploading", url: uploadUrl };
+const stored = { id: uploadId, status: "stored" };
+
+function storageResponse(status, range = null) {
+  return { status, headers: new Headers(range === null ? {} : { Range: range }) };
+}
+
+async function signedInForUploads(browser) {
+  const tab = browser.tab();
+  tab.go("index");
+  await settle();
+  assert.equal(tab.page.shown("uploads"), false);
+  await signIn(tab, "Alpha Racing");
+  return tab;
+}
+
+function chooseFiles(page, files) {
+  const input = page.found.get("upload-input");
+  input.files = files;
+  input.fire("change");
+  assert.equal(input.value, "");
+}
+
+function uploadRows(page) {
+  return page.found.get("upload-files").children.map(({ children: [name, status, progress, retry] }) => ({ name, status, progress, retry }));
+}
+
+function uploadRequests(page) {
+  return page.sent.flatMap((request, i) => request.path.startsWith("/api/upload/") ? [{ ...request, body: JSON.parse(page.bodies[i]) }] : []);
+}
+
+test("the upload controls appear only for a team session explicitly enabled by the service", async () => {
+  for (const enabled of [undefined, false, "true", true]) {
+    const browser = new Browser();
+    browser.server.uploadsEnabled = enabled;
+    const tab = await signedInForUploads(browser);
+    const page = tab.page;
+    assert.equal(page.shown("uploads"), enabled === true);
+    assert.equal(page.text("upload-team"), enabled === true ? "Alpha Racing" : "");
+    if (enabled !== true) {
+      chooseFiles(page, [new File(["file"], "upload.XRK")]);
+      await settle();
+      assert.deepEqual(uploadRequests(page), []);
+    }
+    page.click("sign-out");
+    await settle();
+    assert.equal(page.shown("uploads"), false);
+    assert.equal(page.text("upload-team"), "");
+  }
+});
+
+test("file choice and drop hash valid files, report duplicates and reject invalid selections locally", async () => {
+  const browser = new Browser();
+  browser.server.uploadsEnabled = true;
+  browser.server.upload = (path, body) => path.endsWith("/commit") || body.name === "duplicate.XRZ" ? [200, stored] : [200, uploading];
+  browser.storagePut = (url, request) => {
+    assert.equal(url, uploadUrl);
+    assert.equal(request.method, "PUT");
+    assert.equal(request.credentials, "omit");
+    assert.equal(request.referrerPolicy, "no-referrer");
+    assert.equal(request.headers["Content-Type"], "application/octet-stream");
+    assert.deepEqual(Object.keys(request.headers), ["Content-Range", "Content-Type"]);
+    return storageResponse(request.headers["Content-Range"].startsWith("bytes *") ? 308 : 200);
+  };
+  const tab = await signedInForUploads(browser);
+  const page = tab.page;
+  const file = new File(["file bytes"], "<b>race.xrk", { lastModified: 1234 });
+  chooseFiles(page, [file, new File(["duplicate"], "duplicate.XRZ"), new File([], "empty.xrk"), new File(["other"], "photo.png"), { name: "too-large.xrk", size: 256 * 1024 * 1024 + 1 }]);
+  await settle();
+  let prevented = false;
+  page.found.get("upload-drop").fire("drop", {
+    preventDefault() { prevented = true; },
+    dataTransfer: { files: [new File(["run"], "drop.XRK")] },
+  });
+  await settle();
+  assert.equal(prevented, true);
+  const rows = uploadRows(page);
+  assert.deepEqual(rows.map((row) => row.status.textContent), ["Stored", "Already stored", "Select a nonempty XRK or XRZ file.", "Select a nonempty XRK or XRZ file.", "This file exceeds the 256 MiB limit.", "Stored"]);
+  assert.equal(rows[0].name.textContent, file.name);
+  assert.equal(rows[0].progress.value, file.size);
+  assert.equal(rows[1].retry.hidden, true);
+  assert.deepEqual(uploadRequests(page).map((request) => request.path), ["/api/upload/init", "/api/upload/commit", "/api/upload/init", "/api/upload/init", "/api/upload/commit"]);
+  assert.deepEqual(uploadRequests(page)[0].body, { name: file.name, size: file.size, sha256: createHash("sha256").update("file bytes").digest("hex"), modifiedMs: 1234 });
+  assert.deepEqual(uploadRequests(page)[1].body, { id: uploadId });
+  assert.equal(page.storageSent.length, 4);
+  sentOnlyItsOwnMark(tab);
+});
+
+test("automatic retry probes the confirmed storage offset, then repeats only commit if its response was lost", async () => {
+  const browser = new Browser();
+  browser.server.uploadsEnabled = true;
+  let commits = 0;
+  browser.server.upload = (path) => {
+    if (path.endsWith("/init")) return [200, uploading];
+    if (++commits === 1) throw new TypeError("lost commit");
+    return [200, stored];
+  };
+  const file = new File([new Uint8Array(8 * 1024 * 1024 + 1)], "race.xrk");
+  let calls = 0;
+  const received = 256 * 1024;
+  browser.storagePut = (url, { headers, body }) => {
+    switch (++calls) {
+      case 1:
+        assert.equal(headers["Content-Range"], `bytes */${file.size}`);
+        return storageResponse(308);
+      case 2:
+        assert.equal(headers["Content-Range"], `bytes 0-${8 * 1024 * 1024 - 1}/${file.size}`);
+        throw new TypeError("connection lost");
+      case 3:
+        assert.equal(headers["Content-Range"], `bytes */${file.size}`);
+        return storageResponse(308, `bytes=0-${received - 1}`);
+      case 4:
+        assert.equal(headers["Content-Range"], `bytes ${received}-${file.size - 1}/${file.size}`);
+        assert.equal(body.size, file.size - received);
+        return storageResponse(200);
+      default: assert.fail("An unexpected transfer was attempted");
+    }
+  };
+  const tab = await signedInForUploads(browser);
+  const page = tab.page;
+  chooseFiles(page, [file]);
+  await settle();
+  const row = uploadRows(page)[0];
+  assert.deepEqual(page.retryDelays, [1000, 2000]);
+  assert.equal(row.progress.value, file.size);
+  assert.equal(commits, 2);
+  assert.equal(row.status.textContent, "Stored");
+  assert.equal(row.retry.hidden, true);
+  assert.equal(calls, 4);
+  assert.deepEqual(uploadRequests(page).map((request) => request.path), ["/api/upload/init", "/api/upload/commit", "/api/upload/commit"]);
+  sentOnlyItsOwnMark(tab);
+});
+
+test("a lost final data response resumes by finding the completed object and committing it", async () => {
+  const browser = new Browser();
+  browser.server.uploadsEnabled = true;
+  browser.server.upload = (path) => path.endsWith("/init") ? [200, uploading] : [200, stored];
+  let calls = 0;
+  browser.storagePut = () => {
+    if (++calls === 1) return storageResponse(308);
+    if (calls === 2) throw new TypeError("lost data response");
+    assert.equal(calls, 3);
+    return storageResponse(200);
+  };
+  const tab = await signedInForUploads(browser);
+  chooseFiles(tab.page, [new File(["race"], "race.xrk")]);
+  await settle();
+  const row = uploadRows(tab.page)[0];
+  assert.deepEqual(tab.page.retryDelays, [1000]);
+  assert.equal(row.status.textContent, "Stored");
+  assert.equal(calls, 3);
+  assert.deepEqual(uploadRequests(tab.page).map((request) => request.path), ["/api/upload/init", "/api/upload/commit"]);
+});
+
+test("an invalid upload URI and a quota refusal are shown without revealing their response bodies", async () => {
+  const browser = new Browser();
+  browser.server.uploadsEnabled = true;
+  browser.server.upload = (path, body) => body.name === "invalid.xrk"
+    ? [200, { ...uploading, url: "https://storage.googleapis.com.example.test/?upload_id=private" }]
+    : [413, { error: "private response" }];
+  const tab = await signedInForUploads(browser);
+  chooseFiles(tab.page, [new File(["race"], "invalid.xrk"), new File(["race"], "quota.xrk")]);
+  await settle();
+  const [invalid, quota] = uploadRows(tab.page);
+  assert.match(invalid.status.textContent, /invalid session/);
+  assert.match(quota.status.textContent, /storage limit/);
+  assert.equal(invalid.retry.hidden, false);
+  assert.equal(quota.retry.hidden, false);
+  assert.equal(tab.page.storageSent.length, 0);
+  assert.deepEqual(tab.page.retryDelays, []);
+});
+
+test("changing team in another tab aborts outstanding storage requests and prevents commit or stale retries", async () => {
+  const browser = new Browser();
+  browser.server.uploadsEnabled = true;
+  browser.server.upload = () => [200, uploading];
+  let release;
+  browser.storagePut = () => new Promise((resolve) => { release = resolve; });
+  const first = await signedInForUploads(browser);
+  const page = first.page;
+  chooseFiles(page, [new File(["file"], "race.xrk")]);
+  await settle();
+  assert.equal(page.storageSent.length, 1);
+  const row = uploadRows(page)[0];
+  const signal = page.storageSent[0].init.signal;
+  const other = browser.tab();
+  other.go("index");
+  await settle();
+  other.page.click("sign-out");
+  await settle();
+  await signIn(other, "Bravo Racing");
+  assert.equal(signal.aborted, true);
+  release(storageResponse(200));
+  row.retry.fire("click");
+  chooseFiles(page, [new File(["file"], "stale.xrk")]);
+  await settle();
+  assert.deepEqual(uploadRequests(page).map((request) => request.path), ["/api/upload/init"]);
+  assert.equal(page.storageSent.length, 1);
+  assert.equal(page.shown("uploads"), false);
+  assert.equal(first.page.text("upload-team"), "Bravo Racing");
+  assert.deepEqual(uploadRows(first.page), []);
+});
+
+test("only the main home document allows connections to the Cloud Storage endpoint", () => {
+  const { hosting } = JSON.parse(readFileSync(new URL("../../firebase.json", import.meta.url), "utf8"));
+  for (const site of hosting) {
+    for (const rule of site.headers) {
+      const policy = rule.headers.find(({ key }) => key === "Content-Security-Policy").value;
+      const connect = policy.split("; ").find((directive) => directive.startsWith("connect-src "));
+      if (site.target === "server" && rule.source === "/") {
+        assert.equal(connect, "connect-src 'self' https://storage.googleapis.com");
+      } else if (connect !== undefined) {
+        assert.equal(connect, "connect-src 'self'");
+      }
+      assert.match(policy, /worker-src 'none'/);
+      assert.equal(rule.headers.find(({ key }) => key === "Service-Worker-Allowed").value, "/no-service-worker/");
+    }
+  }
+});
+
+test("completed chunks advance progress only as storage acknowledges bytes", async () => {
+  const browser = new Browser();
+  browser.server.uploadsEnabled = true;
+  browser.server.upload = (path) => path.endsWith("/init") ? [200, uploading] : [200, stored];
+  const chunk = 8 * 1024 * 1024;
+  const file = new File([new Uint8Array(chunk + 1)], "race.xrk");
+  let release;
+  const ranges = [];
+  browser.storagePut = (url, { headers }) => {
+    ranges.push(headers["Content-Range"]);
+    if (ranges.length === 1) return storageResponse(308);
+    if (ranges.length === 2) return storageResponse(308, `bytes=0-${chunk - 1}`);
+    return new Promise((resolve) => { release = resolve; });
+  };
+  const tab = await signedInForUploads(browser);
+  chooseFiles(tab.page, [file]);
+  await settle();
+  const row = uploadRows(tab.page)[0];
+  assert.equal(row.progress.value, chunk);
+  assert.equal(row.status.textContent, "Uploading 99%");
+  assert.deepEqual(ranges, [`bytes */${file.size}`, `bytes 0-${chunk - 1}/${file.size}`, `bytes ${chunk}-${chunk}/${file.size}`]);
+  release(storageResponse(200));
+  await settle();
+  assert.equal(row.progress.value, file.size);
+  assert.equal(row.status.textContent, "Stored");
+});
+
+for (const phase of ["init", "storage", "commit"]) {
+  test(`transient ${phase} refusals back off twice, then allow a manual retry`, async () => {
+    const browser = new Browser();
+    browser.server.uploadsEnabled = true;
+    // Three transient refusals exhaust automatic retry. An explicit retry starts another budget.
+    const failures = [429, 503, 500, 429];
+    let attempts = 0;
+    browser.server.upload = (path) => {
+      if (path.endsWith(`/${phase}`) && attempts < failures.length) {
+        return [failures[attempts++]];
+      }
+      return [200, path.endsWith("/init") ? uploading : stored];
+    };
+    browser.storagePut = (url, { headers }) => {
+      if (phase === "storage" && attempts < failures.length) {
+        return storageResponse(failures[attempts++]);
+      }
+      return storageResponse(headers["Content-Range"].startsWith("bytes *") ? 308 : 200);
+    };
+    const tab = await signedInForUploads(browser);
+    const page = tab.page;
+    chooseFiles(page, [new File(["race"], "race.xrk")]);
+    await settle();
+    const row = uploadRows(page)[0];
+    assert.deepEqual(page.retryDelays, [1000, 2000]);
+    assert.equal(attempts, 3);
+    assert.equal(row.retry.hidden, false);
+    assert.match(row.status.textContent, /Retry/);
+    row.retry.fire("click");
+    await settle();
+    assert.deepEqual(page.retryDelays, [1000, 2000, 1000]);
+    assert.equal(attempts, 4);
+    assert.equal(row.status.textContent, "Stored");
+    assert.equal(row.retry.hidden, true);
+    const paths = uploadRequests(page).map(({ path }) => path);
+    assert.equal(paths.filter((path) => path.endsWith("/init")).length, phase === "init" ? 5 : 1);
+    assert.equal(paths.filter((path) => path.endsWith("/commit")).length, phase === "commit" ? 5 : 1);
+    assert.equal(page.storageSent.length, phase === "storage" ? 6 : 2);
+  });
+}
+
+test("sign-out cancels a scheduled upload retry before it can run", async () => {
+  const browser = new Browser();
+  browser.server.uploadsEnabled = true;
+  browser.holdRetryTimers = true;
+  browser.server.upload = () => [503];
+  const tab = await signedInForUploads(browser);
+  const page = tab.page;
+  chooseFiles(page, [new File(["race"], "race.xrk")]);
+  await settle();
+  const row = uploadRows(page)[0];
+  assert.deepEqual(page.retryDelays, [1000]);
+  assert.equal(page.timers.size, 1);
+  assert.equal(row.retry.hidden, true);
+  assert.match(row.status.textContent, /Retrying in 1 second/);
+  page.click("sign-out");
+  await settle();
+  assert.equal(page.shown("uploads"), false);
+  assert.equal(page.timers.size, 0);
+  assert.deepEqual(uploadRequests(page).map(({ path }) => path), ["/api/upload/init"]);
 });

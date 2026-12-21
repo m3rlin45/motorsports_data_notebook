@@ -609,7 +609,10 @@ public sealed class SignInPagesTests
             ["**/*.@(js|css)", "/", "/invited", "/signed-in"],
             rules.Skip(1).Select(rule => rule.GetProperty("source").GetString()).Order(StringComparer.Ordinal)
         );
-        Assert.All(rules.Skip(1), rule => Assert.Equal(PageHeaders, HeadersOf(rule)));
+        // Only the home page transfers files directly to Cloud Storage.
+        var uploadHeaders = PageHeaders.ToArray();
+        uploadHeaders[0] = ("Content-Security-Policy", Policy.Replace("connect-src 'self'", "connect-src 'self' https://storage.googleapis.com", StringComparison.Ordinal));
+        Assert.All(rules.Skip(1), rule => Assert.Equal(rule.GetProperty("source").GetString() == "/" ? uploadHeaders : PageHeaders, HeadersOf(rule)));
         Assert.Contains("; worker-src 'none';", Policy, StringComparison.Ordinal);
         Assert.Equal(
             ["/", "/invited", "/signed-in"],

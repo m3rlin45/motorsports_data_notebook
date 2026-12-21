@@ -23,7 +23,7 @@ const markKey = "inferno.session.mark";
 // A request to the web server, as every route of its API takes one. The cookie travels with it
 // (credentials "same-origin"); the browser adds the Origin header the server checks. The body of
 // an answer other than 200 is not read: a refusal says nothing of why.
-async function post(path, body, mark = null) {
+async function post(path, body, mark = null, signal = undefined) {
   const headers = { "Content-Type": "application/json", "X-Inferno": "1" };
   if (mark !== null) {
     headers["X-Inferno-Session"] = mark;
@@ -34,6 +34,7 @@ async function post(path, body, mark = null) {
     body: JSON.stringify(body),
     credentials: "same-origin",
     cache: "no-store",
+    signal,
   });
   return { status: response.status, body: response.ok ? await response.json() : null };
 }
@@ -83,9 +84,10 @@ function reload() {
   }
 }
 
-function watchMark(current) {
+function watchMark(current, beforeReload = () => {}) {
   const check = () => {
     if (markMoved(current())) {
+      beforeReload();
       reload();
     }
   };
