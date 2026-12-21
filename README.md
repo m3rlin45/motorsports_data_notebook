@@ -1,115 +1,46 @@
 # Inferno Racing Notebook Analysis
 
-Analyze AiM motorsports telemetry data in your browser — no software installation required.
+[Open the analysis tool](https://analysis-preview.inferno.racing/) and
+load an AiM `.xrk` or `.xrz` file. Start with Basics for lap times,
+driver inputs and GPS maps. Tire Analysis shows temperatures by corner.
+Track Analysis detects turns, braking and acceleration zones.
+Consistency Analysis compares braking points, speed and throttle by lap.
 
-## 🏁 Get Started Now
+[JupyterLite](https://jupyterlite.readthedocs.io/) runs Python locally
+with [Pyodide](https://pyodide.org/). Files and calculations stay in
+your browser. IndexedDB preserves work between visits. If notebooks
+fail to load, back up your work before using **Help → Clear Browser
+Data** and refreshing. Clearing storage removes local changes.
 
-**[Launch the Analysis Tool →](https://analysis-preview.inferno.racing/)**
+[Open the tire pressure calculator](https://tires.inferno.racing/)
+for manual cold pressures or per-corner predictions by circuit, car,
+compound, condition and pace.
 
-Upload your `.xrk` or `.xrz` files and start analyzing immediately.
+## Local development
 
-**[Open the web Tire Pressure Calculator →](https://tires.inferno.racing/)**
+Install Python 3.12+, [uv](https://docs.astral.sh/uv/getting-started/installation/)
+and [just](https://github.com/casey/just#installation). Use `just run`
+for an existing workspace. **`just run-clean` replaces the contents
+of `workspace/` with template files.**
 
-Cold tire pressures from target hot pressure and temperature — manually via Gay-Lussac, or predicted per corner by the fitted tire warmup model (track, car, tire compound, condition, target lap time).
-
----
-
-## How It Works
-
-This tool runs entirely in your browser using [JupyterLite](https://jupyterlite.readthedocs.io/) and [Pyodide](https://pyodide.org/) (Python compiled to WebAssembly).
-
-### Storage & Privacy
-
-- **Your data stays local**: All files and computations happen in your browser — nothing is uploaded to any server
-- **Browser storage**: Your notebooks and data files are saved in your browser's IndexedDB storage
-- **Persistent between sessions**: Your work persists until you clear browser data
-
-### Troubleshooting
-
-If you experience issues (notebooks not loading, kernel crashes, etc.), try clearing your browser storage:
-
-1. In JupyterLite, go to **Help** → **Clear Browser Data**
-2. Refresh the page
-
----
-
-## Included Notebooks
-
-### 📊 Basics
-Load telemetry data, view lap times, and visualize speed and driver inputs on GPS track maps.
-
-### 🛞 Tire Analysis
-Visualize tire temperature distribution across all four tires with heatmaps, correlated with speed, G-forces, and driver inputs.
-
-### 🏎️ Track Analysis
-Automatically detect corners, braking zones, and acceleration zones from GPS data. View color-coded track segmentation.
-
-### 📈 Consistency Analysis
-Measure lap-to-lap variation in braking points, corner speeds, and throttle application with box plots and summary statistics.
-
----
-
-## Local Development
-
-For contributors or advanced users who want to run locally or modify the code.
-
-### Prerequisites
-
-- Python 3.12+
-- [uv](https://docs.astral.sh/uv/getting-started/installation/)
-- [just](https://github.com/casey/just#installation)
-
-### Setup
-
-```bash
-# Install dependencies
-uv sync --extra app
-
-# Install dev dependencies (linting, type checking)
+~~~sh
 uv sync --extra app --group dev
-
-# Start JupyterLab with the workspace
 just run-clean
-```
+~~~
 
-### Code Quality
+Run `just check` for tests and source and notebook checks. Individual targets include
+`lint`, `typecheck`, `lint-notebooks` and `typecheck-notebooks`.
+Use `just format` and `just format-notebooks` to format.
 
-This project uses [Black](https://black.readthedocs.io/) for formatting and [mypy](https://mypy.readthedocs.io/) for type checking.
+For a local JupyterLite build and preview run
 
-```bash
-# Run all checks (linting + type checking for source and notebooks)
-just check
-
-# Format code
-just format            # Format source files
-just format-notebooks  # Format notebooks
-
-# Individual checks
-just lint              # Check source formatting
-just typecheck         # Type check source files
-just lint-notebooks    # Check notebook formatting
-just typecheck-notebooks  # Type check notebooks
-```
-
-These checks run automatically on all PRs and pushes to `master` via GitHub Actions.
-
-### Building the JupyterLite Site
-
-```bash
-# Install JupyterLite dependencies
+~~~sh
 uv sync --extra app --extra jupyterlite
-
-# Build and serve locally
 just build-and-serve-lite
-```
+~~~
 
-### Pyodide Wheels
+The build packages this project's pure-Python wheel. PyPI supplies the
+Pyodide wheels for libxrk and libibt. Update parser dependencies in
+`pyproject.toml` and `uv.lock` and rebuild with `just cs-native`.
 
-`libxrk` and `libibt` publish Pyodide (wasm) wheels directly to PyPI — there
-is nothing to cross-compile locally. The site build only packages this
-project's own pure-Python wheel; upgrading a parser is a version bump in
-`pyproject.toml` plus `uv lock --upgrade`.
-
----
-
-Licensed under the terms in `LICENSE`.
+See [LICENSE](LICENSE).

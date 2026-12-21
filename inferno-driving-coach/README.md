@@ -1,12 +1,8 @@
 # inferno-driving-coach
 
-MCP server for motorsports telemetry coaching. Analyzes AIM (XRK/XRZ) and iRacing (IBT) telemetry data to produce structured session reports with corner consistency analysis, braking analysis, G utilization, and actionable improvement areas.
-
-## Installation
-
-### Claude Desktop
-
-Add to your `claude_desktop_config.json`:
+Run `uvx inferno-driving-coach` for MCP telemetry coaching. Add this
+entry to Claude Desktop's `claude_desktop_config.json` or Claude Code's
+project or global MCP settings.
 
 ```json
 {
@@ -19,54 +15,19 @@ Add to your `claude_desktop_config.json`:
 }
 ```
 
-### Claude Code
+## Tools and prompts
 
-Add to your project or global settings:
-
-```json
-{
-  "mcpServers": {
-    "inferno-driving-coach": {
-      "command": "uvx",
-      "args": ["inferno-driving-coach"]
-    }
-  }
-}
-```
-
-## Tools
-
-### `analyze_session`
-
-Run full session analysis on telemetry files. Produces a structured report with:
-
-- Lap times and consistency metrics
-- Corner-by-corner consistency analysis (braking, apex speed, exit speed, throttle acceptance)
-- G utilization and "G hole" detection
-- Braking balance analysis
-- Suspension velocity histograms
-- Tire grip and condition data
-- Track map and corner comparison images
-
-Accepts multiple files from the same session (e.g., split by a car restart) and merges them automatically.
-
-### `group_sessions`
-
-Detect and group split session files into logical sessions. AIM loggers create a new file when the car is restarted — this tool detects those splits by comparing metadata timestamps and groups files that belong together.
-
-### `list_profiles`
-
-List available vehicle profiles and their channel name mappings. Profiles map canonical channel names (like "throttle", "brake", "gps_speed") to the actual AIM channel names for each vehicle/logger combination.
-
-## Prompts
-
-### `session_analysis`
-
-Full coaching workflow: analyzes a session, identifies the top 3 improvement areas, shows best execution with root cause analysis, sets KPIs, and generates a markdown report with track map and comparison images.
-
-### `session_day_review`
-
-Multi-session workflow: discovers all telemetry files in a directory, groups split sessions, analyzes each session sequentially with cross-session KPI tracking, and generates a day summary with progression analysis.
+- `group_sessions` groups files split by restarts by driver, venue
+  and time gap (default 30 minutes).
+- `list_profiles` lists vehicle profiles and channel mappings.
+- `analyze_session` merges one session's AiM XRK/XRZ or iRacing IBT
+  files and returns a JSON report on laps, corner consistency, braking,
+  G utilization, suspension and tires. Set `output_dir` for the track
+  map and input comparisons.
+- `session_analysis` identifies three improvement areas, best execution
+  and KPIs in a Markdown coaching report.
+- `session_day_review` groups a directory of sessions and tracks
+  progress and KPIs across the day.
 
 ## License
 

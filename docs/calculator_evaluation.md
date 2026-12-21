@@ -1,65 +1,51 @@
 # Evaluating the tire pressure calculator
 
-How the tire pressure calculator's accuracy is measured, how the
-simulation-based calculator (issues #202–#208: a track model, a car
-model, a driver model, a heat model and the tire pressure model, stacked)
-is set beside the current one, and how to run every comparison again.
-The numbers of the first runs (2026-11-24/25) and the reasoning behind
-each choice are in `docs/tire_model.md` §2.12 ("Gate F" onward); this
-page is the method and the commands.
-
-The shipped calculator uses simulated entries in `tire_model.json`.
-The holdout's `served` arm applies the shipping rules and the
-`calculator` arm is the logged baseline. The comparisons write their
-reports and caches under `workspace/lapsim/`.
+The shipped calculator reads simulated entries alongside logged ones.
+`served` applies the shipping rules and `calculator` uses logged entries.
+See [tire model](tire_model.md) §2.12, Gate F onward, for the first
+experiments and [the detailed protocol](https://github.com/m3rlin45/motorsports_data_notebook/blob/80a0027ffeb03bcaf8d30a15bedb6d76d616d465/docs/calculator_evaluation.md#L1-L351) for earlier examples.
 
 ## One command
 
-```bash
+~~~sh
 just tire-sim-compare
-```
+~~~
 
-runs every comparison below in order and leaves a report for each in
-`workspace/lapsim/reports/`. The first run fits about fifty folds of the
-pressure model (roughly an hour on eight cores); the fits are kept in
-`workspace/lapsim/cache/pressure_folds/`, keyed by the sessions left out,
-the dataset's files and the bytes of the fit's source, so later runs take
-minutes unless the fit or the data changed. Each command also runs alone
-(`just tire-lapsim <command>`).
+This runs Gate F, the standing holdout, the KK split and its comparison,
+pace margins and fastest fractions 0.25, 0.5, 0.8 and 0.9. Run repeated
+draws separately to estimate uncertainty. Reports go under
+`workspace/lapsim/reports/`. Use `just tire-lapsim <command>` for one
+comparison. The first set of about fifty folds took roughly an hour
+on eight cores. `workspace/lapsim/cache/pressure_folds/` stores fits
+keyed by omitted sessions, data and fit source. Strict folds need GSI
+tiles under `workspace/lapsim/gsi/`.
 
-The lap simulation's own inputs (the lap index, the cars' sample tables,
-the tracks from other cars' laps) are built on first use and kept in
-`workspace/lapsim/cache/` and `workspace/lapsim/tracks/folds/`; the
-tracks themselves are committed (`data/lapsim/tracks/`), and so are the
-export of the simulated laps and the car models it is made from
-(`data/lapsim/exports/`, `data/lapsim/cars/`, both written by
-`lapsim export-entries`).
+## Which measure answers which question
 
-## The measure the calculator is judged by: MAE over folds of held-out sessions
+| question | measure | command |
+|---|---|---|
+| Is a calculator more accurate in everyday use? | hot-pressure MAE over held-out folds | `check-pressure-holdout` |
+| Does it hold up on the fastest laps? | the same at P75, P90, P95 | in the same report |
+| Is a difference between two runs more than the choice of folds? | the spread of the MAE over draws of the folds | `check-pressure-holdout --draws 16 6:3` |
+| Does it hold up at a pace it was not trained on? | the same, fastest sessions held out | `check-pressure-holdout --fastest F` |
+| Would fitting a car apart help? | the same folds refitted, row for row | `--split`, then `compare-pressure-holdouts` |
+| Pace table or direct simulation? | the two side by side on the same rows | in every holdout report |
+| What does it do at a track the car has never run? | recommended cold pressure against paired real days | `check-pressure` |
 
-`just tire-lapsim check-pressure-holdout` → `FH_pressure_holdout.md`
+## Standing holdout
 
-Its folds are those of the calculator's standing holdout (`just
-tire-predict-holdout --n-folds 20`), and its `calculator` arm is the same
-calculator, but fitted on the fold's strict inputs (below): its rows are
-`tire-predict-holdout`'s only with every leak put back
-(`--held-out-leak tracks cars compounds cleaning`), and otherwise differ,
-as the report says. Sessions are bucketed by (track, car, condition), two per
-bucket are held out per fold (dry buckets of ten sessions or more, rain
-buckets of three), the pressure model is refitted without them, and each
-held-out lap is predicted from *calculator inputs* only: the pit-exit
-temperature, the cell's out-lap, N laps of the session's 25th-percentile
-lap time (what a driver would type) and the compound. The figure is the
-hot-pressure residual at the end of each lap, prediction less the TPMS
-reading: MAE and signed bias in bar, per tyre, pooled, per car, per
-condition (dry and wet; dry, damp and wet before 2026-12-12) and per cell.
-The buckets are keyed on the condition label, so a change to the label or
-to the weather it is computed on (docs/track_moisture.md,
-docs/weather_sources.md) moves sessions between buckets and so between
-folds: a before/after comparison of a label change is on different folds
-unless the folds are held fixed, and says which it is.
+`just tire-lapsim check-pressure-holdout` writes `FH_pressure_holdout.md`.
+Use the session buckets of `just tire-predict-holdout --n-folds 20`.
+Hold out two sessions per (track, car, condition) per fold, drawing
+from dry buckets of at least ten and wet buckets of at least three.
+Changing weather or labels can move sessions between buckets. Keep
+baseline folds fixed for paired comparisons and disclose any redraw.
 
-Each fold is fitted once and scored by five calculators on the same rows:
+Use the pit-exit temperature, entry out-lap, N flying laps at the
+session's 25th-percentile flying time and known compound. The residual
+is predicted hot gauge pressure less TPMS at lap end. Report MAE and
+signed bias in bar, pooled and by tire, car, condition and cell.
+Fit each fold once and compare arms on common rows.
 
 | arm | what answers for the session's cell |
 |---|---|
@@ -69,167 +55,79 @@ Each fold is fitted once and scored by five calculators on the same rows:
 | `direct_setup` | the same with the day's logged shift point and gears |
 | `served` | the fold's simulated entries placed using the rules that ship |
 
-**The holdout is strict** (the owner's ruling of 2026-12-15, #448). A
-fold's held-out sessions, and only those, are out of everything the
-prediction for them rests on but what the driver types:
+### Strict inputs
 
-- the pressure model's fit (K, τ, κ, the force shares, the compound
-  multipliers), the frame factor and the fed use;
-- the tracks: every layout where the fold holds sessions out has a track
-  of the fold's own, built as gate B2 builds one from the sessions left
-  (the lap index's build verdicts without the held-out sessions; line,
-  curvature, grade, the pit exit from the out-laps left, the bank read
-  from the elevation tiles in `workspace/lapsim/gsi/`, which a strict run
-  needs). Every session of the layout is laid on it, for the fit's heat
-  and for the simulated arms; where the sessions left cannot support a
-  track the layout has no simulated entry;
-- the car: its lap verdicts, sample tables, limit, braking use, typical
-  use, and the day's shift point and gears, all from the sessions left;
-- the cleaning: the threshold that masks a tyre losing gas is read over
-  the tyres of the sessions left;
-- the compound: a held-out session's is its human label or condition
-  seed; without either it is scored with the car's own K of the
-  condition (`compound_known` false). The report gives the MAE over the
-  rows whose compound is known beside the whole.
+Under the owner's #448 ruling (2026-12-15), exclude the held-out
+sessions and only those sessions from every fitted input.
 
-What the driver types stays in: the pit-exit reading, the lap time, the
-day's powertrain and the session's air. Do not hold out more (a whole
-car, a whole track) in this evaluation, and do not leave a held-out
-session in any of these. Beside them, of the held-out session's own log:
+- Refit K, τ, κ, shares, compound multipliers, frame factor and
+  typical use. Retain driver inputs, powertrain and air.
+- Rebuild affected layouts using remaining build verdicts, lines,
+  curvature, grade, out-lap joins and GSI bank. Lay both training and
+  held-out sessions on these tracks. Where no track can be built, use
+  ground-frame heat without a simulated entry.
+- Rebuild sample tables, car limits, braking use and setup from sessions
+  left. A day with no remaining session has no observed setup.
+- Estimate the gas-loss threshold on training tires. Score with human
+  or seeded compounds only. With neither use the car's condition K,
+  set `compound_known` false and report known-compound MAE alongside.
 
-- **Where a stint starts.** A stint is predicted from its pit-exit
-  reading; a stint without one (the logger started late or the reading is
-  missing) starts from its first finite reading, which is later and
-  hotter than a driver's cold reading (`anchor_kind` `first_lap`). The
-  rows are scored as every other (a row is one corner of one lap with a
-  residual, counted once per draw). On a strict run with `--draws 16 6:3
-  --arms calculator served` on the committed dataset (2026-12-16, the
-  commit that made the holdout strict): 753 of the 5,920 calculator rows
-  of a draw, in 19 of the 131 sessions. On its 16 draws at 2 per bucket
-  the served arm's MAE is 38.07 mbar on these rows
-  against 35.45 from the pit exit (35.79 over all); the report gives the
-  MAE by kind of start for every arm ("How strict the holdout is").
-- **The speed the sensor reads at.** A TPMS reading on the move is above
-  the standstill pressure of the same gas by a factor
-  `1 + kappa·v²` (`validate.py`, `f_speed`): every arm's predicted
-  pressure is converted from the speed of the stint's start reading to
-  the held-out lap's end speed, from the log. It converts a standstill
-  pressure into what the sensor shows at that speed; it is not a driving
-  input of the model. Its size: on fold 0, with the lap-end speed
-  replaced by a typical one, the served MAE moves 34.90 → 34.94 mbar and
-  the calculator's 35.68 → 35.75.
+`--held-out-leak tracks cars compounds cleaning` restores selected old
+inputs to measure leakage. Keep `__leak-<name>` runs separate and quote
+the strict run. The sensor frame requires `tracks` leakage. The legacy
+`tire-predict-holdout` differs even in the logged arm.
 
-What no fold can take out: **constants chosen by looking at holdout
-results.** Each was set on the sessions the holdout scores, so only
-sessions logged after the choice test it:
+### Reading the residuals
 
-- the typical ⟨g²⟩ percentile, 75 → 50, for the +0.015 bar the 75th
-  over-predicted held-out hot pressure by (`warmup_table.G2_TYP_PERCENTILE`);
-- the raw-car guard (a raw car's own entry only on two training sessions
-  and a pace curve), checked on the standing folds
-  (`warmup_table.RAW_CAR_MIN_SESSIONS`, `RAW_CAR_NEEDS_CURVE`; docs
-  `tire_model.md` §2.5a);
-- the wet threshold, 0.98 mm of film (`wetness.WET_FILM_MM`), chosen
-  against the notes of the same sessions: `docs/track_moisture.md` §4.6
-  says what it rests on.
+A row is a corner and lap, once per draw. Score late starts from their
+first valid reading (`anchor_kind = first_lap`) and report separately.
+These can be hotter than the pit exit. On 2026-12-16 the shipped MAE
+was 38.07 mbar on these rows versus 35.45 from pit exit.
 
-`--held-out-leak tracks cars compounds cleaning` puts a leak back, one by
-one, with the rows in files of their own (`__leak-<name>`). It is for
-measuring what a leak was worth and for nothing else: a result is quoted
-from the run without it. The sensor heat frame (`--heat-frame sensor`)
-reads frame factors off laps laid on the committed tracks, so it runs only
-with `tracks` leaked.
+Convert pressure from the anchor speed to the sensor's lap-end speed
+with `f_speed = (1 + κ v_anchor²)/(1 + κ v_end²)`. Logged end speed
+adjusts the observation only. It does not set driving pace.
 
-**Cost.** Of a fold's work (a fit and its scoring in one process) the
-fit is about two fifths, the simulated car and the drives of the
-held-out laps about a fifth each, the fold's own tracks under a tenth,
-and the other steps the rest.
-`--draws 16 6:3 --arms calculator served` (311 distinct fits of 322
-folds) is about twenty times a standing run of 16 folds. The workers
-share the run's CPUs (`--workers`, by default half of the CPUs the
-process may use).
+Report P75, P90 and P95 of pace among the same raw car, track and
+condition. Each session has one typed time, so its fastest laps can
+outpace the plan. Compare table and direct predictions row by row and
+MAE session by session. The constants in every arm were fitted on
+logged heat. Even 5% too little heat improved three of five Gate F
+S2 cells. A 1 mbar gap alone cannot establish better heat physics.
 
-The report also has the same rows **at levels of pace** (P75, P90, P95:
-the laps above that percentile of pace among the held-out laps of the
-same raw car, track and condition) and **the shootout** between the pace
-table and the direct lap (how far apart their predictions are, and their
-MAE session by session).
-
-How to read it:
-
-- Lead with the pooled and per-car MAE; the per-session difference with
-  its standard error says whether a gap is more than noise.
-- Every arm predicts every lap of a session from one typed lap time, so a
-  "fast lap" in the pace levels is one driven harder than its plan.
-- This MAE responds weakly to the heat source: a heat 5 % too low scores
-  *better* in three of five cells (gate F, S2), and the constants under
-  every arm were fitted on logged heat. A difference of about 1 mbar
-  between two heat sources is not by itself evidence for either.
+Folds cannot undo choices made after seeing these sessions. Only new
+sessions independently test the typical heat percentile (75 → 50),
+raw-car guard (two training sessions plus a curve, §2.5a) and wet
+threshold ([0.98 mm](track_moisture.md), §4.6).
 
 ## The noise floor: many draws of the folds
 
-`just tire-lapsim check-pressure-holdout --draws 16 6:3` →
-`FH_draws_pressure_holdout_draws__draws__<hash>.md`
+~~~sh
+just tire-lapsim check-pressure-holdout --draws 16 6:3
+just tire-lapsim check-pressure-holdout --draws 16 6:3 --arms calculator served
+~~~
 
-The standing folds are one draw: each bucket's sessions sorted by time
-and sliced in order. `--draws COUNT[:PER_BUCKET] ...` scores the holdout
-on several draws in one run: seeds 0 to COUNT−1 at `--n-per-bucket`
-sessions per bucket (or at PER_BUCKET), seed 0 being the standing order
-and every other seed shuffling each bucket before it is sliced, so the
-draws of one scheme hold out the same sessions in other company. A fold
-that several draws hold out is fitted once. The rows carry `draw`,
-`seed` and `n_per_bucket` beside `fold`.
+`--draws COUNT[:PER_BUCKET] ...` runs seeds 0 through COUNT−1 at each
+scheme's size (default `--n-per-bucket`). Seed 0 slices sorted sessions.
+Others shuffle within buckets. Here 16 draws at two and six at three
+reuse identical folds. This took about twenty standing runs.
+`--workers` defaults to half the available CPUs.
 
-Every run but the plain standing one saves its rows and its report under
-a tag of its options (`holdout_rows<tag>.parquet`, the report's file name
-ends in it): the cars of `--split`, `--fastest`, the sensor's frame and
-the served rules readably, and where the folds, the sessions per bucket,
-the least bucket, the draws, the arms or the served steps differ from the
-plain run's, the first eight hex digits of a hash of them. Two runs that
-differ in any option do not write over each other. The options are in
-the files' metadata (`holdout.options`) and in the report, which names
-its files.
+Read `FH_draws_pressure_holdout_draws__draws__<hash>.md`. Each row has
+`draw`, `seed`, `n_per_bucket` and `fold`. Other sections pool draws.
 
-The report's noise floor is per arm and scheme, on the sessions the arm
-scores in every draw of the scheme (a session scored in some draws only
-is left out and counted):
-- the MAE of each draw, over every row and over the dry and the wet
-  sessions' rows, and their mean, standard deviation, minimum and maximum
-  over the draws;
-- each simulated arm's MAE less the calculator's on the same rows, draw
-  by draw, on the sessions both score in every draw;
-- the same difference by session, each session's averaged over the draws
-  first, with its standard error by session and by date (the sessions of
-  one day taken together);
-- the difference between two draws' session-weighted MAE (a session's
-  MAE averaged over the sessions; the floors weigh every row alike),
-  every pair of draws of a scheme, and its standard deviation. The pairs
-  share their draws (16 draws make 120 pairs), so they are not
-  independent: this is the floor seen another way, not a second check.
-
-How to read a difference against it:
-
-- Two configurations are compared on the same draws, scheme by scheme.
-  Set one draw of a configuration against one draw of another, and a
-  difference smaller than the standard deviation over the draws is what
-  the choice of folds alone does, and is not a result.
-- On the same n draws, take the difference draw by draw: its mean, with
-  sd / √n of those differences for the choice of folds. An arm against
-  the calculator is read this way (the paired rows, per draw): the
-  per-draw difference has a much smaller spread than either MAE, so a
-  steady difference of a fraction of a mbar can be told from the folds
-  where the MAEs' own spread is larger.
-- That covers the folds only. Every draw scores the same sessions, so
-  how a difference varies from session to session and from day to day is
-  not in it: that is a separate uncertainty, and usually the larger. Give
-  the standard error by session and by date (the report's paired table
-  by session) beside the draws' figure, and call a difference real only
-  against both.
-- The wet sessions are few: their floor is several times the dry one,
-  and at three sessions per bucket it is larger still. A wet figure is
-  read against the wet floor, never the pooled one.
-- The other sections of a run with draws pool the draws: a session is in
-  them once per draw.
+1. Compare configurations within the same scheme on the same draws.
+   Count and omit sessions missing from any draw of an arm. Report
+   row-weighted MAE per draw, mean, SD and range for all, dry and wet.
+   Compare wet results to the wet floor, which is much wider.
+2. Compare simulated minus logged on rows both have. A single-draw
+   difference inside the SD across draws is unresolved. For n paired
+   draws report the mean difference and its SD/√n for fold uncertainty.
+3. Average each session's difference across draws, then report SE by
+   session and clustered by date. Require evidence against both fold
+   and session/date uncertainty. The same sessions recur in other
+   combinations. Pairwise differences of session-weighted draw means
+   share draws and supply no independent confirmation.
 
 ## A lap time under anything trained on
 
@@ -268,46 +166,21 @@ several draws only with another run of draws.
 
 ## A track the car has not run: gate F
 
-`just tire-lapsim check-pressure` → `F_pressure.md`
+`just tire-lapsim check-pressure` writes `F_pressure.md`. Use
+`--yardstick` to inspect logged repeatability. Hold out all sessions
+of a pooled car at one track from pressure and car fits. At Tsukuba
+and Fuji use tracks built from other cars. Compare the cold pressure
+recommended for flying lap 5 against the day's own heat in mbar.
+Count a raw car × track × tire as passing when the simulation is as
+close to the day as another logged day. Use only shared stints.
+In `heat` supply the day's lap time everywhere. In `chain` let each
+entry supply time and out-lap.
 
-The question the lap simulation was built for. A fold is a pooled car at
-a track with **every** one of its sessions left out, so the pressure
-constants, the car model and (at Tsukuba and Fuji) the track have not
-seen the cell. The figure is not against the TPMS: it is the cold
-pressure the calculator would recommend for the end of flying lap 5,
-against the one the day's own logged heat gives, in mbar, with **another
-logged day beside it** as the yardstick. A cell (a raw car at a track on
-one tyre) passes when an arm is no further from the day than another day
-is. Two forms: `heat`, every side at the day's lap time; `chain`, each
-side at the lap time and with the out-lap its own entry supplies.
-
-The report carries, by the same measure:
-
-- the simulation, with its planted controls (a heat 5 % off, another
-  car's parameters, 0.85 of the power, a lap time 1 % off);
-- the calculator today: its fallback at a cell without logged laps, its
-  own entry at a cell it has logged (the day's date left out), and as
-  shipped;
-- the simulated entry in place of the logged one on the cells the
-  calculator has logged (leave-date-out);
-- pressure against the TPMS at flying lap 5, reported beside;
-- the wet cells (against a run of the same wet day; wet and damp before
-  2026-12-12), the
-  chronological first visit, and the pooled entry's cost per raw car.
-
-Two arms are always compared on the stints both have.
-
-## Which measure answers which question
-
-| question | measure | command |
-|---|---|---|
-| Is a calculator more accurate in everyday use? | hot-pressure MAE over held-out folds | `check-pressure-holdout` |
-| Does it hold up on the fastest laps? | the same at P75, P90, P95 | in the same report |
-| Is a difference between two runs more than the choice of folds? | the spread of the MAE over draws of the folds | `check-pressure-holdout --draws 16 6:3` |
-| Does it hold up at a pace it was not trained on? | the same, fastest sessions held out | `check-pressure-holdout --fastest F` |
-| Would fitting a car apart help? | the same folds refitted, row for row | `--split`, then `compare-pressure-holdouts` |
-| Pace table or direct simulation? | the two side by side on the same rows | in every holdout report |
-| What does it do at a track the car has never run? | recommended cold pressure against paired real days | `check-pressure` |
+Keep controls for heat off by 5%, another car, power ×0.85 and lap
+time off by 1%. Compare the fallback, logged and simulated entries
+leaving the date out, and shipped rules. Report TPMS pressure at lap 5
+separately, same-day wet comparisons, chronological first visits and
+the cost per raw car of pooling.
 
 ## Changing something and measuring again
 
@@ -349,3 +222,4 @@ Two arms are always compared on the stints both have.
 | a pace table as the laps the heat chain reads | `tire_model/lapsim/export.py`, `pace.py` |
 | the fed use (the lap an entry stands for) | `tire_model/lapsim/car_gate.py` (`fed_use`) |
 | the commands | `tire_model/lapsim/cli.py`, `justfile` |
+
