@@ -1,18 +1,13 @@
-// Normalize saved browser settings when the calculator loads them.
-
 import { isTrackCondition } from './model.js';
 
-// Brings settings saved by an older build up to this one, in place. The
-// track condition is dry or wet since 2026-12-12: a saved 'damp' (or
-// anything else that is not a track state) loads as 'dry', and the targets
-// remembered under such a condition ("car|compound|condition" keys) are
-// dropped, since that configuration can never be opened again.
-export function migrateSettings(settings) {
-  const p = settings.Prediction;
-  p.Condition = isTrackCondition(p.Condition) ? p.Condition.toLowerCase() : 'dry';
-  if (!settings.TargetMemory || typeof settings.TargetMemory !== 'object') settings.TargetMemory = {};
-  for (const key of Object.keys(settings.TargetMemory)) {
-    if (!isTrackCondition(key.slice(key.lastIndexOf('|') + 1))) delete settings.TargetMemory[key];
+// Restore prediction inputs and remembered targets over the app's defaults.
+export function restorePredictionSettings(settings, saved) {
+  const prediction = Object.assign(settings.Prediction, saved.Prediction ?? {});
+  const condition = prediction.Condition;
+  prediction.Condition = isTrackCondition(condition) ? condition.toLowerCase() : 'dry';
+  const memory = saved.TargetMemory;
+  if (memory && typeof memory === 'object' && !Array.isArray(memory)) {
+    settings.TargetMemory = memory;
   }
   return settings;
 }

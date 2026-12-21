@@ -328,24 +328,49 @@ class TestTimebaseLayout:
         assert load_group(tmp_path, "s1", "surface") is None
         assert load_group(tmp_path, "nope", "gps") is None
 
+    def test_current_version_requires_a_valid_family_column(self, tmp_path: Path) -> None:
+        from motorsports_data_notebook.tire_etl.dataset import load_group, read_timeseries
 
-def test_read_timeseries_refuses_a_file_of_another_schema(tmp_path) -> None:
-    """A file without the schema-7 metadata (an older resampled layout, or a
-    hand-written parquet) must not be read as if it were native-rate."""
-    import pyarrow as pa
-    import pyarrow.parquet as pq
-    import pytest
+        path = tmp_path / "timeseries" / "2026-01" / "s1.parquet"
+        path.parent.mkdir(parents=True)
+        table = self._table()
+        family_index = table.schema.get_field_index("family")
+        for malformed in [
+            table.drop(["family"]),
+            table.set_column(family_index, "family", pa.nulls(len(table), pa.int32())),
+        ]:
+            pq.write_table(malformed.replace_schema_metadata({b"tire_etl.schema": b"9"}), path)
+            with pytest.raises(ValueError, match="invalid timeseries layout.*'family'"):
+                read_timeseries(path)
+            with pytest.raises(ValueError, match="invalid timeseries layout.*'family'"):
+                load_group(tmp_path, "s1", "gps")
 
-    from motorsports_data_notebook.tire_etl.dataset import read_timeseries
 
-    path = tmp_path / "old.parquet"
-    pq.write_table(pa.table({"t_lap_s": [0.0, 1.0], "speed_ms": [1.0, 2.0]}), path)
-    with pytest.raises(ValueError, match="schema missing"):
-        read_timeseries(path)
-    old = pa.table({"t_lap_s": [0.0]}).replace_schema_metadata({b"tire_etl.schema": b"6"})
-    pq.write_table(old, path)
-    with pytest.raises(ValueError, match="schema 6"):
-        read_timeseries(path)
+@pytest.mark.parametrize(
+    ("version", "error"),
+    [
+        (None, "schema missing"),
+        (b"6", "schema 6"),
+        (b"10", "schema 10"),
+        (b"bad", "malformed timeseries schema"),
+    ],
+)
+def test_timeseries_readers_reject_a_file_without_the_native_layout(
+    tmp_path: Path, version: bytes | None, error: str
+) -> None:
+    from motorsports_data_notebook.tire_etl.dataset import load_group, read_timeseries
+
+    path = tmp_path / "timeseries" / "2026-01" / "old.parquet"
+    path.parent.mkdir(parents=True)
+    table = pa.table({"t_lap_s": [0.0, 1.0], "speed_ms": [1.0, 2.0]})
+    if version is not None:
+        table = table.replace_schema_metadata({b"tire_etl.schema": version})
+    pq.write_table(table, path)
+
+    with pytest.raises(ValueError, match=error):
+        read_timeseries(path, families=["gps"])
+    with pytest.raises(ValueError, match=error):
+        load_group(tmp_path, "old", "gps")
 
 
 def test_narrowest_float_picks_the_exact_width() -> None:

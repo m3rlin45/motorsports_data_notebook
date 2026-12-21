@@ -40,14 +40,13 @@ from ..tire_etl.paths import (
 from . import wetness as _wetness
 from .cleaning import clean_laps, clean_laps_but_drift, drifting_flags, mask_corner_sessions
 from .energy_balance import P_ATM_BAR, T_ZERO_C_TO_K, t_effective_c, t_road_proxy_c
-from .predict import RAW_CAR_TABLES
+from .predict import RAW_CAR_TABLES, SCHEMA_VERSION
 from .weather_record import load_weather_record
 from .wetness import load_condition_overrides
 
 logger = logging.getLogger(__name__)
 
 CORNERS = ("fl", "fr", "rl", "rr")
-SCHEMA_VERSION = 5
 
 # Cars pooled under one label for every fitted quantity. KK-F and KK-SII are
 # near-identical FJ-series machines running the same tires, so their laps
