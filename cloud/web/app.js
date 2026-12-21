@@ -30,6 +30,7 @@ const messages = {
 const views = ["signed-out", "signed-in", "retry"];
 
 let mark = keptMark();
+let teamFiles = null;
 
 let signInHost = null;
 
@@ -51,6 +52,7 @@ function only(id) {
   }
   if (id !== "signed-in") {
     clearUploadSession();
+    clearTeamFiles();
   }
   problem(null);
 }
@@ -106,11 +108,162 @@ async function read() {
   if (answer.body.uploadsEnabled === true) {
     openUploads(mark, team.name);
   }
+  if (answer.body.filesEnabled === true) {
+    openTeamFiles(mark);
+  }
   const open = destination;
   destination = null;
   if (open === "account" || (open === "team" && opensMembers.includes(role))) {
     await openSignInPage(open);
   }
+}
+
+function clearTeamFiles() {
+  teamFiles?.request?.abort();
+  teamFiles = null;
+  document.getElementById("file-list").replaceChildren();
+  fileListStatus(null);
+  show("file-list-more", false);
+  show("file-list-retry", false);
+  show("team-files", false);
+}
+
+function openTeamFiles(mark) {
+  clearTeamFiles();
+  if (markMoved(mark)) {
+    reload();
+  } else if (mark !== null) {
+    teamFiles = { mark, next: null, request: null };
+    show("team-files", true);
+    refreshTeamFiles(mark);
+  }
+}
+
+function teamFilesCurrent(session) {
+  if (teamFiles !== session) {
+    return false;
+  }
+  if (markMoved(session.mark)) {
+    clearTeamFiles();
+    reload();
+    return false;
+  }
+  return true;
+}
+
+function refreshTeamFiles(mark) {
+  if (teamFiles !== null && teamFiles.mark === mark) {
+    loadTeamFiles(teamFiles, null);
+  }
+}
+
+function fileListStatus(text) {
+  document.getElementById("file-list-status").textContent = text;
+  show("file-list-status", text !== null);
+}
+
+// Refresh starts at the latest reservation. If another load is in flight its response may no
+// longer be current, even if the browser received it before the cancellation arrived.
+async function loadTeamFiles(session, before) {
+  if (!teamFilesCurrent(session)) {
+    return;
+  }
+  session.request?.abort();
+  const request = new AbortController();
+  session.request = request;
+  const list = document.getElementById("file-list");
+  if (before === null) {
+    list.replaceChildren();
+    session.next = null;
+  }
+  fileListStatus(before === null ? "Loading team files…" : "Loading more files…");
+  show("file-list-more", false);
+  show("file-list-retry", false);
+  try {
+    const answer = await post("/api/files/list", { before }, session.mark, request.signal);
+    if (session.request !== request || !teamFilesCurrent(session)) {
+      return;
+    }
+    if (answer.status === 401) {
+      clearTeamFiles();
+      reload();
+      return;
+    }
+    if (answer.status === 403) {
+      list.replaceChildren();
+      session.next = null;
+      fileListStatus("You no longer have permission to view team files.");
+      show("file-list-retry", true);
+      return;
+    }
+    if (answer.status !== 200 || !validFilePage(answer.body)) {
+      throw new Error("Invalid file list response");
+    }
+    const { files, next } = answer.body;
+    list.append(...files.map(fileListRow));
+    session.next = next;
+    fileListStatus(before === null && files.length === 0 ? "No files have been uploaded yet." : null);
+    show("file-list-more", next !== null);
+  } catch {
+    if (session.request === request && teamFilesCurrent(session)) {
+      fileListStatus(before === null ? "Couldn't load team files. Try again." : "Couldn't load more files. Try again.");
+      show("file-list-retry", true);
+    }
+  } finally {
+    if (session.request === request) {
+      session.request = null;
+    }
+  }
+}
+
+function validFilePage(page) {
+  const date = (text) => typeof text === "string" && Number.isFinite(Date.parse(text));
+  return Array.isArray(page?.files) && (page.next === null || validUploadId(page.next)) &&
+    page.files.every((file) => validUploadId(file?.id) && typeof file.name === "string" &&
+      Number.isSafeInteger(file.size) && file.size >= 0 && typeof file.uploader === "string" &&
+      (file.status === "stored" || file.status === "uploading") && date(file.createdAt) &&
+      (file.storedAt === null || date(file.storedAt)));
+}
+
+function fileSize(size) {
+  if (size >= 1024 * 1024) {
+    return `${(size / (1024 * 1024)).toLocaleString(undefined, { maximumFractionDigits: 1 })} MiB`;
+  }
+  if (size >= 1024) {
+    return `${(size / 1024).toLocaleString(undefined, { maximumFractionDigits: 1 })} KiB`;
+  }
+  return `${size} B`;
+}
+
+function fileTimestamp(label, date) {
+  const line = document.createElement("p");
+  line.textContent = `${label} `;
+  const time = document.createElement("time");
+  time.setAttribute("datetime", date);
+  time.textContent = new Date(date).toLocaleString(undefined, {
+    year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short",
+  });
+  line.append(time);
+  return line;
+}
+
+function fileListRow(file) {
+  const item = document.createElement("li");
+  const title = document.createElement("div");
+  title.className = "file-list-title";
+  const name = document.createElement("strong");
+  name.textContent = file.name;
+  const status = document.createElement("span");
+  status.className = file.status === "stored" ? "file-status stored" : "file-status";
+  status.textContent = file.status === "stored" ? "Stored" : "Uploading";
+  title.append(name, status);
+  const details = document.createElement("p");
+  details.textContent = `${fileSize(file.size)} · Uploader: ${file.uploader}`;
+  item.append(title, details, fileTimestamp("Upload started", file.createdAt));
+  if (file.storedAt !== null) {
+    item.append(fileTimestamp("Stored", file.storedAt));
+  }
+  return item;
 }
 
 // The signed-out view: "Sign in" where the service names a sign-in host and this browser can sign
@@ -219,5 +372,28 @@ document.getElementById("members").addEventListener("click", () => {
 });
 document.getElementById("sign-out").addEventListener("click", signOut);
 document.getElementById("retry").addEventListener("click", start);
-watchMark(() => mark, clearUploadSession);
+document.getElementById("file-list-more").addEventListener("click", () => {
+  if (teamFiles !== null && teamFiles.request === null && teamFiles.next !== null) {
+    loadTeamFiles(teamFiles, teamFiles.next);
+  }
+});
+document.getElementById("file-list-retry").addEventListener("click", () => {
+  if (teamFiles !== null && teamFiles.request === null) {
+    loadTeamFiles(teamFiles, teamFiles.next);
+  }
+});
+watchMark(() => mark, () => {
+  clearUploadSession();
+  clearTeamFiles();
+});
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) {
+    refreshTeamFiles(mark);
+  }
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") {
+    refreshTeamFiles(mark);
+  }
+});
 start();
