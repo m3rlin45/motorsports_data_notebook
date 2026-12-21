@@ -337,7 +337,7 @@ jobs:
 
       - name: Validate each environment, and test what its plan holds
         run: |
-          for environment in staging production; do
+          for environment in staging production vault; do
             tofu -chdir="infra/envs/$environment" init -backend=false -input=false -lockfile=readonly
             tofu -chdir="infra/envs/$environment" validate
             tofu -chdir="infra/envs/$environment" test
