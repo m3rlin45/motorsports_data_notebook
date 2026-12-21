@@ -869,8 +869,13 @@ just cloud-infra-check   # OpenTofu plans, shell checks and deploy tests
 
 ## Independent production recovery vault
 
-The [vault configuration](envs/vault/README.md) defines the independent,
-owner-administered Osaka project, twice-daily managed database backups, and copies of the
-ledger and operator log (#435). Its OpenTofu root is applied manually under the dormant
-account and has no pipeline identity.
+The [vault setup and rehearsal runbook](envs/vault/README.md) defines the independent,
+owner-administered Osaka project, twice-daily managed database backups, copies of the
+ledger and operator log, and independent status monitoring (#435). Its OpenTofu root
+is applied manually under the dormant account and has no pipeline identity.
 For the security coverage checks and replay, see [offline recovery](../cloud/Recovery/README.md).
+
+Production alerts on failed and missing executions of the `security-ledger` job.
+Run `infra/bootstrap/owner_alerts.sh make production` after applying the policies
+and `infra/bootstrap/owner_alerts.sh check production` after the first completed drain.
+These alerts supplement independent replication and backup alerts.
