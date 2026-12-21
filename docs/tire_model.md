@@ -960,6 +960,27 @@ The [cutover test][cutover] on 5,651 common rows (2026-11-27) gave
 Most improvement came from the anchor and clock. Seven pairs had only
 simulation coverage. Use strict folds for subsequent decisions.
 
+#### Simulation-only calculator (#547)
+
+Strict standing holdout against the shipped rules on d585458e (#547).
+Both runs answer 131 of 131 sessions on 48 dates. All 5,927 measured
+lap and corner rows match across 16 folds, including observed pressure
+and lap time. Seed 0, two sessions per bucket, no leaked inputs.
+
+| Hot-pressure MAE (mbar) | Rows | Before | After | Change |
+|---|---:|---:|---:|---:|
+| All | 5,927 | 35.618 | 35.680 | +0.062 |
+| Dry | 5,078 | 35.711 | 35.763 | +0.052 |
+| Wet | 849 | 35.063 | 35.185 | +0.122 |
+
+Weighting sessions equally gives +0.035 mbar with standard errors of
+0.070 by session and 0.075 by date. The new model was closer to TPMS
+on 52 of 131 sessions. The wet change per session was +0.104 mbar
+with a date-clustered SE of 0.242. The 20 wet sessions span eight dates
+and four combinations already simulated on master. None of the 13
+newly simulated wet combinations entered this draw. The test uses
+the session's pace and does not validate the wet prefill.
+
 ## 3. Validation
 
 ### 3.1 Which test answers which question
@@ -968,9 +989,8 @@ simulation coverage. Use strict folds for subsequent decisions.
   cold settings reflect the driver's judgment and may be in training.
 - `just tire-predict-holdout` refits without selected sessions. It still
   lets the full-data compound inference supply missing held-out labels.
-- `just tire-lapsim check-pressure-holdout` evaluates the logged baseline,
-  pace table, direct lap, direct with setup and shipped rules on strict
-  folds. Use [calculator evaluation](calculator_evaluation.md) for
+- `just tire-lapsim check-pressure-holdout` scores the shipped rules on
+  strict folds. Compare saved runs on the same sessions and rows. Use [calculator evaluation](calculator_evaluation.md) for
   the full comparison, reporting and commit sequence.
 
 ### 3.2 Folds and driver inputs

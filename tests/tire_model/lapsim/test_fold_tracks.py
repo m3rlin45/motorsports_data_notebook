@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -180,21 +181,36 @@ def test_a_strict_fold_reads_no_inferred_compound(
         targets=pd.DataFrame(),
     )
     inferred = {"x": "SOFT"}
-    with hf.using(hf.SENSOR):
+    sim = SimpleNamespace(tracks={}, full={})
+    with hf.using(hf.TYRES):
         for leaks in ((), ("compounds",)):
             with pytest.raises(Stop):
                 pg.holdout_rows(
                     prod,
-                    None,
+                    sim,  # type: ignore[arg-type]
                     ["x"],
                     inferred,
                     None,
-                    arms=("calculator",),
-                    model={},
+                    model={"heat_input": {"frame": hf.TYRES}},
                     leaks=leaks,
                     fold_tracks={},
                 )
     assert seen == [None, inferred]
+
+
+def test_the_holdout_scores_the_shipped_model_alone() -> None:
+    """It is given the simulation's side always: there is no arm without it."""
+    prod = pg.Production(
+        root=Path("."),
+        sessions=pd.DataFrame({"session_id": ["x"], "layout_id": [LAYOUT_ID]}),
+        raw_laps=pd.DataFrame(),
+        trained={"x"},
+        conditions={},
+        targets=pd.DataFrame(),
+    )
+    assert pg.HOLDOUT_ARMS == ("served",) and set(pg.ARM_NAMES) == {"served"}
+    with pytest.raises(ValueError, match="give the loaded `sim`"):
+        pg.holdout_rows(prod, None, ["x"], {}, None, model={}, fold_tracks={})
 
 
 def test_the_mae_with_and_without_an_unknown_compound() -> None:
@@ -202,7 +218,7 @@ def test_the_mae_with_and_without_an_unknown_compound() -> None:
 
     rows = pd.DataFrame(
         {
-            "arm": ["calculator"] * 4,
+            "arm": ["served"] * 4,
             "session_id": ["a", "a", "b", "c"],
             "resid_bar": [0.010, -0.020, 0.040, -0.006],
             "compound_known": [True, True, False, True],
@@ -221,19 +237,20 @@ def test_the_mae_with_and_without_an_unknown_compound() -> None:
     item = rep.items[0]
     # first finite reading: a's 20 mbar; the pit exit: (10 + 40 + 6) / 3
     assert (
-        "started from their first finite one: 1 of 4 calculator rows per draw, in 1 "
+        "started from their first finite one: 1 of 4 served rows per draw, in 1 "
         "sessions; MAE 20.00 mbar against 18.67 from the pit exit"
     ) in item.measured
     rep2 = GateReport("FH", "test")
     two = pd.concat([rows.assign(draw=0), rows.assign(draw=1)], ignore_index=True)
     pg.report_strictness(rep2, two, notes, ())
-    assert "1 of 4 calculator rows per draw" in rep2.items[0].measured
-    assert "calculator MAE 19.00 mbar with them, 12.00 without" in item.measured
+    assert "1 of 4 served rows per draw" in rep2.items[0].measured
+    # with: (10 + 20 + 40 + 6) / 4 = 19 mbar; without b: (10 + 20 + 6) / 3 = 12 mbar
+    assert "served MAE 19.00 mbar with them, 12.00 without" in item.measured
     assert "1 held-out sessions with no compound" in item.measured
     assert "1 held-out sessions on a track of the fold's own (1 with each draw), 1 on none" in (
         item.measured
     )
-    assert "Rows of an unknown compound: calculator 1." in item.detail
+    assert "Rows of an unknown compound: served 1." in item.detail
 
 
 def _laps_of(root: Path, sid: str) -> list[int]:
@@ -508,12 +525,20 @@ def test_a_fold_that_scores_nothing_adds_no_rows(
     monkeypatch.setattr(va, "_prepare_fold_laps", lambda *a, **k: _empty_prep())
     monkeypatch.setattr(va, "_score_fold_laps", lambda *a, **k: pd.DataFrame())
     monkeypatch.setattr(pg, "_lap_kinds", lambda root, laps: {})
-    with hf.using(hf.SENSOR):
+    monkeypatch.setattr(pg.ho, "shares_of", lambda model: {})  # no car model
+    with hf.using(hf.TYRES):
         rows, notes = pg.holdout_rows(
-            _prod(tmp_path), None, ["x"], {}, None, arms=("calculator",), model={}, fold_tracks={}
+            _prod(tmp_path),
+            SimpleNamespace(tracks={}, full={}),  # type: ignore[arg-type]
+            ["x"],
+            {},
+            None,
+            model={"heat_input": {"frame": hf.TYRES}},
+            fold_tracks={},
         )
     assert rows.empty and "compound_known" in rows.columns
     assert list(notes["session_id"]) == ["x"]
+    assert not notes["served"].iloc[0] and notes["why"].iloc[0] == "no track or no car model"
 
 
 def test_a_held_layout_without_a_fold_track_has_no_simulated_row(
@@ -542,12 +567,120 @@ def test_a_held_layout_without_a_fold_track_has_no_simulated_row(
                 ["x"],
                 {},
                 None,
-                arms=("calculator", "served"),
                 model={"heat_input": {"frame": hf.TYRES}},
                 fold_tracks=own,
             )
         assert notes["why"].iloc[0].startswith("no track of the fold's own")
         assert not notes["served"].iloc[0]
+
+
+def _served_rows(*tables: str) -> dict:
+    """A served model's simulated rows of ``tables`` at (track, car, dry)."""
+    rows = {
+        "g2_typ_by_track_car_cond": {"g2_typ": 4.0},
+        "lap_time_typ_by_track_car_cond": {"lap_time_typ_s": 60.0},
+        "outlap_typ_by_track_car_cond": {"outlap_moving_s": 90.0, "outlap_g2": 1.0},
+    }
+    cell = {"track_canonical": "track", "car": "car", "condition": "dry", "source": "sim"}
+    model: dict = {"heat_input": {"frame": hf.TYRES}}
+    for t in rows:
+        model[t] = [{**cell, **rows[t]}] if t in tables else []
+    return model
+
+
+@pytest.fixture
+def served_fold(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
+    """A fold of one held-out session (x: car at track, dry) whose cell the
+    simulated stack serves as the test says (``serve``: what
+    ``serve_cell`` returns), and the scorer's calls."""
+    import motorsports_data_notebook.tire_model.validate as va
+
+    calls: list[dict] = []
+
+    def score(prep, model, **kwargs):  # type: ignore[no-untyped-def]
+        calls.append({"model": model, **kwargs})
+        return pd.DataFrame({"session_id": ["x"], "lap_num": [2], "resid_bar": [0.01]})
+
+    cell = SimpleNamespace(
+        factors={},
+        source=lambda *a: SimpleNamespace(status=lambda typed: "ok"),
+        use=lambda kind, raw, cond="dry": 0.9,
+        out_uses=lambda kind, raw: {"dry": 0.5},
+    )
+    monkeypatch.setattr(va, "_prepare_fold_laps", lambda *a, **k: _empty_prep())
+    monkeypatch.setattr(va, "_score_fold_laps", score)
+    monkeypatch.setattr(pg, "_lap_kinds", lambda root, laps: {})
+    monkeypatch.setattr(pg.ho, "shares_of", lambda model: {"car": object()})
+    monkeypatch.setattr(pg.cm, "family_of", lambda car: "family")
+    monkeypatch.setattr(pg.cm, "powertrain_of", lambda car, date: "stock")
+    monkeypatch.setattr(pg, "fold_sim", lambda *a, **k: object())
+    monkeypatch.setattr(pg, "fold_drive", lambda *a, **k: object())
+    monkeypatch.setattr(pg, "seen_cell", lambda *a, **k: cell)
+    served: dict = {}
+
+    def run(model: dict, how: dict[str, str]) -> tuple[pd.DataFrame, pd.DataFrame]:
+        served.clear()
+        monkeypatch.setattr(pg.srv, "serve_cell", lambda *a, **k: (model, how))
+        with hf.using(hf.TYRES):
+            return pg.holdout_rows(
+                _prod(tmp_path),
+                SimpleNamespace(tracks={}, full={}, root=tmp_path),  # type: ignore[arg-type]
+                ["x"],
+                {},
+                None,
+                model={"heat_input": {"frame": hf.TYRES}},
+                fold_tracks={LAYOUT_ID: object()},  # type: ignore[dict-item]
+                signals=SimpleNamespace(),  # type: ignore[arg-type]
+            )
+
+    return run, calls
+
+
+def test_the_served_arm_is_scored_through_the_one_lookup(served_fold) -> None:  # type: ignore[no-untyped-def]
+    """A session whose served cell the lookup answers is scored on the served
+    model with the shipped calculators' inputs, its rows the served arm's."""
+    from motorsports_data_notebook.tire_model.validate import shipped_lap_inputs
+
+    run, calls = served_fold
+    from motorsports_data_notebook.tire_model.predict import ENTRY_TABLES
+
+    model = _served_rows(*ENTRY_TABLES)
+    rows, notes = run(model, {"dry": "sim"})
+    (call,) = calls
+    assert call["lap_inputs_fn"] is shipped_lap_inputs
+    assert call["session_ids"] == ["x"] and call["model"] is model
+    assert set(rows["arm"]) == {"served"} and len(rows) == 1
+    assert bool(notes["served"].iloc[0]) and notes["why"].iloc[0] == ""
+    assert notes["table_status"].iloc[0] == "ok"
+    assert not {"table", "direct", "direct_setup"} & set(notes.columns)
+    assert not [c for c in notes.columns if c.startswith("served_")]
+
+
+def test_a_session_the_shipped_model_does_not_answer_has_no_rows_and_says_why(
+    served_fold,
+) -> None:  # type: ignore[no-untyped-def]
+    """No simulated entry for the session's condition, or a served cell with
+    no out-lap row: no prediction, so no rows, never a fallback or a crash."""
+    run, calls = served_fold
+    why = "the dry fed use (0.950) is outside the pace table's knots"
+    rows, notes = run(_served_rows(), {"dry": why})
+    assert rows.empty and not calls
+    assert not notes["served"].iloc[0]
+    assert notes["why"].iloc[0] == f"no prediction: {why}"
+    rows, notes = run(
+        _served_rows("g2_typ_by_track_car_cond", "lap_time_typ_by_track_car_cond"),
+        {"dry": "sim"},
+    )
+    assert rows.empty and not calls and not notes["served"].iloc[0]
+    assert notes["why"].iloc[0] == (
+        "no prediction: no simulated outlap_typ_by_track_car_cond row for car at track (dry)"
+    )
+
+
+def test_a_served_cell_without_its_simulated_heat_is_a_bug(served_fold) -> None:  # type: ignore[no-untyped-def]
+    run, _ = served_fold
+    with pytest.raises(RuntimeError, match="no simulated heat row"):
+        run(_served_rows("lap_time_typ_by_track_car_cond"), {"dry": "sim"})
 
 
 def _same_track(a: object, b: object) -> bool:
