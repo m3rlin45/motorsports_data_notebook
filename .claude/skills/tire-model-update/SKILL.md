@@ -346,11 +346,11 @@ cd "$repo" && just tire-predict-holdout --n-folds 5 2>&1 | tail -40
 cd "$repo" && just tire-predict-holdout --n-folds 5 --inputs oracle 2>&1 | tail -40
 cd "$repo" && just tire-predict-validate 2>&1 | tail -20
 cd "$repo" && just tire-pace-check 2>&1 | tail -22
-cd "$repo" && just tire-lapsim check-pressure-holdout --arms calculator served
+cd "$repo" && just tire-lapsim check-pressure-holdout
 ```
 
-The standing holdout compares the logged baseline and shipped rules on
-strict folds. If it reports `StrictInputError` for a missing elevation tile,
+The standing holdout scores the shipped rules on strict folds. Compare
+with the saved baseline on matching rows. If it reports `StrictInputError` for a missing elevation tile,
 check the tile cache from preflight in this worktree.
 
 `tire-pace-check` is the within-session test of the target-lap-time model

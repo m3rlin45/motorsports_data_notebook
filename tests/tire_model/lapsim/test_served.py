@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import copy
-from dataclasses import replace
+from dataclasses import asdict, replace
 
 import numpy as np
 import pandas as pd
 import pytest
 
+from motorsports_data_notebook.tire_model import predict
 from motorsports_data_notebook.tire_model import sim_entries as sea
 from motorsports_data_notebook.tire_model.lapsim import pace
 from motorsports_data_notebook.tire_model.lapsim import pressure as pr
@@ -58,27 +59,20 @@ def _sims(model: dict, table: str, track: str, car: str) -> list[dict]:
     return [r for r in _cell(model, table, track, car) if r.get("source") == "sim"]
 
 
-LOGGED_OUT = srv.RULES["logged_outlap"]
-
-
 class TestServe:
-    def test_a_cell_with_a_logged_out_lap_keeps_it_under_the_rules_before_377(self) -> None:
+    def test_shipping_adds_the_simulated_rows_beside_the_logged_ones(self) -> None:
         model = _fold_model()
-        for rules in (srv.COMMITTEE, LOGGED_OUT):
-            got = srv.serve(model, "a", "c", "dry", _entry(), rules)
-            assert _cell(got, OUT, "a", "c") == _cell(model, OUT, "a", "c")
-            (heat,) = _sims(got, HEAT, "a", "c")
-            assert heat["q_typ_by_corner"] == dict(zip(TYRES, [3.0, 3.5, 4.0, 4.5]))
-            assert heat["g2_vs_lap_time"]["method"] == "sim"
-            (lap,) = _sims(got, LAP, "a", "c")
-            assert lap["lap_time_typ_s"] == 58.0
-            assert _lookup_g2(got, "a", "c", "dry", "fl")[0] == 3.0
-            assert _lookup_lap_time(got, "a", "c", "dry")[0] == 58.0
-        shipping = srv.serve(model, "a", "c", "dry", _entry(), srv.SHIPPING)
-        logged = [r for r in _cell(shipping, HEAT, "a", "c") if "source" not in r]
+        got = srv.serve(model, "a", "c", "dry", _entry(), srv.SHIPPING)
+        (heat,) = _sims(got, HEAT, "a", "c")
+        assert heat["q_typ_by_corner"] == dict(zip(TYRES, [3.0, 3.5, 4.0, 4.5]))
+        assert heat["g2_vs_lap_time"]["method"] == "sim"
+        (lap,) = _sims(got, LAP, "a", "c")
+        assert lap["lap_time_typ_s"] == 58.0
+        assert _lookup_g2(got, "a", "c", "dry", "fl")[0] == 3.0
+        assert _lookup_lap_time(got, "a", "c", "dry")[0] == 58.0
+        logged = [r for r in _cell(got, HEAT, "a", "c") if "source" not in r]
         assert logged == _cell(model, HEAT, "a", "c")
-        committee = srv.serve(model, "a", "c", "dry", _entry(), srv.COMMITTEE)
-        assert [r.get("source") for r in _cell(committee, HEAT, "a", "c")] == ["sim"]
+        assert predict.has_prediction(got, "a", "c", "dry")
 
     def test_shipping_serves_the_simulated_out_lap_beside_a_logged_one(self) -> None:
         """#377: every simulated cell's out-lap is the simulated one; the
@@ -93,13 +87,9 @@ class TestServe:
         assert hit is not None and hit[0] == 95.0 and hit[-1] == "exact"
         assert sea.answer(got, "outlap", "a", "c", "dry") == "sim"
 
-    def test_without_one_the_committee_reads_the_chain_and_shipping_the_simulation(
-        self,
-    ) -> None:
+    def test_a_cell_with_no_logged_out_lap_gets_the_simulated_one(self) -> None:
         model = _fold_model()
         assert _cell(model, OUT, "b", "c") == []
-        committee = srv.serve(model, "b", "c", "dry", _entry(), srv.COMMITTEE)
-        assert _cell(committee, OUT, "b", "c") == []  # the fallback chain answers
         shipping = srv.serve(model, "b", "c", "dry", _entry(), srv.SHIPPING)
         (row,) = _cell(shipping, OUT, "b", "c")
         assert row["outlap_moving_s"] == 95.0 and row["source"] == "sim"
@@ -145,39 +135,20 @@ class TestRawRows:
         assert _lookup_g2(got, "a", "c", "dry", "fl")[0] == 4.0  # a saved FJ: logged
         hit = _lookup_outlap(got, "a", "c", "dry", "fl")
         assert hit is not None and hit[0] == 80.0
-        # before #377 the pooled car's logged out-lap answered for the raw car
-        before = srv.serve(model, "a", "r", "dry", _entry(), LOGGED_OUT)
-        assert _cell(before, RAW[OUT], "a", "r") == []
-        hit = _lookup_outlap(before, "a", "r", "dry", "fl")
-        assert hit is not None and hit[0] == 80.0
+        # the one lookup: the raw car's own simulated rows, nothing of the pooled car
+        assert predict.has_prediction(got, "a", "r", "dry")
+        assert not predict.has_prediction(got, "a", "c", "dry")
 
-    def test_the_committee_places_the_pooled_row_and_clears_the_raw_ones(self) -> None:
+    def test_a_raw_car_gets_its_own_out_lap_beside_another_raw_cars_logged_one(self) -> None:
         model = _pooled_model()
-        got = srv.serve(model, "a", "s", "dry", _entry(), srv.COMMITTEE)
-        assert _cell(got, RAW[HEAT], "a", "s") == []
-        assert _lookup_g2(got, "a", "s", "dry", "fl")[0] == 3.0
+        model[OUT] = []  # no pooled out-lap at all; "s" has a logged one of its own
+        got = srv.serve(model, "a", "r", "dry", _entry(), srv.SHIPPING)
+        (row,) = _cell(got, RAW[OUT], "a", "r")
+        assert row["source"] == "sim"
         assert _cell(got, RAW[OUT], "a", "s") == _cell(model, RAW[OUT], "a", "s")
-
-    def test_a_raw_cars_logged_out_lap_counts_as_the_cells(self) -> None:
-        model = _pooled_model()
-        model[OUT] = []  # no pooled out-lap at all
-        assert srv.logged_outlap(model, "a", "s", "dry")
-        assert not srv.logged_outlap(model, "a", "r", "dry")
-        for rules in (LOGGED_OUT, srv.SHIPPING):
-            got = srv.serve(model, "a", "r", "dry", _entry(), rules)
-            (row,) = _cell(got, RAW[OUT], "a", "r")
-            assert row["source"] == "sim"
 
 
 class TestWetOutLap:
-    def test_a_wet_cell_read_the_logged_dry_out_lap_down_the_chain_before_377(self) -> None:
-        model = _fold_model()  # a logged dry out-lap at "a", none in the wet
-        assert srv.logged_outlap(model, "a", "c", "wet")
-        got = srv.serve(model, "a", "c", "wet", _entry(), LOGGED_OUT)
-        assert _cell(got, OUT, "a", "c") == _cell(model, OUT, "a", "c")
-        hit = _lookup_outlap(got, "a", "c", "wet", "fl")
-        assert hit is not None and hit[0] == 80.0 and hit[-1] == "fallback(dry)"
-
     def test_a_cell_with_no_out_lap_of_its_condition_no_longer_reads_anothers(self) -> None:
         """#377's emptied cell: the wet cell has no logged wet out-lap and
         the dry one's answered for it; its own simulated out-lap does now."""
@@ -190,10 +161,6 @@ class TestWetOutLap:
         # the dry cell still reads its own logged out-lap: nothing was served there
         hit = _lookup_outlap(got, "a", "c", "dry", "fl")
         assert hit is not None and hit[0] == 80.0
-
-    def test_a_simulated_row_is_not_a_logged_out_lap(self) -> None:
-        model = srv.serve(_fold_model(), "b", "c", "dry", _entry(), srv.SHIPPING)
-        assert not srv.logged_outlap(model, "b", "c", "wet")
 
 
 @pytest.fixture(scope="module")
@@ -220,9 +187,6 @@ class TestWetFedUse:
         assert (wet.q < dry.q).all()  # the same car at a lower use
         want = source.entry(ones, use=0.6)
         assert want is not None and list(wet.q) == list(want.q)
-        # the committee read the dry fed use in every condition
-        committee, _ = srv.sim_entry(source, ones, "wet", 0.9, srv.COMMITTEE, 0.6)
-        assert committee is not None and committee.lap_time_s == dry.lap_time_s
 
     def test_no_wet_fed_use_or_no_lap_of_it_no_wet_entry(self, source) -> None:
         ones = np.ones(4)
@@ -268,14 +232,30 @@ class TestOutLapUse:
     UNROUNDED = srv.RULES["shipping_unrounded"]
 
     def test_the_rules(self) -> None:
-        assert srv.SHIPPING.outlap == srv.OUTLAP_ALWAYS
-        assert srv.SHIPPING.outlap_use == srv.OUT_WARM_UP
-        before = srv.RULES["logged_outlap"]
-        assert (before.outlap, before.outlap_use) == (srv.OUTLAP_SIM, srv.OUT_FLYING)
+        # what the shipped model records of its rules (simulation.rules), as it was
+        assert asdict(srv.SHIPPING) == {
+            "outlap": "always",
+            "outlap_use": "warm_up",
+            "rows": "raw",
+            "wet_lap_time": "wet_fed",
+            "digits": 7,
+        }
+        assert srv.ServeRules() == srv.SHIPPING
+        assert set(srv.RULES) == {"flying_outlap", "shipping_unrounded", "shipping"}
         flying = srv.RULES["flying_outlap"]
         assert (flying.outlap, flying.outlap_use) == (srv.OUTLAP_ALWAYS, srv.OUT_FLYING)
-        for name in ("logged_outlap", "flying_outlap"):  # nothing else differs from shipping
-            assert replace(srv.RULES[name], outlap="always", outlap_use="warm_up") == srv.SHIPPING
+        # nothing else differs from shipping
+        assert replace(flying, outlap_use="warm_up") == srv.SHIPPING
+        assert replace(srv.RULES["shipping_unrounded"], digits=7) == srv.SHIPPING
+
+    def test_a_rule_that_left_an_entry_to_the_chain_is_refused(self) -> None:
+        for retired in ({"outlap": "chain"}, {"outlap": "sim"}, {"rows": "pooled"}):
+            with pytest.raises(ValueError, match="retired"):
+                replace(srv.SHIPPING, **retired)
+        with pytest.raises(ValueError, match="retired"):
+            srv.ServeRules(wet_lap_time="fed")
+        with pytest.raises(ValueError, match="outlap_use"):
+            srv.ServeRules(outlap_use="other")
 
     def test_each_conditions_out_lap_is_driven_at_its_own_use(self, warm) -> None:
         ones = np.ones(4)
@@ -294,7 +274,8 @@ class TestOutLapUse:
     def test_a_cell_without_an_out_lap_use_is_driven_at_the_flying_laps(self, source) -> None:
         ones = np.ones(4)
         got, how = srv.sim_entry(source, ones, "dry", 0.9, self.UNROUNDED, 0.6)
-        old, _ = srv.sim_entry(source, ones, "dry", 0.9, srv.RULES["raw_rows"], 0.6)
+        flying = replace(srv.RULES["flying_outlap"], digits=None)
+        old, _ = srv.sim_entry(source, ones, "dry", 0.9, flying, 0.6)
         assert how == srv.SIM and got is not None and old is not None
         assert got.out_s == old.out_s and list(got.out_q) == list(old.out_q)
 
@@ -328,7 +309,10 @@ class TestRounding:
 class TestScored:
 
     def test_a_raw_cars_session_is_scored_on_its_served_row(self) -> None:
-        from motorsports_data_notebook.tire_model.validate import _score_fold_laps
+        from motorsports_data_notebook.tire_model.validate import (
+            _score_fold_laps,
+            shipped_lap_inputs,
+        )
         from tests.tire_model.test_validate import _harness_laps, _harness_model
 
         prep = _harness_laps()
@@ -337,11 +321,12 @@ class TestScored:
         model["car_aliases"] = {"r": "c"}
         entry = pr.Entry(lap_time_s=60.0, q=np.array([8.0] * 4), source="sim")
         calc = _score_fold_laps(prep, model)
-        shipping = _score_fold_laps(prep, srv.serve(model, "t", "r", "dry", entry, srv.SHIPPING))
-        committee = _score_fold_laps(prep, srv.serve(model, "t", "r", "dry", entry, srv.COMMITTEE))
+        served = srv.serve(model, "t", "r", "dry", entry, srv.SHIPPING)
+        shipping = _score_fold_laps(prep, served)
+        shipped = _score_fold_laps(prep, served, lap_inputs_fn=shipped_lap_inputs)
         assert (calc["g2_used"] == 4.0).all()  # the logged entry
         assert (shipping["g2_used"] == 8.0).all()  # the raw car's own simulated row
-        pd.testing.assert_frame_equal(shipping, committee)  # the same heat, either way
+        pd.testing.assert_frame_equal(shipping, shipped)  # the chain and the one lookup agree
 
 
 class TestBesideTheLoggedRows:
