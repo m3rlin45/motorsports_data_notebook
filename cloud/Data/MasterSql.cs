@@ -2,25 +2,27 @@ namespace InfernoCloud.Data;
 
 internal static class MasterSql
 {
-    internal static readonly Statement<NewIapOperator, None> MakeIapAccount = Statement<NewIapOperator, None>.Of(
+    internal static readonly Statement<NewIapOperator, None> MakeIapAccount = Statement<NewIapOperator, None>.Write(
+        Security.Ordinary,
         """
         insert into operator.operator_account (id, name, iap_subject) values (@Id, @Name, @Subject)
         on conflict (iap_subject) do nothing
         """
     );
 
-    internal static readonly Statement<IapSubject, OperatorRow> HoldIapAccount = Statement<IapSubject, OperatorRow>.Of(
+    internal static readonly Statement<IapSubject, OperatorRow> HoldIapAccount = Statement<IapSubject, OperatorRow>.Read(
         "select id from operator.operator_account where iap_subject = @Subject and removed_at is null for update"
     );
 
-    internal static readonly Statement<NewSession, None> MakeSession = Statement<NewSession, None>.Of(
+    internal static readonly Statement<NewSession, None> MakeSession = Statement<NewSession, None>.Write(
+        Security.Ordinary,
         """
         insert into operator.operator_session (id, operator_id, token_hash, created_at, expires_at, is_iap)
         values (@Id, @Operator, @TokenHash, @CreatedAt, @ExpiresAt, true)
         """
     );
 
-    internal static readonly Statement<IapSession, SessionRow> IapSessionOf = Statement<IapSession, SessionRow>.Of(
+    internal static readonly Statement<IapSession, SessionRow> IapSessionOf = Statement<IapSession, SessionRow>.Read(
         """
         select s.id, s.operator_id, a.name
         from operator.operator_session s
@@ -31,7 +33,8 @@ internal static class MasterSql
         """
     );
 
-    internal static readonly Statement<IapSession, None> EndIapSession = Statement<IapSession, None>.Of(
+    internal static readonly Statement<IapSession, None> EndIapSession = Statement<IapSession, None>.Write(
+        Security.Ordinary,
         """
         update operator.operator_session s set ended_at = clock_timestamp()
         from operator.operator_account a
@@ -39,21 +42,22 @@ internal static class MasterSql
         """
     );
 
-    internal static readonly Statement<None, RegisteredTeam> Teams = Statement<None, RegisteredTeam>.Of(
+    internal static readonly Statement<None, RegisteredTeam> Teams = Statement<None, RegisteredTeam>.Read(
         "select id, name, status from operator.team order by name, id"
     );
 
-    internal static readonly Statement<SupportPersonOnList, ListedName> NameOnList = Statement<SupportPersonOnList, ListedName>.Of(
+    internal static readonly Statement<SupportPersonOnList, ListedName> NameOnList = Statement<SupportPersonOnList, ListedName>.Read(
         "select name from operator.support_person where id = @Person and removed_at is null"
     );
 
-    internal static readonly Statement<TeamAt, ListedName> TeamOnRegistry = Statement<TeamAt, ListedName>.Of("select name from operator.team where id = @team");
+    internal static readonly Statement<TeamAt, ListedName> TeamOnRegistry = Statement<TeamAt, ListedName>.Read("select name from operator.team where id = @team");
 
-    internal static readonly Statement<None, ListedPerson> SupportList = Statement<None, ListedPerson>.Of(
+    internal static readonly Statement<None, ListedPerson> SupportList = Statement<None, ListedPerson>.Read(
         "select id, name from operator.support_person where removed_at is null order by name, id"
     );
 
-    internal static readonly Statement<NewAction, None> AskAction = Statement<NewAction, None>.Of(
+    internal static readonly Statement<NewAction, None> AskAction = Statement<NewAction, None>.Write(
+        Security.Ordinary,
         """
         insert into operator.operator_action
             (id, operator_id, session_id, kind, team_id, support_person_id, name, reason, hours, state, confirmation_hash)
@@ -61,14 +65,15 @@ internal static class MasterSql
         """
     );
 
-    internal static readonly Statement<NewActionAddress, None> AskAddress = Statement<NewActionAddress, None>.Of(
+    internal static readonly Statement<NewActionAddress, None> AskAddress = Statement<NewActionAddress, None>.Write(
+        Security.Ordinary,
         "insert into operator.operator_action_address (action_id, email, owner_name) values (@Action, @Email, @OwnerName)"
     );
 
     // An unexpired IAP action, held for the rest of the transaction where it waits for approval by the operator in
     // the same session; with its address, where it has one, the support person's name
     // as the list has it now and the team's as the registry has it. No row otherwise.
-    internal static readonly Statement<ActionToApprove, ActionHeld> HoldActionToApprove = Statement<ActionToApprove, ActionHeld>.Of(
+    internal static readonly Statement<ActionToApprove, ActionHeld> HoldActionToApprove = Statement<ActionToApprove, ActionHeld>.Read(
         """
         select a.kind, a.name, a.support_person_id, d.email, d.owner_name, p.name as listed_name,
             a.team_id, t.name as team_name, a.hours, a.reason
@@ -83,7 +88,8 @@ internal static class MasterSql
         """
     );
 
-    internal static readonly Statement<ActionToApprove, None> ApproveAction = Statement<ActionToApprove, None>.Of(
+    internal static readonly Statement<ActionToApprove, None> ApproveAction = Statement<ActionToApprove, None>.Write(
+        Security.Ordinary,
         """
         update operator.operator_action set iap_approved_at = clock_timestamp()
         where id = @Action and operator_id = @Operator and session_id = @Session
@@ -97,7 +103,7 @@ internal static class MasterSql
         """
     );
 
-    internal static readonly Statement<OperatorId, ActionRow> Actions = Statement<OperatorId, ActionRow>.Of(
+    internal static readonly Statement<OperatorId, ActionRow> Actions = Statement<OperatorId, ActionRow>.Read(
         """
         select a.id, a.kind, o.name as operator_name, a.name, a.team_id, p.name as listed_name, a.reason, a.hours,
             a.asked_at, a.confirmation_hash is not null and a.iap_approved_at is null

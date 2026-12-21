@@ -50,7 +50,7 @@ internal sealed class TeamDeletionSamples : SampleFile
         ];
     }
 
-    private static readonly Statement<MarkOf, MarkedAt> Mark = Statement<MarkOf, MarkedAt>.Of(
+    private static readonly Statement<MarkOf, MarkedAt> Mark = Statement<MarkOf, MarkedAt>.Write(Security.Critical,
         """
         update operator.team set status = 'deleted', deleted_at = now(), purge_after = (now() at time zone 'UTC' + interval '14 days') at time zone 'UTC', deleted_by = @User
         where id = @team returning now() as at

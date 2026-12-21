@@ -8,14 +8,36 @@ namespace InfernoCloud.Data;
 public sealed class Statement<TArguments, TRow>
     where TArguments : notnull
 {
-    private Statement(string text) => Text = text;
+    private Statement(string text, Security? classification)
+    {
+        Text = text;
+        Classification = classification;
+    }
 
     internal string Text { get; }
 
-    // CA1857 enforces constant text on this factory. It does not enforce the attribute on constructors.
-    public static Statement<TArguments, TRow> Of([ConstantExpected] string text) => new(text);
+    // Null means a read. Writes must explicitly declare their security classification.
+    internal Security? Classification { get; }
+
+    // CA1857 enforces constant arguments on the factories. It does not enforce the attribute on constructors.
+    public static Statement<TArguments, TRow> Read([ConstantExpected] string text) => new(text, null);
+
+    public static Statement<TArguments, TRow> Write([ConstantExpected] Security classification, [ConstantExpected] string text) =>
+        classification is Security.Ordinary or Security.Critical
+            ? new(text, classification)
+            : throw new ArgumentOutOfRangeException(nameof(classification));
 
     public override string ToString() => Text;
+}
+
+/// <summary>
+/// Whether a write changes permissions or standing security state that must be protected
+/// independently of the ordinary database recovery point.
+/// </summary>
+public enum Security
+{
+    Ordinary = 1,
+    Critical = 2,
 }
 
 public sealed record None
