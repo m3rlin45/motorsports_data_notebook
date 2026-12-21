@@ -15,6 +15,12 @@ G = 9.80665
 CAR = sv.SolverCar(mu_y=1.2, mu_b=1.0, p_specific=100.0, c_drag=3.36e-4)
 P_OVER_C = CAR.p_specific / CAR.c_drag
 
+# Repeated NumPy solves check parity and root finding on a fixed grid. Coarser
+# spacing keeps several nodes on each curvature ramp while limiting per-node
+# work. Physical accuracy and resolution tests keep their finer grids.
+SOLVE_TEST_DS_M = 5.0
+CAP_SOLVE_TEST_DS_M = 8.0
+
 
 def _straight(length_m, ds=2.0, grade=0.0):
     n = int(round(length_m / ds)) + 1
@@ -491,7 +497,7 @@ class TestBrakingUse:
 
     @pytest.mark.skipif(not _kernel.HAVE_NUMBA, reason="numba is not installed")
     def test_the_two_forms_agree_to_the_last_bit(self, monkeypatch):
-        prof = _oval(straight=500.0)
+        prof = _oval(ds=SOLVE_TEST_DS_M, straight=500.0)
         times = [sv.lap_time(prof, self.USED, u) for u in (0.95, 1.0, 1.05)]
         got = {}
         for compiled in (True, False):
@@ -660,7 +666,7 @@ class TestDrivenAxle:
     def test_the_two_forms_agree_to_the_last_bit(self, monkeypatch):
         if not sv._kernel.HAVE_NUMBA:
             pytest.skip("numba is not installed")
-        prof = _oval()
+        prof = _oval(ds=SOLVE_TEST_DS_M)
         cars = [replace(CAR, p_specific=200.0, drive_share=r) for r in (0.47, 0.58, 1.0)]
         times = [sv.lap_time(prof, c, 0.95) for c in cars]
         out = {}
@@ -868,7 +874,7 @@ class TestCompiled:
 
     @pytest.mark.skipif(not _kernel.HAVE_NUMBA, reason="numba is not installed")
     def test_same_lap_time_and_same_u(self, monkeypatch):
-        prof = _rough(_oval(straight=900.0))
+        prof = _rough(_oval(ds=SOLVE_TEST_DS_M, straight=900.0))
         got = {}
         for compiled in (True, False):
             monkeypatch.setattr(sv, "USE_COMPILED", compiled)
@@ -908,8 +914,8 @@ def _mixed(n):
     return cars, rng.uniform(0.85, 1.15, n)
 
 
-def _short():
-    return _oval(straight=160.0, radius=35.0, ramp=30.0)
+def _short(ds=2.0):
+    return _oval(ds=ds, straight=160.0, radius=35.0, ramp=30.0)
 
 
 @pytest.fixture(params=[True, False], ids=["compiled", "numpy"])
@@ -923,7 +929,7 @@ def either(request, monkeypatch):
 class TestBatch:
 
     def test_a_lap_of_a_batch_is_the_lap_alone(self, either):
-        prof = _rough(_short())
+        prof = _rough(_short(ds=SOLVE_TEST_DS_M))
         cars, us = _mixed(12)
         times = sv.drive_laps(prof, cars, us).lap_time_s.tolist()
         got = sv.solve_laps(prof, cars, times, guess=0.97)
@@ -937,7 +943,7 @@ class TestBatch:
             assert np.array_equal(got.v_node_ms[k], alone)
 
     def test_one_car_and_one_guess_serve_every_lap(self, either):
-        prof = _short()
+        prof = _short(ds=SOLVE_TEST_DS_M)
         times = [sv.lap_time(prof, CAR, u) for u in (0.9, 1.0, 1.1)]
         one = sv.solve_laps(prof, CAR, times)
         each = sv.solve_laps(prof, [CAR] * 3, times, guess=[1.0, 1.0, 1.0])
@@ -945,7 +951,7 @@ class TestBatch:
         assert one.u == pytest.approx([0.9, 1.0, 1.1], abs=2e-7)
 
     def test_a_lap_the_car_cannot_do_has_no_root_and_no_speeds(self, either):
-        prof = _short()
+        prof = _short(ds=SOLVE_TEST_DS_M)
         t = sv.lap_time(prof, CAR, 1.0)
         got = sv.solve_laps(prof, CAR, [t * 0.2, t, t * 30.0, float("nan")])
         assert got.status == ["no_root", "ok", "no_root", "no_root"]
@@ -953,14 +959,14 @@ class TestBatch:
         assert np.isnan(got.v_node_ms[[0, 2, 3]]).all() and np.isfinite(got.v_node_ms[1]).all()
 
     def test_a_guess_far_from_the_root_finds_the_same_root(self, either):
-        prof = _rough(_short())
+        prof = _rough(_short(ds=SOLVE_TEST_DS_M))
         t = sv.lap_time(prof, GEARED, 0.8)
         got = sv.solve_laps(prof, GEARED, [t] * 5, guess=[0.31, 0.8, 1.0, 1.7, 2.5])
         assert got.status == ["ok"] * 5
         assert got.u == pytest.approx(0.8, abs=2e-7)
 
     def test_in_the_wet(self, either):
-        prof = _short()
+        prof = _short(ds=SOLVE_TEST_DS_M)
         car = replace(CAR, wet_scale=0.8)
         t = sv.lap_time(prof, car, 1.0, wet=True)
         got = sv.solve_laps(prof, car, [t], wet=True)
@@ -1010,7 +1016,7 @@ class TestBatch:
 
     @pytest.mark.skipif(not _kernel.HAVE_NUMBA, reason="numba is not installed")
     def test_the_compiled_lanes_are_the_numpy_laps(self, monkeypatch):
-        prof = _rough(_short())
+        prof = _rough(_short(ds=SOLVE_TEST_DS_M))
         cars, us = _mixed(13)
         times = sv.drive_laps(prof, cars, us).lap_time_s.tolist()
         times[10:] = [times[0] * 0.2, times[1] * 40.0, float("nan")]
@@ -1036,7 +1042,7 @@ class TestBatch:
 
     def test_a_long_batch_in_numpy_goes_through_in_pieces(self, monkeypatch):
         monkeypatch.setattr(sv, "USE_COMPILED", False)
-        prof = _short()
+        prof = _short(ds=SOLVE_TEST_DS_M)
         cars, us = _mixed(7)
         times = sv.drive_laps(prof, cars, us).lap_time_s.tolist()
         whole = (sv.solve_laps(prof, cars, times), sv.drive_laps(prof, cars, us))
@@ -1145,7 +1151,7 @@ class TestTheCompiledShortcuts:
     @pytest.mark.parametrize("least", [0, 10**12], ids=["spread", "in turn"])
     def test_shared_brackets_and_laps_left_undriven_change_nothing(self, least, monkeypatch):
         monkeypatch.setattr(sv, "PARALLEL_MIN_NODES", least)
-        prof = _banked(_rough(_short()), 0.09, -0.03)
+        prof = _banked(_rough(_short(ds=SOLVE_TEST_DS_M)), 0.09, -0.03)
         cars, us = _mixed(6)
         times = sv.drive_laps(prof, cars, us).lap_time_s.tolist()
         cars, times = cars * 3, times * 3
@@ -1255,7 +1261,7 @@ class TestBank:
 
     @pytest.mark.skipif(not _kernel.HAVE_NUMBA, reason="numba is not installed")
     def test_the_compiled_lanes_are_the_numpy_laps(self, monkeypatch):
-        prof = _banked(_rough(_short()), 0.09, -0.03)
+        prof = _banked(_rough(_short(ds=SOLVE_TEST_DS_M)), 0.09, -0.03)
         cars, us = _mixed(9)
         times = sv.drive_laps(prof, cars, us).lap_time_s.tolist()
         got = {}
@@ -1294,8 +1300,8 @@ class TestUseCap:
 
     CAPPED = replace(REF_CAR, brake_use=0.85, use_cap=1.0)
 
-    def _track(self):
-        return _reference_oval(2.0, 40.0)
+    def _track(self, ds=2.0):
+        return _reference_oval(ds, 40.0)
 
     def test_at_or_under_the_cap_nothing_changes(self):
         track = self._track()
@@ -1337,7 +1343,7 @@ class TestUseCap:
     @pytest.mark.parametrize("compiled", [True, False])
     def test_every_way_of_solving_agrees_above_the_cap(self, compiled, monkeypatch):
         monkeypatch.setattr(sv, "USE_COMPILED", compiled and sv.USE_COMPILED)
-        track = self._track()
+        track = self._track(ds=CAP_SOLVE_TEST_DS_M)
         target = sv.lap_time(track, self.CAPPED, 1.08)
         one, status = sv.solve_u(track, self.CAPPED, target)
         near, near_status = sv.solve_u_near(track, self.CAPPED, target, guess=0.95)
@@ -1354,7 +1360,7 @@ class TestUseCap:
     @pytest.mark.parametrize("compiled", [True, False])
     def test_faster_than_the_end_lap_has_no_root(self, compiled, monkeypatch):
         monkeypatch.setattr(sv, "USE_COMPILED", compiled and sv.USE_COMPILED)
-        track = self._track()
+        track = self._track(ds=CAP_SOLVE_TEST_DS_M)
         target = sv.lap_time(track, self.CAPPED, sv.knob_end(self.CAPPED)) - 0.05
         assert sv.solve_u(track, self.CAPPED, target)[1] == "no_root"
         assert sv.solve_u_near(track, self.CAPPED, target, guess=1.0)[1] == "no_root"

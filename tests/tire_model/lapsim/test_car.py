@@ -49,7 +49,10 @@ def _throttle(layouts=None, *, p=P_TRUE, c=C_TRUE, k=0.0, days=None, car="car", 
 
 
 def _curve(rpm):
-    return 60.0 + 20.0 * (np.clip(rpm, 5000.0, 7000.0) - 5000.0) / 2000.0
+    clipped = (
+        min(max(rpm, 5000.0), 7000.0) if isinstance(rpm, float) else np.clip(rpm, 5000.0, 7000.0)
+    )
+    return 60.0 + 20.0 * (clipped - 5000.0) / 2000.0
 
 
 def _geared(days=None, *, shift=7000.0, scale=1.0, car="car", layout="long", step=0.01):
@@ -343,8 +346,8 @@ SHORT = {3: 4.5, 4: 5.5, 5: 6.5}  # a second gear set, for a shorter circuit
 
 
 def _drag_strip(lost_s, laps=24, *, hz=25.0, guard_s=0.3, grade=0.0):
-    ratios, numbers = np.array(list(GEARS.values())), list(GEARS)
-    lost = dict(zip(numbers, np.broadcast_to(lost_s, len(numbers) - 1)))
+    ratios, numbers = tuple(GEARS.values()), list(GEARS)
+    lost = dict(zip(numbers, np.broadcast_to(lost_s, len(numbers) - 1).tolist()))
     dt, frames = 0.002, []
     for lap in range(laps):
         v, t, g, idle, rows, changes = 22.0 + 0.1 * lap, 0.0, 0, 0.0, [], []

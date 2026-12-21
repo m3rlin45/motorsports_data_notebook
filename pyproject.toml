@@ -52,6 +52,7 @@ dev = [
     "types-seaborn>=0.13.0",
     "pytest>=8.0.0",
     "pytest-cov>=6.0.0",
+    "pytest-xdist>=3.9.0",
     "respx>=0.21.0",
 ]
 
