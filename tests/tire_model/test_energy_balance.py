@@ -5,7 +5,6 @@ import math
 import pytest
 
 from motorsports_data_notebook.tire_model.energy_balance import (
-    P_ATM_BAR,
     T_ZERO_C_TO_K,
     gay_lussac_cold_pressure_bar,
     t_effective_c,
@@ -178,10 +177,6 @@ def test_discretized_recurrence_matches_closed_form() -> None:
             tau_sec=tau,
         )
         assert t_iter == pytest.approx(t_closed, abs=1e-9)
-
-
-def test_atmospheric_pressure_offset_is_one_bar() -> None:
-    assert P_ATM_BAR == 1.0
 
 
 def test_two_stage_warmup_matches_piecewise_recurrence_and_reduces_without_outlap() -> None:

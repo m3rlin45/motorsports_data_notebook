@@ -419,10 +419,6 @@ class TestIsIracingSession:
 
 class TestBuiltinIracingProfile:
 
-    def test_iracing_profile_exists(self):
-        profile = get_profile_for_logger("iracing")
-        assert profile is not None
-
     def test_iracing_profile_name(self):
         profile = get_profile_for_logger("iracing")
         assert profile.name == "iRacing"

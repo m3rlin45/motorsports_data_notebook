@@ -9,6 +9,7 @@ import pandas as pd
 import pyarrow as pa
 import pytest
 
+from helpers import MockLogFile
 from motorsports_data_notebook.corners import Corner
 from motorsports_data_notebook.report import (
     BrakingBalanceSummary,
@@ -721,112 +722,87 @@ class TestBrakingBalance:
         parsed = json.loads(json_str)
         assert parsed["braking_balance"] is None
 
-    def test_brake_balance_filtering_excludes_low_brake_corners(self):
-        # Corner 1: high brake (100 bar total) -> 60% front bias
-        # Corner 2: high brake (90 bar total) -> 70% front bias
-        # Corner 3: low brake (15 bar total, < 20% of 100) -> 50% front bias (noise)
-        per_corner_data = [
-            (
-                {
-                    "corner_id": 1,
-                    "corner_name": "Turn 1",
-                    "balance_pct_mean": 60.0,
-                    "balance_pct_std": 1.0,
-                    "n_samples": 5,
-                    "peak_brake_mean": 100.0,
-                },
-                [59.0, 60.0, 61.0, 60.0, 60.0],
-            ),
-            (
-                {
-                    "corner_id": 2,
-                    "corner_name": "Turn 2",
-                    "balance_pct_mean": 70.0,
-                    "balance_pct_std": 1.5,
-                    "n_samples": 5,
-                    "peak_brake_mean": 90.0,
-                },
-                [69.0, 70.0, 71.0, 70.0, 70.0],
-            ),
-            (
-                {
-                    "corner_id": 3,
-                    "corner_name": "Turn 3",
-                    "balance_pct_mean": 50.0,
-                    "balance_pct_std": 5.0,
-                    "n_samples": 5,
-                    "peak_brake_mean": 15.0,
-                },
-                [45.0, 50.0, 55.0, 50.0, 50.0],
-            ),
+    @pytest.mark.parametrize(
+        "third_brakes, expected_third_corner, expected_mean, expected_std",
+        [
+            ((3.0, 12.0), [], 65.0, 6.4),
+            ((18.0, 72.0), [(3, 90.0, 20.0, 0.0, 3)], 48.1, 22.4),
+        ],
+        ids=["below-threshold", "all-qualifying"],
+    )
+    def test_report_brake_balance_filtering(
+        self, third_brakes, expected_third_corner, expected_mean, expected_std
+    ):
+        channel_names = {
+            "gps_latitude": "GPS Latitude",
+            "gps_longitude": "GPS Longitude",
+            "gps_speed": "GPS Speed",
+            "throttle": "PPS",
+            "brake": "BrakePress",
+            "brake_rear": "BrakePressRear",
+        }
+        log = _make_log_mock(channel_names_present=channel_names.values())
+        log.metadata = {}
+        corners = [
+            _make_corner(
+                id=i,
+                name=f"Turn {i}",
+                start_dist=200.0 * i - 100.0,
+                end_dist=200.0 * i,
+                apex_dist=200.0 * i - 50.0,
+            )
+            for i in range(1, 4)
         ]
+        distance = np.array([0.0, 60.0, 260.0, 460.0, 600.0])
+        lap_logs = {}
+        # The first corner peaks at 100 bar; the second is exactly at the cutoff
+        # and has no braking sample on lap 3. The third has a distinct front bias.
+        for lap_num, (front, second_front, second_rear) in enumerate(
+            [(60.0, 14.0, 6.0), (62.0, 15.0, 5.0), (58.0, 0.0, 0.0)], start=1
+        ):
+            samples = {
+                "distance_m": distance,
+                "GPS Latitude": 35.0 + distance / 100_000.0,
+                "GPS Longitude": 139.0 + distance / 100_000.0,
+                "BrakePress": [0.0, front, second_front, third_brakes[0], 0.0],
+                "BrakePressRear": [0.0, 100.0 - front, second_rear, third_brakes[1], 0.0],
+            }
+            lap_logs[lap_num] = MockLogFile(
+                channels={name: pa.table({name: values}) for name, values in samples.items()}
+            )
+        log.filter_by_lap.side_effect = lap_logs.__getitem__
 
-        session_max_peak = max(e["peak_brake_mean"] for e, _ in per_corner_data)
-        assert session_max_peak == 100.0
-
-        brake_threshold = session_max_peak * 0.2
-        assert brake_threshold == 20.0
-
-        filtered_pcts: list[float] = []
-        filtered_corners: list[dict] = []
-        for entry, pcts in per_corner_data:
-            if entry["peak_brake_mean"] >= brake_threshold:
-                filtered_corners.append(entry)
-                filtered_pcts.extend(pcts)
-
-        # Corner 3 (15 bar) should be excluded
-        assert len(filtered_corners) == 2
-        assert all(c["corner_id"] in (1, 2) for c in filtered_corners)
-
-        # Overall stats computed from filtered corners only (no 50% noise)
-        overall_mean = float(np.mean(filtered_pcts))
-        assert 60.0 < overall_mean < 70.0  # weighted mean of 60% and 70% groups
-
-        summary = BrakingBalanceSummary(
-            available=True,
-            front_channel="BrakePress",
-            rear_channel="BrakePressRear",
-            per_corner=filtered_corners,
-            overall_balance_pct=round(overall_mean, 1),
-            overall_balance_std=round(float(np.std(filtered_pcts)), 1),
-            min_brake_threshold=round(brake_threshold, 1),
-        )
-        assert summary.min_brake_threshold == 20.0
-        assert len(summary.per_corner) == 2
-
-    def test_brake_balance_filtering_keeps_all_when_all_high(self):
-        per_corner_data = [
-            (
-                {
-                    "corner_id": 1,
-                    "corner_name": "Turn 1",
-                    "balance_pct_mean": 65.0,
-                    "balance_pct_std": 1.0,
-                    "n_samples": 3,
-                    "peak_brake_mean": 80.0,
-                },
-                [64.0, 65.0, 66.0],
+        with (
+            patch("motorsports_data_notebook.report.identify_corners", return_value=corners),
+            patch(
+                "motorsports_data_notebook.report.detect_zones_averaged",
+                return_value=([(50.0, 90.0), (250.0, 290.0), (450.0, 490.0)], []),
             ),
-            (
-                {
-                    "corner_id": 2,
-                    "corner_name": "Turn 2",
-                    "balance_pct_mean": 62.0,
-                    "balance_pct_std": 1.0,
-                    "n_samples": 3,
-                    "peak_brake_mean": 75.0,
-                },
-                [61.0, 62.0, 63.0],
+            patch(
+                "motorsports_data_notebook.report.compute_segment_stats",
+                return_value=pd.DataFrame(columns=["corner_id", "segment_type"]),
             ),
-        ]
+        ):
+            report = generate_session_report(log, channel_names)
 
-        session_max_peak = max(e["peak_brake_mean"] for e, _ in per_corner_data)
-        brake_threshold = session_max_peak * 0.2  # 16.0
-
-        filtered_corners = [
-            e for e, _ in per_corner_data if e["peak_brake_mean"] >= brake_threshold
-        ]
-        assert len(filtered_corners) == 2
+        balance = report.braking_balance
+        assert balance is not None
+        assert balance.available and "braking_balance" in report.available_analyses
+        assert balance.front_channel == "BrakePress"
+        assert balance.rear_channel == "BrakePressRear"
+        assert balance.min_brake_threshold == 20.0
+        assert [
+            (
+                entry["corner_id"],
+                entry["peak_brake_mean"],
+                entry["balance_pct_mean"],
+                entry["balance_pct_std"],
+                entry["n_samples"],
+            )
+            for entry in balance.per_corner
+        ] == [(1, 100.0, 60.0, 1.6, 3), (2, 20.0, 72.5, 2.5, 2)] + expected_third_corner
+        assert balance.overall_balance_pct == expected_mean
+        assert balance.overall_balance_std == expected_std
 
     def test_brake_balance_threshold_serialization(self):
         summary = BrakingBalanceSummary(
