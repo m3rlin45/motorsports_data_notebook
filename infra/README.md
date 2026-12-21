@@ -407,11 +407,12 @@ above apply to both routes. The browser never supplies a team or an object name.
    precondition. It rechecks authorization before marking the catalog row stored. Repeating
    the commit after a lost response returns the stored result. Stored does not mean parsed.
 
-Before enabling real uploads, provision the private bucket through OpenTofu and verify the
-runtime identity can create incoming objects, read the incoming generation and create and
-verify originals without overwrite or delete rights. Check the browser's cross-origin PUT,
-Range visibility and server-requested length against Cloud Storage. Retain incoming bytes
-through the retry window, then clean them up and reconcile orphaned promotions. Wire provider
+Before enabling real uploads, apply the [raw upload storage](#raw-upload-storage) plan through
+the staging pipeline and verify the runtime identity can create incoming objects, read the
+incoming generation and create and verify originals without list, overwrite or delete rights.
+Check the browser's cross-origin PUT, Range visibility and server-requested length against
+Cloud Storage. Retain incoming bytes through the retry window, then clean them up and
+reconcile orphaned promotions. Wire provider
 cancellation on revocation and expiry, usage limits and recovery before rollout. Database
 expiry alone does not revoke a storage session.
 
@@ -512,6 +513,43 @@ separate infrastructure privileges. The staging bootstrap fallback can execute c
 under those privileges without an IAP review. Direct break-glass keeps its notification and
 audit requirements. Separation of the project Owner from the day-to-day operator belongs
 to #442.
+
+## Raw upload storage
+
+`infra/modules/platform/raw.tf` provisions `<project>-raw` in Tokyo, only for staging with
+identity on (#436 D1). The bucket uses uniform bucket-level access, enforced public access
+prevention and no forced destruction. The server's custom
+role `rawUpload` is granted on the raw bucket alone, with `storage.objects.create` and
+`storage.objects.get`. It can stage bytes at `incoming/{team_id}/{upload_id}`, read a
+specific generation and create and verify `t/{team_id}/raw/{sha256}`. Create-only generation
+preconditions protect the destination, and overwriting also requires delete permission.
+The server gets no list, update or delete access. The bucket has 14-day soft delete.
+Its only lifecycle rule deletes objects under `incoming/` when they reach age two days,
+after the 24-hour reservation window. The temporary bytes then follow the bucket's soft-delete
+window. Originals under `t/{team_id}/raw/` have no age-based deletion. File deletion and
+the independent copy are later steps of #436 and #435.
+
+The bucket CORS configuration lists only `https://staging.inferno.racing`, method `PUT`,
+and `Content-Type`, `Content-Range` and `Range` headers. The JSON API used by the server and
+browser accepts cross-origin requests independently of the bucket configuration. The server
+supplies the configured origin when opening a resumable session. IAM, application authorization
+and session URL secrecy protect the upload. The browser's cross-origin PUT and readable
+`Range` still need a live test. See [Cloud Storage CORS behavior](https://docs.cloud.google.com/storage/docs/cross-origin).
+
+The staging organization policy restricts IAM members to its organization. Cloud Storage's
+[usage and storage logs](https://docs.cloud.google.com/storage/docs/access-logs) require an
+external Google group with write access to the log bucket. #941 tracks the compatible
+access logging setup, including 30-day retention (#433, ruling 33) and break-glass access
+to log contents, which can include sensitive request URIs. The pipeline and project Owner
+retain their infrastructure privileges.
+
+The staging and production plan tests cover these resources and the upload permission set.
+Before enabling uploads, read back the actual bucket permissions, including inherited grants
+and the legacy Cloud Build account (#602). Verify the server can create, verify and promote a
+test object but cannot list, overwrite or delete objects. Once the live checks pass, set
+`INFERNO_RAW_BUCKET` to the raw bucket name in `local.raw_upload_settings` in raw.tf.
+The pipeline distributes the one setting to the web and sign-in revisions. Production
+currently plans no raw bucket, role, grant or upload setting.
 
 ## The master tool
 
