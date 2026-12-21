@@ -29,11 +29,8 @@ const messages = {
 
 const views = ["signed-out", "signed-in", "retry"];
 
-// The mark this page loaded with, which every request of its carries; null once it is signed out
-// here. Storage is not read again for it: another tab may have changed what is kept there.
 let mark = keptMark();
 
-// The sign-in host's origin, as the server named it; set while "Sign in" is offered.
 let signInHost = null;
 
 // Ordinary navigation can request an allowlisted page after sign-in. No secret is in this hint.
@@ -65,8 +62,6 @@ function start() {
   (mark === null || signInAgain !== null ? signedOut() : read()).catch(wentWrong);
 }
 
-// A request with this page's mark. Where the kept mark is no longer it, nothing is sent and the
-// page reloads (null): the cookie may be another session's by now.
 async function send(path) {
   if (markMoved(mark)) {
     reload();
@@ -75,9 +70,6 @@ async function send(path) {
   return post(path, {}, mark);
 }
 
-// After a 401 or a sign-out: if the kept mark is still this page's, it goes and the page is signed
-// out (true). If another tab has kept another, or none, since this page loaded, the answer was about
-// a cookie that is not this page's session: the kept mark is left as it is and the page reloads.
 function forgetThisMark() {
   if (!forgetMarkIf(mark)) {
     reload();
@@ -87,8 +79,6 @@ function forgetThisMark() {
   return true;
 }
 
-// The session this page's mark belongs to. A 404 means the service has no API at this address:
-// the app is not open here, and the mark is kept.
 async function read() {
   const answer = await send("/api/session/read");
   if (answer === null) {
@@ -147,8 +137,6 @@ async function signedOut() {
   return only("signed-out");
 }
 
-// "Sign in": a sign-in started in this tab (startSignIn), and the sign-in host with its challenge
-// and state.
 async function signIn() {
   problem(null);
   const started = await startSignIn(destination);
@@ -160,10 +148,6 @@ async function signIn() {
   return undefined;
 }
 
-// "Sign out": the server ends the sign-in at the sign-in service and clears its cookie. A 401 means
-// the cookie holds no session of this page's mark; either way this page's mark goes, unless another
-// tab has kept another since (forgetThisMark). Anything else leaves both, so that the person can
-// try again.
 async function signOut() {
   const button = document.getElementById("sign-out");
   button.disabled = true;

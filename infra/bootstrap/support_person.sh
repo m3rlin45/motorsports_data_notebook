@@ -26,12 +26,7 @@ set -euo pipefail
 
 readonly REGION="asia-northeast1"
 readonly JOB="support-person"
-# What the image is started with to be the command (cloud/deploy/steps/lib.sh, command_of, which
-# support_person_test.sh holds this to). An execution's arguments replace the job's whole, so they
-# are given again, the command's own after them.
 readonly COMMAND="signin/InfernoCloud.SignIn.dll,support-person"
-# The arguments are handed to gcloud as one list with this between them (`gcloud topic escaping`):
-# a control character, which no argument may hold, so that a comma in a name stays in the name.
 readonly SEPARATOR=$'\x1f'
 
 usage() {
@@ -70,7 +65,6 @@ for argument in "$@"; do
   fi
 done
 
-# A text with the address taken out, in any case, so that what a tool said can be shown.
 masked() {
   local text="$1" restore
   if [[ -n "$ADDRESS" ]]; then
@@ -82,8 +76,6 @@ masked() {
   printf '%s\n' "$text"
 }
 
-# The execution's name is what gcloud prints; what it says besides, on success too, goes to its
-# error stream, which is kept aside and shown only when the job was not started.
 said="$(mktemp)"
 trap 'rm -f "$said"' EXIT
 given="$(printf "${SEPARATOR}%s" "$@")"
@@ -100,7 +92,6 @@ if [[ -z "$execution" ]]; then
 fi
 echo "${PROJECT_ID}: ${JOB}: execution ${execution}"
 
-# The job's own limit is five minutes (OpenTofu); this gives up a little after it.
 deadline=$(($(date +%s) + 420))
 while :; do
   counts="$(gcloud run jobs executions describe "$execution" --project="$PROJECT_ID" --region="$REGION" \

@@ -27,8 +27,6 @@ const texts = {
   waiting: "Action pending. Check recent actions for updates.",
 };
 
-// The request every write of the page makes: JSON, the write header the service holds every page's
-// write to, the page's cookies (the session's and IAP's) and nothing cached.
 function requestOf(body) {
   return {
     method: "POST",
@@ -40,8 +38,6 @@ function requestOf(body) {
   };
 }
 
-// A write to the service. The body of an answer other than 200 is not read: a refusal says nothing
-// of why. Status 0 where the service did not answer (or IAP sent the request elsewhere).
 async function post(path, body) {
   try {
     const response = await fetch(path, requestOf(body));
@@ -51,7 +47,6 @@ async function post(path, body) {
   }
 }
 
-// The enrolment's token in an address's fragment (#enrol=TOKEN): base64url of 32 bytes, or null.
 function enrolmentToken(hash) {
   const match = /^#enrol=([A-Za-z0-9_-]{43})$/.exec(hash);
   return match === null ? null : match[1];
@@ -72,7 +67,6 @@ function toBase64Url(buffer) {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-// The options of a registration in WebAuthn's JSON form, as the browser's create() takes them.
 function creationOptions(json) {
   if (typeof PublicKeyCredential !== "undefined" && typeof PublicKeyCredential.parseCreationOptionsFromJSON === "function") {
     return PublicKeyCredential.parseCreationOptionsFromJSON(json);
@@ -85,7 +79,6 @@ function creationOptions(json) {
   };
 }
 
-// The options of an assertion in WebAuthn's JSON form, as the browser's get() takes them.
 function requestOptions(json) {
   if (typeof PublicKeyCredential !== "undefined" && typeof PublicKeyCredential.parseRequestOptionsFromJSON === "function") {
     return PublicKeyCredential.parseRequestOptionsFromJSON(json);
@@ -97,8 +90,6 @@ function requestOptions(json) {
   };
 }
 
-// A credential in WebAuthn's JSON form, as the browser's toJSON() writes it; written from its
-// members where there is no toJSON().
 function credentialJson(credential) {
   if (typeof credential.toJSON === "function") {
     return credential.toJSON();
@@ -123,13 +114,10 @@ function credentialJson(credential) {
   return json;
 }
 
-// A time the service sent, as the operator's browser writes it; "never" for none.
 function when(text) {
   return text === null ? "never" : new Date(text).toLocaleString();
 }
 
-// What the home page shows of an answer: the lines of the keys, whether a second key is asked for
-// before anything else, and the teams, where there are any to show.
 function homeView(home) {
   return {
     name: home.name,
@@ -140,27 +128,20 @@ function homeView(home) {
   };
 }
 
-// An action's line in the record: what it was for, who asked and when, how it stands, and how it
-// ended where it has.
 function actionLine(action) {
   const line = action.what + " · " + action.operator + " · " + when(action.askedAt) + " (" + action.stands + ")";
   return action.outcome === null ? line : line + ". " + action.outcome;
 }
 
-// What the break-glass's form sends: to open, the team, the person of the support list, the hours as
-// a number and the reason as typed; to end, the team and the person alone.
 function breakGlassBody(fields, ending) {
   const chosen = { team: fields.team, supportPerson: fields.supportPerson };
   return ending ? chosen : { ...chosen, hours: Number(fields.hours), reason: fields.reason };
 }
 
-// The choices of a select: each item's id as its value, and as what it says its name, its status
-// where it has one, and its id, since no name is held unique.
 function choicesOf(items) {
   return items.map((item) => ({ value: item.id, text: item.name + (item.status === undefined ? "" : " (" + item.status + ")") + " " + item.id }));
 }
 
-// What a form sends: its fields by name, as typed.
 function fieldsOf(entries) {
   const fields = {};
   for (const [name, value] of entries) {
@@ -184,14 +165,12 @@ if (typeof document !== "undefined") {
     document.getElementById(id).disabled = !enabled;
   };
 
-  // A ceremony the next press answers: its id and its options, made before the press.
   let enrolling = null;
   let signingIn = null;
   let approving = null;
   let registering = null;
   let asking = null;
 
-  // A select's options, put in as text; the one chosen before stays chosen while it is there.
   const fill = (id, items) => {
     const select = document.getElementById(id);
     const chosen = select.value;
@@ -201,7 +180,6 @@ if (typeof document !== "undefined") {
     }
   };
 
-  // The actions' section: the support list, each with its own way off, and the record.
   async function openActions() {
     const answer = await post("/api/actions", {});
     if (answer.status !== 200) {
@@ -227,7 +205,6 @@ if (typeof document !== "undefined") {
     return answer.body.actions;
   }
 
-  // An action asked for: the service's sentence shown, and the next press is the touch.
   async function ask(route, body) {
     const answer = await post(route, body);
     if (answer.status === 401) {
@@ -246,7 +223,6 @@ if (typeof document !== "undefined") {
     say(texts.asked);
   }
 
-  // After the approval, the record read again every three seconds, for two minutes at most, until the action has ended.
   async function follow(id) {
     for (let tries = 0; tries < 40; tries++) {
       const actions = await openActions();
@@ -316,7 +292,6 @@ if (typeof document !== "undefined") {
     press("enrol-key", true);
   }
 
-  // The answer to a ceremony, sent to its route; then the home page, or what went wrong.
   async function finish(route, ceremony, credential, then) {
     const answer = await post(route, { ceremony, credential: credentialJson(credential) });
     if (answer.status === 200) {
@@ -356,7 +331,6 @@ if (typeof document !== "undefined") {
     );
   });
 
-  // Adding a key: the approval's options first (no WebAuthn call), then a press for each touch.
   document.getElementById("add-key").addEventListener("click", async () => {
     press("add-key", false);
     const opened = await post("/api/keys/add/begin", {});
@@ -414,7 +388,6 @@ if (typeof document !== "undefined") {
     });
   }
 
-  // The break-glass's one form: its first button asks to open, its second to end.
   document.getElementById("break-glass").addEventListener("submit", (event) => {
     event.preventDefault();
     const ending = event.submitter?.id === "break-glass-end";
@@ -474,7 +447,6 @@ if (typeof document !== "undefined") {
     await openSignIn();
   });
 
-  // The enrolment's token leaves the address bar before anything else: a link is used once.
   const token = enrolmentToken(window.location.hash);
   if (window.location.hash !== "") {
     history.replaceState(null, "", window.location.pathname);

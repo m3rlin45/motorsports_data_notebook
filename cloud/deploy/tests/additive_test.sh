@@ -17,8 +17,6 @@ readonly work
 trap 'rm -rf "$work"' EXIT
 failures=0
 
-# plant NAME: a master with one released file and its snapshot, and a pull request that begins as
-# its copy with a new file of its own, 0002_new.sql.
 plant() {
   base="$work/$1/base"
   head="$work/$1/head"
@@ -50,14 +48,12 @@ TEXT
   echo "alter table account.user_account add column country text;" > "$head/$MIGRATIONS/0002_new.sql"
 }
 
-# swap OLD NEW: the pull request's snapshot with its line OLD written as NEW ("" removes it).
 swap() {
   awk -v old="$1" -v new="$2" '$0 == old && !done { done = 1; if (new != "") print new; next } { print } END { if (!done) exit 1 }' \
     "$head/$SCHEMA" > "$work/swapped" || { echo "planting: no line $1" >&2; exit 2; }
   mv "$work/swapped" "$head/$SCHEMA"
 }
 
-# below TABLE LINE: LINE added to the pull request's snapshot as the last of TABLE's.
 below() {
   awk -v table="$1" -v line="$2" '
     $0 == table { inside = 1; print; next }
@@ -67,13 +63,10 @@ below() {
   mv "$work/added" "$head/$SCHEMA"
 }
 
-# says TEXT: TEXT added as a line of the pull request's new file.
 says() {
   echo "$1" >> "$head/$MIGRATIONS/0002_new.sql"
 }
 
-# expect WHAT WANTED-CODE WANTED-TEXT...: the gate's answer on the planted pull request, against
-# master alone, holds every WANTED-TEXT.
 expect() {
   local what="$1" wanted="$2" code=0 said text
   shift 2
@@ -97,7 +90,6 @@ readonly LINE="-- additive gate: account.user_account.user_account_name_length: 
 plant same
 expect "a pull request that changes no table passes" 0 "additive against master: clean" "additive: passed"
 
-# What passes with no line.
 plant new_table
 cat >> "$head/$SCHEMA" <<'TEXT'
 
@@ -124,7 +116,6 @@ plant plain_index
 below account.credential "  CREATE INDEX credential_user_id_idx ON account.credential USING btree (user_id)"
 expect "a new plain index passes" 0 "additive against master: clean"
 
-# What is refused, and no line lets through.
 plant table_gone
 swap "account.credential" ""
 for gone in "  column id uuid not null default uuidv7()" "  column user_id uuid not null" "  column label text" \
@@ -232,7 +223,6 @@ expect "a changed index is refused with its line, and the line lets nothing thro
   "the index user_account_created_at_idx changed" \
   "the line names account.user_account.user_account_created_at_idx, which the gate refuses against no base"
 
-# A constraint, and the line that lets it through.
 plant check
 below account.user_account "$CHECK"
 expect "a new check on a table master has is refused, with the line it asks for" 1 \
@@ -294,7 +284,6 @@ for rule in "ON DELETE CASCADE" "ON DELETE SET NULL" "ON DELETE SET NULL (user_i
   expect "and passes with no line with $rule" 0 "additive against master: clean"
 done
 
-# The lines it refuses.
 plant malformed
 below account.user_account "$CHECK"
 for bad in \
@@ -333,7 +322,6 @@ below account.user_account "$CHECK"
 echo "$LINE" > "$head/$MIGRATIONS/0003_other.sql"
 expect "a line in any file master lacks counts" 0 "by $MIGRATIONS/0003_other.sql:1: $LINE"
 
-# A migration file's name: MigrationFile's own form, or refused; never taken into a program.
 named=0
 for bad in "0002_x|e touch canary;#.sql" "0002_X.sql" "2_short.sql" "0002_new.SQL" "notes.txt" ".0002_hidden.sql" "0002_two__bars.sql"; do
   named=$((named + 1))
@@ -355,7 +343,6 @@ plant folder
 mkdir "$head/$MIGRATIONS/0003_folder.sql"
 expect "a folder in the migrations folder is refused" 1 "0003_folder.sql is not a file named as a migration file is"
 
-# A symbolic link: refused, whatever its name, and never followed out of the checkout.
 outside="$work/outside"
 mkdir -p "$outside"
 printf '%s\n' "$LINE" > "$outside/0009_far.sql"
@@ -385,7 +372,6 @@ else
   failures=$((failures + 1))
 fi
 
-# What it does not know, and what it has no snapshot of.
 plant unknown
 below account.user_account "  policy user_account_own USING (true)"
 expect "a line of the snapshot it does not know is refused" 1 "a line of the snapshot the gate does not know:   policy user_account_own"
@@ -404,7 +390,6 @@ plant no_snapshot
 rm "$head/$SCHEMA"
 expect "a pull request with no snapshot is refused" 1 "REFUSED: the pull request has no $SCHEMA."
 
-# Two bases: the newest release's tag has no snapshot, master has one.
 plant two_bases
 below account.user_account "$CHECK"
 mkdir -p "$work/two_bases/release"
@@ -419,8 +404,6 @@ else
   failures=$((failures + 1))
 fi
 
-# A release cut before a file landed whose constraint has no line: against the release, a later
-# file's line lets it through, and against master, which has it, that line is not refused.
 plant release_before
 release="$work/release_before/release"
 cp -R "$base" "$release"
@@ -457,8 +440,6 @@ code=0
 "$GATE" "$head" "master=$work/nowhere" > /dev/null 2>&1 || code=$?
 if [ "$code" -eq 2 ]; then echo "ok    a base folder that is not there is a mistake of the caller's"; else echo "FAIL  missing base (code $code)"; failures=$((failures + 1)); fi
 
-# The latest release (latest_release.sh), with a stand-in for gh: GitHub's latest published
-# release, nothing where there is none, and a failure for any other answer.
 readonly LATEST="$ROOT/cloud/deploy/github/latest_release.sh"
 mkdir -p "$work/bin"
 cat > "$work/bin/gh" <<'GH'

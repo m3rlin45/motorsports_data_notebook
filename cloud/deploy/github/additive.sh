@@ -67,7 +67,6 @@ work="$(mktemp -d)"
 readonly work
 trap 'rm -rf "$work"' EXIT
 
-# One base's findings, from the lines of the files it lacks, its schema and the pull request's.
 read -r -d '' COMPARE <<'AWK' || true
 BEGIN { NAME = ENVIRON["BASE_NAME"]; SIDE = ENVIRON["SIDE"] }
 function refuse(table, text) {
@@ -251,9 +250,6 @@ readonly COMPARE
 
 failed=0
 
-# The migrations folder holds only files named as MigrationFile reads them, and no symbolic link,
-# which would be followed wherever it points, out of the checkout too; nor is the folder or the
-# snapshot one.
 for link in "$head/cloud" "$head/cloud/Schema" "$head/$MIGRATIONS" "$head/cloud/Snapshot" "$head/$SCHEMA"; do
   if [ -L "$link" ]; then
     echo "REFUSED: ${link#"$head/"} is a symbolic link."
@@ -265,8 +261,6 @@ if [ "$failed" -ne 0 ]; then
   exit 1
 fi
 
-# Each file's name is MigrationFile's form. A name is printed quoted, and goes to awk through the
-# environment, never into a program's text.
 shopt -s nullglob dotglob
 for file in "$head/$MIGRATIONS"/*; do
   file_name="$(basename "$file")"
@@ -293,8 +287,6 @@ for named in "$@"; do
     continue
   fi
 
-  # Every line of a migration file the base lacks that looks like the gate's, held to its form
-  # by the comparison, so that a line mistyped is refused rather than passed over.
   lines="$work/lines"
   : > "$lines"
   for file in "$head/$MIGRATIONS"/*.sql; do
@@ -309,9 +301,6 @@ for named in "$@"; do
   BASE_NAME="$name" SIDE="$work/side" awk "$COMPARE" part=lines "$lines" part=base "$base/$SCHEMA" part=head "$head/$SCHEMA" || failed=1
 done
 
-# A line that lets nothing through against any base it was read against is refused. One that a
-# single base needs is not refused against another: a release cut before a file landed needs that
-# file's lines, which a later file carries where the file itself cannot be changed.
 if [ -s "$work/side" ]; then
   echo "== the lines"
   awk -F '\t' '

@@ -9,10 +9,8 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="11.0.1" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
-    <!-- mtp-off: `dotnet test` stays on VSTest, the runner the repository-wide global.json selects. -->
     <PackageReference Include="xunit.v3.mtp-off" Version="4.0.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" />
-    <!-- The tests look into the database themselves. -->
     <PackageReference Include="Npgsql" Version="$(NpgsqlVersion)" />
   </ItemGroup>
 
@@ -26,12 +24,10 @@
     <ProjectReference Include="..\SignIn\InfernoCloud.SignIn.csproj" />
   </ItemGroup>
 
-  <!-- The committed list the reference check reads, beside the tests. -->
   <ItemGroup>
     <None Include="..\Check\shipped.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
-  <!-- The two sites' pages and Hosting's configuration, laid out as in cloud/. -->
   <ItemGroup>
     <None Include="..\firebase.json" Link="cloud\firebase.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\signin_web\**" Link="cloud\signin_web\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

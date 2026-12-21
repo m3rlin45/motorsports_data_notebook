@@ -33,8 +33,6 @@ for tool in bash cat grep sed; do
   ln -s "$(command -v "$tool")" "$work/system/$tool"
 done
 
-# gcloud: signed in as $ACCOUNT; a binding's change answers the whole policy, the member in it, as
-# gcloud does, or with $FAILS fails, naming the member.
 cat > "$work/bin/gcloud" <<'STUB'
 #!/usr/bin/env bash
 echo "gcloud $*" >> "$CALLS"

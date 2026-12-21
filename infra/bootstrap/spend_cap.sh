@@ -44,7 +44,6 @@ readonly WANT="$want"
 PROJECT_NUMBER="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
 readonly PROJECT_NUMBER
 
-# The login's token is held in memory for this run and is never printed or written.
 call() {
   local method="$1" url="$2"
   shift 2
@@ -54,13 +53,11 @@ call() {
     --header "Content-Type: application/json" "$@"
 }
 
-# The budget with this cap's name, as the API holds it, or nothing.
 current() {
   call GET "${API}?pageSize=100" \
     | jq --compact-output --arg name "$NAME" '[.budgets[]? | select(.displayName == $name)][0] // empty'
 }
 
-# "service currency units state" of a budget, for comparing and for showing.
 summary() {
   jq --raw-output '[
     (.budgetFilter.services[0] // "-"),

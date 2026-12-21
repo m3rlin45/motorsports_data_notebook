@@ -30,17 +30,11 @@ expect() {
   fi
 }
 
-# The commands the script and the stand-in need, and nothing else.
 mkdir -p "$work/system" "$work/bin"
 for tool in bash cat grep mktemp rm sed tr; do
   ln -s "$(command -v "$tool")" "$work/system/$tool"
 done
 
-# gcloud: a policy named in $REFUSED is refused as Google refuses it; one in $SILENT fails with no
-# message; one in $LIMITED has a list of allowed values; one in $ENFORCED is enforced; one in
-# $EMPTY has no rules at all, which gcloud prints as null; one in $NOISY is not set and has a
-# warning written beside the answer, as gcloud does on its standard error. Any other reads as a policy that is not set does: a boolean one
-# (iam.*, run.*, cloudbuild.*) as not enforced, a list one as everything allowed.
 cat > "$work/bin/gcloud" <<'STUB'
 #!/usr/bin/env bash
 printf 'gcloud %s\n' "$*" >> "$CALLS"
@@ -67,7 +61,6 @@ fi
 STUB
 chmod +x "$work/bin/gcloud"
 
-# Runs the script with the stand-in, keeping what it printed, its exit status and the calls.
 run() {
   : > "$work/calls"
   set +e
@@ -81,14 +74,11 @@ run() {
 said() { grep -qxF -- "$1" "$work/out"; }
 exited() { [[ $status -eq $1 ]]; }
 calls() { [[ "$(grep -c . "$work/calls")" -eq "$1" ]]; }
-# What the script said of one constraint: the lines from its own heading to the next.
 of() {
   sed -n "/^-- $1\$/,/^-- /p" "$work/out" | sed '1d;/^-- /d'
 }
 says_of() { grep -qxF -- "$2" <<<"$(of "$1")"; }
 says_not_of() { ! grep -qF -- "$2" <<<"$(of "$1")"; }
-# A pattern (grep -E) that every call matches, that a count of the calls match, or that nothing the
-# script said matches.
 every_call_matches() { ! grep -qvE -- "$1" "$work/calls"; }
 calls_matching() { [[ "$(grep -cE -- "$2" "$work/calls" || true)" -eq "$1" ]]; }
 says_nowhere() { ! grep -qE -- "$1" "$work/out"; }
@@ -99,7 +89,6 @@ iam.automaticIamGrantsForDefaultServiceAccounts cloudbuild.useBuildServiceAccoun
 storage.retentionPolicySeconds gcp.restrictServiceUsage gcp.resourceLocations"
 readonly UNSET="   no limit in effect (not set, or set to the default)"
 
-# Nothing set: every policy is read, and each says so.
 run production
 expect "nothing set: ends well" exited 0
 expect "nothing set: one read for each of the nine" calls 9
@@ -118,7 +107,6 @@ run staging
 expect "staging: reads staging's project alone" every_call_matches " --project=inferno-racing-staging "
 expect "  once for each of the nine" calls_matching 9 " --project=inferno-racing-staging "
 
-# A refusal is not a policy that is not set.
 REFUSED="storage.retentionPolicySeconds" run production
 expect "refused: ends with a failure" exited 1
 expect "refused: the refusal is said, with Google's reason and no more" \
@@ -129,19 +117,16 @@ expect "refused: the one after it is still shown" says_of gcp.restrictServiceUsa
 expect "refused: says how many are unknown" said "1 of 9 could not be read: whether they are set is unknown."
 expect "refused: does not say all were read" says_nowhere "^All "
 
-# Every policy refused, as the builders' account is refused production's.
 REFUSED="$(tr '\n' ' ' <<<"$ALL")" run production
 expect "all refused: ends with a failure" exited 1
 expect "all refused: nothing is shown as no limit" says_nowhere "no limit"
 expect "all refused: says all nine are unknown" said "9 of 9 could not be read: whether they are set is unknown."
 
-# A failure with no message is not a policy that is not set either.
 SILENT="gcp.resourceLocations" run production
 expect "silent failure: ends with a failure" exited 1
 expect "silent failure: is said to be unread" \
   says_of gcp.resourceLocations "   COULD NOT BE READ: gcloud failed with no message"
 
-# A limit is shown with its rules.
 LIMITED="gcp.resourceLocations" ENFORCED="run.managed.requireInvokerIam" EMPTY="gcp.restrictServiceUsage" run production
 expect "limited: ends well" exited 0
 expect "limited: a list is shown as a limit" says_of gcp.resourceLocations "   limited, in effect:"
@@ -149,13 +134,11 @@ expect "limited: with its values" says_of gcp.resourceLocations "           - in
 expect "limited: an enforced one is shown as a limit" says_of run.managed.requireInvokerIam "       - enforce: true"
 expect "limited: no rules at all is no limit" says_of gcp.restrictServiceUsage "$UNSET"
 
-# A warning beside an answer is not a rule.
 NOISY="gcp.resourceLocations" run production
 expect "warned: ends well" exited 0
 expect "warned: a policy that is not set is still shown as no limit" says_of gcp.resourceLocations "$UNSET"
 expect "warned: the warning is not shown as its rules" says_not_of gcp.resourceLocations "WARNING"
 
-# Anything else is refused before anything is asked.
 for wrong in "" staging2 Production; do
   run "$wrong"
   expect "'${wrong}': refused" exited 2

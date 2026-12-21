@@ -39,16 +39,11 @@ expect() {
   fi
 }
 
-# The commands the script and the stand-ins need, and nothing else.
 mkdir -p "$work/system" "$work/bin"
 for tool in awk bash cat grep sed tr wc; do
   ln -s "$(command -v "$tool")" "$work/system/$tool"
 done
 
-# gcloud: the secret's versions are $VERSIONS, a line "NUMBER<tab>STATE" each. A list prints them
-# (or with $LIST_FAILS fails); an add keeps what it read on its standard input in $ADDED and adds an
-# enabled version (or with $ADD_FAILS fails); a disable disables the version (or fails for the
-# version $DISABLE_FAILS names, or with $DISABLE_IGNORED says it did and does not).
 cat > "$work/bin/gcloud" <<'STUB'
 #!/usr/bin/env bash
 printf 'gcloud %s\n' "$*" >> "$CALLS"
@@ -84,7 +79,6 @@ esac
 STUB
 chmod +x "$work/bin/"*
 
-# fresh: the secret has version 1 disabled and versions 2 and 3 enabled.
 fresh() {
   printf '1\tDISABLED\n2\tENABLED\n3\tENABLED\n' > "$work/versions"
   rm -f "$work/added"
@@ -92,8 +86,6 @@ fresh() {
   mkdir "$work/tmp"
 }
 
-# run INPUT ARGUMENT...: the script, given INPUT on its standard input as it is, with what it
-# printed in $work/out.
 run() {
   local input="$1"
   shift
@@ -106,13 +98,9 @@ called() { grep --quiet --fixed-strings -- "$1" "$work/calls"; }
 said() { grep --quiet --fixed-strings -- "$1" "$work/out"; }
 not() { ! "$@"; }
 never_said() { not grep --quiet --fixed-strings -- "$1" "$work/out"; }
-# added_exactly TEXT: gcloud's standard input held the text and nothing else, no line end after it.
 added_exactly() { [[ -e "$work/added" ]] && cmp --silent <(printf '%s' "$1") "$work/added"; }
-# enabled: the versions enabled now.
 enabled() { awk -F'\t' '$2 == "ENABLED" { printf "%s ", $1 }' "$work/versions"; }
-# the calls, in order, without their flags.
 calls_in_order() { sed 's/ --.*//' "$work/calls" | tr '\n' ';'; }
-# the key is in no file of the test's but gcloud's standard input, and in no temporary file.
 kept_nowhere() {
   [[ "$(grep --recursive --files-with-matches --fixed-strings -- "$KEY" "$work" || true)" == "$work/added" ]] \
     && [[ -z "$(ls -A "$work/tmp")" ]]
@@ -184,9 +172,6 @@ fresh
 DISABLE_IGNORED=yes expect "versions still enabled after the disables: fails" not run "$KEY" staging
 expect "versions still enabled after the disables: says so" said "the enabled versions are not the one added alone (enabled: 2 3 4 )"
 
-# Production's key is put in ahead of production's switch, as staging's is, into production's own
-# project; nothing there reads or proves it until the switch, so the script does not point at the
-# proof.
 fresh
 expect "production: runs" run "$KEY"$'\n' production
 expect "production: lists the versions, adds, disables the two enabled before, then lists again" \
@@ -209,7 +194,6 @@ expect "production: never prints the key" never_said "$KEY"
 expect "production: never prints the key's last part" never_said "${KEY:3}"
 expect "production: keeps the key in no file" kept_nowhere
 
-# Before the release that makes production's slot there is no secret: nothing is added.
 fresh
 LIST_FAILS=yes expect "production before its slot exists: fails" not run "$KEY" production
 expect "production before its slot exists: adds nothing" not called "versions add"
@@ -227,10 +211,7 @@ expect "the key as an argument to production: never prints it" never_said "$KEY"
 expect "an environment that is not one: refused" not run "$KEY" elsewhere
 expect "an environment that is not one: asks nothing of Google Cloud" not called "gcloud"
 
-# --- No version of a secret in OpenTofu -------------------------------------------------------------
 
-# declares_a_version FOLDER: an OpenTofu file under it declares a version of a secret, as a
-# resource, a data source or an ephemeral resource.
 declares_a_version() {
   grep --recursive --quiet --extended-regexp --include='*.tf' --include='*.tftest.hcl' --exclude-dir=.terraform -- \
     '^[[:space:]]*(resource|data|ephemeral)[[:space:]]+"google_secret_manager_(regional_)?secret_version' "$1"

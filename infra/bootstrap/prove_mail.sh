@@ -28,11 +28,7 @@ set -euo pipefail
 
 readonly REGION="asia-northeast1"
 readonly JOB="prove-mail"
-# What the image is started with to be the command (cloud/deploy/steps/lib.sh, command_of, which
-# prove_mail_test.sh holds this to). An execution's arguments replace the job's whole, so they are
-# given again, the address after them.
 readonly COMMAND="signin/InfernoCloud.SignIn.dll,prove-mail"
-# The arguments are handed to gcloud as one list with this between them (`gcloud topic escaping`).
 readonly SEPARATOR=$'\x1f'
 
 usage() {
@@ -57,7 +53,6 @@ if [[ "$ADDRESS" =~ [[:cntrl:]] ]]; then
   exit 1
 fi
 
-# A text with the address taken out, in any case, so that what a tool said can be shown.
 masked() {
   local text="$1" restore
   restore="$(shopt -p nocasematch || true)"
@@ -67,8 +62,6 @@ masked() {
   printf '%s\n' "$text"
 }
 
-# The execution's name is what gcloud prints; what it says besides goes to its error stream, which
-# is kept aside and shown only when the job was not started.
 said="$(mktemp)"
 trap 'rm -f "$said"' EXIT
 arguments="^${SEPARATOR}^${COMMAND//,/$SEPARATOR}${SEPARATOR}${ADDRESS}"
@@ -84,7 +77,6 @@ if [[ -z "$execution" ]]; then
 fi
 echo "${PROJECT_ID}: ${JOB}: execution ${execution}"
 
-# The job's own limit is five minutes (OpenTofu); this gives up a little after it.
 deadline=$(($(date +%s) + 420))
 while :; do
   counts="$(gcloud run jobs executions describe "$execution" --project="$PROJECT_ID" --region="$REGION" \
@@ -101,9 +93,6 @@ while :; do
   sleep 5
 done
 
-# What the job printed, once its last line has reached Cloud Logging, which is a little after the
-# job ends. Whatever the steps found, a run ends with its result line; a refusal or the usage ends
-# it sooner.
 readonly LAST='^(prove-mail: (result|refused): |usage: prove-mail)'
 log=""
 deadline=$(($(date +%s) + 90))

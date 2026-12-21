@@ -23,11 +23,9 @@ resource "google_project_service" "api" {
   project = var.project_id
   service = each.value
 
-  # An API is never switched off by removing it from the list: that is done by hand, knowingly.
   disable_on_destroy = false
 }
 
-# --- The image repository ---------------------------------------------------------------------
 
 resource "google_artifact_registry_repository" "images" {
   project       = var.project_id
@@ -49,10 +47,7 @@ resource "google_artifact_registry_repository_iam_member" "reader" {
   member     = each.value
 }
 
-# --- The service ------------------------------------------------------------------------------
 
-# The service runs as an account of its own (#449 A1). It has no roles but, where the environment
-# has a database, the two that let it sign in there (database.tf).
 resource "google_service_account" "server" {
   project      = var.project_id
   account_id   = "server"
@@ -64,28 +59,20 @@ resource "google_cloud_run_v2_service" "server" {
   location = var.region
   name     = "server"
 
-  # Open to the public (#449 A1). The invoker check is off, in place of a grant to allUsers,
-  # so that it does not depend on the Organization allowing a public member in a policy
-  # (#435, decision 8). The run.app address stays reachable beside Hosting (#435 C4).
   ingress              = "INGRESS_TRAFFIC_ALL"
   invoker_iam_disabled = true
 
-  # The service holds nothing; the pipeline's identity may replace it.
   deletion_protection = false
 
   template {
     service_account = google_service_account.server.email
 
-    # Scales to zero, two instances at most (#435 C5).
     scaling {
       min_instance_count = 0
       max_instance_count = 2
     }
 
     containers {
-      # Google's sample container, until the first run of the pipeline deploys an image of ours.
-      # The pipeline sets the image from then on, and the command that makes it this service
-      # (see ignore_changes).
       image = "us-docker.pkg.dev/cloudrun/container/hello"
 
       resources {
@@ -93,7 +80,6 @@ resource "google_cloud_run_v2_service" "server" {
           cpu    = "1"
           memory = "512Mi"
         }
-        # Billed while a request is being answered, not while idle.
         cpu_idle          = true
         startup_cpu_boost = true
       }
@@ -125,11 +111,8 @@ resource "google_cloud_run_v2_service" "server" {
   depends_on = [google_project_service.api]
 }
 
-# --- Firebase Hosting, in front of the service --------------------------------------------------
 
 locals {
-  # Every Hosting site the environment has, by the service it is in front of. The pipeline's
-  # hosting step releases each one, and the off switch disables them all together.
   sites = merge(
     { server = google_firebase_hosting_site.site.site_id },
     { for site in google_firebase_hosting_site.sign_in : "signin" => site.site_id },
@@ -143,10 +126,6 @@ resource "google_firebase_project" "this" {
   depends_on = [google_project_service.api]
 }
 
-# The project's default site: its id is the project's id, and it answers at <project>.web.app.
-# What it serves (the root page, and the one rule that passes every other path to the service) is
-# cloud/web/ and cloud/firebase.json, released by the pipeline: a release declared here could
-# carry the rule but not the page's files.
 resource "google_firebase_hosting_site" "site" {
   provider = google-beta
   project  = var.project_id
@@ -164,6 +143,5 @@ resource "google_firebase_hosting_custom_domain" "domain" {
   custom_domain   = each.value.name
   redirect_target = each.value.redirect_target
 
-  # The DNS records are made by the owner, later (#449 A3); an apply does not wait for them.
   wait_dns_verification = false
 }

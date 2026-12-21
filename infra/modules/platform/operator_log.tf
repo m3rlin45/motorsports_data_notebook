@@ -14,9 +14,6 @@
 # Storage's API is on in every project: the bootstrap turns it on, for the state bucket.
 
 locals {
-  # How long each entry is kept, in days: the retention policy and the lifecycle rule below both
-  # come from it. 180 days, as the team's audit log keeps its rows (#433, ruling 39), which is
-  # where the same break-glass is seen with its reason.
   operator_log_keep_days = 180
 }
 
@@ -27,11 +24,9 @@ resource "google_storage_bucket" "operator_log" {
   name     = "${var.project_id}-operator-log"
   location = var.region
 
-  # Access by IAM alone, and never public, whatever a later rule grants.
   uniform_bucket_level_access = true
   public_access_prevention    = "enforced"
 
-  # Written out: OpenTofu never deletes the log's entries to remove the bucket.
   force_destroy = false
 
   # Every entry is kept local.operator_log_keep_days from when it was written: until then Storage
@@ -46,8 +41,6 @@ resource "google_storage_bucket" "operator_log" {
     is_locked        = false
   }
 
-  # A retention policy deletes nothing itself: Storage deletes each entry the day after its
-  # retention ends, so that the rule never meets one still under it.
   lifecycle_rule {
     action {
       type = "Delete"
@@ -57,10 +50,8 @@ resource "google_storage_bucket" "operator_log" {
     }
   }
 
-  # Soft delete is left at Storage's default (seven days).
 }
 
-# The sign-in service's account adds entries, by its commands, and does nothing else in the bucket.
 resource "google_storage_bucket_iam_member" "sign_in_writes_operator_log" {
   count = var.identity ? 1 : 0
 

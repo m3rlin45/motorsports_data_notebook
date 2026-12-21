@@ -26,22 +26,15 @@
     <NativeLibrary Include="$(_InfernoIbtStatic)" />
   </ItemGroup>
 
-  <!--
-    What the Rust standard library needs from Windows: rustc's native-static-libs for the MSVC
-    target, plus synchronization.lib for WaitOnAddress/WakeByAddress* (std's mutex and condvar),
-    which rustc resolves by itself when it does the final link but a foreign linker has to be given.
-  -->
   <ItemGroup Condition="'$(InfernoStaticNative)' == 'true' and $(RuntimeIdentifier.StartsWith('win-'))">
     <LinkerArg Include="kernel32.lib;ntdll.lib;userenv.lib;ws2_32.lib;dbghelp.lib;bcrypt.lib;advapi32.lib;synchronization.lib" />
   </ItemGroup>
 
-  <!-- A static publish asked for by name must not quietly fall back to the shared libraries. -->
   <Target Name="InfernoRequireStaticNative" BeforeTargets="LinkNative" Condition="'$(InfernoRequireStaticNative)' == 'true'">
     <Error Condition="'$(InfernoStaticNative)' != 'true'"
            Text="No static parser libraries for $(RuntimeIdentifier) under $(_InfernoStaticDir): run tools/build_native.py on this machine first." />
   </Target>
 
-  <!-- The shared parser libraries are not needed by a static publish: keep them out of it. -->
   <Target Name="InfernoDropSharedNative" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(InfernoStaticNative)' == 'true'">
     <ItemGroup>
       <_InfernoSharedNative Include="@(ResolvedFileToPublish)" Condition="$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').Replace('\', '/').StartsWith('runtimes/'))" />
@@ -49,7 +42,6 @@
     </ItemGroup>
   </Target>
 
-  <!-- The shared parser libraries of other runtimes (native/runtimes holds every runtime built here) do not belong in a publish for one. -->
   <Target Name="InfernoDropOtherRuntimes" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(RuntimeIdentifier)' != ''">
     <ItemGroup>
       <_InfernoOtherRuntime Include="@(ResolvedFileToPublish)"

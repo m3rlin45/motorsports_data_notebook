@@ -20,8 +20,6 @@ readonly TITLE="Cloud deploy failing: ${ENVIRONMENT}"
 readonly WORKFLOW_RUN="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
 readonly COMMIT_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${COMMIT}"
 
-# The open issue this script made earlier, if there is one. Anyone may open an issue with the
-# same title in a public repository, so only one written by GitHub Actions counts.
 issue="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"${TITLE}\"" \
   --json number,title,author --limit 50 \
   --jq "[.[] | select(.title == \"${TITLE}\" and (.author.login | test(\"^(app/)?github-actions\")))][0].number // empty")"

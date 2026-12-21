@@ -48,9 +48,6 @@ case "$ENVIRONMENT" in
   *) usage ;;
 esac
 
-# A text with the address and the token taken out, so that what a tool said can be shown. The
-# token's variable and psql's password are unset first: one of the same name exported by the
-# caller's shell would keep that mark, and pass a password on to the proxy.
 unset LOGIN_TOKEN PGPASSWORD
 ADDRESS=""
 LOGIN_TOKEN=""
@@ -65,9 +62,6 @@ masked() {
   printf '%s\n' "$text"
 }
 
-# The address of the account gcloud is signed in as, or the one given; a person's, not a service
-# account's. Our own logins are Cloud SQL users named by their service account's address less
-# ".gserviceaccount.com", so a name ending in ".iam" is one of them and never the reader's.
 address() {
   local given="$1" address
   if [[ -n "$given" ]]; then
@@ -86,7 +80,6 @@ address() {
   printf '%s\n' "$address"
 }
 
-# Runs gcloud; what it says is shown only if it fails, and then without the address.
 quietly() {
   local said
   if ! said="$(gcloud "$@" 2>&1)"; then
@@ -95,8 +88,6 @@ quietly() {
   fi
 }
 
-# The type of the instance's user of the address (CLOUD_IAM_USER for a person's login; a user
-# with no type is a built-in one), or nothing when there is none.
 kind() {
   local users name type
   if ! users="$(gcloud sql users list --instance="$INSTANCE" --project="$PROJECT_ID" --format='value(name,type)' 2>&1)"; then
@@ -161,15 +152,12 @@ case "$ACTION" in
     fi
     ADDRESS="$(address "")"
 
-    # gcloud's own login as a database login token, good for an hour: psql's password.
     LOGIN_TOKEN="$(gcloud sql generate-login-token 2> /dev/null)" || LOGIN_TOKEN=""
     if [[ -z "$LOGIN_TOKEN" ]]; then
       echo "gcloud gave no token: sign in with gcloud auth login" >&2
       exit 1
     fi
 
-    # A local port nothing listens on, below every system's range for outgoing connections (a
-    # port there may be held by one, which a listener cannot then take).
     port=""
     for candidate in $(seq 25432 25499); do
       if ! (exec 3<> "/dev/tcp/127.0.0.1/${candidate}") 2> /dev/null; then
@@ -180,12 +168,10 @@ case "$ACTION" in
     [[ -n "$port" ]] || { echo "no free local port between 25432 and 25499" >&2; exit 1; }
 
     log="$(mktemp)"
-    # The proxy on gcloud's own login; the database's sign-in is psql's, below.
     cloud-sql-proxy --gcloud-auth --address 127.0.0.1 --port "$port" "${PROJECT_ID}:${REGION}:${INSTANCE}" > "$log" 2>&1 &
     proxy=$!
     trap 'kill "$proxy" 2> /dev/null || true; wait "$proxy" 2> /dev/null || true; rm -f "$log"' EXIT
 
-    # Ready when the port takes a connection; given up if the proxy ends or 30 s pass.
     for _ in $(seq 1 60); do
       if (exec 3<> "/dev/tcp/127.0.0.1/${port}") 2> /dev/null; then
         break
@@ -203,13 +189,10 @@ case "$ACTION" in
       exit 1
     fi
 
-    # The token is psql's password, in psql's environment alone (a variable set for one command is
-    # not exported); a connection the server does not answer ends after 20 s, with a message.
     connection="host=127.0.0.1 port=${port} dbname=${DATABASE} user=${ADDRESS} sslmode=disable"
     if [[ -z "$ARGUMENT" ]]; then
       PGPASSWORD="$LOGIN_TOKEN" PGCONNECT_TIMEOUT=20 psql "$connection"
     else
-      # What a file prints is meant to be kept, so it is shown without the address or the token.
       status=0
       said="$(PGPASSWORD="$LOGIN_TOKEN" PGCONNECT_TIMEOUT=20 psql "$connection" --no-psqlrc --file="$ARGUMENT" 2>&1)" || status=$?
       masked "$said"

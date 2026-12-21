@@ -32,14 +32,11 @@ steps:
     args: [cloud/deploy/steps/infra.sh]
 
   - id: image
-    # Named by digest (docker 20.10.24): the builder's tags are moved when Google rebuilds it.
     name: gcr.io/cloud-builders/docker@sha256:3aec31447a9396fe31802f3fcc2f12ce5898070fc501bb6a2b91932d6686b8b0
     dir: src
     entrypoint: bash
     args: [cloud/deploy/steps/image.sh]
 
-  # The database before the services (#434 B10): its roles, then its tables. In an environment
-  # with no database each passes having done nothing.
   - id: guard
     name: gcr.io/google.com/cloudsdktool/google-cloud-cli:594.0.1-slim
     dir: src
@@ -70,16 +67,12 @@ steps:
     entrypoint: bash
     args: [cloud/deploy/steps/traffic.sh]
 
-  # The operator's commands run what the services now serve (#434 B9). In an environment with
-  # none it passes having done nothing.
   - id: commands
     name: gcr.io/google.com/cloudsdktool/google-cloud-cli:594.0.1-slim
     dir: src
     entrypoint: bash
     args: [cloud/deploy/steps/commands.sh]
 
-  # The scheduled jobs run what the services now serve, with the grants the migrate step gave
-  # (#434 B8). In an environment with none it passes having done nothing.
   - id: scheduled
     name: gcr.io/google.com/cloudsdktool/google-cloud-cli:594.0.1-slim
     dir: src
@@ -87,8 +80,6 @@ steps:
     args: [cloud/deploy/steps/scheduled.sh]
 
   - id: hosting
-    # An exact version, not the moving "22": the mirror is a cache of Docker Hub and is not
-    # known to keep a digest, so the name is the narrowest tag there is.
     name: mirror.gcr.io/library/node:22.22.3-bookworm
     dir: src
     entrypoint: bash
@@ -108,7 +99,6 @@ steps:
     dir: src
     entrypoint: bash
     args: [cloud/deploy/steps/rehearse.sh]
-    # The run's database is named for its build.
     env:
       - BUILD_ID=$BUILD_ID
 
@@ -125,11 +115,8 @@ tags:
 timeout: 1800s
 
 options:
-  # The log is kept in Cloud Logging, in the project, and nowhere else.
   logging: CLOUD_LOGGING_ONLY
-  # The frame passes the same substitutions to every environment; not every one is used in each.
   substitutionOption: ALLOW_LOOSE
-  # Every step knows its environment and its commit (and runs in src/, the commit's files).
   env:
     - ENVIRONMENT=$_ENVIRONMENT
     - COMMIT=$_COMMIT

@@ -1,10 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Balance against elapsed CI timings. Each entry lists class names or Class.Method prefixes.
-# The first matching shard owns the test so the larger theories can run apart from the rest
-# of their classes. The final shard covers everything else, including the release checks and
-# any newly added classes.
 groups=(
   'TeamDeletionTests InviteMemberApiTests AcceptExistingLockTests
    PolicyTests.AnInstanceWithTheAuditDeletionTakesTheDeletionOfOldSupportEntriesInOneDeploy

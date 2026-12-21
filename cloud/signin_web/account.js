@@ -1,6 +1,3 @@
-// The web session's view opens Account without a passkey prompt. Every change uses a fresh
-// passkey verification for the account shown. An account with no web session can still use a
-// passkey to open this page. That short-lived pass stays in this page's memory.
 "use strict";
 
 const messages = {
@@ -22,7 +19,6 @@ const messages = {
   notDeleted: "We couldn't delete your account. Sign in again to continue.",
 };
 
-// What each kind of event is called on the page.
 const kinds = {
   enrolled: "Joined by invitation",
   joined: "Joined a team by invitation",
@@ -114,8 +110,6 @@ function pass() {
   return held?.pass ?? null;
 }
 
-// An assertion's ceremony (openSignIn, common.js): busy where the instance's limit on begins
-// turned it away.
 const open = openSignIn;
 
 function failed(error) {
@@ -141,7 +135,6 @@ const keeper = keepCeremony({
   messages,
 });
 
-// The answer to the ceremony supplies the account's pass and the team names for its history.
 async function finish(used, credential) {
   let answered;
   try {
@@ -159,7 +152,6 @@ async function finish(used, credential) {
   return read();
 }
 
-// Read with the current view or the pass from a standalone verification.
 async function read() {
   const view = activeView;
   if (view !== null) {
@@ -218,7 +210,6 @@ function showAccount(account) {
   show("account", true);
 }
 
-// The account's events, newest first, as text.
 function showEvents(events) {
   const list = document.getElementById("events");
   list.replaceChildren();
@@ -433,8 +424,6 @@ const keepButton = document.getElementById("leave-keep");
 const wordInput = document.getElementById("leave-word");
 const doButton = document.getElementById("leave-do");
 
-// The question's ceremony is kept only while the question is open: closed, the keeper's next
-// renewal opens none and sets no timer, so the page stops asking the service for one.
 let questionOpen = false;
 
 const leaver = keepCeremony({
@@ -469,8 +458,6 @@ function closeQuestion() {
   leaveButton.focus?.();
 }
 
-// The address the page showed when the question was asked: what the person read, compared with
-// the account the fresh passkey names, and sent, so that the service compares it again.
 let shownAddress = null;
 
 leaveButton.addEventListener("click", () => {
@@ -500,8 +487,6 @@ async function posted(path, body) {
   }
 }
 
-// The passkey's answer: a fresh pass, the account read with it to know it is this one, then the
-// deletion with the word typed.
 async function leave(used, credential) {
   const typed = wordInput.value.trim();
   const shown = shownAddress;
@@ -562,7 +547,6 @@ async function leave(used, credential) {
 
 const mostPasskeys = 10;
 const nameLength = 60;
-// The service answers the new passkey's ceremony for five minutes; the page uses it for four.
 const makingMs = 4 * 60 * 1000;
 
 Object.assign(messages, {
@@ -593,8 +577,6 @@ let passkeys = []; // as the service answered them last
 
 const nameOf = (passkey) => passkey.name ?? "Unnamed passkey";
 
-// A name as the service keeps it: trimmed; "" for none; null where it cannot be one (longer than
-// 60 characters, or holding a control character such as a line break).
 function keptName(typed) {
   const name = typed.trim();
   if ([...name].length > nameLength || /[\p{Cc}\p{Cf}]/u.test(name)) {
@@ -656,8 +638,6 @@ function said(text) {
   show("passkey-done", text !== null);
 }
 
-// The passkey's answer to a ceremony asked for again: a fresh pass, checked to be this account's
-// (the address shown) by reading the account with it. { pass } or { message }.
 async function taken(used, credential, shown) {
   const view = activeView;
   const expected = accountId;
@@ -704,8 +684,6 @@ async function taken(used, credential, shown) {
   return { pass: fresh };
 }
 
-// A refusal after the account is read again: said when the pass is still taken (read() has
-// said the session expired where it is not). The message may be worked out from what was read.
 async function refused(message) {
   if (await read()) {
     problem(typeof message === "function" ? message() : message);
@@ -718,7 +696,6 @@ function closeQuestions() {
   closeAdd();
 }
 
-// --- A name -----------------------------------------------------------------------------------
 
 const renameInput = document.getElementById("rename-name");
 const renameButton = document.getElementById("rename-do");
@@ -790,7 +767,6 @@ renameInput.addEventListener("keydown", (event) => {
   }
 });
 
-// --- Removing one -------------------------------------------------------------------------------
 
 const removeButton = document.getElementById("remove-do");
 const removeKeep = document.getElementById("remove-keep");
@@ -868,10 +844,8 @@ async function removeIt(used, credential) {
       return;
     }
     showPasskeys(answered.body.passkeys);
-    // The removal ended the page's pass, so the answer carries the events.
     showEvents(answered.body.events ?? []);
     if (answered.body.removed === true) {
-      // Every pass of the account is gone, the page's own with it.
       held = null;
       said(messages.removed);
       show("ready", true);
@@ -890,7 +864,6 @@ async function removeIt(used, credential) {
 
 removeKeep.addEventListener("click", closeRemove);
 
-// --- Adding one ---------------------------------------------------------------------------------
 
 const addName = document.getElementById("add-name");
 const addCreate = document.getElementById("add-create");
@@ -992,7 +965,6 @@ function closeAdd() {
 
 addKeep.addEventListener("click", closeAdd);
 
-// This account's passkey once more: a fresh pass, then the ceremony for the new passkey.
 async function beginAdding(used, credential) {
   const asked = adding;
   if (asked === null) {
@@ -1134,22 +1106,13 @@ async function made(used, creating) {
   if (finished !== null && finished.status === 200) {
     showPasskeys(finished.body.passkeys);
     said(messages.added);
-    // The events again, with the one just written, by the pass the add was made with.
     await read();
     return;
   }
-  // The browser has made a passkey the service does not know: say so, whatever the failure.
-  // A refusal is read again, for the list, and for a sitting that may have ended meanwhile.
   const going = finished !== null && finished.status === 400 ? await read() : true;
   problem(going ? messages.notSaved : `${messages.notSaved} ${messages.ended}`);
 }
 
-// --- Teams being deleted (#433, rulings 107 and 108) ------------------------------------------
-//
-// The teams this account owns that are marked for deletion, each with when its 14 days end. Until
-// then the owner can restore one, or bring its purge to now with its name typed. Either asks for
-// the passkey again, as deleting the account does, and the page reads the account with the fresh
-// pass, to know it is this one, before it sends the step.
 
 const teamMessages = {
   otherAccount:
@@ -1168,12 +1131,10 @@ const teamKeep = document.getElementById("team-keep");
 const shownTime = (iso) => new Date(iso).toLocaleString();
 const shownDay = (iso) => new Date(iso).toLocaleDateString();
 
-// Whether the team can still be restored by this browser's clock; the service decides by its own.
 function restorable(team) {
   return team.status === "deleted" && Date.parse(team.purgeAfter) > Date.now();
 }
 
-// The list, read with the pass; left as it was when the service does not answer.
 async function readTeamsDeleting(current) {
   const answered = await posted("/api/account/teams-deleting", { pass: current });
   if (answered === null || answered.status !== 200) {
@@ -1218,8 +1179,6 @@ function showTeamsDeleting() {
   show("teams-deleting", teamsDeleting.length > 0);
 }
 
-// The deletion's answer for an account that owns a team: where it owns one being deleted, what to
-// do about that one.
 function ownsTeamMessage() {
   const marked = teamsDeleting[0];
   if (marked === undefined) {
@@ -1235,7 +1194,6 @@ function ownsTeamMessage() {
   );
 }
 
-// The question's ceremony is kept only while the question is open, as the deletion's is.
 let teamQuestionOpen = false;
 
 const mover = keepCeremony({
@@ -1293,8 +1251,6 @@ teamName.addEventListener("input", () => {
   show("team-do", chosen !== null && teamName.value === chosen.name);
 });
 
-// The passkey's answer: a fresh pass, the account read with it to know it is this one, then the
-// restore, or purge now with the name typed.
 async function moveTeam(used, credential) {
   const target = chosen;
   if (target === null) {

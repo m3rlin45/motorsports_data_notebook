@@ -7,9 +7,6 @@
 . cloud/deploy/steps/lib.sh
 set -o pipefail
 
-# Each is <target>=<site id>. A target is an entry of firebase.json, named by its service; the
-# site it means is the environment's, and an entry whose site the environment does not have
-# (production's switch, #434 B10) is not released.
 sites="$(read_list sites)"
 
 # A site the off switch has disabled stays off until the operator turns it back on (#449 A5):
@@ -51,16 +48,12 @@ for entry in $sites; do
   target="${entry%%=*}"
   site="https://${entry#*=}.web.app"
   wait_for_version "$site" 120
-  # A target is named by its service: the site's rule has to reach that one and no other.
   if ! serves "$site" "$target"; then
     echo "$site/health does not answer as $target"
     exit 1
   fi
   echo "$site reaches $target"
 
-  # Every page is the one this commit has for the target, at its address without ".html"
-  # (index.html at /): its title is looked for in what is served, so a page Hosting passed on to
-  # the service instead fails here.
   public="$(node --print 'JSON.parse(require("fs").readFileSync("cloud/firebase.json", "utf8")).hosting.find((entry) => entry.target === process.argv[1]).public' "$target")"
   for file in "cloud/$public"/*.html; do
     name="$(basename "$file" .html)"

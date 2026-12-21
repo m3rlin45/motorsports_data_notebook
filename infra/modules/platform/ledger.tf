@@ -8,8 +8,6 @@
 # Storage's API is on in every project: the bootstrap turns it on, for the state bucket.
 
 locals {
-  # How long each entry is kept, in days: the retention policy and the lifecycle rule below both
-  # come from it, so that neither is raised without the other.
   ledger_keep_days = 365
 }
 
@@ -20,11 +18,9 @@ resource "google_storage_bucket" "ledger" {
   name     = "${var.project_id}-ledger"
   location = var.region
 
-  # Access by IAM alone, and never public, whatever a later rule grants.
   uniform_bucket_level_access = true
   public_access_prevention    = "enforced"
 
-  # Written out: OpenTofu never deletes the ledger's objects to remove the bucket.
   force_destroy = false
 
   # Every object is kept local.ledger_keep_days from when it was written: until then Storage refuses to delete
@@ -42,9 +38,6 @@ resource "google_storage_bucket" "ledger" {
     is_locked        = false
   }
 
-  # A retention policy deletes nothing itself: Storage deletes each object the day after its
-  # retention ends, so that the rule never meets one still under it, and no entry is kept longer
-  # than needed.
   lifecycle_rule {
     action {
       type = "Delete"
@@ -54,6 +47,4 @@ resource "google_storage_bucket" "ledger" {
     }
   }
 
-  # Soft delete is left at Storage's default (seven days): an object deleted by that rule can still
-  # be brought back for a week.
 }

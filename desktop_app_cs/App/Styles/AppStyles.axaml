@@ -24,7 +24,6 @@
           <SolidColorBrush x:Key="AppBestBrush" Color="#7A2BD6" />
           <SolidColorBrush x:Key="AppSecondBestBrush" Color="#107C41" />
           <SolidColorBrush x:Key="AppGateBrush" Color="#B45309" />
-          <!-- A ticked track region: its toolbar tag and its stretch on the map; the lit "Whole lap" (ChartColors.Region). The gates' amber. -->
           <SolidColorBrush x:Key="AppRegionBrush" Color="#B45309" />
           <SolidColorBrush x:Key="AppRegionTextBrush" Color="#FFFFFF" />
           <SolidColorBrush x:Key="AppTrackBrush" Color="#8A8A8A" />
@@ -47,16 +46,13 @@
         </ResourceDictionary>
       </ResourceDictionary.ThemeDictionaries>
 
-      <!-- Type ramp: 12 body, 12 semibold section labels, 14 semibold titles. Nothing else. -->
       <x:Double x:Key="ControlContentThemeFontSize">12</x:Double>
       <x:Double x:Key="AppBodyFontSize">12</x:Double>
       <x:Double x:Key="AppTitleFontSize">14</x:Double>
       <x:Double x:Key="TabItemHeaderFontSize">14</x:Double>
-      <!-- Radii: 8 for cards, 4 for the controls inside them. -->
       <CornerRadius x:Key="ControlCornerRadius">4</CornerRadius>
       <CornerRadius x:Key="AppCardCornerRadius">8</CornerRadius>
 
-      <!-- Icons: 16 x 16 line drawings, stroked in the text colour (see Path.icon). -->
       <StreamGeometry x:Key="IconOpen">M2,4.5 H6 L7.5,6 H14 V12.5 H2 Z</StreamGeometry>
       <StreamGeometry x:Key="IconClose">M4,4 L12,12 M12,4 L4,12</StreamGeometry>
       <StreamGeometry x:Key="IconSidebar">M2,3 H14 V13 H2 Z M6,3 V13</StreamGeometry>
@@ -74,7 +70,6 @@
     </ResourceDictionary>
   </Styles.Resources>
 
-  <!-- Text -->
   <Style Selector="Window">
     <Setter Property="FontSize" Value="{StaticResource AppBodyFontSize}" />
   </Style>
@@ -91,7 +86,6 @@
   <Style Selector="TextBlock.error">
     <Setter Property="Foreground" Value="{DynamicResource AppErrorBrush}" />
   </Style>
-  <!-- Lap times, gaps and statistics: tabular figures so columns of digits line up in the UI font. -->
   <Style Selector="TextBlock.numeric">
     <Setter Property="FontFeatures" Value="tnum" />
   </Style>
@@ -100,7 +94,6 @@
     <Setter Property="Margin" Value="0,0,8,0" />
   </Style>
 
-  <!-- Surfaces -->
   <Style Selector="Border.card">
     <Setter Property="Background" Value="{DynamicResource AppCardBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource AppCardStrokeBrush}" />
@@ -124,7 +117,6 @@
     <Setter Property="Background" Value="Transparent" />
   </Style>
 
-  <!-- Controls -->
   <Style Selector="TabItem">
     <Setter Property="FontWeight" Value="SemiBold" />
     <Setter Property="MinHeight" Value="36" />
@@ -135,13 +127,11 @@
     <Setter Property="MinHeight" Value="28" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
   </Style>
-  <!-- Secondary actions (lap presets, reset): no fill until hovered, so the one accent button stands out. -->
   <Style Selector="Button.quiet">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
     <Setter Property="Padding" Value="8,4" />
   </Style>
-  <!-- The region selector's "Whole lap": lit in the region colour while nothing is ticked, as the state it stands for. -->
   <Style Selector="Button.chip">
     <Setter Property="Padding" Value="8,2" />
     <Setter Property="MinHeight" Value="24" />
@@ -151,12 +141,10 @@
     <Setter Property="BorderBrush" Value="{DynamicResource AppRegionBrush}" />
     <Setter Property="Foreground" Value="{DynamicResource AppRegionTextBrush}" />
   </Style>
-  <!-- A corner's or sector's row in the region selector: the whole width is the checkbox, like a lap's row. -->
   <Style Selector="CheckBox.regionrow">
     <Setter Property="HorizontalAlignment" Value="Stretch" />
     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
   </Style>
-  <!-- The tag beside a tab's title while its result covers ticked regions only. -->
   <Style Selector="Border.regiontag">
     <Setter Property="Background" Value="{DynamicResource AppRegionBrush}" />
     <Setter Property="CornerRadius" Value="12" />
@@ -211,7 +199,6 @@
     <Setter Property="MinHeight" Value="24" />
     <Setter Property="Padding" Value="6,0,0,0" />
   </Style>
-  <!-- Lap and channel lists: 24 px rows, the selection highlight off (the checkbox is the state). -->
   <Style Selector="ListBox.rows">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="Padding" Value="0" />
@@ -221,12 +208,6 @@
     <Setter Property="MinHeight" Value="24" />
     <Setter Property="CornerRadius" Value="4" />
   </Style>
-  <!--
-    When the client area extends into the title bar (Windows, MainWindow.ApplyTitleBar) Avalonia draws
-    the window's title at the left of the bar itself, which is where the icon and the menu are. The
-    main window shows the title in its own row, centred, so Avalonia's copy is hidden; its caption
-    buttons stay.
-  -->
   <Style Selector="WindowDrawnDecorations /template/ Panel#PART_TitleTextPanel > TextBlock">
     <Setter Property="IsVisible" Value="False" />
   </Style>

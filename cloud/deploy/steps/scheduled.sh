@@ -8,7 +8,6 @@
 . cloud/deploy/steps/lib.sh
 set -o pipefail
 
-# Taken into a variable first: a run with no word of the scheduled jobs stops here.
 scheduled="$(scheduled)"
 if [[ -z "$scheduled" ]]; then
   echo "this environment has no scheduled jobs; nothing to do"

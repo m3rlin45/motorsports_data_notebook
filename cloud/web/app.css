@@ -1,5 +1,3 @@
-/* The web app's stylesheet: plain, legible on a phone. The logo is drawn for a white ground, so
-   the pages are white in every colour scheme. */
 html { background: #fff; color: #111; }
 body {
   margin: 0;

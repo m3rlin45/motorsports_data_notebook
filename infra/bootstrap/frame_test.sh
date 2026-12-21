@@ -17,7 +17,6 @@ work="$(mktemp -d)"
 readonly work
 trap 'rm -rf "$work"' EXIT
 
-# The vouch step's script: the block under its "script: |", six spaces in.
 awk '
   /^  - id: / { step = $3 }
   step == "vouch" && /^    script: \|$/ { taking = 1; next }
@@ -26,13 +25,11 @@ awk '
   taking { exit }
 ' "$HERE/frame.yaml" > "$work/vouch.sh"
 grep --quiet 'vouched:' "$work/vouch.sh" || { echo "could not read the vouch step out of frame.yaml"; exit 1; }
-# The step writes under /workspace, which a build has and this machine has not.
 sed --in-place "s#/workspace#$work/workspace#g" "$work/vouch.sh"
 
 readonly GOOD_COMMIT="0123456789abcdef0123456789abcdef01234567"
 failures=0
 
-# vouch ENVIRONMENT COMMIT TAG RUN: runs the step; its output is left in $work/out.
 vouch() {
   rm -rf "$work/workspace"
   mkdir -p "$work/workspace"
@@ -56,7 +53,6 @@ refused() {
   fi
 }
 
-# accepted WHAT ENVIRONMENT COMMIT TAG RUN: the step must pass and leave the commit's pipeline.
 accepted() {
   local what="$1"
   shift
@@ -69,7 +65,6 @@ accepted() {
   fi
 }
 
-# --- The message's fields: each is of one form and holds nothing else ----------------------------
 
 refused "a commit that is a branch name" "not a commit id" staging master "" 1-1
 refused "a short commit id" "not a commit id" staging 0123456 "" 1-1
@@ -92,7 +87,6 @@ if [[ "$ONLY" == forms ]]; then
   exit 0
 fi
 
-# --- Against a repository: master, a commit off it, a version tag ---------------------------------
 
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid

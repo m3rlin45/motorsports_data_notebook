@@ -15,7 +15,6 @@ readonly work
 trap 'rm -rf "$work"' EXIT
 failures=0
 
-# plant NAME: a master with two released files, and a pull request that begins as its copy.
 plant() {
   base="$work/$1/base"
   head="$work/$1/head"
@@ -25,7 +24,6 @@ plant() {
   cp "$base/$MIGRATIONS"/*.sql "$head/$MIGRATIONS/"
 }
 
-# expect WHAT WANTED-CODE WANTED-TEXT: the gate's answer on the planted pull request.
 expect() {
   local what="$1" wanted="$2" text="$3" code=0 said
   said="$("$GATE" "$base" "$head" 2>&1)" || code=$?
@@ -65,7 +63,6 @@ plant all_gone
 rm -r "$head/cloud"
 expect "a pull request that removes the folder is refused for each file" 1 "no edit: 2 finding(s)"
 
-# Before the first file there is no folder on either side.
 base="$work/none/base"
 head="$work/none/head"
 mkdir -p "$base" "$head"

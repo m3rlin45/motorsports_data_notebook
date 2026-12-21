@@ -27,8 +27,6 @@ for service in $services; do
   gcloud run deploy "$service" --project="$PROJECT_ID" --region="$REGION" --quiet \
     --image="$image" --args="$command" --no-traffic --tag=candidate "${database_flags[@]}"
 
-  # The revision the "candidate" tag now names, its own address, and the service's address.
-  # (gcloud's own formatting and awk: the builder image has neither python nor jq.)
   gcloud run services describe "$service" --project="$PROJECT_ID" --region="$REGION" \
     --flatten='status.traffic[]' \
     --format='value(status.traffic.tag,status.traffic.revisionName,status.traffic.url,status.url)' \

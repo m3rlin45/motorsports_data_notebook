@@ -5,7 +5,6 @@
              x:Class="InfernoAnalyzer.App.Views.SessionPanelView"
              x:DataType="vm:SessionViewModel">
   <UserControl.Styles>
-    <!-- The fastest lap: semibold, its time in the timing-screen purple (weight carries it without colour). -->
     <Style Selector="TextBlock.best">
       <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
@@ -36,7 +35,6 @@
       <ProgressBar DockPanel.Dock="Top" IsIndeterminate="True" IsVisible="{Binding IsLoading}" Height="2" MinHeight="2" Margin="0,0,0,8" />
       <TextBlock DockPanel.Dock="Top" Classes="error" Text="{Binding Error}" IsVisible="{Binding HasError}" TextWrapping="Wrap" Margin="0,0,0,8" />
 
-      <!-- Nothing loaded: the whole card is the way in. -->
       <Button x:Name="DropZone" DockPanel.Dock="Top" Classes="dropzone" Command="{Binding BrowseCommand}" IsVisible="{Binding !HasSession}"
               ToolTip.Tip="Open an XRK, XRZ or IBT file (or drop one anywhere on the window)">
         <StackPanel Orientation="Horizontal" Spacing="8">

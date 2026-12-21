@@ -6,7 +6,6 @@ terraform {
       source  = "hashicorp/google"
       version = "~> 8.12"
     }
-    # Firebase Hosting's resources exist in the beta provider only.
     google-beta = {
       source  = "hashicorp/google-beta"
       version = "~> 8.12"

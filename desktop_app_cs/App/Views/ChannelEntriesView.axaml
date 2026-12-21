@@ -3,7 +3,6 @@
              xmlns:vm="using:InfernoAnalyzer.App.ViewModels"
              x:Class="InfernoAnalyzer.App.Views.ChannelEntriesView"
              x:DataType="vm:ChannelConfigViewModel">
-  <!-- The channel-name entries every tab's configuration starts with: label, and the logged channel with completion. -->
   <ItemsControl ItemsSource="{Binding Entries}">
     <ItemsControl.ItemsPanel>
       <ItemsPanelTemplate>

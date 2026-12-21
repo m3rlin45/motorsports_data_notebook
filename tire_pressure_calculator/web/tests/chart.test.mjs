@@ -1,4 +1,3 @@
-// Layout tests for the Preview chart builders (pure SVG markup, no DOM).
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -24,8 +23,6 @@ test('viewport shows the stint up to 1.5 × the target lap; the plot scrolls to 
   const L = chartLayout(traj, { viewportWidth: 300, height: 160 });
   const visibleInner = 300 - L.margin.left - L.margin.right;
   assert.ok(Math.abs(L.pxPerS * traj.targetTimeS * VISIBLE_LAP_FACTOR - visibleInner) < 1e-6);
-  // The plot reaches at least five times the target lap, so it scrolls
-  // well past the 1.5 × window.
   assert.ok(traj.totalS >= traj.outlapS + 5 * 6 * traj.lapTimeS - 1e-9);
   assert.ok(L.plotWidth > 300 * 2.5, `plot wider than the viewport (${L.plotWidth})`);
   assert.ok(Math.abs(L.plotWidth - (L.margin.left + traj.totalS * L.pxPerS + L.margin.right)) < 1);
@@ -45,7 +42,6 @@ test('chart markup: target line, lap ticks, target lap marker, curve', () => {
   assert.match(out.plotSvg, /class="chart-target-dot"/);
   const lapTicks = out.plotSvg.match(/class="chart-lap-tick/g) ?? [];
   assert.equal(lapTicks.length, traj.lapEndsS.length - (traj.outlapS > 0 ? 0 : 1));
-  // The target lap is always labelled, in the target colour.
   assert.match(out.plotSvg, /chart-target-label[^>]*>6</);
   if (traj.outlapS > 0) assert.match(out.plotSvg, />Out</);
   assert.match(out.plotSvg, />Lap</);

@@ -33,15 +33,11 @@ expect() {
   fi
 }
 
-# The commands the script and the stand-ins need, and nothing else.
 mkdir -p "$work/system" "$work/bin"
 for tool in awk base64 bash cat cut grep head mktemp rm sed sha256sum tr; do
   ln -s "$(command -v "$tool")" "$work/system/$tool"
 done
 
-# gcloud: an execute names the execution master-enrol-x7k2p on its output and says more on its
-# error stream, or with $EXECUTE_FAILS fails; the execution has ended as $OUTCOME says (succeeded,
-# failed, or running, which never ends); the job's log is $work/log.
 cat > "$work/bin/gcloud" <<'STUB'
 #!/usr/bin/env bash
 printf 'gcloud %s\n' "$*" >> "$CALLS"
@@ -66,7 +62,6 @@ if [[ "$1 $2" == "logging read" ]]; then
   cat "$LOG"
 fi
 STUB
-# Time passes a minute at each look and no wait is real, so that a wait that cannot end ends.
 cat > "$work/bin/date" <<'STUB'
 #!/usr/bin/env bash
 now="$(cat "$CLOCK" 2>/dev/null || echo 0)"
@@ -76,7 +71,6 @@ STUB
 printf '#!/usr/bin/env bash\n' > "$work/bin/sleep"
 chmod +x "$work/bin/"*
 
-# run ARGUMENT...: the script, with what it printed in $work/out.
 run() {
   : > "$work/calls"
   rm -f "$work/clock"
@@ -88,11 +82,9 @@ called() { grep --quiet --fixed-strings -- "$1" "$work/calls"; }
 said() { grep --quiet --fixed-strings -- "$1" "$work/out"; }
 not() { ! "$@"; }
 
-# The master tool's address, as the service knows it.
 origin="$(grep --only-matching --max-count=1 'https://master-[0-9]*\.asia-northeast1\.run\.app' "$ROOT/cloud/Service/Deployment.cs")"
 readonly origin
 
-# The link the run printed, its token, and the SHA-256 of the token's bytes in hex.
 link() { grep --extended-regexp "^https://.*/#enrol=" "$work/out" || true; }
 token() { link | sed 's/.*#enrol=//'; }
 hash_of() { printf '%s=' "$1" | tr -- '-_' '+/' | base64 --decode | sha256sum | cut -d ' ' -f 1; }

@@ -6,7 +6,6 @@
              x:Class="InfernoAnalyzer.App.Views.SectorsView"
              x:DataType="vm:SectorsViewModel">
   <UserControl.Styles>
-    <!-- The custom-drawn controls take their colours from the theme like everything else. -->
     <Style Selector="controls|SplitTableControl">
       <Setter Property="BestBrush" Value="{DynamicResource AppBestBrush}" />
       <Setter Property="SecondBestBrush" Value="{DynamicResource AppSecondBestBrush}" />

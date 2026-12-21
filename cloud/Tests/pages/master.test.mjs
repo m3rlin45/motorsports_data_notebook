@@ -1,6 +1,3 @@
-// The master tool's page script (cloud/Master/pages/master.js) outside a browser. A page loads it
-// as a plain script, so it is read here as text into a context of its own, with no document: its
-// functions are defined and nothing is wired. Run by `just cloud-pages-test` and by build-cloud.yml.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -27,12 +24,10 @@ test("a select's choices are each item's id, and its name, status and id as text
 test("every write sends the page's own cookies, the write header and JSON, and follows no redirect", () => {
   const request = plain(page.requestOf({ token: "x" }));
   assert.equal(request.method, "POST");
-  // The session's cookie and IAP's go with the page's requests: "omit" would sign nobody in.
   assert.equal(request.credentials, "same-origin");
   assert.deepEqual(request.headers, { "Content-Type": "application/json", "X-Inferno": "1" });
   assert.equal(request.body, '{"token":"x"}');
   assert.equal(request.cache, "no-store");
-  // IAP's way to Google's sign-in is a redirect: the page says the service did not answer.
   assert.equal(request.redirect, "error");
 });
 
@@ -113,7 +108,6 @@ test("a form sends its fields by name, as typed", () => {
   assert.deepEqual(plain(page.fieldsOf([["name", "New Team"], ["email", "Owner@Example.com"]])), { name: "New Team", email: "Owner@Example.com" });
 });
 
-// Nothing is kept in the browser, no text is put in as markup, and the one request is post()'s.
 test("the script names no storage, no markup and no other request", () => {
   for (const word of ["localStorage", "sessionStorage", "indexedDB", "document.cookie", "innerHTML", "outerHTML", "insertAdjacentHTML", "XMLHttpRequest", "sendBeacon", "WebSocket", "EventSource", 'credentials: "omit"']) {
     assert.ok(!source.includes(word), "master.js names " + word);

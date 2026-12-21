@@ -20,8 +20,6 @@ for service in $services; do
 
   header=""
   if [[ " $behind " == *" $service "* ]]; then
-    # With no token: IAP's own refusal or its sign-in page; never the service's answer, nor Cloud
-    # Run's refusal alone.
     unasked_headers="$RUN_DIR/unasked.$service"
     unasked="$(curl --silent --output /dev/null --dump-header "$unasked_headers" --max-time 60 \
       --write-out '%{http_code} %{redirect_url}' "$candidate_url/health" || true)"
@@ -44,7 +42,6 @@ for service in $services; do
     trap 'rm -f "$header"' EXIT
   fi
 
-  # The first request starts an instance: its time is the container's cold start (#435, to verify).
   curl --silent --output /dev/null --max-time 60 ${header:+--header "@$header"} \
     --write-out "$service: first request: %{http_code} in %{time_total} s\n" "$candidate_url/health" || true
 

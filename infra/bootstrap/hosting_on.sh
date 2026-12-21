@@ -22,7 +22,6 @@ esac
 
 readonly API="https://firebasehosting.googleapis.com/v1beta1"
 
-# The login's token is held in memory for this run and is never printed or written.
 call() {
   local method="$1" url="$2"
   shift 2
@@ -32,7 +31,6 @@ call() {
     --header "Content-Type: application/json" "$@"
 }
 
-# Every site of the project: the default one, whose id is the project's, and any other.
 sites="$(call GET "${API}/projects/${PROJECT_ID}/sites" | jq --raw-output '.sites[]?.name | sub(".*/"; "")')"
 [[ -n "$sites" ]] || { echo "${PROJECT_ID}: no Hosting site"; exit 1; }
 

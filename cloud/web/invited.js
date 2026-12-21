@@ -19,9 +19,6 @@
 // kept mark (watchMark).
 "use strict";
 
-// Each environment's web app and its sign-in host, as Deployment.cs names them (staging,
-// production, a run at a desk). SignInApiTests.TheInvitedPagesTableIsTheCompiledTable holds the
-// two equal; nothing else is looked at.
 const signInHosts = new Map([
   ["https://staging.inferno.racing", "https://auth.staging.inferno.racing"],
   ["https://inferno.racing", "https://auth.inferno.racing"],
@@ -36,8 +33,6 @@ const messages = {
 
 const invitation = readInvitation();
 
-// The invitation the link carries, as the link writes it: the team's id, a dot and the token
-// (base64url of 32 bytes: 43 characters). Null where the fragment is not one.
 function readInvitation() {
   const fragment = window.location.hash.slice(1);
   if (fragment !== "") {

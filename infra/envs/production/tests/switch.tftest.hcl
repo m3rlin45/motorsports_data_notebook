@@ -13,14 +13,12 @@ mock_provider "google" {
       member = "serviceAccount:account@project.iam.gserviceaccount.com"
     }
   }
-  # The runs with the switch on plan the master tool, whose grants name the project's number.
   mock_data "google_project" {
     defaults = {
       number = "123456789012"
     }
   }
 }
-# The same runs plan IAP's agent for the master tool, whose member a grant names (as staging's).
 mock_provider "google-beta" {
   mock_resource "google_project_service_identity" {
     defaults = {
@@ -31,8 +29,6 @@ mock_provider "google-beta" {
 }
 mock_provider "time" {}
 
-# Production as it is declared (main.tf). The two outputs are what the run's steps read, and each
-# is made from the resources themselves.
 run "production_is_held_back" {
   command = plan
 
@@ -140,8 +136,6 @@ run "the_switch_and_the_slot_asked_for_make_one_slot" {
   }
 }
 
-# The module with the switch off and no mail key's slot asked for, even when a sign-in name is
-# given: nothing of #434 is planned.
 run "off_means_absent" {
   command = plan
 

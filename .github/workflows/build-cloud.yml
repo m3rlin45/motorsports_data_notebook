@@ -18,8 +18,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The last runner has the catch-all shard, including the tests of previous releases'
-        # statement snapshots. Each runner handles one shard per PostgreSQL port.
         runner: [1, 2, 3, 4, 5, 6, 7]
     env:
       TEST_POSTGRES_PORTS: '54518 54519 54520'
@@ -76,9 +74,6 @@ jobs:
           done
           echo "INFERNO_RELEASED_STATEMENTS=$named" >> "$GITHUB_ENV"
 
-      # Each shard needs its own PostgreSQL 18 because tests replace server-wide roles.
-      # Build while Docker pulls and starts the servers. Their data lives in memory, and
-      # listening on the runner's loopback interface avoids a Docker bridge.
       - name: Build tests and start PostgreSQL
         working-directory: cloud
         run: |
@@ -186,7 +181,6 @@ jobs:
         with:
           dotnet-version: '11.0.x'
 
-      # Check compiler analyzers once for the same source built by every test shard.
       - name: Build with analyzers
         working-directory: cloud
         run: dotnet build InfernoCloud.slnx
@@ -195,8 +189,6 @@ jobs:
         working-directory: cloud
         run: dotnet format InfernoCloud.slnx --verify-no-changes --no-restore
 
-      # The pages' scripts, the sign-in host's and the web app's, outside a browser, with the
-      # runner's own node.
       - name: Test the pages' scripts
         run: node --test cloud/Tests/pages/*.test.mjs
 
@@ -214,10 +206,6 @@ jobs:
           echo "Test shards: $SHARDS_RESULT. Formatting and JavaScript: $CHECKS_RESULT."
           [[ "$SHARDS_RESULT" == success && "$CHECKS_RESULT" == success ]]
 
-  # The image Cloud Build will build for this commit, built here the same way. Each service of it is
-  # started by its command and asked for its two routes, and has to answer as that service, so that
-  # a broken Dockerfile or a command that starts another service fails a pull request and not
-  # staging's run.
   image:
     runs-on: ubuntu-latest
     steps:
@@ -259,8 +247,6 @@ jobs:
           grep --quiet --ignore-case "^content-security-policy: default-src 'none'; script-src 'self';" master.page
           echo "master answers"
 
-      # The database's two steps are in the image too. With no database named, each says so and
-      # fails: it is never "nothing to do".
       - name: Start each of the database's steps, which refuses to run without a database
         run: |
           for step in guard migrate; do
@@ -309,8 +295,6 @@ jobs:
       - name: No released migration file is edited
         run: head/cloud/deploy/github/no_edit.sh base head
 
-      # The newest release is GitHub's latest published release, which production runs
-      # (cloud-deploy-production.yml): none, or one made before the snapshot, and the gate says so.
       - name: Find the newest release
         id: release
         env:
@@ -338,9 +322,6 @@ jobs:
           if [ -n "$TAG" ]; then set -- "$@" "$TAG=release"; fi
           head/cloud/deploy/github/additive.sh head "$@"
 
-  # The infrastructure and the deploy scripts, checked without touching Google Cloud: OpenTofu's
-  # formatting and validity (no state is read), what each environment's plan holds with the
-  # providers replaced by stand-ins (production's switch, #434 B10), and the shell scripts.
   infra:
     runs-on: ubuntu-latest
     steps:

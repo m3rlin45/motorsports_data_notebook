@@ -1,8 +1,5 @@
 [project]
 name = "inferno-analyzer"
-# Version is read from the root pyproject.toml at build time via
-# tool.setuptools.dynamic below, so every release artifact ships at the
-# same version with no per-file bump.
 dynamic = ["version"]
 description = "Standalone desktop app for motorsports telemetry analysis (suspension + driver consistency)"
 authors = [
@@ -42,8 +39,6 @@ version = {attr = "_root_version.VERSION"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
-# _root_version.py is a build-time helper; setuptools only needs it on
-# sys.path during version resolution, not in the published wheel.
 exclude = ["_root_version*"]
 
 [tool.uv.sources]

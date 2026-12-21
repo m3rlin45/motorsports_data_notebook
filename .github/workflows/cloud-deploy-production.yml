@@ -25,7 +25,6 @@ jobs:
   deploy:
     if: vars.CLOUD_PRODUCTION_PROJECT_NUMBER != ''
     runs-on: ubuntu-latest
-    # The frame's wait (5 + 15 minutes at most) and the pipeline's (5 + 70, run.sh): 95.
     timeout-minutes: 105
     concurrency:
       group: cloud-deploy-production

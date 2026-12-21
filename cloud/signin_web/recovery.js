@@ -22,7 +22,6 @@ const messages = {
 
 const token = readLink();
 
-// The link's token: what follows the "#", 32 bytes in base64url; null when there is none.
 function readLink() {
   const fragment = window.location.hash.slice(1);
   if (fragment !== "") {
@@ -31,8 +30,6 @@ function readLink() {
   return /^[A-Za-z0-9_-]{43}$/.test(fragment) ? fragment : null;
 }
 
-// A ceremony for the recovery, and the account's address, which the page shows; null when the
-// link is refused.
 async function open() {
   const answer = await post("/api/recovery/open", { token });
   if (answer.status === 400) {
@@ -45,8 +42,6 @@ async function open() {
   return { id: answer.body.ceremony, options: answer.body.options };
 }
 
-// A passkey the browser saved for an answer that was refused is not an account's: the browser is
-// told so where it can be, so that it does not offer it at sign-in.
 function forget(credential, options) {
   if (typeof PublicKeyCredential.signalUnknownCredential === "function") {
     PublicKeyCredential.signalUnknownCredential({ rpId: options.rp.id, credentialId: credential.id }).catch(() => {});
@@ -78,8 +73,6 @@ const keeper = keepCeremony({
   messages,
 });
 
-// The answer to the ceremony: the account is recovered, or a fresh ceremony tells whether the
-// link is spent or the answer was not taken.
 async function finish(used, credential) {
   let answered;
   try {
@@ -96,8 +89,6 @@ async function finish(used, credential) {
     show("recovering", false);
     problem(null);
     show("saved", true);
-    // Sign-in starts at the web app: the link goes there where the service says where it is,
-    // and to this host's own sign-in page, which links to it, where it does not.
     const app = await webApp();
     if (app !== null) {
       document.getElementById("app").href = app;

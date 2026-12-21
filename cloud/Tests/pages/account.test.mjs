@@ -1,9 +1,3 @@
-// The sign-in host's account page and the page a change of address's link opens
-// (cloud/signin_web/account.* and address.*) outside a browser: each page's script runs after
-// common.js in a context of its own, against the elements its HTML file has (by id, hidden or not
-// as the file says), a stand-in for fetch, a stand-in for the browser's passkey dialog, and the
-// few DOM calls the account page makes to list events. Run by `just cloud-pages-test` and by
-// build-cloud.yml.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -11,7 +5,6 @@ import vm from "node:vm";
 
 const read = (name) => readFileSync(new URL(`../../signin_web/${name}`, import.meta.url), "utf8");
 
-// A node the page makes, or one of its HTML file's: text is only ever text.
 function node(tag, attributes = "") {
   const listeners = {};
   const attrs = new Map([...attributes.matchAll(/([\w-]+)="([^"]*)"/g)].map(([, name, value]) => [name, value]));
@@ -60,7 +53,6 @@ function node(tag, attributes = "") {
   };
 }
 
-// The elements a page's HTML has, by id: an element the script asks for that the page lacks fails.
 function elements(html) {
   const found = new Map();
   for (const [, tag, attributes] of html.matchAll(/<([a-z0-9]+)\b([^>]*\bid="[^"]+"[^>]*)>/g)) {
@@ -69,11 +61,9 @@ function elements(html) {
   return found;
 }
 
-// What a node shows, as text: its own and its children's, in order.
 const textOf = (shown) =>
   typeof shown === "string" ? shown : [shown.textContent, ...shown.children.map(textOf)].join("");
 
-// A response as fetch gives one.
 const answer = (status, body = null) => ({ status, ok: status >= 200 && status < 300, json: async () => body });
 
 // A page loaded: its elements, the requests it sent, and what it gave the passkey dialog.
@@ -178,7 +168,6 @@ function load(page, { hash = "", answers = {}, get, create, browserCreate, parse
     shown: (id) => !found.get(id).hidden,
     text: (id) => textOf(found.get(id)),
     paths: () => sent.map((request) => request.path),
-    // Runs every timer set and not cleared, as though their time had come.
     fireTimers: () => {
       const due = [...timers.values()];
       timers.clear();
@@ -189,7 +178,6 @@ function load(page, { hash = "", answers = {}, get, create, browserCreate, parse
   };
 }
 
-// Lets every awaited step of the page run.
 const settle = async () => {
   for (let i = 0; i < 20; i++) {
     await new Promise((resolve) => setImmediate(resolve));
@@ -198,7 +186,6 @@ const settle = async () => {
 
 const options = { rpId: "auth.staging.inferno.racing", challenge: "AAAA" };
 
-// A credential as the browser's dialog hands one back.
 const credential = {
   id: "cred",
   toJSON: () => ({
@@ -609,7 +596,6 @@ test("an account with no events says so", async () => {
   assert.equal(page.found.get("events").children.length, 0);
 });
 
-// The page a change's link opens.
 function opened(answers, hash = `#${token}`) {
   return load("address", {
     hash,
@@ -688,9 +674,7 @@ test("a page opened without a token asks for the mail's link and sends nothing",
 });
 
 
-// --- Deleting the account ----------------------------------------------------------------------
 
-// The account page signed in, its deletion's question opened and the word typed.
 async function leaving(answers, typed = "delete") {
   const page = await signedIn(answers);
   page.found.get("leave").fire("click");
@@ -711,14 +695,12 @@ test("the deletion is asked in the page, its red button shows only for the word,
   await settle();
   assert.equal(page.shown("leave"), false);
   assert.equal(page.shown("leave-question"), true);
-  // The question says what goes and what stays, in the page's own HTML.
   const question = read("account.html").split('id="leave-question"')[1].split("</div>")[0].replace(/\s+/g, " ");
   assert.match(question, /Deleting your account permanently removes your email address, passkeys, login history, and team memberships/);
   assert.match(question, /Teams keep their records, including your name and contributions/);
   assert.match(question, /Transfer ownership of every team you own/);
   assert.match(question, /activity logs keep your old and new email addresses for up to 180 days after a change/);
   assert.equal(page.shown("leave-do"), false);
-  // A ceremony is opened for the passkey asked again, and nothing else is sent.
   assert.deepEqual(page.paths().slice(before), ["/api/sign-in/begin"]);
 
   for (const typed of ["", "delet", "Delete", "DELETE", "delete it"]) {
@@ -769,8 +751,6 @@ test("a passkey of another account deletes nothing", async () => {
   page.found.get("leave-do").fire("click");
   await settle();
 
-  // Whatever is posted carries the address the page showed, never the one the fresh pass read,
-  // so that the service would refuse it too; and nothing is posted.
   const posted = page.sent.filter((request) => request.path === "/api/account/delete");
   assert.deepEqual(
     posted.map((request) => request.body.address),
@@ -848,16 +828,13 @@ test("the question's ceremony is renewed while it is open and no more once it is
   assert.deepEqual(page.paths().slice(before), []);
   assert.equal(page.shown("problem"), false);
 
-  // Opened again, it asks for a ceremony again.
   page.found.get("leave").fire("click");
   await settle();
   assert.equal(page.paths().at(-1), "/api/sign-in/begin");
 });
 
 
-// --- The account's passkeys ----------------------------------------------------------------------
 
-// A credential as the browser's window hands back a new one.
 const made = {
   id: "new",
   toJSON: () => ({
@@ -889,11 +866,9 @@ test("the passkeys are listed as text, an unnamed one called so, each with when 
   assert.match(textOf(items[0].children[1]), /, last used /);
   assert.equal(items[0].children[1].children[1].dateTime, "2026-12-01T09:00:00+00:00");
   assert.equal(items[0].children[1].children[3].dateTime, "2026-12-12T12:00:00+00:00");
-  // A name is text, never markup.
   assert.equal(items[1].children[0].textContent, "<b>Key</b>");
   assert.match(textOf(items[1].children[1]), /, never used$/);
   assert.deepEqual([items[1].children[2].textContent, items[1].children[3].textContent], ["Rename", "Remove"]);
-  // The count is said only at ten.
   assert.equal(page.shown("passkey-count"), false);
   assert.equal(page.shown("adding"), true);
 
@@ -910,7 +885,6 @@ test("at ten passkeys the page says ten of ten and offers no adding", async () =
   assert.equal(page.shown("adding"), false);
 });
 
-// The account page signed in, its question to add a passkey opened and the name typed.
 async function adding(answers, name = "  Spare key ", more = {}) {
   const page = await signedIn(answers, { create: async () => made, ...more });
   page.found.get("add").fire("click");
@@ -1008,7 +982,6 @@ test("regular passkey creation uses the instance method after verification", asy
   assert.deepEqual(page.paths().slice(before), ["/api/sign-in/finish", "/api/account/read", "/api/account/passkeys/begin"]);
   assert.deepEqual(page.sent[before + 1].body, { pass: freshPass });
   assert.deepEqual(page.sent[before + 2].body, { pass: freshPass, address: "ada@example.com", name: "Spare key" });
-  // The browser's window is not called until its own press.
   assert.equal(page.created.length, 0);
   assert.equal(page.found.get("add-verification").open, false);
   assert.equal(page.shown("add-create"), false);
@@ -1020,8 +993,6 @@ test("regular passkey creation uses the instance method after verification", asy
   await settle();
   assert.equal(page.browserCreated.length, 0);
 
-  // The answer saved, then the account read again with the same pass, for its events, and the
-  // teams it is deleting with it.
   assert.deepEqual(page.paths().slice(-3), ["/api/account/passkeys/finish", "/api/account/read", "/api/account/teams-deleting"]);
   assert.deepEqual(page.sent.at(-3).body, {
     pass: freshPass,
@@ -1186,9 +1157,6 @@ test("a passkey added with no name sends none", async () => {
   assert.equal(page.sent.find((request) => request.path === "/api/account/passkeys/finish").body.name, null);
 });
 
-// The characters a name may not hold that the eye does not see, which the server and the database
-// refuse too (PasskeyApiTests): a zero-width space, a mark that turns text round, a byte order
-// mark, and a tag.
 const unseen = [0x200b, 0x202e, 0xfeff, 0xe0041];
 
 test("a name that cannot be one is said before the passkey is asked, and nothing is sent", async () => {
@@ -1203,7 +1171,6 @@ test("a name that cannot be one is said before the passkey is asked, and nothing
     assert.equal(page.sent.length, before, name);
     assert.match(page.text("add-retry"), /Use up to 60 characters on one line\. Remove any hidden characters/, name);
   }
-  // Sixty characters, of which some are not one UTF-16 unit, is a name.
   const page = await adding({ "/api/account/passkeys/begin": answer(200, { ceremony: "n-1", options: {} }) }, "🔑".repeat(60));
   await verifyAdd(page);
   await settle();
@@ -1324,7 +1291,6 @@ test("a passkey is named after fresh verification, and the list drawn again", as
   assert.match(page.text("passkey-done"), /Passkey renamed/);
 });
 
-// The account page signed in and the question to remove a passkey opened.
 async function removing(answers, index = 0) {
   const page = await signedIn(answers);
   page.found.get("passkeys").children[index].children[3].fire("click");
@@ -1437,12 +1403,9 @@ test("an unconfirmed passkey addition explains how to check and retry", async ()
   }
 });
 
-// --- Teams being deleted -------------------------------------------------------------------------
 
 const marked = { team: "t-1", name: "Alpha Racing", status: "deleted", deletedAt: "2026-12-10T10:00:00+00:00", purgeAfter: "2026-12-24T10:00:00+00:00" };
 
-// The account page signed in with a team it is deleting, listed until a step moves it; each finish
-// after the first gives the fresh pass.
 async function deleting(answers = {}) {
   let finished = 0;
   let moved = false;
