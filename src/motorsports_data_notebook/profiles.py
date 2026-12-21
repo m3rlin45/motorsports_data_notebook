@@ -1,23 +1,4 @@
-"""Vehicle profile mapping for AIM telemetry channel names.
-
-Provides a two-tier YAML profile system: reusable vehicle profiles (channel names
-and motion ratios) mapped to logger serial numbers. Profiles can be shipped as
-builtins or saved per-user.
-
-A logger that is moved between cars (same serial number, different Race Studio
-configuration) can be disambiguated by vehicle name::
-
-    logger_map:
-      8401203:
-        default: kk_s2
-        by_vehicle:
-          KK-SII: kk_s2
-          KK-F: kk_f
-
-The vehicle name is read from the file metadata (``Vehicle``, set in Race
-Studio and present in .xrk files) and, when that is empty (typical for .xrz
-exports), from the Race Studio file name ``<Racer>_<Vehicle>_<Track>_...``.
-"""
+"""Vehicle profile mapping for AIM telemetry channel names."""
 
 from __future__ import annotations
 
@@ -97,26 +78,6 @@ PROFILE_KEY_SEPARATOR = "/"
 
 @dataclass
 class VehicleProfile:
-    """A vehicle's channel name mapping and motion ratios.
-
-    Attributes
-    ----------
-    name : str
-        Human-readable vehicle name.
-    channel_names : dict[str, str]
-        Mapping from canonical keys to actual AIM channel names.
-    motion_ratios : MotionRatios
-        Pot-to-wheel motion ratios for each corner, as applied to the logged
-        shock pot channel (``wheel = pot_channel / ratio``). This is the only
-        ratio the suspension analysis uses.
-    shock_calibration : ShockCalibration or None
-        Stroke-sensor calibration slopes per axle (wheel per pot mm, damper per
-        pot mm), kept for reference and future use. When a profile file defines
-        it without explicit ``motion_ratios``, the pot/wheel ratios are derived
-        from it.
-    track_widths : TrackWidths or None
-        Front/rear track widths in mm, used by the roll gradient analysis.
-    """
 
     name: str
     channel_names: dict[str, str] = field(default_factory=lambda: DEFAULT_CHANNEL_NAMES.copy())
@@ -125,18 +86,6 @@ class VehicleProfile:
     track_widths: TrackWidths | None = None
 
     def get_channel_subset(self, keys: list[str]) -> dict[str, str]:
-        """Return a subset of channel_names for the given canonical keys.
-
-        Parameters
-        ----------
-        keys : list[str]
-            Canonical keys to include.
-
-        Returns
-        -------
-        dict[str, str]
-            Subset of channel_names containing only the requested keys.
-        """
         return {k: self.channel_names[k] for k in keys if k in self.channel_names}
 
 
@@ -189,7 +138,6 @@ def _axle_calibration_from_dict(data: Any) -> Any:
 
 
 def _profile_to_dict(profile: VehicleProfile) -> dict:
-    """Serialize a VehicleProfile to a dict suitable for YAML output."""
     data: dict[str, Any] = {
         "name": profile.name,
         "channel_names": dict(profile.channel_names),
@@ -214,17 +162,6 @@ def _profile_to_dict(profile: VehicleProfile) -> dict:
 
 
 def _profile_from_dict(data: dict) -> VehicleProfile:
-    """Deserialize a VehicleProfile from a YAML dict.
-
-    Missing channel keys are filled from DEFAULT_CHANNEL_NAMES for forward
-    compatibility — new canonical keys added in future versions won't break
-    existing profile files.
-
-    ``motion_ratios`` (pot/wheel) default to ``1 / wheel_per_sensor`` of
-    ``shock_calibration`` when that section is present, and to the Toyota 86
-    values otherwise.
-    Explicit ``motion_ratios`` entries override the derived values.
-    """
     channel_names = DEFAULT_CHANNEL_NAMES.copy()
     if "channel_names" in data:
         channel_names.update(data["channel_names"])
@@ -275,19 +212,8 @@ def _profile_from_dict(data: dict) -> VehicleProfile:
 
 
 def profile_key(logger_id: str, vehicle: str | None = None) -> str:
-    """Build the lookup key for a logger ID and optional vehicle name.
-
-    Parameters
-    ----------
-    logger_id : str
-        Logger serial number.
-    vehicle : str or None
-        Vehicle name used to disambiguate loggers shared between cars.
-
-    Returns
-    -------
-    str
-        ``"<logger_id>"`` or ``"<logger_id>/<vehicle>"``.
+    """Use the logger serial alone or the logger and vehicle together for loggers shared by multiple
+    cars.
     """
     logger_id = str(logger_id).strip()
     if vehicle:
@@ -304,13 +230,6 @@ def split_profile_key(key: str) -> tuple[str, str | None]:
 
 
 def _parse_profiles_yaml(data: Any) -> tuple[dict[str, VehicleProfile], dict[str, VehicleProfile]]:
-    """Parse the YAML document into (profile definitions, resolved logger map).
-
-    The logger map is keyed by :func:`profile_key` strings. Each ``logger_map``
-    value is either a profile id (string) or a mapping with an optional
-    ``default`` profile id and a ``by_vehicle`` mapping of vehicle name ->
-    profile id.
-    """
     if not isinstance(data, dict):
         return {}, {}
 
@@ -357,22 +276,6 @@ def _read_profiles_yaml(path: Path) -> Any:
 
 
 def _load_profiles_file(path: Path) -> dict[str, VehicleProfile]:
-    """Parse a two-tier YAML profiles file.
-
-    Returns a dict keyed by profile key (logger ID, or ``logger ID/vehicle``
-    for vehicle-specific entries), with each value being the resolved
-    VehicleProfile from the profiles section.
-
-    Parameters
-    ----------
-    path : Path
-        Path to the YAML profiles file.
-
-    Returns
-    -------
-    dict[str, VehicleProfile]
-        Mapping from profile key strings to VehicleProfile instances.
-    """
     _, resolved = _parse_profiles_yaml(_read_profiles_yaml(path))
     return resolved
 
@@ -384,11 +287,7 @@ def _load_profile_definitions_file(path: Path) -> dict[str, VehicleProfile]:
 
 
 def _get_user_profiles_path() -> Path:
-    """Return the path to the user's profiles YAML file.
-
-    Linux/macOS: ~/.config/motorsports_data_notebook/profiles.yaml
-    Windows: %APPDATA%/motorsports_data_notebook/profiles.yaml
-    """
+    """Return the path to the user's profiles YAML file."""
     if sys.platform == "win32":
         base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
     else:
@@ -397,7 +296,6 @@ def _get_user_profiles_path() -> Path:
 
 
 def _builtin_profiles_candidates() -> list[Path]:
-    """Candidate locations of the builtin profiles YAML, in priority order."""
     candidates: list[Path] = []
     # Try importlib.resources first (normal Python installs)
     try:
@@ -420,14 +318,6 @@ def _builtin_profiles_candidates() -> list[Path]:
 
 
 def load_builtin_profiles() -> dict[str, VehicleProfile]:
-    """Load profiles shipped with the package.
-
-    Returns
-    -------
-    dict[str, VehicleProfile]
-        Mapping from profile key strings (logger ID or ``logger ID/vehicle``)
-        to VehicleProfile instances.
-    """
     for path in _builtin_profiles_candidates():
         result = _load_profiles_file(path)
         if result:
@@ -436,10 +326,7 @@ def load_builtin_profiles() -> dict[str, VehicleProfile]:
 
 
 def load_profile_definitions() -> dict[str, VehicleProfile]:
-    """Load all profile definitions keyed by profile id (e.g. ``"kk_f"``).
-
-    User definitions override builtin ones with the same id.
-    """
+    """Load all profile definitions keyed by profile id (e.g. ``"kk_f"``)."""
     definitions: dict[str, VehicleProfile] = {}
     for path in _builtin_profiles_candidates():
         builtin = _load_profile_definitions_file(path)
@@ -451,26 +338,10 @@ def load_profile_definitions() -> dict[str, VehicleProfile]:
 
 
 def load_user_profiles() -> dict[str, VehicleProfile]:
-    """Load profiles from the user's config directory.
-
-    Returns
-    -------
-    dict[str, VehicleProfile]
-        Mapping from profile key strings to VehicleProfile instances.
-        Empty dict if file doesn't exist or is invalid.
-    """
     return _load_profiles_file(_get_user_profiles_path())
 
 
 def save_user_profiles(profiles: dict[str, VehicleProfile]) -> None:
-    """Save profiles to the user's config directory.
-
-    Parameters
-    ----------
-    profiles : dict[str, VehicleProfile]
-        Mapping from profile key strings (see :func:`profile_key`) to
-        VehicleProfile instances.
-    """
     path = _get_user_profiles_path()
     path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -482,7 +353,6 @@ def save_user_profiles(profiles: dict[str, VehicleProfile]) -> None:
     logger_map: dict[str, Any] = {}
 
     for key, profile in profiles.items():
-        # Create a stable profile_id from the name
         profile_id = profile.name.lower().replace(" ", "_")
         if profile_id not in profile_defs:
             profile_defs[profile_id] = _profile_to_dict(profile)
@@ -517,7 +387,6 @@ def save_user_profiles(profiles: dict[str, VehicleProfile]) -> None:
 def _lookup_vehicle(
     profiles: dict[str, VehicleProfile], logger_id: str, vehicle: str
 ) -> VehicleProfile | None:
-    """Case-insensitive lookup of a vehicle-specific profile key."""
     wanted = profile_key(logger_id, vehicle).lower()
     for key, profile in profiles.items():
         if key.lower() == wanted:
@@ -526,24 +395,8 @@ def _lookup_vehicle(
 
 
 def get_profile_for_logger(logger_id: str, vehicle: str | None = None) -> VehicleProfile | None:
-    """Look up a vehicle profile by logger ID and optional vehicle name.
-
-    Resolution order: vehicle-specific user profile, vehicle-specific builtin
-    profile, then the logger's default user profile, then the default builtin
-    profile. Vehicle names are matched case-insensitively.
-
-    Parameters
-    ----------
-    logger_id : str
-        The logger serial number.
-    vehicle : str or None, optional
-        Vehicle name (from file metadata or file name) used to disambiguate
-        a logger shared between cars.
-
-    Returns
-    -------
-    VehicleProfile | None
-        The matching profile, or None if not found.
+    """Match the vehicle case-insensitively. Prefer its user profile, then its builtin profile, then
+    logger defaults in the same order.
     """
     logger_id = str(logger_id)
     user_profiles = load_user_profiles()
@@ -565,45 +418,15 @@ def get_profile_for_logger(logger_id: str, vehicle: str | None = None) -> Vehicl
 def save_profile_for_logger(
     logger_id: str, profile: VehicleProfile, vehicle: str | None = None
 ) -> None:
-    """Save a profile for a logger ID (and optional vehicle) to the user's config.
-
-    Merges with existing user profiles.
-
-    Parameters
-    ----------
-    logger_id : str
-        The logger serial number.
-    profile : VehicleProfile
-        The profile to save.
-    vehicle : str or None, optional
-        Vehicle name. When given, the profile is saved as the vehicle-specific
-        entry for that logger; otherwise as the logger's default.
-    """
     profiles = load_user_profiles()
     profiles[profile_key(logger_id, vehicle)] = profile
     save_user_profiles(profiles)
 
 
 def get_logger_id(log: LogFile) -> str | None:
-    """Extract the logger serial number from a LogFile's metadata.
-
-    For AIM files, returns the logger serial number.
-    For iRacing IBT files, returns ``"iracing"`` (all iRacing cars use
-    the same channel names).
-
-    Parameters
-    ----------
-    log : LogFile
-        A loaded telemetry log file.
-
-    Returns
-    -------
-    str | None
-        The logger ID string, or None if not available.
-    """
+    """Return the AIM logger serial, the shared key "iracing" for IBT logs, or None."""
     if not hasattr(log, "metadata") or not isinstance(log.metadata, dict):
         return None
-    # AIM logger ID
     val = log.metadata.get("Logger ID") or log.metadata.get("logger_id")
     if val is not None:
         return str(val)
@@ -614,13 +437,7 @@ def get_logger_id(log: LogFile) -> str | None:
 
 
 def _vehicle_from_file_name(file_name: str) -> str | None:
-    """Extract the vehicle token from a Race Studio 3 file name.
-
-    Race Studio names exports ``<Racer>_<Vehicle>_<Track>_<Session>_a_<NNNN>``
-    (e.g. ``CMD_KK-F_Suzuka West_Generic testing_a_0351.xrz``). Returns the
-    second underscore-delimited token, or None when the name does not look
-    like that pattern.
-    """
+    """Read the vehicle as the second underscore-delimited token of a Race Studio export filename."""
     stem = Path(file_name).name
     if "." in stem:
         stem = stem.rsplit(".", 1)[0]
@@ -632,24 +449,8 @@ def _vehicle_from_file_name(file_name: str) -> str | None:
 
 
 def get_vehicle_name(log: LogFile, file_name: str | None = None) -> str | None:
-    """Extract the vehicle name used to disambiguate shared loggers.
-
-    Uses the ``Vehicle`` metadata field when set (Race Studio writes it to
-    .xrk files). Falls back to the vehicle token of the Race Studio file name
-    for AIM files whose metadata field is empty (typical for .xrz exports).
-
-    Parameters
-    ----------
-    log : LogFile
-        A loaded telemetry log file.
-    file_name : str or None, optional
-        File name to use for the fallback when the log has none (e.g. it was
-        loaded from bytes). ``log.file_name`` is used when available.
-
-    Returns
-    -------
-    str | None
-        The vehicle name, or None if not available.
+    """Prefer Vehicle metadata. For AIM files without it, use the vehicle token of the Race Studio
+    filename.
     """
     metadata = getattr(log, "metadata", None)
     if not isinstance(metadata, dict):
@@ -673,17 +474,8 @@ def get_vehicle_name(log: LogFile, file_name: str | None = None) -> str | None:
 
 
 def get_profile_for_log(log: LogFile) -> VehicleProfile | None:
-    """Resolve the vehicle profile for a loaded session (logger ID + vehicle name).
-
-    Parameters
-    ----------
-    log : LogFile
-        A loaded telemetry log file.
-
-    Returns
-    -------
-    VehicleProfile | None
-        The matching profile, or None if the logger ID is unknown or unmapped.
+    """Resolve the profile from both logger serial and vehicle. Return None when the logger is missing
+    or unmapped.
     """
     logger_id = get_logger_id(log)
     if not logger_id:
@@ -692,16 +484,4 @@ def get_profile_for_log(log: LogFile) -> VehicleProfile | None:
 
 
 def is_iracing_session(log: LogFile) -> bool:
-    """Check if a LogFile was loaded from an iRacing IBT file.
-
-    Parameters
-    ----------
-    log : LogFile
-        A loaded telemetry log file.
-
-    Returns
-    -------
-    bool
-        True if the log file contains iRacing session metadata.
-    """
     return get_logger_id(log) == "iracing"

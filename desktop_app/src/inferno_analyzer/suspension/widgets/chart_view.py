@@ -22,15 +22,6 @@ class ChartView(ctk.CTkFrame):
         parent: ctk.CTk | ctk.CTkFrame,
         on_stats_click: Callable[[], None] | None = None,
     ) -> None:
-        """Initialize the chart view.
-
-        Parameters
-        ----------
-        parent : ctk.CTk | ctk.CTkFrame
-            Parent widget.
-        on_stats_click : Callable[[], None], optional
-            Callback when statistics button is clicked.
-        """
         super().__init__(parent)
 
         self._on_stats_click = on_stats_click
@@ -39,26 +30,20 @@ class ChartView(ctk.CTkFrame):
         # Get screen DPI for HiDPI support
         self._dpi = get_screen_dpi()
 
-        # Hover tooltip support
         self._annotation: Annotation | None = None
         self._bar_data: list[tuple] = []  # List of (bar_container, bin_centers, histogram, ax)
 
         self._create_widgets()
 
     def _create_widgets(self) -> None:
-        """Create the matplotlib canvas."""
-        # Set dark style
         plt.style.use("dark_background")
 
-        # Create figure with HiDPI-aware DPI
         self._figure = Figure(figsize=(10, 7), dpi=self._dpi)
         self._figure.set_facecolor("#1a1a2e")
 
-        # Create canvas
         self._canvas = FigureCanvasTkAgg(self._figure, master=self)
         self._canvas.draw()
 
-        # Toolbar frame
         toolbar_frame = ctk.CTkFrame(self)
         toolbar_frame.pack(side="top", fill="x")
 
@@ -73,17 +58,13 @@ class ChartView(ctk.CTkFrame):
         )
         self._stats_btn.pack(side="right", padx=5, pady=2)
 
-        # Matplotlib toolbar
         self._toolbar = NavigationToolbar2Tk(self._canvas, toolbar_frame)
         self._toolbar.update()
 
-        # Pack canvas
         self._canvas.get_tk_widget().pack(side="top", fill="both", expand=True)
 
-        # Connect hover event
         self._canvas.mpl_connect("motion_notify_event", self._on_hover)
 
-        # Show placeholder
         self._show_placeholder()
 
     def _on_stats_btn_click(self) -> None:
@@ -96,7 +77,6 @@ class ChartView(ctk.CTkFrame):
         self._stats_btn.configure(text=text)
 
     def _show_placeholder(self) -> None:
-        """Show placeholder text."""
         self._figure.clear()
         self._bar_data = []
         ax = self._figure.add_subplot(111)
@@ -133,7 +113,6 @@ class ChartView(ctk.CTkFrame):
                     velocity = bin_centers[i]
                     percentage = histogram[i]
 
-                    # Create or update annotation
                     if self._annotation is None:
                         self._annotation = ax.annotate(
                             "",
@@ -157,7 +136,6 @@ class ChartView(ctk.CTkFrame):
                     self._annotation.set_text(text)
                     self._annotation.xy = (bar.get_x() + bar.get_width() / 2, bar.get_height())
 
-                    # Move annotation to correct axes
                     if self._annotation.axes != ax:
                         self._annotation.remove()
                         self._annotation = ax.annotate(
@@ -190,20 +168,10 @@ class ChartView(ctk.CTkFrame):
         pass
 
     def update_chart(self, result, title: str = "Suspension Velocity Distribution") -> None:
-        """Update chart with velocity histogram result.
-
-        Parameters
-        ----------
-        result : VelocityHistogramResult
-            Analysis results to display.
-        title : str
-            Chart title.
-        """
         self._figure.clear()
         self._bar_data = []
         self._annotation = None
 
-        # Create 2x2 subplots
         axes = self._figure.subplots(2, 2)
         self._figure.suptitle(title, fontsize=12, color="white")
 
@@ -220,7 +188,6 @@ class ChartView(ctk.CTkFrame):
             ax.set_facecolor("#1a1a2e")
             ax.set_title(corner_title, fontsize=10, color="white")
 
-            # Add velocity range background shading
             ax.axvspan(
                 -ranges.friction, ranges.friction, alpha=0.15, color="gray", label="Friction"
             )
@@ -231,7 +198,6 @@ class ChartView(ctk.CTkFrame):
             ax.axvspan(ranges.fast, 300, alpha=0.2, color="lightcoral")
             ax.axvspan(-300, -ranges.fast, alpha=0.2, color="lightcoral")
 
-            # Plot histogram bars
             colors = ["steelblue" if c >= 0 else "indianred" for c in corner_data.bin_centers]
             bars = ax.bar(
                 corner_data.bin_centers,
@@ -246,10 +212,8 @@ class ChartView(ctk.CTkFrame):
                 (bars, corner_data.bin_centers, corner_data.histogram, ax, corner_title)
             )
 
-            # Zero line
             ax.axvline(x=0, color="white", linestyle="--", linewidth=0.5, alpha=0.5)
 
-            # Stats annotation
             stats_text = f"Skew: {corner_data.skew:.2f}\nStd: {corner_data.std:.0f} mm/s"
             ax.text(
                 0.95,
@@ -270,7 +234,6 @@ class ChartView(ctk.CTkFrame):
             ax.spines["top"].set_visible(False)
             ax.spines["right"].set_visible(False)
 
-        # Add axis labels
         axes[1, 0].set_xlabel("Velocity (mm/s)", fontsize=9, color="white")
         axes[1, 1].set_xlabel("Velocity (mm/s)", fontsize=9, color="white")
         axes[0, 0].set_ylabel("Time (%)", fontsize=9, color="white")
@@ -280,19 +243,6 @@ class ChartView(ctk.CTkFrame):
         self._canvas.draw()
 
     def update_comparison_chart(self, result_a, result_b, label_a: str, label_b: str) -> None:
-        """Update chart with comparison of two sessions.
-
-        Parameters
-        ----------
-        result_a : VelocityHistogramResult
-            First session results.
-        result_b : VelocityHistogramResult
-            Second session results.
-        label_a : str
-            Label for first session.
-        label_b : str
-            Label for second session.
-        """
         self._figure.clear()
         self._bar_data = []
         self._annotation = None
@@ -314,7 +264,6 @@ class ChartView(ctk.CTkFrame):
             ax.set_facecolor("#1a1a2e")
             ax.set_title(corner_title, fontsize=10, color="white")
 
-            # Background shading
             ax.axvspan(-ranges.friction, ranges.friction, alpha=0.15, color="gray")
             ax.axvspan(ranges.friction, ranges.slow, alpha=0.2, color="lightblue")
             ax.axvspan(-ranges.slow, -ranges.friction, alpha=0.2, color="lightblue")
@@ -323,7 +272,6 @@ class ChartView(ctk.CTkFrame):
             ax.axvspan(ranges.fast, 300, alpha=0.2, color="lightcoral")
             ax.axvspan(-300, -ranges.fast, alpha=0.2, color="lightcoral")
 
-            # Grouped bars
             bars_a = ax.bar(
                 corner_a.bin_centers - bar_width / 2,
                 corner_a.histogram,
@@ -369,7 +317,6 @@ class ChartView(ctk.CTkFrame):
             ax.spines["top"].set_visible(False)
             ax.spines["right"].set_visible(False)
 
-        # Legend on first subplot
         axes[0, 0].legend(loc="upper left", fontsize=8)
 
         axes[1, 0].set_xlabel("Velocity (mm/s)", fontsize=9, color="white")

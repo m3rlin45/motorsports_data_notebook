@@ -49,11 +49,7 @@ def summary(values: np.ndarray) -> dict:
 
 
 def ffi_json(value: object) -> object:
-    """``value`` as the parsers' FFI libraries write it to JSON.
-
-    Dates are ISO 8601 strings, non-finite numbers null, and a mapping key
-    that is not a string is its JSON text.
-    """
+    """``value`` as the parsers' FFI libraries write it to JSON."""
     if isinstance(value, dict):
         return {
             k if isinstance(k, str) else json.dumps(ffi_json(k)): ffi_json(v)

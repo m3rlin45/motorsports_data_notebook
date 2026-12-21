@@ -20,45 +20,9 @@ def plot_suspension_velocity_histogram_comparison(
     width: int = 1100,
     height: int = 850,
 ) -> go.Figure:
-    """Plot two sessions with grouped bars for side-by-side comparison.
-
-    Creates a 2x2 subplot grid showing velocity histograms for all four corners
-    (FL, FR, RL, RR) with grouped bars where each velocity bin shows both
-    sessions side-by-side.
-
-    Parameters
-    ----------
-    result_a : VelocityHistogramResult
-        Analysis results for session A.
-    result_b : VelocityHistogramResult
-        Analysis results for session B.
-    label_a : str, default="Session A"
-        Label for session A in legend.
-    label_b : str, default="Session B"
-        Label for session B in legend.
-    title : str, default="Suspension Velocity Comparison"
-        Plot title.
-    width : int, default=1100
-        Figure width in pixels.
-    height : int, default=850
-        Figure height in pixels.
-
-    Returns
-    -------
-    go.Figure
-        Plotly figure with grouped bar histograms for comparison.
-
-    Examples
-    --------
-    >>> fig = plot_suspension_velocity_histogram_comparison(
-    ...     result_a, result_b,
-    ...     label_a="Setup 1", label_b="Setup 2",
-    ... )
-    """
     # Use ranges from session A (assumes both use same ranges)
     ranges = result_a.velocity_ranges
 
-    # Create 2x2 subplot grid
     fig = make_subplots(
         rows=2,
         cols=2,
@@ -74,7 +38,6 @@ def plot_suspension_velocity_histogram_comparison(
         ),
     )
 
-    # Define corner data and positions
     corners = [
         (result_a.front_left, result_b.front_left, 1, 1),
         (result_a.front_right, result_b.front_right, 1, 2),
@@ -90,16 +53,13 @@ def plot_suspension_velocity_histogram_comparison(
         if len(corner_b.histogram) > 0:
             max_y = max(max_y, corner_b.histogram.max())
 
-    # Define colors for sessions
     color_a = "steelblue"
     color_b = "darkorange"
 
     # Track if we've added legend entries
     legend_added = False
 
-    # Add traces for each corner
     for corner_a, corner_b, row, col in corners:
-        # Add velocity range shading
         subplot_idx = (row - 1) * 2 + col
         xref = "x" if subplot_idx == 1 else f"x{subplot_idx}"
         yref = "y" if subplot_idx == 1 else f"y{subplot_idx}"
@@ -107,7 +67,6 @@ def plot_suspension_velocity_histogram_comparison(
         # Add background shading (same as single histogram)
         _add_velocity_range_shading(fig, ranges, xref, yref)
 
-        # Add Session A bars
         fig.add_trace(
             go.Bar(
                 x=corner_a.bin_centers,
@@ -124,7 +83,6 @@ def plot_suspension_velocity_histogram_comparison(
             col=col,
         )
 
-        # Add Session B bars
         fig.add_trace(
             go.Bar(
                 x=corner_b.bin_centers,
@@ -143,7 +101,6 @@ def plot_suspension_velocity_histogram_comparison(
 
         legend_added = True
 
-        # Add zero reference line
         fig.add_vline(
             x=0,
             line_dash="dash",
@@ -175,7 +132,6 @@ def plot_suspension_velocity_histogram_comparison(
             bgcolor="rgba(255,255,255,0.8)",
         )
 
-    # Update layout for grouped bars
     fig.update_layout(
         title=title,
         width=width,
@@ -200,7 +156,6 @@ def plot_suspension_velocity_histogram_comparison(
     fig.update_yaxes(title_text="Time (%)", row=1, col=1)
     fig.update_yaxes(title_text="Time (%)", row=2, col=1)
 
-    # Set consistent y-axis range
     fig.update_yaxes(range=[0, max_y * 1.15])
 
     return fig
@@ -212,19 +167,6 @@ def _add_velocity_range_shading(
     xref: str,
     yref: str,
 ) -> None:
-    """Add velocity range background shading to a subplot.
-
-    Parameters
-    ----------
-    fig : go.Figure
-        The figure to add shapes to.
-    ranges : VelocityRanges
-        Velocity thresholds for shading.
-    xref : str
-        X-axis reference string for the subplot.
-    yref : str
-        Y-axis reference string for the subplot.
-    """
     # Friction range (gray) - center
     fig.add_shape(
         type="rect",

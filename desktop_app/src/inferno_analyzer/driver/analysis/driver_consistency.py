@@ -1,8 +1,4 @@
-"""Analysis pipeline for driver consistency across corners.
-
-Orchestrates existing motorsports_data_notebook functions into a
-corner-by-corner consistency analysis.
-"""
+"""Analysis pipeline for driver consistency across corners."""
 
 from __future__ import annotations
 
@@ -30,21 +26,6 @@ if TYPE_CHECKING:
 
 @dataclass
 class LapTraceData:
-    """Per-lap trace data for detail overlay visualization.
-
-    Attributes
-    ----------
-    lap_num : int
-        Lap number.
-    distance : np.ndarray
-        Distance values in meters.
-    throttle : np.ndarray
-        Throttle position values (%).
-    brake : np.ndarray
-        Brake pressure values.
-    lateral_g : np.ndarray
-        Lateral G values.
-    """
 
     lap_num: int
     distance: np.ndarray
@@ -55,33 +36,6 @@ class LapTraceData:
 
 @dataclass
 class CornerConsistencyData:
-    """Consistency data for a single corner across multiple laps.
-
-    Attributes
-    ----------
-    corner : Corner
-        The corner definition.
-    ta_values : list[float]
-        Throttle acceptance % per lap (excluding None results).
-    ta_mean : float
-        Mean throttle acceptance %.
-    ta_std : float
-        Std dev of throttle acceptance %.
-    bp_values : list[float]
-        Braking distance per lap.
-    bp_std : float
-        Braking point std dev (lower = more consistent).
-    speed_values : list[float]
-        Minimum corner speed per lap.
-    speed_mean : float
-        Mean minimum corner speed.
-    speed_std : float
-        Std dev of minimum corner speed.
-    lap_traces : list[LapTraceData]
-        Per-lap trace data for detail overlay.
-    braking_start : float | None
-        Start distance of braking zone (for detail view markers).
-    """
 
     corner: Corner
     ta_values: list[float] = field(default_factory=list)
@@ -103,25 +57,6 @@ class CornerConsistencyData:
 
 @dataclass
 class DriverConsistencyResult:
-    """Complete result of driver consistency analysis.
-
-    Attributes
-    ----------
-    corners : list[Corner]
-        Detected corners.
-    corner_data : list[CornerConsistencyData]
-        Per-corner consistency data.
-    segments : list[TrackSegment]
-        Track segments.
-    stats_df : pd.DataFrame
-        Per-lap segment statistics.
-    ref_lat : np.ndarray
-        Reference lap GPS latitude.
-    ref_lon : np.ndarray
-        Reference lap GPS longitude.
-    ref_distance : np.ndarray
-        Reference lap distance in meters.
-    """
 
     corners: list[Corner]
     corner_data: list[CornerConsistencyData]
@@ -140,42 +75,8 @@ def analyze_driver_consistency(
     throttle_threshold: float = 98.0,
     sustain_time_ms: float = 500.0,
 ) -> DriverConsistencyResult:
-    """Run the full driver consistency analysis pipeline.
-
-    Steps:
-    1. Get best lap GPS data for corner detection
-    2. Detect corners from GPS curvature
-    3. Detect braking/acceleration zones across selected laps
-    4. Create track segments combining corners and zones
-    5. Compute per-lap segment statistics
-    6. Compute throttle acceptance per lap per corner
-    7. Extract per-lap trace data for detail overlays
-    8. Aggregate into CornerConsistencyData
-
-    Parameters
-    ----------
-    log : LogFile
-        Loaded and enriched session data.
-    selected_laps : list[int]
-        Lap numbers to include in analysis.
-    channel_names : dict[str, str]
-        Channel name mapping with keys: throttle, brake, lateral_g,
-        gps_lat, gps_lon, gps_speed.
-    corner_threshold : float, default=0.006
-        Curvature threshold for corner detection.
-    throttle_threshold : float, default=98.0
-        Throttle % threshold for throttle acceptance.
-    sustain_time_ms : float, default=500.0
-        Time in ms that throttle must be sustained.
-
-    Returns
-    -------
-    DriverConsistencyResult
-        Complete analysis results.
-    """
     laps_df = log.laps.to_pandas()
 
-    # Filter to selected laps
     selected_laps_df = laps_df[laps_df["num"].isin(selected_laps)].copy()
     if len(selected_laps_df) == 0:
         raise ValueError("No valid laps selected")
@@ -222,7 +123,6 @@ def analyze_driver_consistency(
     all_channels = ["distance_m", throttle_ch, brake_ch, lateral_g_ch, "speed_kmh", gps_speed_ch]
     all_channels = list(dict.fromkeys(all_channels))
 
-    # Per-lap caches
     lap_distances: list[np.ndarray] = []
     lap_speeds: list[np.ndarray] = []
     lap_brakes: list[np.ndarray] = []
@@ -262,7 +162,10 @@ def analyze_driver_consistency(
 
     # Zone detection (no filter_by_lap)
     braking_zones, accel_zones = detect_zones_from_arrays(
-        lap_distances, lap_brakes, lap_throttles, lap_gps_speeds,
+        lap_distances,
+        lap_brakes,
+        lap_throttles,
+        lap_gps_speeds,
     )
 
     # Create segments (unchanged)
@@ -270,11 +173,15 @@ def analyze_driver_consistency(
 
     # Segment stats (no filter_by_lap)
     stats_df = compute_segment_stats_from_arrays(
-        lap_distances, lap_speeds, lap_brakes, lap_throttles,
-        lap_num_list, lap_time_list, segments,
+        lap_distances,
+        lap_speeds,
+        lap_brakes,
+        lap_throttles,
+        lap_num_list,
+        lap_time_list,
+        segments,
     )
 
-    # Pre-compute per-corner metadata
     corner_data_list: list[CornerConsistencyData] = []
     trace_bounds: list[tuple[float, float]] = []
 
@@ -339,7 +246,9 @@ def analyze_driver_consistency(
 
         # Prepare TA shared data once per lap
         smoothed, eff_thresh = prepare_throttle_acceptance(
-            lap_throttle, lap_lateral_g, throttle_threshold=throttle_threshold,
+            lap_throttle,
+            lap_lateral_g,
+            throttle_threshold=throttle_threshold,
         )
 
         for ci, corner in enumerate(corners):
@@ -360,8 +269,13 @@ def analyze_driver_consistency(
             )
 
             result = find_throttle_acceptance_from_arrays(
-                lap_distance, lap_timecodes, lap_throttle, lap_lateral_g, corner,
-                smoothed_lateral_g=smoothed, effective_threshold=eff_thresh,
+                lap_distance,
+                lap_timecodes,
+                lap_throttle,
+                lap_lateral_g,
+                corner,
+                smoothed_lateral_g=smoothed,
+                effective_threshold=eff_thresh,
                 sustain_time_ms=sustain_time_ms,
             )
             if result is not None:

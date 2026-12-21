@@ -6,21 +6,8 @@ import customtkinter as ctk
 
 
 def get_screen_dpi() -> int:
-    """Get the screen DPI for HiDPI support.
-
-    Tries platform-specific methods in order:
-    1. Windows API (SetProcessDpiAwareness + GetDeviceCaps)
-    2. Tkinter scaling factor
-    3. GDK_SCALE environment variable
-
-    Returns
-    -------
-    int
-        Detected screen DPI, or 96 as default.
-    """
     import sys
 
-    # Try Windows API first
     if sys.platform == "win32":
         try:
             import ctypes
@@ -65,16 +52,6 @@ def get_screen_dpi() -> int:
 
 
 def setup_hidpi_scaling(app: ctk.CTk) -> None:
-    """Configure HiDPI scaling for Linux/WSLg.
-
-    On non-Windows platforms, detects the appropriate scale factor from
-    GDK_SCALE or screen resolution and applies CustomTkinter + Tk scaling.
-
-    Parameters
-    ----------
-    app : ctk.CTk
-        The application window to configure scaling on.
-    """
     import os
     import sys
 
@@ -101,7 +78,6 @@ def setup_hidpi_scaling(app: ctk.CTk) -> None:
             except Exception:
                 pass
 
-        # Apply scaling if needed
         if scale_factor > 1.0:
             ctk.set_widget_scaling(scale_factor)
             ctk.set_window_scaling(scale_factor)

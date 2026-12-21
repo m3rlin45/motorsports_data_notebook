@@ -36,17 +36,6 @@ class ConfigPanel(BaseConfigPanel):
         on_config_changed: Callable[[], None] | None = None,
         on_save_profile: Callable[[], None] | None = None,
     ) -> None:
-        """Initialize the config panel.
-
-        Parameters
-        ----------
-        parent : ctk.CTkFrame
-            Parent widget.
-        on_config_changed : callable, optional
-            Callback when any configuration value changes.
-        on_save_profile : callable, optional
-            Callback when Save Profile button is clicked.
-        """
         self._on_save_profile = on_save_profile
         super().__init__(
             parent,
@@ -58,7 +47,6 @@ class ConfigPanel(BaseConfigPanel):
         self._layout_widgets()
 
     def _create_save_profile_btn(self) -> None:
-        """Create the Save Profile button (placed in channels frame)."""
         self.save_profile_btn = ctk.CTkButton(
             self.channels_frame,
             text="Save Profile",
@@ -69,7 +57,6 @@ class ConfigPanel(BaseConfigPanel):
         )
 
     def _layout_widgets(self) -> None:
-        """Arrange all widgets in the panel."""
         self.title_label.pack(anchor="w", padx=5, pady=(2, 2))
 
         # Channels + status (from base class)
@@ -82,35 +69,16 @@ class ConfigPanel(BaseConfigPanel):
         self._pack_status()
 
     def _on_save_profile_click(self) -> None:
-        """Handle Save Profile button click."""
         if self._on_save_profile:
             self._on_save_profile()
 
-    # ------------------------------------------------------------------
-    # Profile support
-    # ------------------------------------------------------------------
-
     def set_from_profile(self, profile: VehicleProfile) -> None:
-        """Populate Session A channel entries from a VehicleProfile.
-
-        Parameters
-        ----------
-        profile : VehicleProfile
-            The profile to populate from.
-        """
         for key, entry in self._channel_entries_a.items():
             if key in profile.channel_names:
                 entry.delete(0, "end")
                 entry.insert(0, profile.channel_names[key])
 
     def set_from_profile_b(self, profile: VehicleProfile) -> None:
-        """Populate Session B channel entries from a VehicleProfile.
-
-        Parameters
-        ----------
-        profile : VehicleProfile
-            The profile to populate B entries from.
-        """
         self._ensure_b_entries()
         assert self._channel_entries_b is not None
 
@@ -120,18 +88,6 @@ class ConfigPanel(BaseConfigPanel):
                 entry.insert(0, profile.channel_names[key])
 
     def get_vehicle_profile(self, name: str) -> VehicleProfile:
-        """Build a VehicleProfile from Session A's current field values.
-
-        Parameters
-        ----------
-        name : str
-            Name for the profile.
-
-        Returns
-        -------
-        VehicleProfile
-            Profile with current field values.
-        """
         from motorsports_data_notebook.profiles import VehicleProfile
         from motorsports_data_notebook.suspension import MotionRatios
 
@@ -142,18 +98,6 @@ class ConfigPanel(BaseConfigPanel):
         )
 
     def get_vehicle_profile_b(self, name: str) -> VehicleProfile:
-        """Build a VehicleProfile from Session B's current field values.
-
-        Parameters
-        ----------
-        name : str
-            Name for the profile.
-
-        Returns
-        -------
-        VehicleProfile
-            Profile with B's channel names.
-        """
         from motorsports_data_notebook.profiles import VehicleProfile
         from motorsports_data_notebook.suspension import MotionRatios
 

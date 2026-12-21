@@ -1,45 +1,4 @@
-"""Surveyed tracks in 3D: the asphalt as a surface, its paint and kerbs, and
-the terrain round it.
-
-Two package assets per layout, beside the 2D outline
-(:mod:`.track_outline`), made by ``just tire-lapsim survey-map-3d``
-(:mod:`.tire_model.lapsim.survey_map3d`):
-
-- ``data/track_outlines/3d/<layout>.json``, the track: stations along the
-  centre line (chosen so that the centre, both edges and their heights are
-  within the asset's tolerance of the surveyed table between them), each
-  with the centre and both edges, the height on the centre line, the
-  cross-slope and the grade; the painted edge lines and the kerbs as runs of
-  width outward of an edge; the pit lanes' blend lines (markings on the
-  track: the asphalt beyond one is track, its edge the asphalt's physical
-  edge); the line across the track; the pit lane (:class:`PitLane3D`),
-  its own stations along its own centre line from where it leaves the track
-  to where it rejoins, with the lines painted on it. Made from the committed
-  survey tables alone, so it is rebuilt byte for byte.
-- ``data/track_outlines/3d/<layout>_terrain.npz``, the ground round the
-  track, optional: a triangulated surface from a height model (Fuji's
-  survey's ground model, or GSI tiles at Okayama and Sodegaura), joined to the
-  road's edges.
-  Made from the cached rasters or tiles, which are not committed.
-
-The surveyed layouts include Fuji GP, Okayama, Sodegaura and Suzuka's full course;
-each asset carries its own
-sources' attribution and credit lines.
-
-The road across a station is a plane: a point ``d`` metres left of the
-centre line (negative to the right) is ``z + cross_slope·d`` high, which is
-how the survey table's edge heights were measured. Positions are in the
-outline's local frame, metres east and north of the layout's gate
-(:func:`.track_outline.gate_to_xy`). Nothing here needs more than numpy.
-
-A lap is mapped onto both surfaces (:meth:`Track3D.project`,
-:func:`map_lap`): each sample is on the track, in the pit lane or on
-neither, by containment (the two share a line at each mouth and do not
-overlap), and along a lap a sample cannot cross between them except at a
-mouth (:data:`HOP_MAX_M`): beside the pit straight the two lie a pit wall
-apart, and a GPS sample that lands across the wall stays on the surface the
-car was on.
-"""
+"""Surveyed tracks in 3D: the asphalt as a surface, its paint and kerbs, and the terrain round it."""
 
 from __future__ import annotations
 
@@ -91,10 +50,6 @@ TERRAIN_FORMAT = "motorsports_data_notebook.terrain/1"
 
 #: Laps further than this from the centre line are not on the track.
 PROJECT_NEAR_M = 80.0
-#: Along a lap, a run of samples on the other surface (track or pit lane)
-#: than the samples on either side, none of them within :data:`MOUTH_M` of a
-#: mouth and shorter than this along the lap, is a GPS sample across the pit
-#: wall: it is kept on the surface the car was on.
 HOP_MAX_M = 100.0
 MOUTH_M = 10.0
 #: :attr:`Projection.surface`'s values.
@@ -157,11 +112,10 @@ class Strip3D:
 
 @dataclass(frozen=True)
 class Opening3D:
-    """A pit lane's blend line cutting into the track on ``side`` over
-    ``s_from_m``–``s_to_m``: ``offset`` metres left of the centre line
-    (negative to the right) at arc lengths ``s`` (increasing; may run past
-    the lap's length where it crosses the start). It is a marking: the
-    asphalt beyond it, up to the edge, is track."""
+    """A pit lane's blend line cutting into the track on ``side`` over ``s_from_m``–``s_to_m``:
+    ``offset`` metres left of the centre line (negative to the right) at arc lengths ``s``
+    (increasing; may run past the lap's length where it crosses the start).
+    """
 
     side: str
     s_from_m: float
@@ -172,42 +126,6 @@ class Opening3D:
 
 @dataclass(frozen=True)
 class Projection:
-    """Points against the track, one value per point.
-
-    Attributes
-    ----------
-    s : arc length along the survey's centre line (m, from its lap gate).
-    d : offset from the centre line, metres to the left (negative right).
-    to_left_edge, to_right_edge : distance inward of each edge (m): positive
-        on the asphalt side of that edge, negative beyond it.
-    z : the road's height at the point (m above the geoid, in the asset's
-        heights: ``Track3D.meta["heights"]``; Fuji's JGD2011 vertical,
-        Okayama's GSI's 2024 revision), the edge's height carried flat beyond
-        an edge.
-    grade : the grade along the centre line at ``s`` (rise over run).
-    cross_slope : rise over run across the road at ``s``, positive where the
-        left side is higher.
-    on_asphalt : between the two edges. Where a pit lane's blend line cuts
-        into the track the edge is the asphalt's physical edge beyond it, so
-        the merge area counts as on the asphalt.
-    beyond_blend : how far beyond a pit lane's blend line the point is
-        (m, positive on the merge-area side of it, negative on the track's
-        side), NaN where no blend line is beside the road.
-    surface : ``"track"``, ``"pit"`` (the pit lane) or ``"none"``: the
-        surface the point is on, by containment (:meth:`Track3D.project`)
-        and, along a lap, continuity (:func:`map_lap`). ``z``, ``grade`` and
-        ``cross_slope`` are that surface's; for ``"none"`` the nearer
-        surface's, its edge carried flat.
-    on_pit_lane : between the pit lane's edges (containment alone).
-    pit_s, pit_d : arc length along the pit lane's centre line and offset
-        from it (m, to the left), NaN where the pit lane is not within
-        :data:`PROJECT_NEAR_M` or the foot is off its ends.
-    pit_to_left_edge, pit_to_right_edge : distance inward of the pit
-        lane's edges (as ``to_left_edge``).
-
-    Every track value is NaN (``on_asphalt`` False) where a point is more
-    than :data:`PROJECT_NEAR_M` from the centre line or was not a position.
-    """
 
     s: np.ndarray
     d: np.ndarray
@@ -233,11 +151,6 @@ class Projection:
 
 @dataclass(frozen=True)
 class PitProjection:
-    """Points against the pit lane (:meth:`PitLane3D.project`), one value per
-    point: ``s``, ``d``, ``to_left_edge``, ``to_right_edge``, ``z``,
-    ``grade``, ``cross_slope`` as :class:`Projection`'s (NaN where the lane
-    is not within :data:`PROJECT_NEAR_M` or the foot is off its ends) and
-    ``inside`` (between its edges)."""
 
     s: np.ndarray
     d: np.ndarray
@@ -262,16 +175,6 @@ def _open_tangents(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray
 
 @dataclass
 class PitLane3D:
-    """A pit lane in 3D: stations along its own centre line (``s`` from the
-    pit entry's mouth to the pit exit's), each with the centre, both edges,
-    the height, cross-slope and grade and the track's arc length at its foot
-    (``track_s``); across a station the lane is a plane, as the track. The
-    left edge starts and ends on the track's right edge and runs along it
-    across each mouth (``joins``: the lane's and the track's arc lengths
-    there), so the lane's ribbon and the track's share that line.
-    ``lane_line`` is the line between the fast lane and the working lane
-    along the garages (``(s, offset)`` runs, metres left of the centre
-    line), ``lines`` the lines painted across the lane."""
 
     s: np.ndarray
     cx: np.ndarray
@@ -452,9 +355,7 @@ class PitLane3D:
 
 @dataclass
 class Track3D:
-    """A surveyed track in 3D (see the module's docstring). Station arrays
-    are in the local frame of :attr:`gate`, the closing station not
-    repeated."""
+    """A surveyed track in 3D (see the module's docstring)."""
 
     layout_id: str
     name: str
@@ -483,15 +384,11 @@ class Track3D:
     raised: list[tuple[float, float]] = field(default_factory=list)
     _centre_index: Any = field(default=None, init=False, repr=False, compare=False)
 
-    # ------------------------------------------------------------- frame
-
     def to_xy(self, lat: Any, lon: Any) -> tuple[np.ndarray, np.ndarray]:
         return gate_to_xy(self.gate, lat, lon)
 
     def to_latlon(self, x: Any, y: Any) -> tuple[np.ndarray, np.ndarray]:
         return gate_to_latlon(self.gate, x, y)
-
-    # ------------------------------------------------------------- stations
 
     @property
     def normal(self) -> tuple[np.ndarray, np.ndarray]:
@@ -525,11 +422,10 @@ class Track3D:
         return np.asarray(np.interp(ss, self.s, v, period=self.lap_m), dtype=np.float64)
 
     def section(self, s: Any) -> dict[str, np.ndarray]:
-        """The road across arc lengths ``s``: centre ``cx, cy``, unit normal
-        ``nx, ny`` (to the left), ``left``/``right`` edge offsets, centre
-        height ``z``, ``cross_slope`` and ``grade``, linear between
-        stations (the edges themselves interpolated, the normal from one to
-        the other)."""
+        """The road across arc lengths ``s``: centre ``cx, cy``, unit normal ``nx, ny`` (to the left),
+        ``left``/``right`` edge offsets, centre height ``z``, ``cross_slope`` and ``grade``, linear
+        between stations (the edges themselves interpolated, the normal from one to the other).
+        """
         cx, cy = self._lerp(s, self.cx), self._lerp(s, self.cy)
         lx, ly = self._lerp(s, self.lx), self._lerp(s, self.ly)
         rx, ry = self._lerp(s, self.rx), self._lerp(s, self.ry)
@@ -596,8 +492,6 @@ class Track3D:
                     w = np.interp(u[inside], st.s, st.width)
                     out[inside] = np.maximum(out[inside], w)
         return out
-
-    # ------------------------------------------------------------- meshes
 
     def ribbon(self) -> Mesh:
         """The asphalt: a quad between each pair of stations, edge to
@@ -675,8 +569,6 @@ class Track3D:
         i, j, k = upward(x, y, np.array([0, 0]), np.array([2, 3]), np.array([3, 1]))
         return Mesh(x, y, z, i, j, k)
 
-    # ------------------------------------------------------------- laps
-
     def elevated(self, s: Any) -> np.ndarray:
         """Stations where the road passes above the bare-earth terrain."""
         pos = np.mod(np.asarray(s, float), self.lap_m)
@@ -750,12 +642,7 @@ class Track3D:
     def project(
         self, x: Any, y: Any, *, continuity: bool = False, grounded: bool = False
     ) -> Projection:
-        """Points in the local frame against the track (:class:`Projection`).
-
-        Ordered samples can identify the pass through a crossover with
-        ``continuity``. Terrain construction uses ``grounded`` to project only
-        against portions of the road that meet the ground.
-        """
+        """Points in the local frame against the track (:class:`Projection`)."""
         x = np.asarray(x, dtype=np.float64).ravel()
         y = np.asarray(y, dtype=np.float64).ravel()
         if self._centre_index is None:
@@ -831,8 +718,6 @@ class Track3D:
         )
 
     def _from_pit(self, pr: Projection, idx: np.ndarray, x: np.ndarray, y: np.ndarray) -> None:
-        """Samples ``idx`` of ``pr`` given the pit lane's height, grade and
-        cross-slope (in place)."""
         assert self.pit is not None
         pp = self.pit.project(x[idx], y[idx])
         pr.z[idx] = pp.z
@@ -847,13 +732,6 @@ class Track3D:
         pr.cross_slope[idx] = sec["cross_slope"]
 
     def continuous(self, pr: Projection, x: np.ndarray, y: np.ndarray) -> Projection:
-        """A lap's projection (samples in order) with the surfaces held to
-        continuity: a run of samples on the track between runs in the pit
-        lane, or the other way round, none of it within :data:`MOUTH_M` of a
-        mouth and shorter than :data:`HOP_MAX_M` along the lap, is a GPS
-        sample across the pit wall and is put back on the surface the car
-        was on (with that surface's height, grade and cross-slope; its
-        offsets are left as measured, outside that surface's edges)."""
         if self.pit is None or pr.surface is None or pr.pit_s is None:
             return pr
         surf = pr.surface.copy()
@@ -906,12 +784,10 @@ class Track3D:
         *,
         continuity: bool = True,
     ) -> Projection:
-        """A lap's GPS positions against the track (:class:`Projection`, one
-        value per sample, NaN where a sample has no position), after moving
-        them by ``shift_m`` (metres east, north; e.g.
-        :func:`.track_outline.fit_shift`'s): shifted positions are no longer
-        the raw GPS. The samples are taken to be in order, and with
-        ``continuity`` the surfaces are held to it (:meth:`continuous`)."""
+        """A lap's GPS positions against the track (:class:`Projection`, one value per sample, NaN
+        where a sample has no position), after moving them by ``shift_m`` (metres east, north; e.g.
+        :func:`.track_outline.fit_shift`'s): shifted positions are no longer the raw GPS.
+        """
         lat = np.asarray(lat, dtype=np.float64).ravel()
         lon = np.asarray(lon, dtype=np.float64).ravel()
         bad = ~(np.isfinite(lat) & np.isfinite(lon)) | (lat == 0.0) | (lon == 0.0)
@@ -938,9 +814,6 @@ class Terrain:
     @property
     def mesh(self) -> Mesh:
         return Mesh(self.x, self.y, self.z, self.tri[:, 0], self.tri[:, 1], self.tri[:, 2])
-
-
-# ------------------------------------------------------------------ assets
 
 
 def _asset_dir() -> Path:
@@ -1091,12 +964,7 @@ def load_terrain(layout_id: str | Path) -> Terrain | None:
 
 @dataclass(frozen=True)
 class MappedLap:
-    """A lap mapped onto a surveyed 3D track (:func:`map_lap`).
-
-    ``x, y`` are the positions used, in the track's local frame (after the
-    shift), ``projection`` the values per sample. ``shift_m`` is the rigid
-    translation applied (metres east, north) or None: where it is set the
-    positions are moved onto the survey and are not the raw GPS."""
+    """A lap mapped onto a surveyed 3D track (:func:`map_lap`)."""
 
     track: Track3D
     x: np.ndarray
@@ -1140,34 +1008,6 @@ def map_lap(
     fit_positions: tuple[Any, Any] | None = None,
     continuity: bool = True,
 ) -> MappedLap | None:
-    """Map a lap's GPS positions onto a surveyed 3D track and its pit lane.
-
-    Parameters
-    ----------
-    lat, lon : array-like
-        The lap's positions in degrees (NaN or 0 where there is none).
-    track : "auto", str, Track3D or TrackOutline, default "auto"
-        The track; ``"auto"`` finds the layout the lap was driven on.
-    fit_to_outline : bool or (east_m, north_m), default False
-        Move the positions by one rigid translation onto the survey first:
-        True fits it on the layout's outline
-        (:func:`.track_outline.fit_shift`), a pair gives it. A logged
-        session's GPS sits a metre or so off the survey, the same for the
-        whole session.
-    fit_positions : (lat, lon), optional
-        The positions to fit the shift on (e.g. the whole session's), when
-        not the lap's own. The shift is fitted on the track (pass a
-        session's flying laps) and applied to every sample, the pit lane's
-        too.
-    continuity : bool, default True
-        The samples are in order: a sample can move between the track and
-        the pit lane only at a mouth (:meth:`Track3D.continuous`).
-
-    Returns
-    -------
-    MappedLap or None
-        None where there is no 3D track for the positions.
-    """
     found = resolve_track3d(track, lat, lon)
     if found is None:
         return None
@@ -1209,5 +1049,4 @@ def write_npz(path: Path, arrays: dict[str, np.ndarray]) -> Path:
     return path
 
 
-# re-exported for the builder
 __all__ += ["encode_ints", "decode_ints", "write_npz", "encode_path", "COORD_SCALE"]

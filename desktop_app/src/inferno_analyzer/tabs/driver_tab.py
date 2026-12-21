@@ -49,10 +49,6 @@ class DriverTab(BaseAnalysisTab):
         self._last_throttle_channel: str | None = None
         super().__init__(app, tab_frame)
 
-    # ------------------------------------------------------------------
-    # Abstract method implementations
-    # ------------------------------------------------------------------
-
     def _create_tab_widgets(self) -> None:
         # Corner selector (left sidebar)
         self.corner_selector = CornerSelector(
@@ -135,10 +131,8 @@ class DriverTab(BaseAnalysisTab):
             self._update_status("Error: No analysis results")
             return
 
-        # Update corner selector
         self.corner_selector.update_corners(self._result_a.corners)
 
-        # Update chart
         self._update_chart()
 
         n_corners = len(self._result_a.corners)
@@ -165,10 +159,6 @@ class DriverTab(BaseAnalysisTab):
 
     def _create_stats_panel(self, parent: ctk.CTkFrame) -> Any:
         return StatsPanel(parent)
-
-    # ------------------------------------------------------------------
-    # Session lifecycle overrides
-    # ------------------------------------------------------------------
 
     def on_session_a_loaded(self) -> None:
         """Called when Session A file is loaded — auto-set throttle threshold."""
@@ -197,12 +187,7 @@ class DriverTab(BaseAnalysisTab):
 
         super().on_selection_changed()
 
-    # ------------------------------------------------------------------
-    # Driver-specific logic
-    # ------------------------------------------------------------------
-
     def _auto_set_throttle_threshold(self) -> bool:
-        """Set Session A throttle threshold to 95% of peak throttle channel value."""
         log = self.app.session_a_panel.log
         if log is None:
             return False
@@ -223,7 +208,6 @@ class DriverTab(BaseAnalysisTab):
             return False
 
     def _auto_set_throttle_threshold_b(self) -> bool:
-        """Set Session B throttle threshold to 95% of peak throttle channel value."""
         log = self.app.session_b_panel.log
         if log is None:
             return False
@@ -244,7 +228,6 @@ class DriverTab(BaseAnalysisTab):
             return False
 
     def _diagnose_empty_ta(self) -> str:
-        """Suggest why TA values are empty."""
         log = self.app.session_a_panel.log
         if log is None:
             return "try lower threshold"
@@ -265,7 +248,6 @@ class DriverTab(BaseAnalysisTab):
         return f"try lower threshold (currently {threshold})"
 
     def _on_view_mode_changed(self, mode: str) -> None:
-        """Handle view mode toggle between summary and detail."""
         self._update_chart()
 
     def _on_corner_selected(self, corner_index: int) -> None:
@@ -273,11 +255,9 @@ class DriverTab(BaseAnalysisTab):
         self._update_chart()
 
     def _on_map_toggle(self, showing_map: bool) -> None:
-        """Handle track map toggle."""
         self._update_chart()
 
     def _update_chart(self) -> None:
-        """Update the chart based on current view mode and selection."""
         if self._result_a is None:
             return
 
@@ -310,11 +290,9 @@ class DriverTab(BaseAnalysisTab):
             else:
                 draw_summary(fig, self._result_a, label_a=label_a)
         else:
-            # Detail mode
             corner_idx = self.corner_selector.get_selected_corner_index()
             if corner_idx < len(self._result_a.corner_data):
                 corner_data = self._result_a.corner_data[corner_idx]
                 draw_detail(fig, corner_data)
 
         self.chart_view.redraw()
-

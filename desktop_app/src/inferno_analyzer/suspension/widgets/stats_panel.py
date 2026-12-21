@@ -33,7 +33,6 @@ class StatsPanel(BaseStatsPanel):
         if result_b is not None:
             self._create_session_legend(self._scrollable, label_a, label_b)
 
-        # === Summary Statistics Table ===
         self._create_section_header(self._scrollable, "Summary Statistics")
 
         if result_b is not None:
@@ -79,7 +78,6 @@ class StatsPanel(BaseStatsPanel):
             headers = ["Corner", "Direction", "Slow", "Fast", "High-Speed"]
             self._create_velocity_table_single(self._scrollable, headers, corners, ranges)
 
-        # === Balance Analysis ===
         self._create_section_header(self._scrollable, "Balance Analysis")
 
         fl_skew = result_a.front_left.skew
@@ -111,7 +109,6 @@ class StatsPanel(BaseStatsPanel):
         ]
         self._create_table(self._scrollable, balance_headers, balance_rows)
 
-        # === Interpretation Guide ===
         self._create_section_header(self._scrollable, "Interpretation Guide")
 
         guide_frame = ctk.CTkFrame(self._scrollable, fg_color=("#F0F0F0", "#2B2B2B"))
@@ -146,12 +143,6 @@ class StatsPanel(BaseStatsPanel):
             desc.pack(side="left", fill="x", expand=True)
 
     def _compute_range_percentages_split(self, corner_data, ranges) -> dict[str, dict[str, float]]:
-        """Compute percentage of time in each velocity range, split by bump/rebound.
-
-        Returns dict with 'bump' and 'rebound' keys, each containing range percentages.
-        Friction range is excluded to avoid biasing bump/rebound attribution
-        (near-zero velocities are noise and shouldn't count toward either direction).
-        """
         histogram = corner_data.histogram
         bin_centers = corner_data.bin_centers
 
@@ -184,11 +175,9 @@ class StatsPanel(BaseStatsPanel):
         corners: list,
         ranges,
     ) -> None:
-        """Create velocity distribution table for single session with bump/rebound rows."""
         table_frame = ctk.CTkFrame(parent, fg_color=("#E0E0E0", "#2B2B2B"))
         table_frame.pack(fill="x", padx=5, pady=5)
 
-        # Header row
         for col, header in enumerate(headers):
             cell = ctk.CTkLabel(
                 table_frame,
@@ -271,7 +260,6 @@ class StatsPanel(BaseStatsPanel):
         corners: list,
         ranges,
     ) -> None:
-        """Create velocity distribution table for session comparison with bump/rebound rows."""
         # For comparison, show A and B values with delta
         table_frame = ctk.CTkFrame(parent, fg_color=("#E0E0E0", "#2B2B2B"))
         table_frame.pack(fill="x", padx=5, pady=5)
@@ -335,9 +323,7 @@ class StatsPanel(BaseStatsPanel):
             )
             bump_cell.grid(row=row_idx + 2, column=1, rowspan=2, sticky="nsew", padx=1, pady=1)
 
-            # Rebound A row
             self._add_comparison_row(table_frame, row_idx, "A", pct_a["rebound"], base_bg)
-            # Rebound B row
             self._add_comparison_row(
                 table_frame,
                 row_idx + 1,
@@ -346,9 +332,7 @@ class StatsPanel(BaseStatsPanel):
                 base_bg,
                 delta_from=pct_a["rebound"],
             )
-            # Bump A row
             self._add_comparison_row(table_frame, row_idx + 2, "A", pct_a["bump"], alt_bg)
-            # Bump B row
             self._add_comparison_row(
                 table_frame, row_idx + 3, "B", pct_b["bump"], alt_bg, delta_from=pct_a["bump"]
             )
@@ -364,7 +348,6 @@ class StatsPanel(BaseStatsPanel):
         bg_color: tuple,
         delta_from: dict[str, float] | None = None,
     ) -> None:
-        """Add a row to the comparison velocity table."""
         # Session label (A or B)
         text_color: str | None = "#3B8ED0" if session_label == "A" else "#D97706"
         cell = ctk.CTkLabel(
@@ -403,7 +386,6 @@ class StatsPanel(BaseStatsPanel):
             cell.grid(row=row, column=col_idx + 3, sticky="nsew", padx=1, pady=1)
 
     def _interpret_balance(self, val1: float, val2: float, name1: str, name2: str) -> str:
-        """Generate interpretation text for balance comparison."""
         diff = abs(val1 - val2)
         if diff < 0.05:
             return "Balanced"

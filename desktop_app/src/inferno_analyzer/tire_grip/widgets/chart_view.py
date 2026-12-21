@@ -26,20 +26,6 @@ class ChartView(ctk.CTkFrame):
         on_percentile_changed: Callable[[], None] | None = None,
         on_stats_click: Callable[[], None] | None = None,
     ) -> None:
-        """Initialize the chart view.
-
-        Parameters
-        ----------
-        parent : ctk.CTk | ctk.CTkFrame
-            Parent widget.
-        on_metric_changed : Callable[[str], None], optional
-            Callback when metric mode toggle changes. Receives "pressure"
-            or "temperature".
-        on_percentile_changed : Callable[[], None], optional
-            Callback when percentile value changes.
-        on_stats_click : Callable[[], None], optional
-            Callback when statistics button is clicked.
-        """
         super().__init__(parent)
 
         self._toolbar: NavigationToolbar2Tk | None = None
@@ -50,30 +36,23 @@ class ChartView(ctk.CTkFrame):
         # Get screen DPI for HiDPI support
         self._dpi = get_screen_dpi()
 
-        # Hover tooltip support
         self._annotation: Annotation | None = None
         self._line_data: list[tuple] = []  # (line, x_data, y_data, counts, ax, label)
 
         self._create_widgets()
 
     def _create_widgets(self) -> None:
-        """Create the matplotlib canvas."""
-        # Set dark style
         plt.style.use("dark_background")
 
-        # Create figure with HiDPI-aware DPI
         self._figure = Figure(figsize=(10, 7), dpi=self._dpi)
         self._figure.set_facecolor("#1a1a2e")
 
-        # Create canvas
         self._canvas = FigureCanvasTkAgg(self._figure, master=self)
         self._canvas.draw()
 
-        # Toolbar frame
         toolbar_frame = ctk.CTkFrame(self)
         toolbar_frame.pack(side="top", fill="x")
 
-        # Statistics button
         self._stats_btn = ctk.CTkButton(
             toolbar_frame,
             text="Statistics",
@@ -84,7 +63,6 @@ class ChartView(ctk.CTkFrame):
         )
         self._stats_btn.pack(side="right", padx=5, pady=2)
 
-        # Percentile entry
         self._percentile_entry = ctk.CTkEntry(
             toolbar_frame,
             width=50,
@@ -119,13 +97,10 @@ class ChartView(ctk.CTkFrame):
         self._toolbar = NavigationToolbar2Tk(self._canvas, toolbar_frame)
         self._toolbar.update()
 
-        # Pack canvas
         self._canvas.get_tk_widget().pack(side="top", fill="both", expand=True)
 
-        # Connect hover event
         self._canvas.mpl_connect("motion_notify_event", self._on_hover)
 
-        # Show placeholder
         self._show_placeholder()
 
     def get_metric_mode(self) -> str:
@@ -140,7 +115,6 @@ class ChartView(ctk.CTkFrame):
             return 99.9
 
     def _fire_percentile_changed(self) -> None:
-        """Validate and fire percentile changed callback."""
         if self._on_percentile_changed:
             self._on_percentile_changed()
 
@@ -159,7 +133,6 @@ class ChartView(ctk.CTkFrame):
         self._stats_btn.configure(text=text)
 
     def _show_placeholder(self) -> None:
-        """Show placeholder text."""
         self._figure.clear()
         self._line_data = []
         ax = self._figure.add_subplot(111)
@@ -178,7 +151,6 @@ class ChartView(ctk.CTkFrame):
         self._canvas.draw()
 
     def _on_hover(self, event) -> None:
-        """Handle mouse hover to show line point values."""
         if event.inaxes is None or not self._line_data:
             if self._annotation and self._annotation.get_visible():
                 self._annotation.set_visible(False)
@@ -199,7 +171,6 @@ class ChartView(ctk.CTkFrame):
                 y_val = y_data[idx]
                 count = counts[idx] if idx < len(counts) else 0
 
-                # Create or update annotation
                 if self._annotation is None:
                     self._annotation = ax.annotate(
                         "",
@@ -222,7 +193,6 @@ class ChartView(ctk.CTkFrame):
                 self._annotation.set_text(text)
                 self._annotation.xy = (x_val, y_val)
 
-                # Move annotation to correct axes
                 if self._annotation.axes != ax:
                     self._annotation.remove()
                     self._annotation = ax.annotate(
@@ -251,20 +221,10 @@ class ChartView(ctk.CTkFrame):
             self._canvas.draw_idle()
 
     def update_chart(self, result: TireGripResult, title: str = "Tire Grip Analysis") -> None:
-        """Update chart with tire grip bucketed percentile line plots.
-
-        Parameters
-        ----------
-        result : TireGripResult
-            Analysis results to display.
-        title : str
-            Chart title.
-        """
         self._figure.clear()
         self._line_data = []
         self._annotation = None
 
-        # Create 2x2 subplots
         axes = self._figure.subplots(2, 2)
         self._figure.suptitle(title, fontsize=12, color="white")
 
@@ -282,7 +242,6 @@ class ChartView(ctk.CTkFrame):
             ax.set_facecolor("#1a1a2e")
             ax.set_title(corner_title, fontsize=10, color="white")
 
-            # Line plot with markers
             (line,) = ax.plot(
                 corner_data.bucket_centers,
                 corner_data.bucket_values,
@@ -293,7 +252,6 @@ class ChartView(ctk.CTkFrame):
                 picker=5,
             )
 
-            # Store line data for hover
             self._line_data.append(
                 (
                     line,
@@ -305,7 +263,6 @@ class ChartView(ctk.CTkFrame):
                 )
             )
 
-            # Stats annotation
             total_n = (
                 int(corner_data.bucket_counts.sum()) if len(corner_data.bucket_counts) > 0 else 0
             )
@@ -328,7 +285,6 @@ class ChartView(ctk.CTkFrame):
             ax.spines["top"].set_visible(False)
             ax.spines["right"].set_visible(False)
 
-        # Add axis labels
         axes[1, 0].set_xlabel(x_label, fontsize=9, color="white")
         axes[1, 1].set_xlabel(x_label, fontsize=9, color="white")
         axes[0, 0].set_ylabel("Total G", fontsize=9, color="white")
@@ -344,19 +300,6 @@ class ChartView(ctk.CTkFrame):
         label_a: str,
         label_b: str,
     ) -> None:
-        """Update chart with comparison of two sessions.
-
-        Parameters
-        ----------
-        result_a : TireGripResult
-            First session results.
-        result_b : TireGripResult
-            Second session results.
-        label_a : str
-            Label for first session.
-        label_b : str
-            Label for second session.
-        """
         self._figure.clear()
         self._line_data = []
         self._annotation = None
@@ -378,7 +321,6 @@ class ChartView(ctk.CTkFrame):
             ax.set_facecolor("#1a1a2e")
             ax.set_title(corner_title, fontsize=10, color="white")
 
-            # Line A
             (line_a,) = ax.plot(
                 corner_a.bucket_centers,
                 corner_a.bucket_values,
@@ -390,7 +332,6 @@ class ChartView(ctk.CTkFrame):
                 picker=5,
             )
 
-            # Line B
             (line_b,) = ax.plot(
                 corner_b.bucket_centers,
                 corner_b.bucket_values,
@@ -402,7 +343,6 @@ class ChartView(ctk.CTkFrame):
                 picker=5,
             )
 
-            # Store line data for hover
             self._line_data.append(
                 (
                     line_a,
@@ -430,7 +370,6 @@ class ChartView(ctk.CTkFrame):
             ax.spines["top"].set_visible(False)
             ax.spines["right"].set_visible(False)
 
-        # Legend on first subplot
         axes[0, 0].legend(loc="upper left", fontsize=8)
 
         axes[1, 0].set_xlabel(x_label, fontsize=9, color="white")

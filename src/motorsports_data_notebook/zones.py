@@ -1,8 +1,4 @@
-"""Braking and acceleration zone detection and analysis.
-
-This module provides functions for detecting braking and acceleration zones
-from telemetry data and building track segment definitions.
-"""
+"""Braking and acceleration zone detection and analysis."""
 
 from __future__ import annotations
 
@@ -23,25 +19,7 @@ if TYPE_CHECKING:
 
 @dataclass
 class TrackSegment:
-    """Represents a segment of the track (braking zone, corner, or acceleration zone).
-
-    Attributes
-    ----------
-    id : int
-        Segment ID (1-indexed).
-    segment_type : str
-        Type of segment: 'braking', 'corner', or 'acceleration'.
-    start_dist : float
-        Distance along track where segment begins (meters).
-    end_dist : float
-        Distance along track where segment ends (meters).
-    name : str
-        Segment name (e.g., "Turn 1 Braking", "Turn 1", "Turn 1 Exit").
-    corner_id : int
-        ID of the associated corner.
-    apex_dist : float, optional
-        Distance along track of the apex (only for corner segments).
-    """
+    """A braking, cornering, or acceleration interval measured in metres along the lap."""
 
     id: int
     segment_type: str  # 'braking', 'corner', or 'acceleration'
@@ -63,31 +41,6 @@ def get_segment_mask(
     *,
     margin: float = 0.0,
 ) -> pd.Series:
-    """Return a boolean mask for rows within a segment's distance range.
-
-    The caller is responsible for pre-filtering by lap (e.g., using timecodes).
-    This function only filters by distance within the segment boundaries.
-
-    Parameters
-    ----------
-    channels : pd.DataFrame
-        Channel data with a 'distance_m' column.
-    segment : TrackSegment
-        The segment to create a mask for.
-    margin : float, default=0.0
-        Extra distance (meters) to include before and after the segment.
-
-    Returns
-    -------
-    pd.Series
-        Boolean mask where True indicates rows within the segment range.
-
-    Examples
-    --------
-    >>> # Get data for Turn 1 with 50m margin
-    >>> mask = get_segment_mask(lap_channels, turn1_segment, margin=50)
-    >>> turn1_data = lap_channels[mask]
-    """
     return (channels["distance_m"] >= segment.start_dist - margin) & (
         channels["distance_m"] <= segment.end_dist + margin
     )
@@ -104,38 +57,8 @@ def get_corner_data(
     *,
     margin: float = 50.0,
 ) -> pd.DataFrame:
-    """Get channel data for a specific corner from a pre-filtered LogFile.
-
-    The caller must filter the LogFile to a single lap before calling this function
-    using log.filter_by_lap(lap_num).
-
-    Parameters
-    ----------
-    log : LogFile
-        The LogFile pre-filtered to a single lap (via log.filter_by_lap()).
-    corner : Corner
-        The corner object with start_dist and end_dist.
-    channel_names : list[str], optional
-        Names of channels to extract. If None, uses CORNER_DATA_CHANNELS.
-    margin : float, default=50.0
-        Extra distance (meters) to include before and after the corner.
-
-    Returns
-    -------
-    pd.DataFrame
-        Filtered channel data for the specified corner.
-
-    Examples
-    --------
-    >>> lap_log = log.filter_by_lap(3)
-    >>> corner_data = get_corner_data(lap_log, corners[0], margin=50)
-    >>> fig = visualize_throttle_acceptance(
-    ...     distance=corner_data["distance_m"],
-    ...     throttle=corner_data["PPS"],
-    ...     lateral_g=corner_data["LateralAcc"].abs(),
-    ...     corner=corners[0],
-    ...     throttle_acceptance_result=result,
-    ... )
+    """Read and align channels from a log filtered to one lap. Return the corner's samples plus a
+    margin in metres at each end.
     """
     # Use default channels if not specified
     if channel_names is None:
@@ -144,10 +67,8 @@ def get_corner_data(
     # Use libxrk 0.5.0 methods to select and resample channels
     aligned = log.select_channels(channel_names).resample_to_channel("distance_m").channels
 
-    # Convert to DataFrame
     lap_data = pd.DataFrame({name: aligned[name].column(name).to_numpy() for name in channel_names})
 
-    # Filter by corner distance
     corner_mask = (lap_data["distance_m"] >= corner.start_dist - margin) & (
         lap_data["distance_m"] <= corner.end_dist + margin
     )
@@ -165,41 +86,8 @@ def identify_zones_single_lap(
     throttle_threshold: float | None = None,
     gear_change_time: float = 1.5,
 ) -> tuple[list[tuple[float, float]], list[tuple[float, float]]]:
-    """
-    Identify braking and acceleration zones for a single lap.
-
-    Parameters
-    ----------
-    distance : array-like
-        Distance along track in meters.
-    brake_press : array-like
-        Brake pressure values.
-    throttle : array-like
-        Throttle position values.
-    speed : array-like
-        Speed in m/s.
-    brake_threshold : float or None, default=None
-        Minimum brake pressure to consider as braking.
-        If None, auto-detected from data scale (5% of scale).
-    throttle_threshold : float or None, default=None
-        Minimum throttle to consider as accelerating.
-        If None, auto-detected from data scale (20% of scale).
-    gear_change_time : float, default=1.5
-        Maximum time (seconds) to bridge across gear changes in accel zones.
-
-    Returns
-    -------
-    tuple[list[tuple[float, float]], list[tuple[float, float]]]
-        (braking_zones, accel_zones) - lists of (start_dist, end_dist) tuples.
-
-    Examples
-    --------
-    >>> braking, accel = identify_zones_single_lap(
-    ...     distance=lap_data['distance_m'].values,
-    ...     brake_press=lap_data['BrakePress'].values,
-    ...     throttle=lap_data['PPS'].values,
-    ...     speed=lap_data['GPS Speed'].values
-    ... )
+    """Find braking and acceleration zones on one lap from throttle and brake inputs. Distances are in
+    metres along the lap.
     """
     distance = np.array(distance)
     brake_press = np.array(brake_press)
@@ -214,7 +102,6 @@ def identify_zones_single_lap(
     braking_zones = []
     accel_zones = []
 
-    # Find braking zones
     is_braking = brake_press > brake_threshold
     brake_start = None
     for i in range(len(is_braking)):
@@ -287,37 +174,7 @@ def average_zones_across_laps(
     resolution: float = 1.0,
     threshold: float = 0.5,
 ) -> tuple[list[tuple[float, float]], list[tuple[float, float]]]:
-    """
-    Average braking and acceleration zones across multiple laps.
-
-    Uses a grid-based voting system where each point on the track is marked
-    as braking/accelerating if at least threshold fraction of laps agree.
-
-    Parameters
-    ----------
-    all_braking_zones : list[list[tuple[float, float]]]
-        List of braking zone lists from each lap.
-    all_accel_zones : list[list[tuple[float, float]]]
-        List of acceleration zone lists from each lap.
-    track_length : float
-        Total track length in meters.
-    resolution : float, default=1.0
-        Distance resolution for averaging (meters).
-    threshold : float, default=0.5
-        Fraction of laps that must be braking/accelerating at a point to include it.
-
-    Returns
-    -------
-    tuple[list[tuple[float, float]], list[tuple[float, float]]]
-        (braking_zones, accel_zones) - averaged zones.
-
-    Examples
-    --------
-    >>> braking_zones, accel_zones = average_zones_across_laps(
-    ...     all_braking_zones, all_accel_zones,
-    ...     track_length=4500, resolution=1.0, threshold=0.5
-    ... )
-    """
+    """Group zones by position across laps and retain groups that meet the minimum lap support."""
     n_laps = len(all_braking_zones)
     n_points = int(track_length / resolution) + 1
 
@@ -367,40 +224,7 @@ def merge_accel_zones_by_time(
     speed_arr: np.ndarray,
     max_gap_time: float = 1.5,
 ) -> list[tuple[float, float]]:
-    """
-    Merge acceleration zones separated by short time gaps (gear changes).
-
-    This post-processing step merges acceleration zones that are separated
-    by gaps that would take less than max_gap_time seconds to traverse,
-    provided there's no braking zone in the gap.
-
-    Parameters
-    ----------
-    accel_zones : list[tuple[float, float]]
-        List of (start_dist, end_dist) tuples for acceleration zones.
-    braking_zones : list[tuple[float, float]]
-        List of (start_dist, end_dist) tuples for braking zones.
-    distance_arr : array-like
-        Distance array from reference lap (meters).
-    speed_arr : array-like
-        Speed array from reference lap (m/s).
-    max_gap_time : float, default=1.5
-        Maximum time (seconds) to bridge across gear changes.
-
-    Returns
-    -------
-    list[tuple[float, float]]
-        Merged acceleration zones.
-
-    Examples
-    --------
-    >>> accel_zones = merge_accel_zones_by_time(
-    ...     accel_zones, braking_zones,
-    ...     lap_channels['distance_m'].values,
-    ...     lap_channels['GPS Speed'].values,
-    ...     max_gap_time=1.5
-    ... )
-    """
+    """Join acceleration zones separated by a shorter coast than the allowed gap in seconds."""
     if len(accel_zones) <= 1:
         return accel_zones
 
@@ -427,7 +251,6 @@ def merge_accel_zones_by_time(
         # Check if there's braking in the gap
         gap_has_braking = False
         for bz_start, bz_end in braking_zones:
-            # Braking zone overlaps with gap
             if bz_start < start and bz_end > prev_end:
                 gap_has_braking = True
                 break
@@ -447,38 +270,9 @@ def create_track_segments(
     accel_zones: list[tuple[float, float]],
     track_length: float,
 ) -> list[TrackSegment]:
-    """
-    Create fixed segment definitions for the track.
-
-    Each corner gets a braking zone before it and an acceleration zone after.
-    Uses actual detected accel_zones to determine acceleration zone extents.
-
-    Parameters
-    ----------
-    corners : list[Corner]
-        List of detected corners from identify_corners() or identify_corners_from_curvature().
-    braking_zones : list[tuple[float, float]]
-        List of (start_dist, end_dist) tuples for braking zones.
-    accel_zones : list[tuple[float, float]]
-        List of (start_dist, end_dist) tuples for acceleration zones.
-    track_length : float
-        Total track length in meters.
-
-    Returns
-    -------
-    list[TrackSegment]
-        List of TrackSegment dataclass instances, sorted by start distance.
-
-    Examples
-    --------
-    >>> segments = create_track_segments(corners, braking_zones, accel_zones, track_length)
-    >>> for seg in segments:
-    ...     print(f"[{seg.segment_type}] {seg.name}: {seg.start_dist:.0f}m - {seg.end_dist:.0f}m")
-    """
     segments = []
     segment_id = 0
 
-    # Sort corners by start distance
     sorted_corners = sorted(corners, key=lambda c: c.start_dist)
 
     for corner in sorted_corners:
@@ -494,7 +288,6 @@ def create_track_segments(
         if brake_start is None:
             brake_start = max(0, corner.start_dist - 100)
 
-        # Braking segment
         segment_id += 1
         segments.append(
             TrackSegment(
@@ -507,7 +300,6 @@ def create_track_segments(
             )
         )
 
-        # Corner segment
         segment_id += 1
         segments.append(
             TrackSegment(
@@ -549,7 +341,6 @@ def create_track_segments(
             )
         )
 
-    # Sort segments by start distance
     segments = sorted(segments, key=lambda s: s.start_dist)
 
     return segments
@@ -566,39 +357,7 @@ def detect_zones_from_arrays(
     brake_threshold: float | None = None,
     throttle_threshold: float | None = None,
 ) -> tuple[list[tuple[float, float]], list[tuple[float, float]]]:
-    """Detect and average braking/acceleration zones from pre-extracted arrays.
-
-    Same as detect_zones_averaged() but accepts numpy arrays directly
-    instead of a LogFile. Each list has one entry per lap.
-
-    Parameters
-    ----------
-    distances : list[np.ndarray]
-        Per-lap distance arrays (meters).
-    brake_presses : list[np.ndarray]
-        Per-lap brake pressure arrays.
-    throttles : list[np.ndarray]
-        Per-lap throttle position arrays.
-    speeds : list[np.ndarray]
-        Per-lap speed arrays (m/s).
-    resolution : float, default=1.0
-        Distance resolution for averaging (meters).
-    threshold : float, default=0.5
-        Fraction of laps that must agree for a zone to be included.
-    max_gap_time : float, default=1.5
-        Maximum time (seconds) to bridge across gear changes in accel zones.
-    brake_threshold : float or None, default=None
-        Minimum brake pressure to consider as braking.
-        If None, auto-detected from data scale.
-    throttle_threshold : float or None, default=None
-        Minimum throttle to consider as accelerating.
-        If None, auto-detected from data scale.
-
-    Returns
-    -------
-    tuple[list[tuple[float, float]], list[tuple[float, float]]]
-        (braking_zones, accel_zones) - averaged and post-processed zones.
-    """
+    """Average zones across laps using already aligned arrays, with distance in metres."""
     all_braking_zones: list[list[tuple[float, float]]] = []
     all_accel_zones: list[list[tuple[float, float]]] = []
 
@@ -658,54 +417,7 @@ def detect_zones_averaged(
     brake_threshold: float | None = None,
     throttle_threshold: float | None = None,
 ) -> tuple[list[tuple[float, float]], list[tuple[float, float]]]:
-    """Detect and average braking/acceleration zones across top laps.
-
-    This is a convenience function that combines the full zone detection pipeline:
-    1. Iterate over top laps and extract only required channels per-lap
-    2. Call identify_zones_single_lap() for each lap
-    3. Average zones across laps with average_zones_across_laps()
-    4. Merge acceleration zones with merge_accel_zones_by_time()
-
-    Parameters
-    ----------
-    log : LogFile
-        The loaded log file with channels dict.
-    top_laps : pd.DataFrame
-        Laps to analyze (typically from get_top_laps()).
-    channel_names : dict
-        Channel name mapping. Required keys:
-        - "throttle": Throttle position channel name (e.g., "PPS")
-        - "brake": Brake pressure channel name (e.g., "BrakePress")
-        - "gps_speed": GPS speed channel name (e.g., "GPS Speed")
-    resolution : float, default=1.0
-        Distance resolution for averaging (meters).
-    threshold : float, default=0.5
-        Fraction of laps that must agree for a zone to be included.
-    max_gap_time : float, default=1.5
-        Maximum time (seconds) to bridge across gear changes in accel zones.
-    brake_threshold : float or None, default=None
-        Minimum brake pressure to consider as braking.
-        If None, auto-detected from data scale.
-    throttle_threshold : float or None, default=None
-        Minimum throttle to consider as accelerating.
-        If None, auto-detected from data scale.
-
-    Returns
-    -------
-    tuple[list[tuple[float, float]], list[tuple[float, float]]]
-        (braking_zones, accel_zones) - averaged and post-processed zones.
-
-    Raises
-    ------
-    KeyError
-        If required keys are missing from channel_names.
-
-    Examples
-    --------
-    >>> channel_names = {"throttle": "PPS", "brake": "BrakePress", "gps_speed": "GPS Speed"}
-    >>> top_laps = get_top_laps(laps)
-    >>> braking_zones, accel_zones = detect_zones_averaged(log, top_laps, channel_names)
-    """
+    """Detect representative braking and acceleration zones across the selected laps."""
     _validate_channel_names(
         channel_names, ["throttle", "brake", "gps_speed"], "detect_zones_averaged"
     )
@@ -753,7 +465,6 @@ def _find_braking_point_np(
     end_dist: float,
     brake_threshold: float,
 ) -> float | None:
-    """Find the distance where braking starts within a segment (numpy)."""
     si = np.searchsorted(distance, start_dist)
     ei = np.searchsorted(distance, end_dist, side="right")
     if si >= ei:
@@ -770,24 +481,6 @@ def _find_peak_brake_np(
     start_dist: float,
     end_dist: float,
 ) -> tuple[float, float] | None:
-    """Find peak brake pressure and its distance within a segment.
-
-    Parameters
-    ----------
-    brake : np.ndarray
-        Brake pressure array.
-    distance : np.ndarray
-        Distance array (meters).
-    start_dist : float
-        Start of segment.
-    end_dist : float
-        End of segment.
-
-    Returns
-    -------
-    tuple[float, float] | None
-        (peak_value, peak_dist) or None if segment is empty.
-    """
     si = np.searchsorted(distance, start_dist)
     ei = np.searchsorted(distance, end_dist, side="right")
     if si >= ei:
@@ -804,28 +497,6 @@ def _find_brake_release_np(
     end_dist: float,
     threshold_pct: float = 0.10,
 ) -> float | None:
-    """Find where brake pressure drops below threshold_pct * peak_value.
-
-    Searches forward from peak brake position to end of segment.
-
-    Parameters
-    ----------
-    brake : np.ndarray
-        Brake pressure array.
-    distance : np.ndarray
-        Distance array (meters).
-    start_dist : float
-        Start of segment.
-    end_dist : float
-        End of segment.
-    threshold_pct : float, default=0.10
-        Fraction of peak below which brake is considered released.
-
-    Returns
-    -------
-    float | None
-        Distance at release point, or None if brake held through segment.
-    """
     si = np.searchsorted(distance, start_dist)
     ei = np.searchsorted(distance, end_dist, side="right")
     if si >= ei:
@@ -851,27 +522,6 @@ def _compute_deceleration(
     start_dist: float,
     end_dist: float,
 ) -> float | None:
-    """Compute mean deceleration in g between two distances.
-
-    Uses v² = v0² - 2*a*d to compute deceleration from speed change
-    over distance. Speed is expected in km/h.
-
-    Parameters
-    ----------
-    speed : np.ndarray
-        Speed array (km/h).
-    distance : np.ndarray
-        Distance array (meters).
-    start_dist : float
-        Start distance (braking point).
-    end_dist : float
-        End distance (brake release).
-
-    Returns
-    -------
-    float | None
-        Mean deceleration in g (positive value), or None if insufficient data.
-    """
     si = np.searchsorted(distance, start_dist)
     ei = np.searchsorted(distance, end_dist, side="right")
     if si >= ei or ei > len(speed):
@@ -895,7 +545,6 @@ def _find_throttle_point_np(
     throttle_threshold: float,
     brake_threshold: float,
 ) -> float | None:
-    """Find the distance where throttle application starts within a segment (numpy)."""
     si = np.searchsorted(distance, start_dist)
     ei = np.searchsorted(distance, end_dist, side="right")
     if si >= ei:
@@ -911,7 +560,6 @@ def _find_min_speed_np(
     start_dist: float,
     end_dist: float,
 ) -> float | None:
-    """Find minimum speed within a segment (numpy)."""
     si = np.searchsorted(distance, start_dist)
     ei = np.searchsorted(distance, end_dist, side="right")
     return float(speed[si:ei].min()) if si < ei else None
@@ -923,7 +571,6 @@ def _find_exit_speed_np(
     start_dist: float,
     end_dist: float,
 ) -> float | None:
-    """Find speed at the exit (end) of a segment (numpy)."""
     si = np.searchsorted(distance, start_dist)
     ei = np.searchsorted(distance, end_dist, side="right")
     return float(speed[ei - 1]) if si < ei else None
@@ -935,7 +582,6 @@ def _find_braking_point(
     brake_col: str,
     brake_threshold: float = 5,
 ) -> float | None:
-    """Find the distance where braking starts within a segment."""
     return _find_braking_point_np(
         lap_data["distance_m"].to_numpy(),
         lap_data[brake_col].to_numpy(),
@@ -953,7 +599,6 @@ def _find_throttle_point(
     throttle_threshold: float = 20,
     brake_threshold: float = 5,
 ) -> float | None:
-    """Find the distance where throttle application starts within a segment."""
     return _find_throttle_point_np(
         lap_data["distance_m"].to_numpy(),
         lap_data[throttle_col].to_numpy(),
@@ -966,7 +611,6 @@ def _find_throttle_point(
 
 
 def _find_min_speed(lap_data: pd.DataFrame, segment: TrackSegment, speed_col: str) -> float | None:
-    """Find minimum speed within a segment (for corners)."""
     return _find_min_speed_np(
         lap_data["distance_m"].to_numpy(),
         lap_data[speed_col].to_numpy(),
@@ -976,7 +620,6 @@ def _find_min_speed(lap_data: pd.DataFrame, segment: TrackSegment, speed_col: st
 
 
 def _find_exit_speed(lap_data: pd.DataFrame, segment: TrackSegment, speed_col: str) -> float | None:
-    """Find speed at the exit (end) of a segment."""
     return _find_exit_speed_np(
         lap_data["distance_m"].to_numpy(),
         lap_data[speed_col].to_numpy(),
@@ -996,47 +639,6 @@ def compute_segment_stats_from_arrays(
     brake_threshold: float | None = None,
     throttle_threshold: float | None = None,
 ) -> pd.DataFrame:
-    """Compute per-lap segment stats from pre-extracted numpy arrays.
-
-    Same output as compute_segment_stats() but no LogFile needed.
-
-    Parameters
-    ----------
-    distances : list[np.ndarray]
-        Per-lap distance arrays (meters).
-    speeds : list[np.ndarray]
-        Per-lap speed arrays (km/h).
-    brakes : list[np.ndarray]
-        Per-lap brake pressure arrays.
-    throttles : list[np.ndarray]
-        Per-lap throttle position arrays.
-    lap_nums : list[int]
-        Lap numbers corresponding to each array set.
-    lap_times : list[float]
-        Lap times corresponding to each array set.
-    segments : list[TrackSegment]
-        Track segments to compute statistics for.
-    brake_threshold : float or None, default=None
-        Minimum brake pressure to consider as braking.
-        If None, auto-detected from data scale.
-    throttle_threshold : float or None, default=None
-        Minimum throttle to consider as accelerating.
-        If None, auto-detected from data scale.
-
-    Returns
-    -------
-    pd.DataFrame
-        DataFrame with columns:
-        - segment_id, segment_name, segment_type, corner_id
-        - lap_num, lap_time
-        - braking_point, brake_offset (for braking segments)
-        - peak_brake, peak_brake_dist (for braking segments)
-        - brake_release_point, brake_release_offset (for braking segments)
-        - entry_speed (km/h at braking point, for braking segments)
-        - braking_distance, mean_decel_g (for braking segments)
-        - min_speed, exit_speed (for corner segments)
-        - throttle_point, throttle_offset (for acceleration segments)
-    """
     all_lap_stats = []
     thresholds_resolved = False
 
@@ -1073,7 +675,6 @@ def compute_segment_stats_from_arrays(
                 if braking_point is not None:
                     stat["brake_offset"] = braking_point - seg.start_dist
 
-                # Peak brake pressure
                 peak_result = _find_peak_brake_np(brake, distance, seg.start_dist, seg.end_dist)
                 if peak_result is not None:
                     stat["peak_brake"] = peak_result[0]
@@ -1094,7 +695,6 @@ def compute_segment_stats_from_arrays(
                     if bp_idx < len(speed):
                         stat["entry_speed"] = float(speed[bp_idx])
 
-                # Braking distance and mean deceleration
                 if braking_point is not None and release_dist is not None:
                     stat["braking_distance"] = release_dist - braking_point
                     decel = _compute_deceleration(speed, distance, braking_point, release_dist)
@@ -1135,58 +735,6 @@ def compute_segment_stats(
     brake_threshold: float | None = None,
     throttle_threshold: float | None = None,
 ) -> pd.DataFrame:
-    """Compute per-lap statistics for each track segment.
-
-    Computes:
-    - For braking segments: braking point distance and offset from segment start
-    - For corner segments: minimum speed and exit speed through the corner
-    - For acceleration segments: throttle application point and offset
-
-    Parameters
-    ----------
-    log : LogFile
-        The loaded log file with channels dict.
-    laps : pd.DataFrame
-        Laps to analyze (with 'start_time', 'end_time', 'num', 'lap_time' columns).
-    segments : list[TrackSegment]
-        Track segments to compute statistics for.
-    channel_names : dict
-        Channel name mapping. Required keys:
-        - "throttle": Throttle position channel name (e.g., "PPS")
-        - "brake": Brake pressure channel name (e.g., "BrakePress")
-    brake_threshold : float or None, default=None
-        Minimum brake pressure to consider as braking.
-        If None, auto-detected from data scale.
-    throttle_threshold : float or None, default=None
-        Minimum throttle to consider as accelerating.
-        If None, auto-detected from data scale.
-
-    Returns
-    -------
-    pd.DataFrame
-        DataFrame with columns:
-        - segment_id, segment_name, segment_type, corner_id
-        - lap_num, lap_time
-        - braking_point, brake_offset (for braking segments)
-        - peak_brake, peak_brake_dist (for braking segments)
-        - brake_release_point, brake_release_offset (for braking segments)
-        - entry_speed (km/h at braking point, for braking segments)
-        - braking_distance, mean_decel_g (for braking segments)
-        - min_speed, exit_speed (for corner segments)
-        - throttle_point, throttle_offset (for acceleration segments)
-
-    Raises
-    ------
-    KeyError
-        If required keys are missing from channel_names.
-
-    Examples
-    --------
-    >>> channel_names = {"throttle": "PPS", "brake": "BrakePress"}
-    >>> top_laps = get_top_laps(laps)
-    >>> stats_df = compute_segment_stats(log, top_laps, segments, channel_names)
-    >>> braking_stats = stats_df[stats_df["segment_type"] == "braking"]
-    """
     _validate_channel_names(channel_names, ["throttle", "brake"], "compute_segment_stats")
 
     throttle_ch = channel_names["throttle"]
@@ -1237,36 +785,8 @@ def compute_g_utilization(
     segments: list[TrackSegment],
     corners: list["Corner"],
 ) -> pd.DataFrame:
-    """Compute G utilization metrics per corner per lap.
-
-    Total G = sqrt(lateral_g² + inline_g²) measures grip usage.
-    When inline_gs is None, longitudinal G is derived from speed.
-
-    Parameters
-    ----------
-    distances : list[np.ndarray]
-        Per-lap distance arrays (meters).
-    speeds : list[np.ndarray]
-        Per-lap speed arrays (km/h).
-    lateral_gs : list[np.ndarray]
-        Per-lap lateral G arrays.
-    inline_gs : list[np.ndarray] | None
-        Per-lap inline G arrays, or None to derive from speed.
-    lap_nums : list[int]
-        Lap numbers.
-    segments : list[TrackSegment]
-        Track segments.
-    corners : list[Corner]
-        Corner definitions.
-
-    Returns
-    -------
-    pd.DataFrame
-        Per-corner, per-lap G utilization with columns:
-        corner_id, corner_name, lap_num,
-        total_g_mean, total_g_max, total_g_min, total_g_min_phase,
-        g_utilization_pct, early_braking_coast_m, braking_g_mean,
-        entry_g_mean, mid_g_mean, exit_g_mean
+    """Measure how much of the car's observed combined lateral and longitudinal acceleration the
+    segment uses.
     """
     # Build lookup: corner_id -> (braking_segment, accel_segment)
     braking_segs: dict[int, TrackSegment] = {}
@@ -1285,15 +805,12 @@ def compute_g_utilization(
         if len(dist) < 10:
             continue
 
-        # Compute or use inline G
         if inline_gs is not None:
             inl_g = inline_gs[lap_idx]
         else:
-            # Derive longitudinal G from speed
             spd_ms = spd / 3.6
             # Estimate dt from distance differences and speed
             dd = np.diff(dist)
-            # Average speed between consecutive points
             avg_spd = (spd_ms[:-1] + spd_ms[1:]) / 2
             # Avoid division by zero
             safe_avg = np.where(avg_spd > 0.1, avg_spd, 0.1)
@@ -1329,9 +846,6 @@ def compute_g_utilization(
             total_g_max = float(np.max(complex_total_g))
 
             # Find the G hole: valley between braking peak and cornering peak.
-            # The braking peak is the max total G before the corner starts,
-            # the cornering peak is the max total G within the corner.
-            # The G hole is the minimum between these two peaks.
             corner_si = np.searchsorted(dist, corner.start_dist)
             corner_ei = np.searchsorted(dist, corner.end_dist, side="right")
 
@@ -1360,7 +874,6 @@ def compute_g_utilization(
             total_g_min_val = float(total_g[valley_min_idx])
             total_g_min_dist = float(dist[valley_min_idx])
 
-            # Define phase boundaries
             corner_len = corner.end_dist - corner.start_dist
             mid_half = 0.10 * corner_len
             apex = (

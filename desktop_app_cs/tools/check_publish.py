@@ -1,16 +1,5 @@
 #!/usr/bin/env python3
-"""Check that a NativeAOT publish of the analyzer contains exactly the files it should.
-
-    python3 desktop_app_cs/tools/check_publish.py <publish dir> <rid> [--graphics-beside]
-
-The executable carries the .NET runtime, the app and the libxrk/libibt parsers
-(static libraries, see Directory.Build.targets). A self-extracting publish
-(-p:InfernoSelfExtract=true, the default expectation here) also carries the
-graphics libraries Avalonia loads at run time, so the executable is the only
-file; with --graphics-beside those libraries are expected as files next to it.
-Debug symbols are ignored. Anything else (a parser DLL, a `runtimes/` folder,
-a stray data file) fails the check, as does a missing file.
-"""
+"""Check that a NativeAOT publish of the analyzer contains exactly the files it should."""
 
 from __future__ import annotations
 

@@ -29,16 +29,10 @@ from fontTools.subset import Options, Subsetter  # type: ignore[import-untyped]
 from fontTools.ttLib import TTFont  # type: ignore[import-untyped]
 from fontTools.varLib.instancer import instantiateVariableFont  # type: ignore[import-untyped]
 
-# The variable font at the last commit of google/fonts that changed it
-# (295d98a, 2022-11-03, "Noto Sans JP: Version 2.004-H2 added"), which is also
-# what main serves as of 2026-12-17: a fixed commit, so the file cannot change
-# under the build.
 SOURCE_FONT_URL = (
     "https://raw.githubusercontent.com/google/fonts/"
     "295d98a7a0c17c68f1341eaeea354e7960ea70d3/ofl/notosansjp/NotoSansJP%5Bwght%5D.ttf"
 )
-# SHA-256 of that file (9,589,900 bytes), read on 2026-12-17. A download or a
-# cached copy with any other digest is refused.
 SOURCE_FONT_SHA256 = "c2f3b4d463500a2ddcd3849cded1fceeb9fd6d1c32e6cbecd568453ba50fc68f"
 # A failed download (a 504 has been seen) is tried again after these pauses, in
 # seconds; each try gives up after DOWNLOAD_TIMEOUT seconds without an answer.
@@ -75,12 +69,7 @@ def collect_characters() -> str:
 
 
 def download_source_font() -> bytes:
-    """The source font's bytes, tried again after each pause in DOWNLOAD_PAUSES.
-
-    A try fails on a network error, an HTTP error or a digest that is not
-    SOURCE_FONT_SHA256 (a truncated or replaced file); the last failure ends
-    the build.
-    """
+    """The source font's bytes, tried again after each pause in DOWNLOAD_PAUSES."""
     tries = len(DOWNLOAD_PAUSES) + 1
     for attempt in range(1, tries + 1):
         print(f"  Downloading {SOURCE_FONT_URL} (try {attempt} of {tries})")

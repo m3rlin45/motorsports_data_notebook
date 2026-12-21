@@ -1,7 +1,4 @@
-"""High-level session analysis functions.
-
-Shared logic used by both CLI scripts and the MCP server.
-"""
+"""High-level session analysis functions."""
 
 from __future__ import annotations
 
@@ -38,25 +35,6 @@ def resolve_profile(
     log,
     profile_name: str | None = None,
 ) -> tuple[dict[str, str], "MotionRatios | None"]:
-    """Resolve channel names and motion ratios for a session.
-
-    Parameters
-    ----------
-    log : LogFile
-        Loaded telemetry session.
-    profile_name : str or None
-        Explicit profile name to use. If None, auto-detects from logger ID.
-
-    Returns
-    -------
-    tuple[dict[str, str], MotionRatios | None]
-        (channel_names, motion_ratios) tuple.
-
-    Raises
-    ------
-    ValueError
-        If an explicit profile name is given but not found.
-    """
     if profile_name:
         all_profiles = load_profile_definitions()
         profile = all_profiles.get(profile_name)
@@ -73,18 +51,6 @@ def resolve_profile(
 
 
 def load_and_merge_sessions(session_files: list[str]) -> tuple:  # (LogFile, Path)
-    """Load one or more session files, merging if multiple.
-
-    Parameters
-    ----------
-    session_files : list[str]
-        Paths to telemetry files. Multiple files are merged into one session.
-
-    Returns
-    -------
-    tuple[LogFile, Path]
-        (log, primary_path) — the loaded/merged session and the first file's path.
-    """
     session_paths = [Path(f) for f in session_files]
     for p in session_paths:
         if not p.exists():
@@ -110,28 +76,6 @@ def run_session_analysis(
     track_map: str | None = None,
     comparison_dir: str | None = None,
 ) -> SessionAnalysisResult:
-    """Run full session analysis and optionally generate images.
-
-    Parameters
-    ----------
-    session_files : list[str]
-        Paths to telemetry files. Multiple files are merged.
-    profile : str or None
-        Vehicle profile name (overrides auto-detect).
-    threshold : float
-        Top lap threshold multiplier (default: 1.03 = 3% slower).
-    session_num : int
-        Session number for the day (1-based).
-    track_map : str or None
-        If set, save a track map PNG to this path.
-    comparison_dir : str or None
-        If set, save corner comparison images to this directory.
-
-    Returns
-    -------
-    SessionAnalysisResult
-        Report and list of generated image paths.
-    """
     log, session_path = load_and_merge_sessions(session_files)
     channel_names, motion_ratios = resolve_profile(log, profile)
 
@@ -193,7 +137,6 @@ def run_session_analysis(
                 file=sys.stderr,
             )
 
-    # Track map
     if track_map and corners_raw and segments is not None:
         assert lat is not None and lon is not None and dist is not None
         try:
@@ -212,7 +155,6 @@ def run_session_analysis(
         except Exception as e:
             print(f"Warning: track map generation failed: {e}", file=sys.stderr)
 
-    # Corner comparison images
     if comparison_dir and corners_raw and segments is not None and top_lap_nums:
         try:
             new_paths = _generate_comparison_images(
@@ -235,10 +177,6 @@ def run_session_analysis(
 
 
 def _parse_aim_datetime(date_str: str, time_str: str) -> datetime | None:
-    """Parse AIM metadata date/time strings into a datetime.
-
-    AIM uses MM/DD/YYYY for dates and HH:MM:SS for times.
-    """
     if not date_str or not time_str:
         return None
     try:
@@ -251,28 +189,6 @@ def group_session_files(
     files: list[str],
     max_gap_minutes: float = 30.0,
 ) -> list[dict]:
-    """Group consecutive session files into logical sessions.
-
-    Files are grouped when they have the same driver, same venue,
-    and a time gap of less than max_gap_minutes between them.
-
-    Parameters
-    ----------
-    files : list[str]
-        Sorted list of file paths.
-    max_gap_minutes : float
-        Maximum time gap (in minutes) to consider files part of the
-        same session. Default: 30.
-
-    Returns
-    -------
-    list[dict]
-        Groups with metadata. Each group has:
-        - files: list of {path, start, laps} dicts
-        - gap_minutes: list of gaps between consecutive files in the group
-        - driver: driver name
-        - venue: venue name
-    """
     if not files:
         return []
 
@@ -334,11 +250,6 @@ def group_session_files(
     return groups
 
 
-# ---------------------------------------------------------------------------
-# Internal helpers
-# ---------------------------------------------------------------------------
-
-
 def _generate_comparison_images(
     log,
     report: "SessionReport",
@@ -370,10 +281,8 @@ def _generate_comparison_images(
     if not top_corners:
         return []
 
-    # Build corner lookup
     corner_by_id = {c.id: c for c in corners_raw}
 
-    # Determine channels to extract
     throttle_ch = channel_names.get("throttle", "")
     brake_ch = channel_names.get("brake", "")
     lat_ch = channel_names["gps_latitude"]
@@ -512,7 +421,6 @@ def _generate_comparison_images(
         if not per_lap_corner:
             continue
 
-        # Apex XY on best lap
         apex_xy = None
         if best_lap_num in per_lap_all:
             best_data = per_lap_all[best_lap_num]
@@ -531,7 +439,6 @@ def _generate_comparison_images(
             None,
         )
 
-        # Save input comparison
         inputs_path = str(out_dir / f"comparison_t{corner.id}_inputs.png")
         save_corner_comparison(
             per_lap_corner,
@@ -547,7 +454,6 @@ def _generate_comparison_images(
         )
         generated.append(inputs_path)
 
-        # Save corner map
         if per_lap_gps:
             map_path = str(out_dir / f"comparison_t{corner.id}_map.png")
             save_corner_map(

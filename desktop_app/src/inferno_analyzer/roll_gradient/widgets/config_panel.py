@@ -1,8 +1,4 @@
-"""Configuration panel for roll gradient channel names and track widths.
-
-Pot/wheel motion ratios are taken from the Suspension tab's config panel so
-there is a single place to set them.
-"""
+"""Configuration panel for roll gradient channel names and track widths."""
 
 from __future__ import annotations
 
@@ -40,17 +36,6 @@ class ConfigPanel(BaseConfigPanel):
         on_config_changed: Callable[[], None] | None = None,
         on_save_profile: Callable[[], None] | None = None,
     ) -> None:
-        """Initialize the config panel.
-
-        Parameters
-        ----------
-        parent : ctk.CTkFrame
-            Parent widget.
-        on_config_changed : callable, optional
-            Callback when any configuration value changes.
-        on_save_profile : callable, optional
-            Callback when Save Profile button is clicked.
-        """
         self._on_save_profile = on_save_profile
         super().__init__(
             parent,
@@ -62,12 +47,7 @@ class ConfigPanel(BaseConfigPanel):
         self._create_save_profile_btn()
         self._layout_widgets()
 
-    # ------------------------------------------------------------------
-    # Track width widgets
-    # ------------------------------------------------------------------
-
     def _create_track_widgets(self) -> None:
-        """Create track width entries (Session A) and the motion ratio note."""
         self.track_frame = ctk.CTkFrame(self)
         self.track_label = ctk.CTkLabel(
             self.track_frame,
@@ -109,7 +89,6 @@ class ConfigPanel(BaseConfigPanel):
         return self._track_labels_a
 
     def _create_save_profile_btn(self) -> None:
-        """Create the Save Profile button (placed in channels frame)."""
         self.save_profile_btn = ctk.CTkButton(
             self.channels_frame,
             text="Save Profile",
@@ -120,7 +99,6 @@ class ConfigPanel(BaseConfigPanel):
         )
 
     def _layout_widgets(self) -> None:
-        """Arrange all widgets in the panel."""
         self.title_label.pack(anchor="w", padx=5, pady=(2, 2))
 
         self.track_frame.pack(fill="x", padx=5, pady=2)
@@ -133,7 +111,6 @@ class ConfigPanel(BaseConfigPanel):
         self._pack_status()
 
     def _repack_track_grid(self) -> None:
-        """Re-grid the active session's track width labels/entries."""
         for widget in self.track_frame.winfo_children():
             widget.grid_forget()
 
@@ -147,13 +124,8 @@ class ConfigPanel(BaseConfigPanel):
         self.ratio_note.grid(row=2, column=0, columnspan=4, sticky="w", padx=2, pady=(1, 2))
 
     def _on_save_profile_click(self) -> None:
-        """Handle Save Profile button click."""
         if self._on_save_profile:
             self._on_save_profile()
-
-    # ------------------------------------------------------------------
-    # Track width getters
-    # ------------------------------------------------------------------
 
     @staticmethod
     def _widths_from_entries(entries: dict[str, ctk.CTkEntry]) -> TrackWidths | None:
@@ -182,10 +154,6 @@ class ConfigPanel(BaseConfigPanel):
             entries[axle].delete(0, "end")
             if widths is not None:
                 entries[axle].insert(0, f"{getattr(widths, attr):.0f}")
-
-    # ------------------------------------------------------------------
-    # Profile support
-    # ------------------------------------------------------------------
 
     def set_from_profile(self, profile: VehicleProfile) -> None:
         """Populate Session A fields from a VehicleProfile."""
@@ -233,12 +201,7 @@ class ConfigPanel(BaseConfigPanel):
             track_widths=self.get_track_widths_b(),
         )
 
-    # ------------------------------------------------------------------
-    # BaseConfigPanel hooks for per-session track widths
-    # ------------------------------------------------------------------
-
     def _create_b_extra(self) -> None:
-        """Create Session B track width entries, initialised from A."""
         self._track_entries_b = {}
         self._track_labels_b = {}
         for axle, _ in _TRACK_AXLES:
@@ -255,7 +218,6 @@ class ConfigPanel(BaseConfigPanel):
         self._repack_track_grid()
 
     def _copy_extra_a_to_b(self) -> None:
-        """Copy A track widths to B."""
         if self._track_entries_b is None:
             return
         for axle in self._track_entries_a:

@@ -1,14 +1,4 @@
-"""Dump the Python profile resolution results as a parity fixture for the C# port.
-
-Run from the repo root::
-
-    uv run python desktop_app_cs/tools/extract_profiles_fixture.py
-
-Writes ``desktop_app_cs/Tests/Fixtures/profiles.json`` with the builtin
-profiles as Python resolves them, plus lookup and vehicle-name cases, so the
-C# ``ProfileStore`` can be checked against the reference implementation.
-User profiles are excluded (the user config path is pointed at nothing).
-"""
+"""Dump the Python profile resolution results as a parity fixture for the C# port."""
 
 from __future__ import annotations
 

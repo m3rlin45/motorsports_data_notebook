@@ -1,8 +1,4 @@
-"""Corner detection and curvature analysis for race tracks.
-
-This module provides functions for detecting corners from GPS data using
-curvature analysis.
-"""
+"""Corner detection and curvature analysis for race tracks."""
 
 from dataclasses import dataclass
 from typing import Literal
@@ -13,30 +9,8 @@ import pandas as pd
 
 @dataclass
 class Corner:
-    """Represents a detected corner on a race track.
-
-    Attributes
-    ----------
-    id : int
-        Corner number (1-indexed).
-    name : str
-        Corner name (e.g., "Turn 1").
-    direction : Literal['L', 'R']
-        Turn direction: 'L' for left, 'R' for right.
-    start_idx : int
-        Array index where corner begins.
-    end_idx : int
-        Array index where corner ends.
-    start_dist : float
-        Distance along track where corner begins (meters).
-    end_dist : float
-        Distance along track where corner ends (meters).
-    apex_idx : int
-        Array index of the apex (maximum curvature point).
-    apex_dist : float
-        Distance along track of the apex (meters).
-    max_curvature : float
-        Maximum curvature value at apex (1/m).
+    """A corner numbered from one, with distances in metres. The apex is the index of maximum
+    curvature.
     """
 
     id: int
@@ -64,63 +38,22 @@ class Corner:
 
 
 def compute_lap_distance(timecodes, speed):
-    """
-    Compute cumulative distance traveled along the lap.
-
-    Integrates speed over time to compute distance at each point.
-
-    Parameters
-    ----------
-    timecodes : pandas.Series or array-like
-        Timestamps in milliseconds.
-    speed : pandas.Series or array-like
-        Speed values in m/s.
-
-    Returns
-    -------
-    numpy.ndarray
-        Cumulative distance in meters at each point.
-
-    Examples
-    --------
-    >>> distance_m = compute_lap_distance(lap_data['timecodes'], lap_data['GPS Speed'])
-    """
+    """Integrate speed in m/s over millisecond timestamps and return cumulative metres."""
     timecodes = pd.Series(timecodes)
     speed = pd.Series(speed)
 
-    # Convert timecodes to seconds from start
     time_s = (timecodes - timecodes.iloc[0]) / 1000.0
 
-    # Compute time deltas
     dt = time_s.diff().fillna(0)
 
-    # Integrate speed over time to get distance
     distance_m = (speed * dt).cumsum()
 
     return distance_m.values
 
 
 def gps_to_local_xy(lat, lon):
-    """
-    Convert GPS lat/lon to local XY coordinates in meters.
-
-    Uses a simple equirectangular projection centered on the track.
-
-    Parameters
-    ----------
-    lat : pandas.Series or array-like
-        Latitude values in degrees.
-    lon : pandas.Series or array-like
-        Longitude values in degrees.
-
-    Returns
-    -------
-    tuple of numpy.ndarray
-        (x, y) coordinates in meters relative to track center.
-
-    Examples
-    --------
-    >>> x, y = gps_to_local_xy(lap_data['GPS Latitude'], lap_data['GPS Longitude'])
+    """Project latitude and longitude in degrees to local east and north coordinates in metres,
+    centred on their mean.
     """
     lat = np.array(lat)
     lon = np.array(lon)
@@ -128,14 +61,11 @@ def gps_to_local_xy(lat, lon):
     lat_rad = np.radians(lat)
     lon_rad = np.radians(lon)
 
-    # Reference point (center of track)
     lat0 = np.radians(lat.mean())
     lon0 = np.radians(lon.mean())
 
-    # Earth radius in meters
     R = 6371000
 
-    # Convert to local XY (meters)
     x = R * (lon_rad - lon0) * np.cos(lat0)
     y = R * (lat_rad - lat0)
 
@@ -143,50 +73,21 @@ def gps_to_local_xy(lat, lon):
 
 
 def compute_curvature(x, y, pos_smooth_window=15, curv_smooth_window=30):
-    """
-    Compute curvature from XY coordinates.
-
-    Uses the formula: κ = (x'y'' - y'x'') / (x'^2 + y'^2)^(3/2)
-
-    Parameters
-    ----------
-    x : array-like
-        X position coordinates in meters.
-    y : array-like
-        Y position coordinates in meters.
-    pos_smooth_window : int, default=15
-        Rolling average window for position smoothing.
-    curv_smooth_window : int, default=30
-        Rolling average window for curvature output smoothing.
-
-    Returns
-    -------
-    tuple of numpy.ndarray
-        (curvature, signed_curvature, radius) where:
-        - curvature: Smoothed absolute curvature values (1/radius in 1/m)
-        - signed_curvature: Signed curvature (positive=left, negative=right)
-        - radius: Radius of curvature in meters (capped at 10000m for straights)
-
-    Examples
-    --------
-    >>> x, y = gps_to_local_xy(lat, lon)
-    >>> curvature, signed_curvature, radius = compute_curvature(x, y)
+    """Return absolute curvature, signed curvature (left positive), and radius in metres. Position and
+    curvature windows smooth GPS noise in separate passes.
     """
     x = np.array(x)
     y = np.array(y)
 
-    # Apply rolling average smoothing to positions
     if pos_smooth_window > 1:
         x_smooth = pd.Series(x).rolling(pos_smooth_window, center=True, min_periods=1).mean().values
         y_smooth = pd.Series(y).rolling(pos_smooth_window, center=True, min_periods=1).mean().values
     else:
         x_smooth, y_smooth = x, y
 
-    # First derivatives (velocity)
     dx = np.gradient(x_smooth)  # type: ignore[arg-type]
     dy = np.gradient(y_smooth)  # type: ignore[arg-type]
 
-    # Second derivatives (acceleration)
     ddx = np.gradient(dx)
     ddy = np.gradient(dy)
 
@@ -195,10 +96,8 @@ def compute_curvature(x, y, pos_smooth_window=15, curv_smooth_window=30):
     numerator_signed = dx * ddy - dy * ddx
     denominator = (dx**2 + dy**2) ** 1.5
 
-    # Avoid division by zero
     signed_curvature = np.where(denominator > 1e-10, numerator_signed / denominator, 0)
 
-    # Apply additional smoothing to curvature output to reduce GPS noise
     if curv_smooth_window > 1:
         signed_curvature = (
             pd.Series(signed_curvature)
@@ -207,10 +106,8 @@ def compute_curvature(x, y, pos_smooth_window=15, curv_smooth_window=30):
             .values  # type: ignore[assignment]
         )
 
-    # Absolute curvature
     curvature = np.abs(signed_curvature)
 
-    # Radius = 1/curvature (cap at 10000m for near-straight sections)
     radius = np.where(curvature > 1e-4, 1 / curvature, 10000)
     radius = np.clip(radius, 0, 10000)
 
@@ -226,48 +123,9 @@ def identify_corners(
     pos_smooth_window: int = 15,
     curv_smooth_window: int = 30,
 ) -> list[Corner]:
+    """Identify corners from GPS coordinates in degrees. The threshold is in inverse metres, and
+    nearby turns in the same direction merge across gaps shorter than min_gap metres.
     """
-    Identify corners from GPS latitude/longitude data.
-
-    This is a convenience function that performs all the steps needed to go from
-    raw GPS coordinates to detected corners:
-    1. Convert GPS to local XY coordinates
-    2. Compute curvature from XY positions
-    3. Identify corners from curvature
-
-    Parameters
-    ----------
-    lat : pandas.Series or array-like
-        Latitude values in degrees.
-    lon : pandas.Series or array-like
-        Longitude values in degrees.
-    threshold : float, default=0.006
-        Minimum curvature to consider as corner (1/m). 0.006 ≈ 167m radius.
-    min_corner_length : float, default=15
-        Minimum corner length in meters.
-    min_gap : float, default=80
-        Minimum gap between same-direction corners to keep them separate.
-        Corners closer than this with same direction will be merged.
-    pos_smooth_window : int, default=15
-        Rolling average window for position smoothing in curvature computation.
-    curv_smooth_window : int, default=30
-        Rolling average window for curvature output smoothing.
-
-    Returns
-    -------
-    list[Corner]
-        List of Corner dataclass instances.
-
-    Examples
-    --------
-    >>> corners = identify_corners(
-    ...     lat=lap_data['GPS Latitude'],
-    ...     lon=lap_data['GPS Longitude']
-    ... )
-    >>> for c in corners:
-    ...     print(f"{c.name} ({c.direction}): {c.start_dist:.0f}m - {c.end_dist:.0f}m")
-    """
-    # Step 1: Convert GPS to local XY coordinates
     lat = np.array(lat, dtype=np.float64)
     lon = np.array(lon, dtype=np.float64)
 
@@ -279,17 +137,14 @@ def identify_corners(
 
     x, y = gps_to_local_xy(lat, lon)
 
-    # Step 2: Compute distance along track
     dx = np.diff(x, prepend=x[0])
     dy = np.diff(y, prepend=y[0])
     distance = np.cumsum(np.sqrt(dx**2 + dy**2))
 
-    # Step 3: Compute curvature
     curvature, signed_curvature, _ = compute_curvature(
         x, y, pos_smooth_window=pos_smooth_window, curv_smooth_window=curv_smooth_window
     )
 
-    # Step 4: Identify corners from curvature
     return identify_corners_from_curvature(
         distance=distance,
         curvature=curvature,
@@ -303,51 +158,12 @@ def identify_corners(
 def identify_corners_from_curvature(
     distance, curvature, signed_curvature, threshold=0.006, min_corner_length=15, min_gap=80
 ) -> list[Corner]:
-    """
-    Identify corners where curvature exceeds threshold.
-
-    Uses signed curvature to separate corners that change direction (left vs right).
-    Same-direction corners within min_gap distance are merged.
-
-    Parameters
-    ----------
-    distance : array-like
-        Distance along track in meters.
-    curvature : array-like
-        Absolute curvature values (1/m).
-    signed_curvature : array-like
-        Signed curvature (positive=left, negative=right).
-    threshold : float, default=0.006
-        Minimum curvature to consider as corner (1/m). 0.006 ≈ 167m radius.
-    min_corner_length : float, default=15
-        Minimum corner length in meters.
-    min_gap : float, default=80
-        Minimum gap between same-direction corners to keep them separate.
-        Corners closer than this with same direction will be merged.
-
-    Returns
-    -------
-    list[Corner]
-        List of Corner dataclass instances.
-
-    Examples
-    --------
-    >>> corners = identify_corners_from_curvature(
-    ...     distance=lap_data['distance_m'].values,
-    ...     curvature=lap_data['curvature'].values,
-    ...     signed_curvature=lap_data['signed_curvature'].values
-    ... )
-    >>> for c in corners:
-    ...     print(f"{c.name} ({c.direction}): {c.start_dist:.0f}m - {c.end_dist:.0f}m")
-    """
     distance = np.array(distance)
     curvature = np.array(curvature)
     signed_curvature = np.array(signed_curvature)
 
-    # Find points above threshold
     in_corner = curvature > threshold
 
-    # Determine direction at each point (1=left, -1=right, 0=straight)
     direction = np.sign(signed_curvature)
 
     # Find corner boundaries (transitions) - split on direction change too
@@ -360,11 +176,9 @@ def identify_corners_from_curvature(
             current_dir = direction[i]
 
             if corner_start is None:
-                # Start new corner
                 corner_start = i
                 corner_direction = current_dir
             elif current_dir != corner_direction and current_dir != 0:
-                # Direction changed - end current corner and start new one
                 corner_end = i - 1
                 corner_length = distance[corner_end] - distance[corner_start]
 
@@ -385,12 +199,10 @@ def identify_corners_from_curvature(
                         )
                     )
 
-                # Start new corner with new direction
                 corner_start = i
                 corner_direction = current_dir
 
         elif corner_start is not None:
-            # Exited corner region
             corner_end = i - 1
             corner_length = distance[corner_end] - distance[corner_start]
 
@@ -413,7 +225,6 @@ def identify_corners_from_curvature(
             corner_start = None
             corner_direction = None
 
-    # Handle corner at end of lap
     if corner_start is not None:
         corner_end = len(distance) - 1
         corner_length = distance[corner_end] - distance[corner_start]
@@ -434,7 +245,6 @@ def identify_corners_from_curvature(
                 )
             )
 
-    # Merge corners that are too close together AND same direction
     merged_corners: list[Corner] = []
     for corner in corners:
         if (
@@ -442,7 +252,6 @@ def identify_corners_from_curvature(
             and (corner.start_dist - merged_corners[-1].end_dist) < min_gap
             and corner.direction == merged_corners[-1].direction
         ):
-            # Merge with previous corner (same direction and close)
             prev = merged_corners[-1]
             prev.end_dist = corner.end_dist
             prev.end_idx = corner.end_idx
@@ -451,7 +260,6 @@ def identify_corners_from_curvature(
                 prev.apex_idx = corner.apex_idx
                 prev.max_curvature = corner.max_curvature
         else:
-            # Create a copy of the corner
             merged_corners.append(
                 Corner(
                     id=corner.id,
@@ -467,7 +275,6 @@ def identify_corners_from_curvature(
                 )
             )
 
-    # Add corner numbers/names
     for i, corner in enumerate(merged_corners):
         corner.id = i + 1
         corner.name = f"Turn {i + 1}"

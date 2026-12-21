@@ -39,7 +39,6 @@ class StatsPanel(BaseStatsPanel):
         if result_b is not None:
             self._create_session_legend(self._scrollable, label_a, label_b)
 
-        # === Summary Statistics Table ===
         self._create_section_header(self._scrollable, "Summary Statistics")
 
         if result_b is not None:

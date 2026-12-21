@@ -1,8 +1,4 @@
-"""Channel extraction and lap filtering utilities.
-
-This module provides functions for finding best/top laps and extracting channel data
-using the session loader's filtering and resampling methods.
-"""
+"""Channel extraction and lap filtering utilities."""
 
 from __future__ import annotations
 
@@ -17,13 +13,7 @@ if TYPE_CHECKING:
 
 
 def _eligible_laps(laps: pd.DataFrame) -> pd.DataFrame:
-    """Keep positive durations for full laps and laps without a type.
-
-    Current AiM and iRacing parsers provide lap types, and load_session keeps
-    full laps by default. A cleaned table may lack types, including for
-    individual rows when merging tables with different schemas. Its first
-    and last rows are eligible by the same rule as every other row.
-    """
+    """Keep positive durations for full laps and laps without a type."""
     if "lap_time" not in laps:
         raise ValueError("Expected lap_time column in laps table")
 
@@ -55,30 +45,8 @@ def get_best_lap_channels(
     laps: pd.DataFrame,
     channel_names: list[str],
 ) -> tuple[pd.Series, dict[str, pa.Table]]:
-    """Extract best lap info and channels at their native timebases.
-
-    Uses filter_by_lap and select_channels for efficient
-    extraction without expensive merge operations.
-
-    Parameters
-    ----------
-    log : LogFile
-        The loaded log file with channels dict.
-    laps : pd.DataFrame
-        Loaded laps table with 'lap_time' (Timedelta) and 'num' columns.
-    channel_names : list[str]
-        Names of channels to extract.
-
-    Returns
-    -------
-    tuple[pd.Series, dict[str, pa.Table]]
-        (best_lap, channels) - best lap info and channel tables for that lap.
-        Each channel table has columns: 'timecodes' (int64) and the channel value.
-
-    Examples
-    --------
-    >>> best_lap, channels = get_best_lap_channels(log, laps, ["GPS Latitude", "GPS Longitude", "speed_kmh"])
-    >>> lat = channels["GPS Latitude"].column("GPS Latitude").to_numpy()
+    """Return the best eligible lap and Arrow channel tables at their native rates. Each table
+    contains timecodes and the named value column.
     """
     best_lap = get_best_lap(laps)
     lap_num = int(best_lap["num"])
@@ -87,27 +55,8 @@ def get_best_lap_channels(
 
 
 def get_top_laps(laps: pd.DataFrame, threshold_pct: float = 1.03) -> pd.DataFrame:
-    """Get laps within threshold percentage of best lap time.
-
-    Uses the same eligibility rule as get_best_lap. Returns an empty table
-    if no timed laps qualify.
-
-    Parameters
-    ----------
-    laps : pd.DataFrame
-        Laps table with 'lap_time' column (as Timedelta).
-    threshold_pct : float, default=1.03
-        Threshold as multiplier (e.g., 1.03 for within 103% of best).
-
-    Returns
-    -------
-    pd.DataFrame
-        DataFrame of qualifying laps.
-
-    Examples
-    --------
-    >>> top_laps = get_top_laps(laps, threshold_pct=1.03)
-    >>> print(f"Using {len(top_laps)} laps for analysis")
+    """Return eligible laps within the threshold multiplier of the best time (1.03 means 103%). Return
+    an empty table if none qualify.
     """
     eligible = _eligible_laps(laps)
     if eligible.empty:

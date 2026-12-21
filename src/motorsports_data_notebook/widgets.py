@@ -1,7 +1,4 @@
-"""Interactive widgets for motorsports data notebooks.
-
-This module provides Jupyter widgets for interactive data loading and analysis.
-"""
+"""Interactive widgets for motorsports data notebooks."""
 
 from typing import TYPE_CHECKING, Any
 
@@ -21,22 +18,6 @@ if TYPE_CHECKING:
 
 
 class FileUpload:
-    """Interactive file upload widget for Jupyter notebooks.
-
-    Provides a file upload interface with status feedback.
-    Falls back to a default file if no file is uploaded.
-
-    Parameters
-    ----------
-    default_file : str
-        Path to the default file to use if no file is uploaded.
-
-    Examples
-    --------
-    >>> file_upload = FileUpload("sample_data.xrz")
-    >>> file_upload.display()  # Shows upload widget with status
-    >>> log = aim_xrk(file_upload.get_file_data())  # Load the file
-    """
 
     def __init__(self, default_file: str) -> None:
         import ipywidgets as widgets
@@ -46,12 +27,10 @@ class FileUpload:
         self._uploaded_filename: str | None = None
         self._widgets = widgets
 
-        # Instruction label
         self._instruction = widgets.HTML(
             value="<b>📁 Upload your own .xrk/.xrz/.ibt file:</b> (or skip to use the sample data)"
         )
 
-        # Create the file upload widget
         self._upload_widget = widgets.FileUpload(
             accept=".xrk,.xrz,.ibt",
             multiple=False,
@@ -63,14 +42,11 @@ class FileUpload:
             value=f"<span style='color: #666;'>Using: {default_file} (default)</span>"
         )
 
-        # Set up callback for upload changes
         self._upload_widget.observe(self._on_upload, names="value")
 
-        # Container for layout
         self._container = widgets.VBox([self._instruction, self._upload_widget, self._status_label])
 
     def _on_upload(self, change: dict) -> None:  # type: ignore[type-arg]
-        """Handle file upload event."""
         if self._upload_widget.value:
             uploaded = self._upload_widget.value[0]
             self._uploaded_filename = uploaded["name"]
@@ -84,14 +60,6 @@ class FileUpload:
         display(self._container)
 
     def get_file_data(self) -> str | bytes:
-        """Get the file data to pass to aim_xrk.
-
-        Returns
-        -------
-        str or bytes
-            If a file was uploaded, returns the file content as bytes.
-            Otherwise, returns the default filename as a string.
-        """
         if self._uploaded_data is not None:
             return self._uploaded_data
         return self._default_file
@@ -106,13 +74,7 @@ def _format_picker_lap_time(lap_time: pd.Timedelta) -> str:
 
 
 def _build_lap_options(laps: pd.DataFrame) -> tuple[list[tuple[str, Any]], Any]:
-    """Build ``(label, index)`` dropdown options and the fastest lap's index.
-
-    Labels carry "out lap" / "in lap" annotations only when the ``lap_type``
-    column says so; the picker never infers them from a lap's position in the
-    table, because the real out/in laps are usually filtered out before the
-    table reaches the widget.
-    """
+    """Build ``(label, index)`` dropdown options and the fastest lap's index."""
     best = find_best_lap(laps)
     fastest_idx = best.name if best is not None else None
     options: list[tuple[str, Any]] = []
@@ -131,28 +93,6 @@ def _build_lap_options(laps: pd.DataFrame) -> tuple[list[tuple[str, Any]], Any]:
 
 
 class LapPicker:
-    """Dropdown widget for selecting a lap to analyze.
-
-    Provides a dropdown interface for lap selection with formatted lap times.
-    The fastest eligible lap is pre-selected by default. Out/in laps are
-    annotated when the laps table carries a ``lap_type`` column. If no timed
-    lap is eligible, the dropdown starts without a selection.
-
-    Parameters
-    ----------
-    laps : pd.DataFrame
-        Laps table with columns: 'num', 'start_time', 'end_time', 'lap_time'.
-        The 'lap_time' column should be a timedelta.
-
-    Examples
-    --------
-    >>> from motorsports_data_notebook.widgets import LapPicker, load_session
-    >>> log = load_session("sample.xrz")
-    >>> laps = log.laps.to_pandas()
-    >>> lap_picker = LapPicker(laps)
-    >>> lap_picker.display()
-    >>> selected_lap = lap_picker.get_selected_lap()
-    """
 
     def __init__(self, laps: pd.DataFrame) -> None:
         import ipywidgets as widgets
@@ -163,7 +103,6 @@ class LapPicker:
 
         options, fastest_idx = _build_lap_options(self._laps)
 
-        # Create dropdown widget
         self._dropdown = widgets.Dropdown(
             options=options,
             value=fastest_idx,
@@ -171,17 +110,13 @@ class LapPicker:
             style={"description_width": "auto"},
         )
 
-        # Status label showing current selection
         self._status_label = widgets.HTML(value=self._get_status_html())
 
-        # Update status when selection changes
         self._dropdown.observe(self._on_selection_change, names="value")
 
-        # Container for layout
         self._container = widgets.VBox([self._dropdown, self._status_label])
 
     def _validate_laps(self, laps: pd.DataFrame) -> None:
-        """Validate required columns exist in laps DataFrame."""
         required_columns = {"num", "start_time", "end_time", "lap_time"}
         missing = required_columns - set(laps.columns)
         if missing:
@@ -190,7 +125,6 @@ class LapPicker:
             raise ValueError("Laps DataFrame is empty")
 
     def _get_status_html(self) -> str:
-        """Generate status HTML for current selection."""
         idx = self._dropdown.value
         if idx is None:
             return "No eligible timed lap. Select a lap to analyze."
@@ -200,7 +134,6 @@ class LapPicker:
         return f"<span style='color: #666;'>Selected: Lap {lap_num} ({lap_time_str})</span>"
 
     def _on_selection_change(self, change: dict) -> None:  # type: ignore[type-arg]
-        """Handle dropdown selection change."""
         self._status_label.value = self._get_status_html()
 
     def display(self) -> None:
@@ -208,19 +141,6 @@ class LapPicker:
         display(self._container)
 
     def get_selected_lap(self) -> "pd.Series[Any]":
-        """Return the selected lap row.
-
-        Returns
-        -------
-        pd.Series
-            The row from the laps DataFrame corresponding to the selected lap.
-            Contains columns: 'num', 'start_time', 'end_time', 'lap_time'.
-
-        Raises
-        ------
-        ValueError
-            If no lap is selected.
-        """
         idx = self._dropdown.value
         if idx is None:
             raise ValueError("No lap selected")
@@ -228,62 +148,18 @@ class LapPicker:
         return result
 
     def update_laps(self, laps: pd.DataFrame) -> None:
-        """Update the lap picker with new laps data.
-
-        Parameters
-        ----------
-        laps : pd.DataFrame
-            New laps table with columns: 'num', 'start_time', 'end_time', 'lap_time'.
-        """
         self._validate_laps(laps)
         self._laps = laps.copy()
 
         options, fastest_idx = _build_lap_options(self._laps)
 
-        # Update dropdown
         self._dropdown.options = options
         self._dropdown.value = fastest_idx
 
-        # Update status
         self._status_label.value = self._get_status_html()
 
 
 class SessionPicker:
-    """Combined file upload, lap picker, and optional channel picker widget.
-
-    Provides a unified interface for uploading telemetry files, selecting
-    laps to analyze, and optionally configuring channel name mappings.
-    All components automatically update when a new file is uploaded.
-
-    Parameters
-    ----------
-    default_file : str
-        Path to the default file to use if no file is uploaded.
-    channel_mapping : dict[str, str], optional
-        Default channel name mapping. If provided, a channel picker section
-        is displayed allowing users to configure channel names with typeahead
-        autocomplete and validation. Keys are logical names (e.g., "throttle"),
-        values are default channel names (e.g., "PPS").
-    show_lap_picker : bool, default=True
-        Whether to show the lap selection dropdown. Set to False when lap
-        selection is handled externally (e.g., via get_top_laps).
-
-    Examples
-    --------
-    >>> from motorsports_data_notebook.widgets import SessionPicker
-    >>> session = SessionPicker(
-    ...     "sample.xrz",
-    ...     channel_mapping={
-    ...         "gps_latitude": "GPS Latitude",
-    ...         "throttle": "PPS",
-    ...         "brake": "BrakePress",
-    ...     }
-    ... )
-    >>> session.display()  # Shows file upload, lap picker, and channel picker
-    >>> log = session.get_log()
-    >>> selected_lap = session.get_selected_lap()
-    >>> CHANNEL_NAMES = session.get_channel_names()
-    """
 
     def __init__(
         self,
@@ -302,7 +178,6 @@ class SessionPicker:
         self._show_lap_picker = show_lap_picker
         self._tire_channel_mapping = tire_channel_mapping
 
-        # File upload section
         self._instruction = widgets.HTML(
             value="<b>Upload your own .xrk/.xrz/.ibt file:</b> (or use the sample data)"
         )
@@ -318,7 +193,6 @@ class SessionPicker:
             value=f"<span style='color: #666;'>Using: {default_file} (default)</span>"
         )
 
-        # Loading indicator
         self._loading_label = widgets.HTML(value="")
 
         # Lap picker section (initially hidden until file loads)
@@ -361,11 +235,9 @@ class SessionPicker:
                 ]
             )
 
-        # Set up callbacks
         self._upload_widget.observe(self._on_upload, names="value")
         self._lap_dropdown.observe(self._on_lap_change, names="value")
 
-        # Build layout
         layout_items = [
             self._instruction,
             self._upload_widget,
@@ -389,11 +261,9 @@ class SessionPicker:
 
         self._container = widgets.VBox(layout_items)
 
-        # Load default file
         self._load_file(default_file)
 
     def _load_file(self, file_data: str | bytes) -> None:
-        """Load a file and update the lap picker and channel picker."""
         self._loading_label.value = "<span style='color: #888;'>Loading session data...</span>"
         self._lap_dropdown.disabled = True
 
@@ -438,17 +308,6 @@ class SessionPicker:
             )
 
     def get_profile(self) -> "VehicleProfile | None":
-        """Return the vehicle profile resolved for the loaded session, if any.
-
-        Resolution uses the logger ID plus the vehicle name (file metadata or
-        Race Studio file name), so a logger shared between cars resolves to
-        the right car's channel names and motion ratios.
-
-        Returns
-        -------
-        VehicleProfile | None
-            The matching profile, or None if no file is loaded or no profile matches.
-        """
         if self._log is None:
             return None
         from .profiles import get_profile_for_log
@@ -456,7 +315,6 @@ class SessionPicker:
         return get_profile_for_log(self._log)
 
     def _update_channel_picker(self) -> None:
-        """Update the channel picker with available channels from loaded log."""
         if self._log is not None:
             available_channels = list(self._log.channels.keys())
             if self._channel_picker is not None:
@@ -465,7 +323,6 @@ class SessionPicker:
                 self._tire_picker.update_available_channels(available_channels)
 
     def _update_lap_dropdown(self) -> None:
-        """Update the lap dropdown with current laps data."""
         if self._laps is None or len(self._laps) == 0:
             self._lap_dropdown.options = []
             self._lap_dropdown.disabled = True
@@ -474,16 +331,13 @@ class SessionPicker:
 
         options, fastest_idx = _build_lap_options(self._laps)
 
-        # Update dropdown
         self._lap_dropdown.options = options
         self._lap_dropdown.value = fastest_idx
         self._lap_dropdown.disabled = False
 
-        # Update status
         self._update_lap_status()
 
     def _update_lap_status(self) -> None:
-        """Update the lap status label."""
         if self._laps is None or self._laps.empty:
             return
         idx = self._lap_dropdown.value
@@ -498,7 +352,6 @@ class SessionPicker:
         )
 
     def _on_upload(self, change: dict) -> None:  # type: ignore[type-arg]
-        """Handle file upload event."""
         if self._upload_widget.value:
             uploaded = self._upload_widget.value[0]
             filename = uploaded["name"]
@@ -508,11 +361,9 @@ class SessionPicker:
                 f"<span style='color: green;'><b>✓ Using:</b> {filename}</span>"
             )
 
-            # Load the new file and update lap picker
             self._load_file(file_data)
 
     def _on_lap_change(self, change: dict) -> None:  # type: ignore[type-arg]
-        """Handle lap selection change."""
         self._update_lap_status()
 
     def display(self) -> None:
@@ -520,54 +371,16 @@ class SessionPicker:
         display(self._container)
 
     def get_log(self) -> "LogFile":
-        """Return the loaded LogFile.
-
-        Returns
-        -------
-        LogFile
-            The loaded and enriched LogFile object.
-
-        Raises
-        ------
-        RuntimeError
-            If no file has been loaded successfully.
-        """
         if self._log is None:
             raise RuntimeError("No session loaded. Upload a file first.")
         return self._log
 
     def get_laps(self) -> pd.DataFrame:
-        """Return the laps DataFrame.
-
-        Returns
-        -------
-        pd.DataFrame
-            The laps table with columns: 'num', 'start_time', 'end_time', 'lap_time'.
-
-        Raises
-        ------
-        RuntimeError
-            If no file has been loaded successfully.
-        """
         if self._laps is None:
             raise RuntimeError("No session loaded. Upload a file first.")
         return self._laps.copy()
 
     def get_selected_lap(self) -> "pd.Series[Any]":
-        """Return the selected lap row.
-
-        Returns
-        -------
-        pd.Series
-            The row from the laps DataFrame corresponding to the selected lap.
-
-        Raises
-        ------
-        RuntimeError
-            If no file has been loaded successfully.
-        ValueError
-            If no lap is selected.
-        """
         if self._laps is None:
             raise RuntimeError("No session loaded. Upload a file first.")
         idx = self._lap_dropdown.value
@@ -577,20 +390,6 @@ class SessionPicker:
         return result
 
     def get_channel_names(self) -> dict[str, str]:
-        """Return the configured channel name mapping.
-
-        Merges the regular channel picker and tire channel picker mappings.
-
-        Returns
-        -------
-        dict[str, str]
-            Dictionary mapping logical channel names to configured channel names.
-
-        Raises
-        ------
-        RuntimeError
-            If no channel_mapping was provided during initialization.
-        """
         if self._channel_picker is None and self._tire_picker is None:
             raise RuntimeError(
                 "No channel_mapping provided. "
@@ -604,18 +403,6 @@ class SessionPicker:
         return result
 
     def get_file_type(self) -> str:
-        """Return the file type of the loaded session.
-
-        Returns
-        -------
-        str
-            ``"aim"`` for AIM XRK/XRZ files, ``"ibt"`` for iRacing IBT files.
-
-        Raises
-        ------
-        RuntimeError
-            If no file has been loaded successfully.
-        """
         if self._log is None:
             raise RuntimeError("No session loaded. Upload a file first.")
         from .profiles import is_iracing_session
@@ -624,40 +411,6 @@ class SessionPicker:
 
 
 class ChannelPicker:
-    """Interactive widget for configuring channel name mappings with validation.
-
-    Provides a form-based interface for mapping logical channel names (e.g., "throttle")
-    to actual channel names in the telemetry data (e.g., "PPS"). Features typeahead
-    autocomplete and visual validation feedback for unmatched channels.
-
-    Parameters
-    ----------
-    default_mapping : dict[str, str]
-        Dictionary mapping logical channel names to default channel names.
-        Keys are logical names (e.g., "throttle"), values are default channel
-        names (e.g., "PPS").
-    available_channels : list[str]
-        List of available channel names in the current log file. Used for
-        autocomplete suggestions and validation.
-
-    Examples
-    --------
-    >>> from motorsports_data_notebook.widgets import SessionPicker, ChannelPicker
-    >>> session = SessionPicker("sample.xrz")
-    >>> session.display()
-    >>> log = session.get_log()
-    >>> channel_picker = ChannelPicker(
-    ...     default_mapping={
-    ...         "gps_latitude": "GPS Latitude",
-    ...         "gps_longitude": "GPS Longitude",
-    ...         "throttle": "PPS",
-    ...         "brake": "BrakePress",
-    ...     },
-    ...     available_channels=list(log.channels.keys()),
-    ... )
-    >>> channel_picker.display()
-    >>> CHANNEL_NAMES = channel_picker.get_channel_names()
-    """
 
     def __init__(self, default_mapping: dict[str, str], available_channels: list[str]) -> None:
         import ipywidgets as widgets
@@ -666,21 +419,17 @@ class ChannelPicker:
         self._default_mapping = default_mapping.copy()
         self._available_channels = sorted(available_channels)
 
-        # Create header
         self._header = widgets.HTML(value="<b>Channel Configuration</b>")
 
-        # Create a row for each channel mapping
         self._comboboxes: dict[str, "widgets.Combobox"] = {}
         self._status_labels: dict[str, "widgets.HTML"] = {}
         self._rows: list["widgets.HBox"] = []
 
         for logical_name, default_value in default_mapping.items():
-            # Label for the channel
             label = widgets.HTML(
                 value=f"<span style='font-family: monospace; width: 150px; display: inline-block;'>{logical_name}:</span>"
             )
 
-            # Combobox with autocomplete
             combobox = widgets.Combobox(
                 value=default_value,
                 options=self._available_channels,
@@ -690,24 +439,18 @@ class ChannelPicker:
             )
             self._comboboxes[logical_name] = combobox
 
-            # Status indicator
             status = widgets.HTML(value="")
             self._status_labels[logical_name] = status
 
-            # Observe changes
             combobox.observe(self._on_change, names="value")
 
-            # Create row
             row = widgets.HBox([label, combobox, status])
             self._rows.append(row)
 
-        # Summary label
         self._summary = widgets.HTML(value="")
 
-        # Container
         self._container = widgets.VBox([self._header] + self._rows + [self._summary])
 
-        # Initial validation
         self._update_validation()
 
     def _on_change(self, change: dict) -> None:  # type: ignore[type-arg]
@@ -715,7 +458,6 @@ class ChannelPicker:
         self._update_validation()
 
     def _update_validation(self) -> None:
-        """Update validation status for all channels."""
         unmatched = self.get_unmatched_channels()
 
         for logical_name, combobox in self._comboboxes.items():
@@ -731,7 +473,6 @@ class ChannelPicker:
                     "<span style='color: red; margin-left: 10px;'>&#10007; Not found</span>"
                 )
 
-        # Update summary
         if len(unmatched) == 0:
             self._summary.value = (
                 "<span style='color: green; margin-top: 10px; display: block;'>"
@@ -748,24 +489,9 @@ class ChannelPicker:
         display(self._container)
 
     def get_channel_names(self) -> dict[str, str]:
-        """Get the current channel name mapping.
-
-        Returns
-        -------
-        dict[str, str]
-            Dictionary mapping logical channel names to configured channel names.
-        """
         return {logical_name: combobox.value for logical_name, combobox in self._comboboxes.items()}
 
     def get_unmatched_channels(self) -> list[str]:
-        """Get list of logical channel names with unmatched values.
-
-        Returns
-        -------
-        list[str]
-            List of logical channel names whose values are not in the
-            available channels list.
-        """
         unmatched = []
         for logical_name, combobox in self._comboboxes.items():
             if combobox.value not in self._available_channels:
@@ -773,69 +499,22 @@ class ChannelPicker:
         return unmatched
 
     def set_channel_values(self, channel_names: dict[str, str]) -> None:
-        """Set channel values from a mapping (e.g. from a vehicle profile).
-
-        Only updates channels that exist in the picker; ignores unknown keys.
-
-        Parameters
-        ----------
-        channel_names : dict[str, str]
-            Mapping of logical channel names to channel values.
-        """
         for logical_name, value in channel_names.items():
             if logical_name in self._comboboxes:
                 self._comboboxes[logical_name].value = value
         self._update_validation()
 
     def update_available_channels(self, available_channels: list[str]) -> None:
-        """Update the list of available channels.
-
-        Parameters
-        ----------
-        available_channels : list[str]
-            New list of available channel names.
-        """
         self._available_channels = sorted(available_channels)
         for combobox in self._comboboxes.values():
             combobox.options = self._available_channels
         self._update_validation()
 
     def is_valid(self) -> bool:
-        """Check if all channels are matched.
-
-        Returns
-        -------
-        bool
-            True if all configured channel names are found in available channels.
-        """
         return len(self.get_unmatched_channels()) == 0
 
 
 class TireChannelPicker:
-    """Interactive 2x2 grid widget for configuring tire temperature channel mappings.
-
-    Renders tire temp channels in a 4-quadrant layout (FL top-left, FR top-right,
-    RL bottom-left, RR bottom-right), with a configurable number of sensors per corner.
-
-    Parameters
-    ----------
-    default_mapping : dict[str, list[str]]
-        Default channel names per corner. Keys are "FL", "FR", "RL", "RR",
-        values are lists of channel names (e.g. ``["FL_Ch1", ..., "FL_Ch8"]``).
-    available_channels : list[str]
-        List of available channel names for autocomplete and validation.
-
-    Examples
-    --------
-    >>> picker = TireChannelPicker(
-    ...     {"FL": ["FL_Ch1", "FL_Ch2"], "FR": ["FR_Ch1", "FR_Ch2"],
-    ...      "RL": ["RL_Ch1", "RL_Ch2"], "RR": ["RR_Ch1", "RR_Ch2"]},
-    ...     available_channels=["FL_Ch1", "FL_Ch2", "FR_Ch1", "FR_Ch2",
-    ...                         "RL_Ch1", "RL_Ch2", "RR_Ch1", "RR_Ch2"],
-    ... )
-    >>> picker.display()
-    >>> channel_names = picker.get_channel_names()
-    """
 
     _CORNERS = ["FL", "FR", "RL", "RR"]
     _CORNER_LABELS = {
@@ -858,7 +537,6 @@ class TireChannelPicker:
         self._corner_combos: dict[str, list["widgets.Combobox"]] = {}
         self._corner_statuses: dict[str, list["widgets.HTML"]] = {}
 
-        # Build per-corner widgets
         corner_boxes: dict[str, "widgets.VBox"] = {}
         for corner in self._CORNERS:
             channel_list = default_mapping.get(corner, [])
@@ -895,7 +573,6 @@ class TireChannelPicker:
         # Store corner VBox references for later replacement
         self._corner_boxes = corner_boxes
 
-        # Arrange in 2x2 grid
         self._top_row = widgets.HBox(
             [corner_boxes["FL"], corner_boxes["FR"]],
             layout=widgets.Layout(gap="20px"),
@@ -944,13 +621,6 @@ class TireChannelPicker:
         display(self._container)
 
     def get_channel_names(self) -> dict[str, str]:
-        """Get the current tire channel mapping.
-
-        Returns
-        -------
-        dict[str, str]
-            Mapping from canonical keys (``tire_temp_fl_1``, etc.) to channel names.
-        """
         result: dict[str, str] = {}
         for corner in self._CORNERS:
             key_prefix = f"tire_temp_{self._CORNER_KEYS[corner]}"
@@ -959,21 +629,10 @@ class TireChannelPicker:
         return result
 
     def set_channel_values(self, channel_names: dict[str, str]) -> None:
-        """Set channel values from a profile mapping, adjusting sensor count.
-
-        Dynamically adds or removes sensor rows per corner to match the
-        number of ``tire_temp_{corner}_{n}`` keys in the profile.
-
-        Parameters
-        ----------
-        channel_names : dict[str, str]
-            Mapping with ``tire_temp_fl_1``, ``tire_temp_fr_2``, etc. keys.
-        """
         import ipywidgets as widgets
 
         for corner in self._CORNERS:
             key_prefix = f"tire_temp_{self._CORNER_KEYS[corner]}"
-            # Collect profile values for this corner
             profile_channels: list[str] = []
             n = 1
             while f"{key_prefix}_{n}" in channel_names:
@@ -1034,13 +693,6 @@ class TireChannelPicker:
         self._update_validation()
 
     def update_available_channels(self, available_channels: list[str]) -> None:
-        """Update the list of available channels for autocomplete.
-
-        Parameters
-        ----------
-        available_channels : list[str]
-            New list of available channel names.
-        """
         self._available_channels = sorted(available_channels)
         for corner in self._CORNERS:
             for combo in self._corner_combos[corner]:

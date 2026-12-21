@@ -25,17 +25,6 @@ class ChartView(ctk.CTkFrame):
         on_map_toggle: Callable[[bool], None] | None = None,
         on_stats_click: Callable[[], None] | None = None,
     ) -> None:
-        """Initialize the chart view.
-
-        Parameters
-        ----------
-        parent : ctk.CTk | ctk.CTkFrame
-            Parent widget.
-        on_map_toggle : Callable[[bool], None], optional
-            Callback when map button is toggled.
-        on_stats_click : Callable[[], None], optional
-            Callback when statistics button is clicked.
-        """
         super().__init__(parent)
 
         self._figure: Figure | None = None
@@ -55,7 +44,6 @@ class ChartView(ctk.CTkFrame):
         self._create_widgets()
 
     def _create_widgets(self) -> None:
-        """Create the matplotlib canvas."""
         plt.style.use("dark_background")
 
         self._figure = Figure(figsize=(10, 7), dpi=self._dpi)
@@ -64,11 +52,9 @@ class ChartView(ctk.CTkFrame):
         self._canvas = FigureCanvasTkAgg(self._figure, master=self)
         self._canvas.draw()
 
-        # Toolbar frame
         toolbar_frame = ctk.CTkFrame(self)
         toolbar_frame.pack(side="top", fill="x")
 
-        # Statistics button
         self._stats_btn = ctk.CTkButton(
             toolbar_frame,
             text="Statistics",
@@ -106,7 +92,6 @@ class ChartView(ctk.CTkFrame):
         self._stats_btn.configure(text=text)
 
     def _toggle_map(self) -> None:
-        """Toggle track map view."""
         self._is_map = not self._is_map
         if self._is_map:
             self._map_btn.configure(text="Charts")
@@ -122,7 +107,6 @@ class ChartView(ctk.CTkFrame):
         return self._is_map
 
     def _show_placeholder(self) -> None:
-        """Show placeholder text."""
         assert self._figure is not None
         assert self._canvas is not None
         self._figure.clear()
@@ -158,14 +142,6 @@ class ChartView(ctk.CTkFrame):
         self._show_placeholder()
 
     def _setup_hover(self) -> None:
-        """Set up hover overlays based on figure layout.
-
-        - 3 axes (detail view): crosshair cursor with distance label
-        - 2 axes (summary view): tooltip with box plot stats
-
-        Draws directly on the tkinter canvas to avoid interfering
-        with matplotlib layout and rendering.
-        """
         self._teardown_hover()
         assert self._figure is not None
         assert self._canvas is not None
@@ -184,7 +160,6 @@ class ChartView(ctk.CTkFrame):
         self._hover_bound = True
 
     def _teardown_hover(self) -> None:
-        """Remove hover overlays and disconnect events."""
         if self._hover_bound and self._canvas is not None:
             tk_widget = self._canvas.get_tk_widget()
             tk_widget.unbind("<Motion>")
@@ -205,7 +180,6 @@ class ChartView(ctk.CTkFrame):
         self._tk_items.clear()
 
     def _on_tk_motion(self, event) -> None:
-        """Handle mouse motion on tk canvas."""
         self._clear_tk_items()
 
         if self._crosshair_axes:
@@ -214,14 +188,11 @@ class ChartView(ctk.CTkFrame):
             self._draw_tooltip(event)
 
     def _draw_crosshair(self, event) -> None:
-        """Draw crosshair cursor for detail view (3-axes)."""
         if self._figure is None or self._canvas is None:
             return
 
         tk_widget = self._canvas.get_tk_widget()
 
-        # Convert tk coords to matplotlib display coords
-        # tk: y=0 at top; matplotlib: y=0 at bottom
         fig_h = self._figure.bbox.height
         display_x = event.x
         display_y = fig_h - event.y
@@ -236,7 +207,6 @@ class ChartView(ctk.CTkFrame):
         if target_ax is None:
             return
 
-        # Get data x coordinate
         data_x, _ = target_ax.transData.inverted().transform((display_x, display_y))
 
         # Check x is within axes limits
@@ -277,7 +247,6 @@ class ChartView(ctk.CTkFrame):
         self._tk_items.append(item)
 
     def _draw_tooltip(self, event) -> None:
-        """Draw tooltip for summary box plot view (2-axes)."""
         if self._figure is None or self._canvas is None:
             return
 
@@ -300,7 +269,6 @@ class ChartView(ctk.CTkFrame):
         if not tooltip_data:
             return
 
-        # Get data x coordinate
         data_x, _ = target_ax.transData.inverted().transform((display_x, display_y))
 
         # Find nearest box position within snap distance
@@ -323,7 +291,6 @@ class ChartView(ctk.CTkFrame):
         tip_x = event.x + 15
         tip_y = event.y - 10
 
-        # Draw background rectangle and text
         item_text = tk_widget.create_text(
             tip_x,
             tip_y,
@@ -347,7 +314,6 @@ class ChartView(ctk.CTkFrame):
                 fill="#2b2b2b",
                 outline="#555555",
             )
-            # Move background behind text
             tk_widget.tag_lower(item_bg, item_text)
             self._tk_items.append(item_bg)
 
