@@ -76,16 +76,10 @@
           <div id="add-question" hidden>
             <label for="add-name">Name (optional)</label>
             <input id="add-name" type="text" autocomplete="off" maxlength="60">
-            <button id="add-create" type="button" aria-haspopup="dialog" aria-controls="add-verification">Create passkey</button>
+            <button id="add-confirm" type="button" disabled>Verify identity with existing key</button>
             <button id="add-make" type="button" hidden>Save passkey</button>
             <p id="add-retry" class="problem" role="alert" hidden></p>
             <button id="add-keep" type="button" class="begin">Cancel</button>
-            <dialog id="add-verification" aria-labelledby="add-verification-title">
-              <h2 id="add-verification-title">Verify it’s you</h2>
-              <p id="add-verification-problem" class="problem" role="alert" hidden></p>
-              <button id="add-confirm" type="button" disabled>Verify identity with existing key</button>
-              <button id="add-verification-cancel" type="button" class="begin" autofocus>Cancel</button>
-            </dialog>
           </div>
           <p id="adding-wait" hidden>Working…</p>
         </section>

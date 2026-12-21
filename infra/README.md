@@ -1234,9 +1234,10 @@ while the 14 days run (below). Its rows stay until the purge.
   deletion of either (below).
 - **Several passkeys** (#434 B2). "Your passkeys" lists each by its name ("Unnamed passkey"
   where none), when it was added and when it was last used; "10 of 10" shows only at ten, and
-  **Add additional passkey** is unavailable then. It opens the optional name and **Create passkey**,
-  which opens a verification dialog. **Verify identity with existing key** uses the usual browser
-  or password manager flow. After verification, **Save passkey** offers the usual save options.
+  **Add additional passkey** is unavailable then. It opens an inline form with an optional name and
+  **Verify identity with existing key**. That button opens the browser or password manager prompt.
+  If verification stops, the person can retry without retyping the name. After verification,
+  **Save passkey** offers the usual save options.
   If the attempt ends without a credential, the button changes to
   **Try another device**, with any retry error below it. Pressing the button opens the browser's
   WebAuthn chooser using security-key and phone hints. The browser controls which options appear.

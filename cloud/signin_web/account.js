@@ -893,84 +893,88 @@ removeKeep.addEventListener("click", closeRemove);
 // --- Adding one ---------------------------------------------------------------------------------
 
 const addName = document.getElementById("add-name");
-const addCreate = document.getElementById("add-create");
-const addVerification = document.getElementById("add-verification");
-const addVerificationCancel = document.getElementById("add-verification-cancel");
+const addButton = document.getElementById("add");
 const addConfirm = document.getElementById("add-confirm");
 const addMake = document.getElementById("add-make");
 const addKeep = document.getElementById("add-keep");
 let adding = null; // { shown }: the question is open, and the address it was opened under
+let verifying = null; // the draft and view captured when verification starts
 let making = null; // the new passkey's ceremony and whether to use the browser's device chooser
 
 const adder = keepCeremony({
   button: addConfirm,
-  open: () => (addVerification.open ? open() : Promise.resolve(null)),
+  open: () => (adding !== null && making === null ? open() : Promise.resolve(null)),
   ready() {},
   refused() {
-    showAddVerificationProblem(messages.unavailable);
+    if (adding !== null) {
+      showAddRetry(messages.unavailable);
+    }
   },
   failed(error) {
-    showAddVerificationProblem(beginFailure(error, messages.unavailable));
+    if (adding !== null) {
+      showAddRetry(beginFailure(error, messages.unavailable));
+    }
   },
-  report: showAddVerificationProblem,
+  check() {
+    if (adding === null || making !== null || !sameAccountView(activeView)) {
+      return messages.ended;
+    }
+    return keptName(addName.value) === null ? messages.badName : null;
+  },
+  report(message) {
+    if (adding !== null && (verifying === null || currentAddVerification())) {
+      showAddRetry(message);
+    }
+  },
   busy(busy) {
-    addVerificationCancel.disabled = busy;
+    if (!busy) {
+      const retry = currentAddVerification() && making === null;
+      verifying = null;
+      addButton.disabled = false;
+      addKeep.disabled = false;
+      addName.disabled = making !== null;
+      show("adding-wait", false);
+      if (retry) {
+        (addConfirm.disabled ? addName : addConfirm).focus?.();
+      }
+    }
   },
   ask(options) {
+    verifying = { draft: adding, name: keptName(addName.value) ?? "", view: activeView };
+    addButton.disabled = true;
+    addKeep.disabled = true;
+    addName.disabled = true;
+    show("adding-wait", true);
     return navigator.credentials.get({ publicKey: requestOptions(options) });
   },
   answer: beginAdding,
-  messages,
+  messages: {
+    ...messages,
+    pressAgain: "Select Verify identity with existing key again.",
+  },
 });
 
-document.getElementById("add").addEventListener("click", () => {
+function currentAddVerification() {
+  return verifying !== null && adding === verifying.draft && sameAccountView(verifying.view);
+}
+
+addButton.addEventListener("click", () => {
+  if (verifying !== null || !sameAccountView(activeView)) {
+    return;
+  }
   closeQuestions();
   said(null);
   adding = { shown: document.getElementById("address").textContent };
   making = null;
   addName.value = "";
+  addName.disabled = false;
   addKeep.disabled = false;
   show("add", false);
-  show("add-create", true);
+  show("add-confirm", true);
   show("add-make", false);
   show("add-question", true);
   addName.focus?.();
-});
-
-addCreate.addEventListener("click", () => {
-  if (adding === null || making !== null || addVerification.open) {
-    return;
-  }
-  if (keptName(addName.value) === null) {
-    showAddRetry(messages.badName);
-    addName.focus?.();
-    return;
-  }
-  showAddRetry(null);
-  addVerification.showModal();
-  showAddVerificationProblem(null);
   adder.renew();
-});
-
-function showAddVerificationProblem(message) {
-  if (addVerification.open) {
-    document.getElementById("add-verification-problem").textContent = message ?? "";
-    show("add-verification-problem", message !== null);
-  }
-}
-
-function cancelAddVerification() {
-  if (!addVerificationCancel.disabled) {
-    addVerification.close();
-    adder.renew();
-    addCreate.focus?.();
-  }
-}
-
-addVerificationCancel.addEventListener("click", cancelAddVerification);
-addVerification.addEventListener("cancel", (event) => {
-  event.preventDefault();
-  cancelAddVerification();
 });
 
 function closeAdd() {
@@ -979,9 +983,6 @@ function closeAdd() {
   }
   adding = null;
   making = null;
-  if (addVerification.open) {
-    addVerification.close();
-  }
   adder.renew();
   showAddRetry(null);
   addName.value = "";
@@ -990,43 +991,42 @@ function closeAdd() {
   show("add", true);
 }
 
-addKeep.addEventListener("click", closeAdd);
+addKeep.addEventListener("click", () => {
+  if (verifying === null) {
+    closeAdd();
+    addButton.focus?.();
+  }
+});
 
 // This account's passkey once more: a fresh pass, then the ceremony for the new passkey.
 async function beginAdding(used, credential) {
-  const asked = adding;
-  if (asked === null) {
+  if (!currentAddVerification()) {
     return;
   }
-  const name = keptName(addName.value) ?? "";
-  addKeep.disabled = true;
-  show("adding-wait", true);
-  const view = activeView;
-  const fresh = await taken(used, credential, asked.shown);
-  if (adding !== asked || !sameAccountView(view)) {
+  const { draft, name, view } = verifying;
+  const fresh = await taken(used, credential, draft.shown);
+  if (!currentAddVerification()) {
     return;
   }
   if (fresh.pass === undefined) {
-    show("adding-wait", false);
-    addKeep.disabled = false;
-    showAddVerificationProblem(fresh.message);
+    const message = fresh.message === messages.notSignedIn
+      ? "We couldn't verify that passkey. Try again."
+      : fresh.message;
+    showAddRetry(message);
     adder.renew();
     return;
   }
   const begun = await posted("/api/account/passkeys/begin", {
     pass: fresh.pass,
-    address: asked.shown,
+    address: draft.shown,
     name: name === "" ? null : name,
   });
-  if (adding !== asked || !sameAccountView(view)) {
+  if (!currentAddVerification()) {
     return;
   }
-  show("adding-wait", false);
-  addKeep.disabled = false;
   if (begun !== null && begun.status === 200) {
     making = { ceremony: begun.body.ceremony, options: begun.body.options, pass: fresh.pass, name, view, at: Date.now(), anotherDevice: false };
-    addVerification.close();
-    show("add-create", false);
+    show("add-confirm", false);
     addMake.textContent = "Save passkey";
     addMake.disabled = false;
     show("add-make", true);

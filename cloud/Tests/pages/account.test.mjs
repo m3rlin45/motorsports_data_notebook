@@ -18,13 +18,6 @@ function node(tag, attributes = "") {
   return {
     tag,
     hidden: /\shidden\b/.test(attributes),
-    open: false,
-    showModal() {
-      this.open = true;
-    },
-    close() {
-      this.open = false;
-    },
     disabled: false,
     textContent: "",
     value: "",
@@ -356,7 +349,7 @@ test("revocation during the device prompt prevents an old Account tab from savin
   }, { create: () => pending });
   page.found.get("add").fire("click");
   await settle();
-  await verifyAdd(page);
+  page.found.get("add-confirm").fire("click");
   await settle();
   page.found.get("add-make").fire("click");
   assert.equal(page.created.length, 1);
@@ -919,63 +912,85 @@ async function adding(answers, name = "  Spare key ", more = {}) {
   return page;
 }
 
-async function verifyAdd(page) {
-  page.found.get("add-create").fire("click");
-  await settle();
-  if (page.found.get("add-verification").open) {
-    page.found.get("add-confirm").fire("click");
-  }
-}
-
-test("Create passkey opens a modal that can be dismissed without verification", async () => {
+test("adding a passkey opens the inline form without verification and Cancel discards the name", async () => {
   const page = await adding({});
-  const create = page.found.get("add-create");
-  const dialog = page.found.get("add-verification");
-  assert.equal(dialog.tag, "dialog");
-  assert.equal(dialog.open, false);
-
-  create.fire("click");
-  await settle();
-  assert.equal(dialog.open, true);
+  assert.equal(page.shown("add-question"), true);
+  assert.equal(page.shown("add-confirm"), true);
+  assert.equal(page.shown("add-make"), false);
+  assert.equal(page.found.get("add-name").focusCount, 1);
   assert.equal(page.asked.length, 1);
   assert.equal(page.paths().filter((path) => path === "/api/sign-in/finish").length, 1);
-  page.found.get("add-verification-cancel").fire("click");
-  assert.equal(dialog.open, false);
-  assert.equal(create.focusCount, 1);
 
-  create.fire("click");
-  await settle();
-  let canceled = false;
-  dialog.fire("cancel", { preventDefault() { canceled = true; } });
-  assert.equal(canceled, true);
-  assert.equal(dialog.open, false);
-  assert.equal(create.focusCount, 2);
-  assert.equal(page.found.get("add-name").value, "  Spare key ");
+  page.found.get("add-keep").fire("click");
+  assert.equal(page.shown("add-question"), false);
+  assert.equal(page.found.get("add-name").value, "");
+  assert.equal(page.found.get("add").focusCount, 1);
   assert.equal(page.asked.length, 1);
   assert.equal(page.paths().includes("/api/account/passkeys/begin"), false);
 });
 
-test("the verification modal admits one prompt and stays open if verification is canceled", async () => {
+test("inline verification keeps the draft during the prompt and cancellation requires an explicit retry", async () => {
   let finishPrompt;
   const pending = new Promise((resolve) => { finishPrompt = resolve; });
   let assertions = 0;
-  const page = await adding({}, "Spare key", { get: () => assertions++ === 0 ? credential : pending });
-  await verifyAdd(page);
-  const dialog = page.found.get("add-verification");
-  const cancel = page.found.get("add-verification-cancel");
-  page.found.get("add-confirm").fire("click");
-  cancel.fire("click");
-  dialog.fire("cancel", { preventDefault() {} });
+  const page = await adding({
+    "/api/account/passkeys/begin": answer(200, { ceremony: "n-1", options: {} }),
+  }, "Spare key", { get: () => ++assertions === 2 ? pending : credential });
+  const confirm = page.found.get("add-confirm");
+  const cancel = page.found.get("add-keep");
+  const name = page.found.get("add-name");
+  confirm.fire("click");
   assert.equal(page.asked.length, 2);
+  confirm.fire("click");
+  cancel.fire("click");
+  assert.equal(page.asked.length, 2);
+  assert.equal(confirm.disabled, true);
   assert.equal(cancel.disabled, true);
-  assert.equal(dialog.open, true);
+  assert.equal(name.disabled, true);
+  assert.equal(page.shown("add-question"), true);
 
   finishPrompt(null);
   await settle();
+  assert.equal(page.asked.length, 2);
+  assert.equal(confirm.disabled, false);
   assert.equal(cancel.disabled, false);
-  assert.equal(dialog.open, true);
-  assert.match(page.text("add-verification-problem"), /verification was canceled/);
+  assert.equal(name.disabled, false);
+  assert.equal(name.value, "Spare key");
+  assert.equal(confirm.focusCount, 1);
+  assert.match(page.text("add-retry"), /verification was canceled.*Try again/);
   assert.equal(page.paths().includes("/api/account/passkeys/begin"), false);
+
+  confirm.fire("click");
+  await settle();
+  assert.equal(page.asked.length, 3);
+  assert.equal(page.shown("add-retry"), false);
+  assert.equal(page.shown("add-make"), true);
+  assert.equal(page.sent.at(-1).body.name, "Spare key");
+});
+
+test("a late verification result cannot revive a discarded passkey draft", async () => {
+  for (const reason of ["another Account action", "a new app session"]) {
+    let finishPrompt;
+    const pending = new Promise((resolve) => { finishPrompt = resolve; });
+    const storage = new Map([[viewKey, view]]);
+    const page = await viewing({}, { get: () => pending, storage });
+    page.found.get("add").fire("click");
+    await settle();
+    page.found.get("add-confirm").fire("click");
+    assert.equal(page.asked.length, 1);
+    if (reason === "another Account action") {
+      page.found.get("passkeys").children[0].children[2].fire("click");
+    } else {
+      storage.set(viewKey, "W".repeat(42) + "w");
+      page.fireWindow("storage", { key: viewKey });
+    }
+    finishPrompt(credential);
+    await settle();
+    assert.equal(page.shown("add-question"), false, reason);
+    assert.equal(page.shown("add-retry"), false, reason);
+    assert.equal(page.paths().includes("/api/sign-in/finish"), false, reason);
+    assert.equal(page.paths().includes("/api/account/passkeys/begin"), false, reason);
+  }
 });
 
 test("regular passkey creation uses the instance method after verification", async () => {
@@ -998,8 +1013,6 @@ test("regular passkey creation uses the instance method after verification", asy
   assert.equal(eventLabels(page)[0], "Signed in to Inferno");
   assert.equal(page.shown("add-question"), true);
   assert.equal(page.shown("add-make"), false);
-  page.found.get("add-create").fire("click");
-  await settle();
   const before = page.sent.length;
 
   page.found.get("add-confirm").fire("click");
@@ -1010,10 +1023,10 @@ test("regular passkey creation uses the instance method after verification", asy
   assert.deepEqual(page.sent[before + 2].body, { pass: freshPass, address: "ada@example.com", name: "Spare key" });
   // The browser's window is not called until its own press.
   assert.equal(page.created.length, 0);
-  assert.equal(page.found.get("add-verification").open, false);
-  assert.equal(page.shown("add-create"), false);
+  assert.equal(page.shown("add-confirm"), false);
   assert.equal(page.shown("add-make"), true);
   assert.equal(page.text("add-make"), "Save passkey");
+  assert.equal(page.found.get("add-name").disabled, true);
 
   page.found.get("add-make").fire("click");
   assert.deepEqual(JSON.parse(JSON.stringify(page.created)), [{ publicKey: { made: { challenge: "BBBB" } } }]);
@@ -1079,7 +1092,7 @@ test("cancelling the manager prompt offers native creation on the next click wit
       browserCreate: () => (registrationAttempts++ === 0 ? first : Promise.resolve(made)),
     },
   );
-  await verifyAdd(page);
+  page.found.get("add-confirm").fire("click");
   await settle();
 
   assert.equal(page.asked.length, 2);
@@ -1134,7 +1147,7 @@ test("a null result offers another device even when the browser has no native cr
     "Spare key",
     { create: async () => null },
   );
-  await verifyAdd(page);
+  page.found.get("add-confirm").fire("click");
   await settle();
 
   page.found.get("add-make").fire("click");
@@ -1154,7 +1167,7 @@ test("a server refusal after creation asks the user to start again instead of cr
     "/api/account/passkeys/begin": answer(200, { ceremony: "n-1", options: { challenge: "BBBB" } }),
     "/api/account/passkeys/finish": answer(400),
   });
-  await verifyAdd(page);
+  page.found.get("add-confirm").fire("click");
   await settle();
   page.found.get("add-make").fire("click");
   await settle();
@@ -1176,7 +1189,7 @@ test("a passkey added with no name sends none", async () => {
     "   ",
   );
 
-  await verifyAdd(page);
+  page.found.get("add-confirm").fire("click");
   await settle();
   page.found.get("add-make").fire("click");
   await settle();
@@ -1196,7 +1209,7 @@ test("a name that cannot be one is said before the passkey is asked, and nothing
     const page = await adding({}, name);
     const before = page.sent.length;
 
-    await verifyAdd(page);
+    page.found.get("add-confirm").fire("click");
     await settle();
 
     assert.equal(page.asked.length, 1, name);
@@ -1205,7 +1218,7 @@ test("a name that cannot be one is said before the passkey is asked, and nothing
   }
   // Sixty characters, of which some are not one UTF-16 unit, is a name.
   const page = await adding({ "/api/account/passkeys/begin": answer(200, { ceremony: "n-1", options: {} }) }, "🔑".repeat(60));
-  await verifyAdd(page);
+  page.found.get("add-confirm").fire("click");
   await settle();
   assert.equal(page.paths().at(-1), "/api/account/passkeys/begin");
 });
@@ -1215,12 +1228,11 @@ test("another account's passkey adds nothing: no ceremony is begun, and the page
     "/api/account/read": (body) => answer(200, body.pass === pass ? account : { ...account, address: "eve@example.com" }),
     "/api/sign-in/finish": finishing(),
   });
-  await verifyAdd(page);
+  page.found.get("add-confirm").fire("click");
   await settle();
 
   assert.equal(page.paths().includes("/api/account/passkeys/begin"), false);
-  assert.equal(page.found.get("add-verification").open, true);
-  assert.match(page.text("add-verification-problem"), /Use a passkey for this account or sign in again/);
+  assert.match(page.text("add-retry"), /Use a passkey for this account or sign in again/);
   assert.equal(page.shown("problem"), false);
   assert.equal(page.shown("add-make"), false);
 });
@@ -1239,7 +1251,7 @@ test("a window the device refuses, as one that holds a passkey of the account, s
       browserCreate: async () => made,
     },
   );
-  await verifyAdd(page);
+  page.found.get("add-confirm").fire("click");
   await settle();
 
   page.found.get("add-make").fire("click");
@@ -1264,7 +1276,7 @@ test("a new passkey's ceremony held past its time is not used: the page says to 
     "Spare key",
     { now: () => time, create: async () => null, browserCreate: () => assert.fail("An expired ceremony must not open the chooser") },
   );
-  await verifyAdd(page);
+  page.found.get("add-confirm").fire("click");
   await settle();
   page.found.get("add-make").fire("click");
   await settle();
@@ -1282,7 +1294,7 @@ test("a new passkey's ceremony held past its time is not used: the page says to 
 
 test("an add the service refuses says no passkey was added, and ten passkeys says the most", async () => {
   const page = await adding({ "/api/account/passkeys/begin": answer(400) });
-  await verifyAdd(page);
+  page.found.get("add-confirm").fire("click");
   await settle();
   assert.match(page.text("problem"), /We couldn't add a passkey/);
   assert.equal(page.shown("add-question"), false);
@@ -1294,7 +1306,7 @@ test("an add the service refuses says no passkey was added, and ten passkeys say
     "/api/account/read": () => answer(200, full ? { ...account, passkeys: ten } : account),
   });
   full = true;
-  await verifyAdd(later);
+  later.found.get("add-confirm").fire("click");
   await settle();
   assert.match(later.text("problem"), /You have 10 passkeys/);
   assert.equal(later.shown("adding"), false);
@@ -1424,7 +1436,7 @@ test("an unconfirmed passkey addition explains how to check and retry", async ()
       "/api/account/passkeys/finish": finish,
       "/api/account/read": () => (reads++ < 2 ? answer(200, account) : read),
     });
-    await verifyAdd(page);
+    page.found.get("add-confirm").fire("click");
     await settle();
     page.found.get("add-make").fire("click");
     await settle();

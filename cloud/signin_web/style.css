@@ -116,16 +116,6 @@ h2, .team h3 { margin: 2rem 0 0; font-size: 1.15rem; font-weight: 600; }
 .passkeys .begin, .question .begin, .adding .begin { background: #fff; color: #111; border: 1px solid #999; }
 .passkeys .begin:disabled, .question .begin:disabled, .adding .begin:disabled { color: #999; }
 .question, .adding { margin: 1rem 0 0; text-align: left; }
-#add-verification {
-  max-width: min(25rem, calc(100% - 3rem));
-  box-sizing: border-box;
-  padding: 1.5rem;
-  border: 1px solid #999;
-  border-radius: 0.75rem;
-  color: inherit;
-}
-#add-verification::backdrop { background: rgb(0 0 0 / 45%); }
-#add-verification h2 { margin: 0; }
 .question p { overflow-wrap: anywhere; }
 .question label, .adding label { display: block; margin: 1rem 0 0; color: #555; overflow-wrap: anywhere; }
 .question input, .adding input {
