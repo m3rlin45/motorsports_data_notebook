@@ -75,7 +75,7 @@ async function finish() {
   }
   if (answer.status === 200 && isMark(answer.body.mark)) {
     keepMark(answer.body.mark);
-    window.location.replace("/app");
+    window.location.replace("/");
     return;
   }
   stop(answer.status === 400 ? messages.notFinished : messages.unavailable);

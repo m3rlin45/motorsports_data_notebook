@@ -49,6 +49,7 @@ function load(page, { hash = "", answers = {}, create } = {}) {
   const context = {
     atob,
     btoa,
+    URL,
     URLSearchParams,
     console,
     Date,
@@ -166,6 +167,28 @@ test("an empty address is not sent", async () => {
 
   assert.equal(page.sent.length, 0);
   assert.match(page.text("problem"), /Give your account's email address/);
+});
+
+test("Use a different email reopens the form and sends only after a new submission", async () => {
+  const page = load("recover", { answers: { "/api/recovery/ask": answer(200, {}) } });
+  assert.equal(page.found.get("back-to-sign-in").href, "/account");
+  const email = page.found.get("address");
+  email.value = "ada@example.com";
+  page.found.get("ask").fire("click");
+  await settle();
+  assert.equal(page.shown("asked"), true);
+
+  page.found.get("different-email").fire("click");
+  await settle();
+  assert.equal(page.shown("asking"), true);
+  assert.equal(page.shown("asked"), false);
+  assert.equal(email.value, "");
+  assert.equal(page.sent.length, 1);
+
+  email.value = "new@example.com";
+  page.found.get("ask").fire("click");
+  await settle();
+  assert.deepEqual(page.sent.map((request) => request.body), [{ address: "ada@example.com" }, { address: "new@example.com" }]);
 });
 
 const options = { rp: { id: "auth.staging.inferno.racing" }, challenge: "AAAA", user: { id: "AAAA", name: "ada@example.com", displayName: "ada@example.com" } };

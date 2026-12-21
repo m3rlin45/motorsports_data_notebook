@@ -663,8 +663,7 @@ public sealed class SignInPagesTests
     /// cover, and nothing else; then the five headers on the web app's three pages (the app, the
     /// page a sign-in returns to, and the page an invitation's link opens) and on every script and
     /// stylesheet, by four rules and no other: each page's policy keeps <c>frame-ancestors
-    /// 'none'</c>, and none is kept by a browser. Every page of the site but the public one has a
-    /// rule.
+    /// 'none'</c>, and none is kept by a browser.
     /// </summary>
     /// <remarks>
     /// Every path of the site that is not one of its files goes to the web server, so the first rule
@@ -686,17 +685,17 @@ public sealed class SignInPagesTests
         Assert.Equal("**", rules[0].GetProperty("source").GetString());
         Assert.Equal([("Content-Security-Policy", "worker-src 'none'"), ("Service-Worker-Allowed", NoWorker)], HeadersOf(rules[0]));
         Assert.Equal(
-            ["**/*.@(js|css)", "/app", "/invited", "/signed-in"],
+            ["**/*.@(js|css)", "/", "/invited", "/signed-in"],
             rules.Skip(1).Select(rule => rule.GetProperty("source").GetString()).Order(StringComparer.Ordinal)
         );
         Assert.All(rules.Skip(1), rule => Assert.Equal(PageHeaders, HeadersOf(rule)));
         Assert.Contains("; worker-src 'none';", Policy, StringComparison.Ordinal);
         Assert.Equal(
-            ["/app", "/invited", "/signed-in"],
+            ["/", "/invited", "/signed-in"],
             Directory
                 .GetFiles(Path.Combine(Cloud, "web"), "*.html")
-                .Select(page => $"/{Path.GetFileNameWithoutExtension(page)}")
-                .Where(page => page != "/index")
+                .Select(Path.GetFileNameWithoutExtension)
+                .Select(page => page is "index" ? "/" : $"/{page}")
                 .Order(StringComparer.Ordinal)
         );
     }

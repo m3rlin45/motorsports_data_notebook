@@ -1208,3 +1208,4 @@ function start() {
 
 document.getElementById("retry").addEventListener("click", start);
 start();
+showAppLink("back-to-app");

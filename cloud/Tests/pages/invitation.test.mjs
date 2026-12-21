@@ -87,6 +87,7 @@ function load({
   const context = {
     atob,
     btoa,
+    URL,
     URLSearchParams,
     console,
     Date: PageDate,
@@ -275,7 +276,8 @@ for (const [what, hash] of [
     await settle();
 
     assert.deepEqual(page.replaced, ["/invitation"]);
-    assert.deepEqual(page.sent, []);
+    assert.deepEqual(paths(page), ["/api/web-app"]);
+    assert.deepEqual(page.sent[0].body, {});
     assert.deepEqual(page.went, []);
     assert.equal(page.shown("invited"), false);
     assert.equal(page.shown("problem"), true);
@@ -326,15 +328,18 @@ test("an invitation that cannot be accepted says so, whatever the web app sent b
 
   assert.match(page.text("problem"), /already been used or has expired/);
   assert.equal(page.shown("invited"), false);
-  assert.deepEqual(paths(page), ["/api/invitation/open"]);
+  assert.deepEqual(paths(page), ["/api/invitation/open", "/api/web-app"]);
+  assert.equal(page.found.get("back-to-app").href, "https://staging.inferno.racing");
 });
 
-test("a fragment with no invitation asks for the link and sends nothing", async () => {
+test("a fragment with no invitation offers a return to the app and sends no invitation data", async () => {
   for (const hash of ["", "#", "#.", `#${team}.`, `#.${token}`, "#" + new URLSearchParams({ challenge, state }).toString(), fromTheApp({ invitation: "" })]) {
     const page = load({ hash, answers: service() });
     await settle();
 
-    assert.equal(page.sent.length, 0, hash);
+    assert.deepEqual(paths(page), ["/api/web-app"], hash);
+    assert.deepEqual(page.sent[0].body, {}, hash);
+    assert.equal(page.found.get("back-to-app").href, "https://staging.inferno.racing", hash);
     assert.match(page.text("problem"), /opens from the link in your invitation/, hash);
   }
 });
@@ -563,12 +568,13 @@ test("an age's day is the service's (Ages.BornBy): the same day of the month, th
   assert.equal(bornBy("2026-03-01", 18), "2008-03-01");
 });
 
-test("an invitation of a team being deleted says the team cannot be joined now, and nothing more is sent", async () => {
+test("an invitation of a team being deleted says the team cannot be joined now, and offers a return to the app", async () => {
   const page = load({ hash: fromTheApp(), answers: service({ "/api/invitation/open": answer(200, { teamDeleting: true }) }) });
   await settle();
 
   assert.equal(page.text("problem"), "This team cannot be joined now.");
   assert.equal(page.shown("problem"), true);
   assert.equal(page.shown("invited"), false);
-  assert.deepEqual(paths(page), ["/api/invitation/open"]);
+  assert.deepEqual(paths(page), ["/api/invitation/open", "/api/web-app"]);
+  assert.equal(page.found.get("back-to-app").href, "https://staging.inferno.racing");
 });

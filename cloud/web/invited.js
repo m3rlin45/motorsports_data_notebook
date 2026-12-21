@@ -63,12 +63,14 @@ async function go() {
   if (invitation === null || host === undefined) {
     show("opening", false);
     problem(invitation === null ? messages.noLink : messages.elsewhere);
+    show("back-to-app", true);
     return;
   }
   const sign = await started();
   if (sign === null) {
     show("opening", false);
     problem(messages.cannotStart);
+    show("back-to-app", true);
     return;
   }
   const fragment = new URLSearchParams({ invitation, challenge: sign.challenge, state: sign.state });
