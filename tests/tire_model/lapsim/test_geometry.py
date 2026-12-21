@@ -95,6 +95,42 @@ class TestSessionGeometry:
         geom, _, _ = _geometry(lag_s=lag_s, n_laps=3)
         assert geom.lag.tau_s == pytest.approx(lag_s, abs=0.005)
 
+    def test_refined_discarded_yaw_cannot_change_the_lag_or_other_motion(self):
+        frame, _ = synthetic_session(n_laps=4, lag_s=0.1)
+        t = frame["t_session_s"].to_numpy()
+        hard = (t >= 30.0) & (t < 50.0)
+        frame["discard"] = hard
+        gps = pa.Table.from_pandas(frame)
+        perturbed = frame.copy()
+        perturbed.loc[hard, "gps_yaw_rate_dps"] += 2.0
+        changed = pa.Table.from_pandas(perturbed)
+        baseline = geo.session_geometry(gps, "s", LAYOUT_ID, refined=True)
+        observed = geo.session_geometry(changed, "s", LAYOUT_ID, refined=True)
+        assert baseline is not None and observed is not None
+        assert baseline.lag == observed.lag
+        assert baseline.lag.tau_s == pytest.approx(0.1, abs=0.003)
+        np.testing.assert_array_equal(observed.t, t)
+        np.testing.assert_array_equal(observed.t_discard, t[hard])
+        np.testing.assert_array_equal(observed.discard, hard)
+        assert np.isnan(observed.course[hard]).all()
+        assert np.isnan(observed.lat_g_doppler[hard]).all()
+        assert np.isnan(observed.lat_g_position[hard]).all()
+        for name in ("course", "speed", "lat_g_doppler", "lat_g_position"):
+            np.testing.assert_array_equal(getattr(baseline, name), getattr(observed, name))
+
+    def test_native_stint_spans_include_rejected_fixes_at_both_edges(self):
+        frame, _ = synthetic_session(n_laps=4, lag_s=0.1)
+        t = frame["t_session_s"].to_numpy()
+        split = len(t) // 2
+        frame["stint_id"] = np.where(np.arange(len(t)) < split, 1, 2)
+        rejected = [0, split - 1, split, len(t) - 1]
+        frame.loc[rejected, "gps_lat"] = np.nan
+        geom = geo.session_geometry(pa.Table.from_pandas(frame), "s", LAYOUT_ID, refined=True)
+        assert geom is not None
+        assert geom.native_stint_spans == {1: (t[0], t[split - 1]), 2: (t[split], t[-1])}
+        assert set(t[rejected]) <= set(geom.t_implausible)
+        assert not np.isin(t[rejected], geom.t).any()
+
     def test_speed_and_course_are_on_the_position_clock(self):
         geom, truth, _ = _geometry(lag_s=0.15)
         ok = np.isfinite(geom.course) & np.isfinite(geom.speed)
@@ -335,6 +371,17 @@ def _index_rows(session_id, car, times, *, condition="dry", layout="tsukuba_2000
 
 
 class TestClassifyLaps:
+    def test_discard_boundary_is_not_a_missing_interval(self):
+        df = _index_rows("a", "car", [60.0] * 4)
+        df.loc[:2, "one_segment"] = False
+        df.loc[:1, "has_discard"] = True
+        df.loc[1, "max_gap_s"] = 0.5
+        old = geo.classify_laps(df)
+        new = geo.classify_laps(df, refined=True)
+        assert old["clean_reason"].tolist() == ["gap", "gap", "gap", ""]
+        assert new["clean_reason"].tolist() == ["discard", "gap", "gap", ""]
+        assert old["clean"].equals(new["clean"])
+
     def test_reasons_in_the_order_of_the_definition(self):
         df = _index_rows("a", "car", [60.0] * 9)
         df.loc[0, "lap_type"] = "out"

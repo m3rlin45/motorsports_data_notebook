@@ -14,7 +14,8 @@ import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 
-from ..tire_etl.paths import default_dataset_root, laps_dir, sessions_dir
+from ..tire_etl.paths import default_dataset_root
+from ..tire_etl.telemetry import TelemetryReader
 from .energy_balance import (
     P_ATM_BAR,
     T_ZERO_C_TO_K,
@@ -44,15 +45,7 @@ def run_validation(dataset_root: Path | None = None) -> int:
         logger.error("No notes_matches.parquet at %s", notes_path)
         return 1
     notes = pq.read_table(notes_path).to_pandas()
-    sessions = pd.concat(
-        [pq.read_table(f).to_pandas() for f in sorted(sessions_dir(root).glob("*.parquet"))],
-        ignore_index=True,
-    )
-    laps = pd.concat(
-        [pq.read_table(f).to_pandas() for f in sorted(laps_dir(root).glob("*.parquet"))],
-        ignore_index=True,
-    )
-    laps = clean_laps(root, laps)
+    sessions, laps = _load_sessions_and_laps(root)
 
     merged = notes.merge(
         sessions[["session_id", "track_canonical", "car", "status", "has_tpms"]],
@@ -139,15 +132,9 @@ def run_validation(dataset_root: Path | None = None) -> int:
 
 
 def _load_sessions_and_laps(root: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
-    sessions = pd.concat(
-        [pq.read_table(f).to_pandas() for f in sorted(sessions_dir(root).glob("*.parquet"))],
-        ignore_index=True,
-    )
-    laps = pd.concat(
-        [pq.read_table(f).to_pandas() for f in sorted(laps_dir(root).glob("*.parquet"))],
-        ignore_index=True,
-    )
-    laps = clean_laps(root, laps)
+    reader = TelemetryReader(root)
+    sessions = reader.sessions().to_pandas()
+    laps = clean_laps(root, reader.laps().to_pandas())
     return sessions, laps
 
 

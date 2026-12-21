@@ -65,6 +65,12 @@ def load_compound_labels(dataset_root: Path) -> pd.DataFrame:
     """Return per-session compound labels: columns ``session_id, compound, source``."""
     import yaml  # local import to keep top-of-module deps minimal
 
+    from ..tire_etl.telemetry import TelemetryReader
+
+    labels = TelemetryReader(dataset_root).compound_labels()
+    if labels is not None:
+        return labels
+
     frames: list[pd.DataFrame] = []
     wheel_sets: dict[str, str] = {}
 

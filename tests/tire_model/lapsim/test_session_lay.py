@@ -72,12 +72,15 @@ def test_a_lay_from_the_kept_part_is_the_long_way(pair: tuple[Path, Path]) -> No
                 assert _bits(sl.lay_on(base, track, compiled=False), want)
             bases[(root.name, sid)] = base
     a, b = bases[("a", KEPT)], bases[("b", KEPT)]
-    for name, value in vars(a).items():
-        other = getattr(b, name)
-        if isinstance(value, np.ndarray):
-            assert value.dtype == other.dtype and value.tobytes() == other.tobytes(), name
-        else:
-            assert value == other, name
+    for left, right in ((a, b), (a.interpolation, b.interpolation)):
+        for name, value in vars(left).items():
+            if name == "interpolation":
+                continue
+            other = getattr(right, name)
+            if isinstance(value, np.ndarray):
+                assert value.dtype == other.dtype and value.tobytes() == other.tobytes(), name
+            else:
+                assert value == other, name
 
 
 def test_a_track_that_moves_a_usable_fix_is_laid_the_long_way(pair: tuple[Path, Path]) -> None:
@@ -86,7 +89,10 @@ def test_a_track_that_moves_a_usable_fix_is_laid_the_long_way(pair: tuple[Path, 
     base = sl.lay_base(heat.geom, heat.kin)
     assert base is not None
     track = ft.FoldTracks(root, None, None).of_fold({HELD})[heat.layout]
-    lay = sl.SessionLay(True, heat.layout, KEPT, replace(base, idx=base.idx[1:]))
+    plan = base.interpolation
+    lay = sl.SessionLay(
+        True, heat.layout, KEPT, replace(base, interpolation=replace(plan, idx=plan.idx[1:]))
+    )
     assert sl.lay_on(lay.base, track) is None  # type: ignore[arg-type]
     asked = []
 

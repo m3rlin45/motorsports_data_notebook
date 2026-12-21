@@ -245,6 +245,74 @@ def test_fit_trains_around_a_discarded_window(tmp_path: Path) -> None:
     assert 180 // LAP_S not in holed and 0 in holed
 
 
+@pytest.mark.parametrize("refined", [False, True])
+def test_lap_holes_survive_the_rolling_clock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refined: bool
+) -> None:
+    # The start of each lap shares a rolling second with the previous lap.
+    t = np.arange(0.0, 420.0, 0.25)
+    lap = np.maximum(0, np.floor((t - 0.5) / 60)).astype(int)
+    gone = np.isin(t, [60.5, 180.5, 300.5])
+    hard = t == 180.5
+    speed = np.full(len(t), 20.0)
+    speed[hard] = np.nan
+    speed[t == 300.5] = ss.MOVING_SPEED_MS
+    lat = np.where(gone, np.nan, 1.0)
+    lng = np.where(gone, np.nan, 0.1)
+    kin = pa.table(
+        {
+            "t_session_s": t,
+            "lap_num": lap,
+            "speed_ms": speed,
+            "lat_g": lat,
+            "long_g": lng,
+            "lat_source": np.where(gone, "discard", "tyres"),
+        }
+    )
+    if refined:
+        kin = kin.append_column("hard_discard", pa.array(hard))
+    tpms = pd.DataFrame({"t_session_s": t, "lap_num": lap, "tpms_press_fl_bar": 1.8 + t / 1000})
+    inputs = ss.SessionInputs(heat_frame.HeatInputs("s", heat_frame.TYRES, kin), tpms, None)
+    track = object()
+    monkeypatch.setattr(ss, "_read_inputs", lambda *args: inputs)
+    monkeypatch.setattr(ss, "_placed", lambda *args: ("track", track))
+    monkeypatch.setattr(heat_frame, "lay_heat", lambda *args: kin)
+    monkeypatch.setattr(heat_frame, "laid_rows", lambda *args: (lat, lng, ~gone, gone))
+    laps = pd.DataFrame(
+        {
+            "session_id": "s",
+            "stint_id": 1,
+            "lap_num": np.arange(7),
+            "car": "FJ",
+            "track_canonical": "tsukuba_2000",
+            "condition": "dry",
+            "t_eff_c": T_EFF,
+        }
+    )
+    for c in CORNERS:
+        laps[f"t_anchor_{c}"] = 0.0
+        laps[f"t_start_{c}"] = T_START
+        laps[f"p_start_{c}"] = P_START
+    share = {"FJ": ss.ShareParams(0.5, 1.0, 1.0, 0.6, 0.0, 1.0, 1.0)}
+    with heat_frame.using(heat_frame.TYRES), heat_frame.laid_on({"tsukuba_2000": track}):
+        direct = ss.build_stint_series(tmp_path, laps)
+        with ss.reusing_sessions() as memo:
+            assert ss._SessionBins(tmp_path, "s")._on_fold()
+            cached = ss.build_stint_series(tmp_path, laps)
+            assert any(k[0] == "clock" for k in memo)
+            reused = ss.build_stint_series(tmp_path, laps)
+    # The legacy comparison keeps its bin-only exclusions. Refined heat
+    # withholds every lap containing a discarded sample, even if that sample
+    # had no rolling time, as well as laps assigned the affected bins.
+    expected = {6} if refined else {1, 2, 3, 4, 5, 6}
+    for stints in (direct, cached, reused):
+        s = stints[0]
+        assert s.valid is not None
+        assert set(np.flatnonzero(~s.valid)) == ({60, 180, 300} if refined else {60})
+        assert set(ss.lap_heat_components(stints)["lap_num"]) == expected
+        assert set(ss.lap_heat_share(stints, share)["lap_num"]) == expected
+
+
 RAIN_TAU_S = 200.0  # short wet τ: the heat terms grow like exp(t / τ) through a stint
 RAIN_STINT_S = 3500  # an hour's stint: exponents up to ~17.5, as in the rain design
 

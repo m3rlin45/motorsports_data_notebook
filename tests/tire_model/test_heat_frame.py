@@ -332,3 +332,20 @@ class TestFoldCache:
         strict_key = hashlib.sha256(("x\ny" + "SIG\ncleaning=strict").encode()).hexdigest()
         assert fits == ["sensor", "tyres", "sensor"]
         assert (tmp_path / "pressure_folds" / f"{strict_key[:24]}.json").exists()
+
+
+def test_outer_heat_bounds_without_stint_labels_include_removed_gps_fixes():
+    from .lapsim.test_tyres_frame import _geometry
+
+    geom = _geometry(np.array([1.0, 2.0, 3.0]))
+    geom.refined = True
+    geom.t_implausible = np.array([0.5, 4.0])
+    kin = pa.table(
+        {
+            "t_session_s": [0.0, 0.5, 0.75, 1.5, 3.5, 4.0, 4.5],
+            "speed_ms": [np.nan] * 7,
+        }
+    )
+    got = hf._heat_clock_flags(kin, geom)
+    assert got[hf.OUTSIDE_HEAT_CLOCK].to_pylist() == [True, False, False, False, False, False, True]
+    assert got[hf.GPS_HEAT_REJECTED].to_pylist() == [False, True, False, False, False, True, False]
