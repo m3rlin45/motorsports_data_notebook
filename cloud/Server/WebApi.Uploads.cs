@@ -1,0 +1,157 @@
+using System.Security.Cryptography;
+using System.Text.Json.Serialization;
+using InfernoCloud.Data;
+using InfernoCloud.Service;
+
+namespace InfernoCloud.Server;
+
+public static partial class WebApi
+{
+    // Initial staging limits. Charge the declared bytes once when reserving the team hash.
+    private const long MaxUploadBytes = 256L << 20;
+    private const long TeamStorageBytes = 50L << 30;
+
+    private static void MapUploads(RouteGroupBuilder api, TeamDatabase teams, IUploadStorage storage, ILogger logger)
+    {
+        api.MapPost("/upload/init", (HttpContext http, CancellationToken cancel) => HandleAsync(http, true, cancel));
+        api.MapPost("/upload/commit", (HttpContext http, CancellationToken cancel) => HandleAsync(http, false, cancel));
+
+        async Task<IResult> HandleAsync(HttpContext http, bool start, CancellationToken cancel)
+        {
+            var route = start ? "upload/init" : "upload/commit";
+            var session = Session.Read(http.Request);
+            if (session is Session.Held.None none)
+            {
+                return HoldsNone(http, logger, route, none);
+            }
+
+            var hash = SHA256.HashData(((Session.Held.Token)session).Bytes);
+            try
+            {
+                if (start)
+                {
+                    var file = await StrictJson.ReadAsync(http.Request, WebJson.Strict.UploadFile, cancel);
+                    if (file is null || !Valid(file))
+                    {
+                        return Refused;
+                    }
+
+                    return await StartAsync(file);
+                }
+
+                var commit = await StrictJson.ReadAsync(http.Request, WebJson.Strict.UploadCommit, cancel);
+                return commit is null || commit.Id == Guid.Empty ? Refused : await CommitAsync(commit.Id);
+            }
+            catch (DatabaseException failed)
+            {
+                return Unavailable(logger, failed);
+            }
+            catch (UploadMismatch)
+            {
+                return Error(422);
+            }
+            catch (UploadNotReady)
+            {
+                return Error(409);
+            }
+            catch (UploadStorageFailed)
+            {
+                logger.LogWarning("Storage unavailable at {Route}.", route);
+                return Error(503);
+            }
+
+            // Never hold a database connection while waiting on Cloud Storage. Each transaction
+            // derives the team again from the same session, including after the external call.
+            async Task<IResult> StartAsync(UploadFile file)
+            {
+                var entry = await teams.InRequestAsync(hash, async request =>
+                {
+                    var reservation = await UploadCatalog.ReserveAsync(request, file.Sha256, file.Size, file.Name, file.ModifiedMs, TeamStorageBytes);
+                    return (request.Team, reservation);
+                }, cancel);
+                if (entry is not Entry<(Guid Team, UploadReservation Reservation)>.Admitted admitted)
+                {
+                    return SignedOut(http, logger, route, "session ended", clear: true);
+                }
+
+                var (team, reservation) = admitted.Answer;
+                if (reservation.Upload is not { } upload || reservation.Status is not ("reserved" or "exists"))
+                {
+                    return Error(reservation.Status switch
+                    {
+                        "quota" => 413,
+                        "forbidden" => 403,
+                        _ => 409,
+                    });
+                }
+
+                if (upload.State == "stored" || upload.SessionUrl is not null)
+                {
+                    return Answer(upload);
+                }
+
+                var url = await storage.StartAsync(team, upload.Id, upload.Size, cancel);
+                var attached = await teams.InRequestAsync(hash, request => UploadCatalog.AttachSessionAsync(request, upload.Id, url), cancel);
+                var chosen = (attached as Entry<RawUpload?>.Admitted)?.Answer;
+                if (chosen?.SessionUrl != url)
+                {
+                    // Another opener won or access ended between the reservation and attachment.
+                    await storage.CancelAsync(url, cancel);
+                }
+
+                return chosen is null ? Error(409) : Answer(chosen);
+            }
+
+            async Task<IResult> CommitAsync(Guid id)
+            {
+                var entry = await teams.InRequestAsync(hash, async request => (request.Team, await UploadCatalog.ReadAsync(request, id)), cancel);
+                if (entry is not Entry<(Guid Team, RawUpload? File)>.Admitted admitted)
+                {
+                    return SignedOut(http, logger, route, "session ended", clear: true);
+                }
+
+                var (team, upload) = admitted.Answer;
+                if (upload is null)
+                {
+                    return Error(409);
+                }
+
+                if (upload.State == "stored")
+                {
+                    return Answer(upload);
+                }
+
+                if (upload.SessionUrl is null)
+                {
+                    return Error(409);
+                }
+
+                await storage.CommitAsync(team, id, upload.Size, upload.Sha256, cancel);
+                var stored = await teams.InRequestAsync(hash, request => UploadCatalog.MarkStoredAsync(request, id), cancel);
+                return stored is Entry<RawUpload?>.Admitted { Answer: { State: "stored" } result } ? Answer(result) : Error(409);
+            }
+        }
+    }
+
+    private static bool Valid(UploadFile file) =>
+        file.Size is > 0 and <= MaxUploadBytes
+        && file.ModifiedMs is >= -62135596800000 and <= 253402300799999
+        && file.Name.Length is > 4 and <= 255
+        && !file.Name.Any(c => char.IsControl(c) || c is '/' or '\\')
+        && (file.Name.EndsWith(".xrk", StringComparison.OrdinalIgnoreCase) || file.Name.EndsWith(".xrz", StringComparison.OrdinalIgnoreCase))
+        && file.Sha256.Length == 64 && file.Sha256.All(char.IsAsciiHexDigitLower);
+
+    private static IResult Error(int status) => Results.Json(Refusal.Refused, ApiJson.Strict.Refusal, statusCode: status);
+
+    private static IResult Answer(RawUpload upload) =>
+        Results.Json(new UploadAnswer(upload.Id, upload.State, upload.SessionUrl), WebJson.Strict.UploadAnswer);
+}
+
+internal sealed record UploadFile(string Name, long Size, string Sha256, long ModifiedMs);
+internal sealed record UploadCommit(Guid Id);
+internal sealed record UploadAnswer(Guid Id, string Status, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Url);
+
+[JsonSerializable(typeof(UploadFile))]
+[JsonSerializable(typeof(UploadCommit))]
+[JsonSerializable(typeof(UploadAnswer))]
+internal sealed partial class WebJson { }

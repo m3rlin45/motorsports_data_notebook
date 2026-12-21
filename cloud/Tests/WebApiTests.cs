@@ -159,7 +159,7 @@ internal sealed class PlantedSignIn(SignInCall<string>? redeem = null, SignInCal
 // and the real sign-in service behind them: the code redeemed, the cookie and the mark, the request the guard
 // enters, the sign-out; each rule of the contract with the fault it refuses.
 [Collection(DatabaseCollection.Name)]
-public sealed class WebApiTests(TestCluster cluster)
+public sealed partial class WebApiTests(TestCluster cluster)
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
