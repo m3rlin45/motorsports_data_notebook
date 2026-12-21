@@ -139,6 +139,7 @@ locals {
       { DATABASE_USER = user },
       { INFERNO_ENVIRONMENT = var.environment },
       { for name, value in local.mail_settings : name => value if program == "signin" },
+      { for name, value in local.ledger_settings : name => value if program == "signin" },
     )
   }
 }

@@ -27,7 +27,11 @@ locals {
     "cloudresourcemanager.googleapis.com",
     "iam.googleapis.com",
     "logging.googleapis.com",
+    "monitoring.googleapis.com",
     "storagetransfer.googleapis.com",
+    "workflows.googleapis.com",
+    "workflowexecutions.googleapis.com",
+    "cloudscheduler.googleapis.com",
   ])
 }
 
@@ -38,7 +42,18 @@ provider "google" {
 variable "enable_transfers" {
   type        = bool
   default     = false
-  description = "Enable the recurring pull after granting the vault agents access in production. Keep true once activated."
+  description = "Enable the recurring pull and health checks after granting the vault agents access in production. Keep true once activated."
+}
+
+variable "notification_channel" {
+  type        = string
+  default     = ""
+  description = "Resource name of the independently configured, verified email channel. Only the opaque channel ID is in state."
+
+  validation {
+    condition     = (!var.enable_transfers && var.notification_channel == "") || can(regex("^projects/inferno-racing-vault/notificationChannels/[0-9]+$", var.notification_channel))
+    error_message = "Activate transfers and health monitoring only with a notification channel in the vault project."
+  }
 }
 
 variable "backup_lock_time" {

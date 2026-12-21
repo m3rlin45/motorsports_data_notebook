@@ -87,6 +87,7 @@ public static class SupportPersonCommand
                 {
                     return await WithDatabaseAsync(open, output, async database =>
                     {
+                        var logFailed = false;
                         var removal = await database.RemoveSupportPersonAsync(
                             id,
                             async ended =>
@@ -98,6 +99,12 @@ public static class SupportPersonCommand
 
                                 if (log is null)
                                 {
+                                    if (database.SecurityLedgerConfigured)
+                                    {
+                                        logFailed = true;
+                                        output.WriteLine($"{Name}: failed: operator log protection incomplete; ending access locally.");
+                                        return;
+                                    }
                                     throw new OperatorLogFailed(
                                         $"this environment names no operator's log ({StorageOperatorLog.Variable}), and {ended.Count} break-glasses would end with no entry"
                                     );
@@ -115,8 +122,16 @@ public static class SupportPersonCommand
                                         null,
                                         execution
                                     );
-                                    await log.WriteAsync(name, entry, cancel);
-                                    logged.Add(name);
+                                    try
+                                    {
+                                        await log.WriteAsync(name, entry, cancel);
+                                        logged.Add(name);
+                                    }
+                                    catch (OperatorLogFailed failed) when (database.SecurityLedgerConfigured)
+                                    {
+                                        logFailed = true;
+                                        output.WriteLine($"{Name}: failed: operator log protection incomplete ({failed.Message}); ending access locally.");
+                                    }
                                 }
                             },
                             cancel
@@ -127,9 +142,11 @@ public static class SupportPersonCommand
                                 output.WriteLine(
                                     $"{Done} took {id} (\"{removed.Name}\") off the support list, and ended {removed.Memberships} support memberships in "
                                         + $"{removed.Teams} teams, with {removed.SignIns} sign-ins, {removed.Passes} passes and {removed.Codes} codes there"
-                                        + (removed.BreakGlasses == 0 ? "." : $"; {removed.BreakGlasses} were break-glasses, and the operator's log keeps {string.Join(", ", logged)}.")
+                                        + (removed.BreakGlasses == 0 ? "."
+                                            : logFailed ? $"; {removed.BreakGlasses} were break-glasses; operator log protection is incomplete."
+                                            : $"; {removed.BreakGlasses} were break-glasses, and the operator's log keeps {string.Join(", ", logged)}.")
                                 );
-                                return 0;
+                                return logFailed ? 1 : 0;
                             case SupportRemoval.NotOnList:
                                 output.WriteLine($"{Name}: refused: nobody on the support list has that id. Nothing is changed.");
                                 return 1;
@@ -185,6 +202,11 @@ public static class SupportPersonCommand
         try
         {
             return await work(new SignInDatabase(database));
+        }
+        catch (SecurityProtectionException failed) when (failed.LocallyApplied)
+        {
+            output.WriteLine($"{Name}: failed: {failed.Message}.");
+            return 1;
         }
         catch (DatabaseException failed)
         {
