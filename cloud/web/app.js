@@ -1,7 +1,7 @@
 // The app's page (#434 B2, as amended by #433 ruling 83). Signed out, it offers "Sign in", which
 // makes a PKCE verifier and a state, keeps them in this site's session storage and sends the
 // browser to the sign-in host; /signed-in finishes it. Signed in, it shows the team, the person
-// and the role, and offers "Your account", "Sign out", and "Members" to eligible roles.
+// and the role, and offers "Your account", "Sign out", and "Team" to eligible roles.
 // Loaded after session.js.
 //
 // The page keeps the mark it loaded with and sends that one, and reloads when the kept mark is no
@@ -36,10 +36,16 @@ let mark = keptMark();
 // The sign-in host's origin, as the server named it; set while "Sign in" is offered.
 let signInHost = null;
 
-// The roles the sign-in host's members page opens for (#433, rulings 89 and 93), and the team the
-// page shows, which "Members" names to it.
+// Ordinary navigation can request an allowlisted page after sign-in. No secret is in this hint.
+const requested = new URLSearchParams(window.location.hash.slice(1));
+const signInAgain = viewDestination(requested.get("sign-in"));
+let destination = signInAgain ?? viewDestination(requested.get("open"));
+if (requested.has("sign-in") || requested.has("open")) {
+  window.history.replaceState(null, "", "/");
+}
+
+// The roles the sign-in host's Team page opens for (#433, rulings 89 and 93).
 const opensMembers = ["owner", "admin", "engineer"];
-let shownTeam = null;
 
 function only(id) {
   document.getElementById("home").className = id === "opening" || id === "closed" ? "public-home" : "";
@@ -56,7 +62,7 @@ function wentWrong() {
 
 function start() {
   only("opening");
-  (mark === null ? signedOut() : read()).catch(wentWrong);
+  (mark === null || signInAgain !== null ? signedOut() : read()).catch(wentWrong);
 }
 
 // A request with this page's mark. Where the kept mark is no longer it, nothing is sent and the
@@ -102,10 +108,13 @@ async function read() {
   document.getElementById("person").textContent = person.name;
   document.getElementById("role").textContent = roles[role] ?? role;
   document.getElementById("sign-out").disabled = false;
-  shownTeam = team.id;
   show("members", opensMembers.includes(role));
   only("signed-in");
-  return undefined;
+  const open = destination;
+  destination = null;
+  if (open === "account" || (open === "team" && opensMembers.includes(role))) {
+    await openSignInPage(open);
+  }
 }
 
 // The signed-out view: "Sign in" where the service names a sign-in host and this browser can sign
@@ -122,12 +131,19 @@ async function signedOut() {
   if (host === null) {
     return wentWrong();
   }
+  if (destination === "account" && signInAgain === null) {
+    // A direct Account visit asked for a live session. An account without a team can still
+    // verify a passkey on Account itself.
+    window.location.replace(host + "/account#standalone");
+    return undefined;
+  }
   const unable = cannotSignIn();
   if (unable !== null) {
     only(null);
     return problem(messages[unable]);
   }
   signInHost = host;
+  document.getElementById("recover").href = host + "/recover";
   return only("signed-out");
 }
 
@@ -135,7 +151,7 @@ async function signedOut() {
 // and state.
 async function signIn() {
   problem(null);
-  const started = await startSignIn();
+  const started = await startSignIn(destination);
   if (started === null) {
     return problem(messages.noStorage);
   }
@@ -175,33 +191,41 @@ async function signOut() {
   for (const id of ["team", "person", "role"]) {
     document.getElementById(id).textContent = "";
   }
-  shownTeam = null;
   show("members", false);
   only("opening");
   signedOut().catch(wentWrong);
 }
 
-// The sign-in host asks for a passkey on either page. Only Members gets a team hint.
-async function openSignInPage(path) {
+// Share only the browser's half of the view proof. The sign-in host removes it from the URL.
+async function openSignInPage(page) {
   problem(null);
+  const current = mark;
+  if (current === null || markMoved(current)) {
+    reload();
+    return;
+  }
   const answer = await post("/api/sign-in-host", {});
   const host = answer.status === 200 ? originOf(answer.body.signInHost) : null;
   if (host === null) {
     problem(messages.unavailable);
     return;
   }
-  window.location.assign(host + path);
+  const fragment = new URLSearchParams({ binding: await viewBrowserBinding(current) });
+  if (mark !== current || markMoved(current)) {
+    reload();
+    return;
+  }
+  window.location.assign(`${host}/${page}#${fragment}`);
 }
 
 document.getElementById("sign-in").addEventListener("click", () => {
   signIn().catch(wentWrong);
 });
 document.getElementById("account").addEventListener("click", () => {
-  openSignInPage("/account").catch(() => problem(messages.unavailable));
+  openSignInPage("account").catch(() => problem(messages.unavailable));
 });
 document.getElementById("members").addEventListener("click", () => {
-  const hint = new URLSearchParams({ team: shownTeam });
-  openSignInPage("/members#" + hint.toString()).catch(() => problem(messages.unavailable));
+  openSignInPage("team").catch(() => problem(messages.unavailable));
 });
 document.getElementById("sign-out").addEventListener("click", signOut);
 document.getElementById("retry").addEventListener("click", start);

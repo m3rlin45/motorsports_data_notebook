@@ -14,6 +14,15 @@ main { text-align: center; padding: 1.5rem; max-width: 32rem; box-sizing: border
 h1 { margin: 0; font-size: clamp(1.5rem, 4vw, 2.25rem); font-weight: 600; letter-spacing: 0.04em; }
 p { margin: 1rem 0 0; }
 [hidden] { display: none !important; }
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .invited { margin: 1.5rem 0 0; text-align: left; }
 .invited dl { margin: 1rem 0 0; display: grid; grid-template-columns: auto 1fr; gap: 0.25rem 1rem; }
 .invited dt { color: #555; }
@@ -63,7 +72,8 @@ button:disabled { background: #999; cursor: default; }
 .aside { margin: 2rem 0 0; font-size: 0.9em; }
 .aside a { color: #8a0b12; }
 .aside + .aside { margin-top: 0.5rem; }
-h2 { margin: 2rem 0 0; font-size: 1.15rem; font-weight: 600; }
+h2, .team h3 { margin: 2rem 0 0; font-size: 1.15rem; font-weight: 600; }
+.team h4 { margin: 1rem 0 0; font-size: 1rem; font-weight: 600; }
 .account { margin: 1.5rem 0 0; text-align: left; }
 .account dl { margin: 1rem 0 0; display: grid; grid-template-columns: auto 1fr; gap: 0.25rem 1rem; }
 .account dt { color: #555; }
@@ -106,6 +116,16 @@ h2 { margin: 2rem 0 0; font-size: 1.15rem; font-weight: 600; }
 .passkeys .begin, .question .begin, .adding .begin { background: #fff; color: #111; border: 1px solid #999; }
 .passkeys .begin:disabled, .question .begin:disabled, .adding .begin:disabled { color: #999; }
 .question, .adding { margin: 1rem 0 0; text-align: left; }
+#add-verification {
+  max-width: min(25rem, calc(100% - 3rem));
+  box-sizing: border-box;
+  padding: 1.5rem;
+  border: 1px solid #999;
+  border-radius: 0.75rem;
+  color: inherit;
+}
+#add-verification::backdrop { background: rgb(0 0 0 / 45%); }
+#add-verification h2 { margin: 0; }
 .question p { overflow-wrap: anywhere; }
 .question label, .adding label { display: block; margin: 1rem 0 0; color: #555; overflow-wrap: anywhere; }
 .question input, .adding input {

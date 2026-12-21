@@ -1,4 +1,3 @@
-using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
 using InfernoCloud.Service;
@@ -24,9 +23,6 @@ public static class Session
     /// <summary>How long the browser keeps the cookie, in seconds: 90 days, a sign-in's longest life.</summary>
     public const int MaxAge = 90 * 24 * 60 * 60;
 
-    /// <summary>What the mark is made from, before the token's bytes.</summary>
-    private static readonly byte[] MarkPrefix = "inferno-session-mark-v1\n"u8.ToArray();
-
     /// <summary>
     /// The <c>Set-Cookie</c> value that keeps <paramref name="token"/>: for every path of the web
     /// app's own host and no other (never a <c>Domain</c>), out of the page's reach, over HTTPS
@@ -42,13 +38,7 @@ public static class Session
     /// SHA-256(<c>"inferno-session-mark-v1\n"</c> || the token's 32 bytes), 43 characters. It is not
     /// the hash the database keeps (the SHA-256 of the 32 bytes alone).
     /// </summary>
-    public static string MarkOf(ReadOnlySpan<byte> token)
-    {
-        var input = new byte[MarkPrefix.Length + token.Length];
-        MarkPrefix.CopyTo(input, 0);
-        token.CopyTo(input.AsSpan(MarkPrefix.Length));
-        return Base64Url.EncodeToString(SHA256.HashData(input));
-    }
+    public static string MarkOf(ReadOnlySpan<byte> token) => SessionSecrets.MarkOf(token);
 
     /// <summary>
     /// The request's session: its one <c>__session</c> cookie, a token, answering to the request's

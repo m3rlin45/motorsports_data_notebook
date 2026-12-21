@@ -51,26 +51,24 @@ public sealed partial class SignInDatabase
                     return Refuse<AuditLogPage>($"the account is {actor.Role} in the pass's team, for whom the audit log does not open");
                 }
 
-                var rows = await transaction.ReadAsync(SignInSql.AuditLog, new AuditPageAt(team, held.UserId, before));
-                var page = rows.Take(AuditPageSize).ToList();
-                Guid[] ids = [.. page.SelectMany(row => AuditDetails.Ids(row.Detail)).Distinct()];
-                IReadOnlyDictionary<(string Kind, Guid Id), string> names = ids.Length == 0
-                    ? new Dictionary<(string Kind, Guid Id), string>()
-                    : (await transaction.ReadAsync(SignInSql.AuditNames, new AuditNamesAt(team, held.UserId, ids))).ToDictionary(
-                        named => (named.Kind, named.Id),
-                        named => named.Name
-                    );
-                return new SignInStep<AuditLogPage>.Done(
-                    new AuditLogPage(
-                        [
-                            .. page.Select(row => Entry(row, names)),
-                        ],
-                        rows.Count > AuditPageSize
-                    )
-                );
+                return new SignInStep<AuditLogPage>.Done(await AuditPageAsync(transaction, team, held.UserId, before));
             },
             cancel
         );
+
+    private static async Task<AuditLogPage> AuditPageAsync(Transaction transaction, Guid team, Guid user, Guid? before)
+    {
+        var rows = await transaction.ReadAsync(SignInSql.AuditLog, new AuditPageAt(team, user, before));
+        var page = rows.Take(AuditPageSize).ToList();
+        Guid[] ids = [.. page.SelectMany(row => AuditDetails.Ids(row.Detail)).Distinct()];
+        IReadOnlyDictionary<(string Kind, Guid Id), string> names = ids.Length == 0
+            ? new Dictionary<(string Kind, Guid Id), string>()
+            : (await transaction.ReadAsync(SignInSql.AuditNames, new AuditNamesAt(team, user, ids))).ToDictionary(
+                named => (named.Kind, named.Id),
+                named => named.Name
+            );
+        return new AuditLogPage([.. page.Select(row => Entry(row, names))], rows.Count > AuditPageSize);
+    }
 
     /// <summary>
     /// An entry as answered: its detail in parts, and the person it names by its membership or its

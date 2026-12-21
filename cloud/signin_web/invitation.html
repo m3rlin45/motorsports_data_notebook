@@ -26,11 +26,9 @@
         </dl>
         <div id="declare" class="declare" hidden>
           <p>
-            Enter your date of birth and country of residence so we can check whether you're
-            eligible to join. You must be at least 13 to have an account and at least 18 to own
-            a team. If you're under 16, you need a parent or guardian's consent to join.
-            We store these details with your account. Team owners see only whether you qualify
-            to take ownership when they try to transfer a team to you.
+            You must be at least 13 to join and 18 to own a team. Under 16, you need a parent or
+            guardian’s consent. We store your date of birth and country to check eligibility.
+            Team owners only see whether you qualify when they try to transfer ownership to you.
           </p>
           <label for="birth-date">Date of birth</label>
           <input id="birth-date" type="date" min="1900-01-01" autocomplete="bday" required>
@@ -39,24 +37,18 @@
             <option value="">Choose a country</option>
           </select>
         </div>
-        <p id="to-enrol">
-          Your new passkey will let you sign in to this account.
-        </p>
-        <p id="to-sign-in" hidden>
-          Use a passkey for the account at this email address to accept the invitation.
-        </p>
         <button id="save" type="button">Create passkey and join</button>
       </section>
 
       <p id="going" hidden>Signing you in…</p>
 
       <section id="saved" hidden>
-        <p>You've joined the team. Open the app and sign in with your new passkey.</p>
+        <p>You’ve joined the team.</p>
         <a id="app" class="action" href="/">Open the app</a>
       </section>
 
       <section id="joined" hidden>
-        <p>You've joined the team. Open the app to sign in.</p>
+        <p>You’ve joined the team.</p>
         <a id="app-joined" class="action" href="/">Open the app</a>
       </section>
 

@@ -119,6 +119,9 @@ public sealed class SignInApiTests(TestCluster cluster)
                 SignInApi.CodePath,
                 SignInApi.FinishPath,
                 SignInApi.TeamPath,
+                SignInApi.AccountViewPath,
+                SignInApi.AuditViewPath,
+                SignInApi.TeamViewPath,
                 SignInApi.WebAppPath,
                 "/health",
                 ApiRoutes.RevokePath,
@@ -161,6 +164,9 @@ public sealed class SignInApiTests(TestCluster cluster)
         SignInApi.RestoreTeamPath,
         SignInApi.PurgeTeamNowPath,
         SignInApi.ReadAuditLogPath,
+        SignInApi.AccountViewPath,
+        SignInApi.AuditViewPath,
+        SignInApi.TeamViewPath,
     ];
 
     public static readonly TheoryData<string, string?> NotTheSignInHost = new()
@@ -758,11 +764,11 @@ public sealed class SignInPagesTests
     }
 
     /// <summary>
-    /// A team's words go into a page as text, never as markup, and no script keeps anything in the
-    /// browser's storage or sends a credential.
+    /// A team's words go into a page as text. Only the read-only view secret may go into storage,
+    /// and the browser omits credentials from the sign-in pages' API requests.
     /// </summary>
     [Fact]
-    public void TheScriptsPutTextInAsTextAndKeepNothing()
+    public void TheScriptsPutTextInAsTextAndKeepOnlyTheReadOnlyView()
     {
         var scripts = Directory.GetFiles(Pages, "*.js");
         Assert.NotEmpty(scripts);
@@ -770,6 +776,12 @@ public sealed class SignInPagesTests
         {
             var script = File.ReadAllText(file);
             Assert.DoesNotMatch(@"innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function|setTimeout\(\s*[""'`]", script);
+            if (Path.GetFileName(file) == "common.js" && script.Contains("localStorage", StringComparison.Ordinal))
+            {
+                Assert.Contains("const viewKey = \"inferno.session.view\";", script);
+                script = Regex.Replace(script, @"\blocalStorage\.(?:getItem|removeItem)\(viewKey\)|\blocalStorage\.setItem\(viewKey, view\)", "");
+            }
+
             Assert.DoesNotMatch(@"localStorage|sessionStorage|indexedDB|document\.cookie|caches\.", script);
         }
 
@@ -794,6 +806,7 @@ public sealed class SignInPagesTests
     [Theory]
     [InlineData("/", "index.html", "text/html")]
     [InlineData("/invitation", "invitation.html", "text/html")]
+    [InlineData("/team", "team.html", "text/html")]
     [InlineData("/invitation.js", "invitation.js", "text/javascript")]
     [InlineData("/style.css", "style.css", "text/css")]
     public async Task InALocalRunThePagesAreServedWithHostingsHeaders(string path, string file, string type)
@@ -865,6 +878,8 @@ public sealed class SignInPagesTests
         using var client = factory.CreateClient();
 
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/nothing", Cancel)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/members", Cancel)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/members.html", Cancel)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/../firebase.json", Cancel)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/%2e%2e/firebase.json", Cancel)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/health", Cancel)).StatusCode);

@@ -116,6 +116,10 @@ internal sealed record Side(
     Guid NewPasskeyCeremony
 )
 {
+    public byte[] ViewHash { get; } = World.MadeUp();
+
+    public byte[] ViewBindingHash { get; } = World.MadeUp();
+
     /// <summary>The owner's address.</summary>
     public string OwnerAddress => $"owner@{Name}.example";
 
@@ -288,14 +292,14 @@ internal sealed record TwoTeams(
                 insert into team.audit_outbox (team_id, id, at, actor_kind, action, detail) values (@team, @audit, @when, 'operator', 'team made', @name);
                 insert into account.credential (id, user_id, place, credential_id, public_key, sign_count, is_backup_eligible, transports, created_at)
                 values (@credential, @owner, 1, @credentialId, @publicKey, 5, true, '{internal}', @when);
-                insert into account.sign_in (id, user_id, team_id, kind, credential_hash, expires_at)
-                values (@signIn, @owner, @team, 'browser', @signInHash, @later);
+                insert into account.sign_in (id, user_id, team_id, kind, credential_hash, expires_at, view_hash, view_binding_hash)
+                values (@signIn, @owner, @team, 'browser', @signInHash, @later, @viewHash, @viewBindingHash);
                 insert into account.sign_in_use (sign_in_id, last_seen_at) values (@signIn, @when);
                 insert into account.page_pass (id, user_id, team_id, pass_hash, created_at, expires_at) values
                     (@accountPass, @owner, null, @accountPassHash, @when, @later),
                     (@teamPass, @owner, @team, @teamPassHash, @when, @later);
-                insert into account.auth_code (id, user_id, team_id, client, code_hash, pkce_challenge, expires_at)
-                values (@code, @owner, @team, 'web', @codeHash, @challenge, @later);
+                insert into account.auth_code (id, user_id, team_id, client, code_hash, pkce_challenge, expires_at, view_hash)
+                values (@code, @owner, @team, 'web', @codeHash, @challenge, @later, @viewHash);
                 insert into account.recovery (id, user_id, token_hash, expires_at) values (@recovery, @owner, @recoveryHash, @later);
                 insert into account.webauthn_ceremony (id, kind, state, team_id, invitation_id, recovery_id, user_id, expires_at) values
                     (@registration, 'registration', 'registration of ' || @name, @team, @invitation, null, null, @later),
@@ -336,6 +340,8 @@ internal sealed record TwoTeams(
                 ("publicKey", side.PublicKey),
                 ("signIn", side.SignIn),
                 ("signInHash", side.SignInHash),
+                ("viewHash", side.ViewHash),
+                ("viewBindingHash", side.ViewBindingHash),
                 ("accountPass", side.AccountPass),
                 ("accountPassHash", side.AccountPassHash),
                 ("teamPass", side.TeamPass),

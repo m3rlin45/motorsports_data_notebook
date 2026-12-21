@@ -11,21 +11,20 @@
 "use strict";
 
 const texts = {
-  touch: "Follow your browser's prompt to use your security key.",
-  secondKey: "Register a second security key to continue. Store it separately from your first key.",
-  enrol: "Register your first security key. You'll add a second key after signing in.",
-  enrolGone: "We couldn't register your security key. Reopen your registration link or request a new one.",
-  refused: "We couldn't complete that request.",
-  lost: "We couldn't reach the service. Reload the page and sign in to Google if prompted.",
-  approve: "Verify with a registered security key to add a new one.",
-  newKey: "Follow your browser's prompt to register the new security key.",
+  touch: "Follow your browser's security key prompt.",
+  secondKey: "Add a second key to continue. Store it separately.",
+  enrolGone: "Registration failed. Reopen your link or request a new one.",
+  refused: "Request failed.",
+  lost: "Connection failed. Reload and sign in to Google if prompted.",
+  approve: "Verify with an existing key.",
+  newKey: "Register your new key.",
   added: "Security key registered.",
-  signedOut: "You are signed out.",
-  asked: "Review the action, then approve it with your security key.",
-  approved: "Approved. The job has started.",
-  approvedOnly: "Approved.",
-  notStartedAgain: "The job still couldn't start. The approval expires one hour after it was given.",
-  waiting: "The action is still pending. Check the action history for its status.",
+  signedOut: "Signed out.",
+  asked: "Action ready for review.",
+  approved: "Approved. Job started.",
+  approvedOnly: "Approved. The job couldn't start.",
+  notStartedAgain: "The job still couldn't start.",
+  waiting: "Action pending. Check recent actions for updates.",
 };
 
 // The request every write of the page makes: JSON, the write header the service holds every page's
@@ -144,7 +143,7 @@ function homeView(home) {
 // An action's line in the record: what it was for, who asked and when, how it stands, and how it
 // ended where it has.
 function actionLine(action) {
-  const line = action.what + ". Requested by " + action.operator + " on " + when(action.askedAt) + " (" + action.stands + ")";
+  const line = action.what + " · " + action.operator + " · " + when(action.askedAt) + " (" + action.stands + ")";
   return action.outcome === null ? line : line + ". " + action.outcome;
 }
 
@@ -213,7 +212,8 @@ if (typeof document !== "undefined") {
     list.replaceChildren(
       ...answer.body.supportList.map((person) => {
         const item = Object.assign(document.createElement("li"), { textContent: person.name + " " });
-        const off = Object.assign(document.createElement("button"), { type: "button", textContent: "Remove from support list" });
+        const off = Object.assign(document.createElement("button"), { type: "button", textContent: "Remove" });
+        off.setAttribute("aria-label", "Remove " + person.name + " from support list");
         off.addEventListener("click", () => ask("/api/actions/support-person/remove", { supportPerson: person.id }));
         item.append(off);
         return item;

@@ -1,177 +1,127 @@
-// The members page (#434 B4, B9; #433 rulings 89 and 93): the person signs in with a passkey,
-// picks one of the teams where they are the owner, an admin or an engineer, and the team's pass
-// shows the team's live members and pending invitations to an owner or an admin, and to an
-// engineer the pending invitations they made; and each of them invites someone by mail, as their
-// role lets them. An owner or an admin is shown the team's audit log too, when they ask for it.
-// Which of these the page shows is the service's answer, never the page's choice.
+// The Team page reads the active web session's team. The service determines which
+// members, invitations, and activity the current role may see. Changes use a fresh
+// passkey verification for the account and team shown on this page.
 // Loaded after common.js.
-//
-// The web app links here with a team's id in the fragment: a hint of which team to offer first,
-// and nothing more. It is taken out of the address bar at once. Neither pass is kept anywhere but
-// in this page, for as long as the service takes it (five minutes; no storage): the team's pass is
-// what a step on the team is sent with, and the team is read again with it after each step.
 "use strict";
 
 const messages = {
-  noPasskeys:
-    "Passkeys are unavailable in this browser. Try signing in with another browser or device.",
-  cancelled:
-    "Passkey verification was canceled or timed out. Try signing in again.",
-  notSignedIn: "We couldn't verify that passkey. Try signing in again.",
-  pressAgain: "Select Sign in with a passkey again.",
-  notShown: "We couldn't open the team. Sign in again to continue.",
+  noPasskeys: "Passkeys are unavailable in this browser. Try another browser or device.",
+  cancelled: "Passkey verification was canceled or timed out. Try again.",
+  notVerified: "We couldn't verify your passkey. Try again.",
+  otherAccount: "Use a passkey for the account signed in to the app.",
+  pressAgain: "Verification expired. Try again when the button is ready.",
   unavailable: "The service is temporarily unavailable. Try again in a minute.",
-  notDone: "We couldn't make that change. Sign in again to see the latest team information.",
+  notDone: "We couldn't make that change. Check the latest team information and try again.",
   notNow: "We couldn't send the invitation. Check the team's pending invitations and try again later.",
 };
 
-// The roles this page opens for; the service holds them too.
-const opensFor = ["owner", "admin", "engineer"];
-
-// A member none of whose sign-ins to the team is left: one never signed in, or one whose last
-// ended so long ago that the job runner has deleted it, which it does as long after the end as
-// this says (SystemDatabase.SignInKept, which a test holds this to). Both are true of it; the
-// page cannot tell the two apart, so it says what is true of either.
 const notActive = "Not active in the last 30 days";
 
-const hint = readHint();
-
-// The team the web app named in the fragment, if it names one as an id; null otherwise.
-function readHint() {
-  const fragment = window.location.hash.slice(1);
-  if (fragment !== "") {
-    window.history.replaceState(null, "", window.location.pathname);
-  }
-  const team = new URLSearchParams(fragment).get("team");
-  return team !== null && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(team) ? team : null;
-}
-
-// An assertion's ceremony (openSignIn, common.js): busy where the instance's limit on begins
-// turned it away.
-const open = openSignIn;
-
-function failed(error) {
-  show("opening", false);
-  show("ready", false);
-  problem(beginFailure(error, messages.unavailable));
-  show("retry", true);
-}
-
-const keeper = keepCeremony({
-  button: document.getElementById("sign-in"),
-  open,
-  ready() {
-    show("opening", false);
-    show("ready", true);
-  },
-  refused: failed,
-  failed,
-  ask(options) {
-    return navigator.credentials.get({ publicKey: requestOptions(options) });
-  },
-  answer: finish,
-  messages,
-});
-
-// The answer to the ceremony: the account's pass and its teams. The page offers those where the
-// account's role is one it opens for: straight on where there is one, else a list with the hinted
-// team first.
-async function finish(used, credential) {
-  let answered;
-  try {
-    answered = await post("/api/sign-in/finish", { ceremony: used.id, credential: credentialJson(credential) });
-  } catch {
-    problem(messages.unavailable);
-    return keeper.renew();
-  }
-  if (answered.status !== 200) {
-    problem(answered.status === 400 ? messages.notSignedIn : messages.unavailable);
-    return keeper.renew();
-  }
-  const { pass, teams } = answered.body;
-  const offered = teams.filter((team) => opensFor.includes(team.role));
-  show("ready", false);
-  if (offered.length === 0) {
-    show("no-team", true);
-    return undefined;
-  }
-  if (offered.length === 1) {
-    return read(pass, offered[0]);
-  }
-  list(pass, [...offered.filter((team) => team.id === hint), ...offered.filter((team) => team.id !== hint)]);
-  return undefined;
-}
-
-// The teams offered, one button each; a press reads one.
-function list(pass, teams) {
-  const items = document.getElementById("team-list");
-  items.replaceChildren();
-  const buttons = [];
-  for (const team of teams) {
-    const name = document.createElement("strong");
-    name.textContent = team.name;
-    const role = document.createElement("span");
-    role.className = "role";
-    role.textContent = "as " + (roles[team.role] ?? team.role);
-    const button = document.createElement("button");
-    button.type = "button";
-    button.append(name, " ", role);
-    button.addEventListener("click", () => {
-      for (const each of buttons) {
-        each.disabled = true;
-      }
-      read(pass, team);
-    });
-    buttons.push(button);
-    const item = document.createElement("li");
-    item.append(button);
-    items.append(item);
-  }
-  show("teams", true);
-}
-
-// The team's pass for the account's, kept for the steps on the team, then the team as that pass
-// shows it.
-async function read(pass, team) {
-  show("teams", false);
-  show("reading", true);
-  problem(null);
-  let picked;
-  try {
-    picked = await post("/api/sign-in/team", { pass, team: team.id });
-  } catch {
-    picked = null;
-  }
-  if (picked === null || picked.status !== 200) {
-    show("reading", false);
-    return lost(picked !== null && picked.status === 400 ? messages.notShown : messages.unavailable);
-  }
-  keep(picked.body.pass, team);
-  return reread();
-}
-
-// --- Steps on the team: what every step that changes the team shares ---
-
-// How long the service takes a team's pass, and how near its end a step is no longer sent.
-const passLasts = 5 * 60 * 1000;
-const passMargin = 15 * 1000;
-
-// The team shown and its pass, in this page's memory alone (no storage), for as long as the
-// service takes the pass: the pass, when it was given, and the team as the account's teams named
-// it. Null until a team is read, and again once it is lost.
+const view = currentView();
 let opened = null;
-
-// The question open in an entry, as the function that closes it; null where none is. One at a time.
+let leaving = false;
+let changing = false;
 let closeQuestion = null;
 
-function keep(pass, team) {
-  opened = { pass, takenAt: Date.now(), team };
-  audit = null;
+function closeTeam() {
+  closeQuestion?.();
+  opened = null;
+  closeAudit();
+  show("team", false);
+  show("no-team", false);
 }
 
-// Whether the team's pass is at its end, or past it: no step is sent with it then.
-function timedOut() {
-  return opened === null || Date.now() - opened.takenAt >= passLasts - passMargin;
+async function returnHome() {
+  if (leaving) {
+    return;
+  }
+  leaving = true;
+  closeTeam();
+  show("reading", false);
+  const link = document.getElementById("back-to-app");
+  if (!link.hidden || await showAppLink("back-to-app")) {
+    window.location.replace(link.href);
+  } else {
+    problem(messages.unavailable);
+    show("retry", true);
+  }
+}
+
+function expired() {
+  leaving = true;
+  closeTeam();
+  problem(null);
+  show("session-expired", true);
+}
+
+async function posted(path, body) {
+  try {
+    return await post(path, body);
+  } catch {
+    return null;
+  }
+}
+
+// Reads and writes already under way cannot be reused with a different browser session.
+function checkView() {
+  if (!leaving && view !== null && sameView(view)) {
+    return true;
+  }
+  returnHome();
+  return false;
+}
+
+// A 400 means the web session has ended. A 403 means this session's role cannot
+// open the team, even when the same account has access to another team.
+async function reread(preserveDrafts = false) {
+  const shown = opened;
+  if (preserveDrafts && (leaving || shown === null)) {
+    return false;
+  }
+  if (!checkView()) {
+    return false;
+  }
+  if (!preserveDrafts) {
+    show("reading", true);
+  }
+  const answered = await posted("/api/view/team", view);
+  if (!preserveDrafts) {
+    show("reading", false);
+  }
+  if (!checkView() || (preserveDrafts && opened !== shown)) {
+    return false;
+  }
+  if (answered?.status === 400) {
+    expired();
+    return false;
+  }
+  if (answered?.status === 403) {
+    closeTeam();
+    show("no-team", true);
+    return false;
+  }
+  if (answered?.status !== 200) {
+    if (!preserveDrafts) {
+      closeTeam();
+    }
+    problem(messages.unavailable);
+    show("retry", true);
+    return false;
+  }
+
+  const { account, team } = answered.body;
+  if (opened !== null && (account !== opened.account || team.id !== opened.team.id)) {
+    returnHome();
+    return false;
+  }
+  if (preserveDrafts && team.role === shown.team.role && answered.body.scoped === shown.scoped) {
+    return true;
+  }
+  closeQuestion?.();
+  opened = { account, team, scoped: answered.body.scoped };
+  show("no-team", false);
+  showTeam(team.name, answered.body);
+  return true;
 }
 
 // A small button of an entry; `second` for the one that leaves things as they are.
@@ -186,105 +136,173 @@ function stepButton(label, pressed, second = false) {
   return button;
 }
 
-// Nothing is done on one press: the entry asks once more, in the page and not in a dialog. Into
-// the entry go the words (who, and what will happen; put in as text), a button labelled `doIt`
-// and one that leaves it, which has the focus. Opening a question closes any other. Pressed, the
-// first turns both off and runs `act` (a step, as `change` runs one), after which the team is
-// shown afresh or taken off the page.
-function ask(entry, words, doIt, act) {
-  if (closeQuestion !== null) {
-    closeQuestion();
+// Prepare the passkey challenge while the person reads the existing confirmation.
+// The confirm click opens the browser prompt within its own user gesture.
+function ask(entry, words, doIt, act, draft = null) {
+  if (changing || opened === null || !checkView()) {
+    return;
   }
+  closeQuestion?.();
+  const target = opened;
   const question = document.createElement("div");
   question.className = "question";
   const text = document.createElement("p");
   text.textContent = words;
+  function showDraft(visible) {
+    for (const section of draft?.sections ?? []) {
+      section.hidden = !visible;
+    }
+  }
   const close = () => {
     question.remove();
+    showDraft(true);
     if (closeQuestion === close) {
       closeQuestion = null;
     }
   };
+  let ceremony;
+  let openedAt;
+  const prepare = async () => {
+    ceremony = null;
+    yes.disabled = true;
+    try {
+      const fresh = await openSignIn();
+      if (closeQuestion === close && checkView()) {
+        ceremony = fresh;
+        openedAt = Date.now();
+        yes.disabled = false;
+      }
+    } catch (error) {
+      if (closeQuestion === close && checkView()) {
+        problem(beginFailure(error, messages.unavailable));
+        yes.disabled = false;
+      }
+    }
+  };
   const yes = stepButton(doIt, async () => {
+    if (yes.disabled || changing || opened !== target || closeQuestion !== close || !checkView()) {
+      return;
+    }
+    if (!passkeysAvailable()) {
+      problem(messages.noPasskeys);
+      return;
+    }
+    if (ceremony === null || Date.now() - openedAt >= 4 * 60 * 1000) {
+      problem(messages.pressAgain);
+      await prepare();
+      return;
+    }
+
+    const used = ceremony;
+    changing = true;
     yes.disabled = true;
     no.disabled = true;
-    closeQuestion = null;
-    await act();
+    problem(null);
+    note(null);
+    try {
+      let credential;
+      try {
+        credential = await navigator.credentials.get({ publicKey: requestOptions(used.options) });
+      } catch {
+        credential = null;
+      }
+      if (!checkView() || opened !== target) {
+        return;
+      }
+      if (credential === null) {
+        problem(messages.cancelled);
+        return;
+      }
+      ceremony = null;
+      const pass = await confirmTeam(target, used, credential);
+      if (pass !== null) {
+        await act(pass);
+        close();
+      }
+    } finally {
+      changing = false;
+      if (closeQuestion === close) {
+        no.disabled = false;
+        if (ceremony === null) {
+          prepare();
+        } else {
+          yes.disabled = false;
+        }
+      }
+    }
   });
-  const no = stepButton("Cancel", close, true);
+  const no = stepButton(draft === null ? "Cancel" : "Edit", () => {
+    close();
+    draft?.focus();
+  }, true);
   question.append(text, yes, no);
+  showDraft(false);
   entry.append(question);
   closeQuestion = close;
   no.focus();
+  prepare();
 }
 
-// A step on the team: `body` sent to `path` with the kept pass, then the team read again with the
-// same pass and shown afresh, `done` said above it. Where the service refuses the step, or the
-// pass is at its end (the step is not sent then), the team is taken off the page and the person
-// asked to sign in again, without saying which: the service does not say why it refuses. An
-// answer the step has words of its own for (`said`, by status) is said, and the team read again.
-// With `refusedRereads`, a refusal reads the team again instead, saying nothing done: for a step
-// whose refusal can mean it was done already (support whose time ran out, or that someone else
-// ended), the team as it is now is the answer; a pass at its end is then found by that read.
-async function change(path, body, done, said = {}, refusedRereads = false) {
-  problem(null);
-  note(null);
-  if (timedOut()) {
-    return lost(messages.notDone);
+// The credential must belong to the account shown by the active web session. The
+// sign-in service binds the fresh pass to the exact team before any write is sent.
+async function confirmTeam(target, ceremony, credential) {
+  const answered = await posted("/api/sign-in/finish", { ceremony: ceremony.id, credential: credentialJson(credential) });
+  if (!checkView() || opened !== target) {
+    return null;
   }
-  let answered;
-  try {
-    answered = await post(path, { ...body, pass: opened.pass });
-  } catch {
-    answered = null;
+  if (answered?.status !== 200) {
+    problem(answered?.status === 400 ? messages.notVerified : messages.unavailable);
+    return null;
   }
-  if (answered !== null && answered.status === 400) {
-    if (refusedRereads) {
-      await reread();
-      return undefined;
+  if (typeof target.account !== "string" || answered.body.account !== target.account) {
+    problem(messages.otherAccount);
+    return null;
+  }
+  // A sign-out on the web app can end this view without changing the sign-in host's
+  // browser storage. Check the service before requesting a pass for the write.
+  if (!(await reread(true)) || opened !== target) {
+    return null;
+  }
+  const picked = await posted("/api/sign-in/team", { pass: answered.body.pass, team: target.team.id });
+  if (!checkView() || opened !== target) {
+    return null;
+  }
+  if (picked?.status !== 200) {
+    problem(picked?.status === 400 ? messages.notDone : messages.unavailable);
+    return null;
+  }
+  return picked.body.pass;
+}
+
+// A sensitive change uses the fresh team pass from this confirmation. The next
+// page read uses the existing web session, including after a refused change.
+async function change(pass, path, body, done, said = {}, refusedRereads = false) {
+  if (!checkView()) {
+    return;
+  }
+  const answered = await posted(path, { ...body, pass });
+  if (!checkView()) {
+    return;
+  }
+  if (answered?.status === 400) {
+    if (!refusedRereads) {
+      problem(messages.notDone);
     }
-    return lost(messages.notDone);
+    await reread();
+    return;
   }
-  if (answered === null || answered.status !== 200) {
-    problem((answered !== null && said[answered.status]) || messages.unavailable);
-    return reread();
+  if (answered?.status !== 200) {
+    problem(said[answered?.status] ?? messages.unavailable);
+    await reread();
+    return;
   }
   if (await reread()) {
-    note(done);
+    if (typeof done === "function") {
+      done(answered.body);
+    } else {
+      note(done);
+    }
   }
-  return undefined;
-}
-
-// The team read with the kept pass: when it is first shown, and again after every step. Whether
-// it is shown.
-async function reread() {
-  show("reading", true);
-  let answered;
-  try {
-    answered = await post("/api/members/read", { pass: opened.pass });
-  } catch {
-    answered = null;
-  }
-  show("reading", false);
-  if (answered !== null && answered.status === 200) {
-    closeQuestion = null;
-    showTeam(opened.team.name, answered.body);
-    return true;
-  }
-  lost(answered !== null && answered.status === 400 ? messages.notShown : messages.unavailable);
-  return false;
-}
-
-// The team can no longer be shown: it is taken off the page, its pass forgotten, and the
-// person asked to sign in again.
-function lost(message) {
-  opened = null;
-  closeQuestion = null;
-  audit = null;
-  show("team", false);
-  note(null);
-  problem(message);
-  return keeper.renew();
 }
 
 // What a step did, said above the team as it is shown afresh.
@@ -292,9 +310,10 @@ function note(text) {
   const element = document.getElementById("done");
   element.textContent = text ?? "";
   element.hidden = text === null;
+  if (text === null) {
+    document.getElementById("invitation-status").textContent = "";
+  }
 }
-
-// --- End of what the steps share ---
 
 // A time as the person's own clock writes it, in an element that holds it as the service gave it.
 function time(at) {
@@ -417,8 +436,8 @@ function endSupportButton(item, member, who) {
   actions.className = "actions";
   actions.append(
     stepButton("End access", () =>
-      ask(item, words, "End access", () =>
-        change("/api/members/remove", { membership: member.membership }, who + " no longer has access to " + team + ".", {}, true)
+      ask(item, words, "End access", (pass) =>
+        change(pass, "/api/members/remove", { membership: member.membership }, who + " no longer has access to " + team + ".", {}, true)
       )
     )
   );
@@ -516,8 +535,9 @@ function showSupport(page) {
         const person = listed.find((each) => each.id === who.value);
         const team = opened?.team.name ?? "the team";
         const until = new Date(Date.now() + given * 60 * 60 * 1000).toLocaleString();
-        ask(entry, "Give " + person.name + " read-only access to " + team + " until " + until + "?", "Grant access", () =>
+        ask(entry, "Give " + person.name + " read-only access to " + team + " until " + until + "?", "Grant access", (pass) =>
           change(
+            pass,
             "/api/members/support/grant",
             { supportPerson: person.id, reason: said, hours: given },
             person.name + " has access to " + team + " until the time shown below. Contact them where you requested support."
@@ -546,8 +566,9 @@ function revokeButton(item, invitation) {
   actions.className = "actions";
   actions.append(
     stepButton("Revoke", () =>
-      ask(item, words, "Revoke invitation", () =>
+      ask(item, words, "Revoke invitation", (pass) =>
         change(
+          pass,
           "/api/members/invitation/revoke",
           { invitation: invitation.invitation },
           "Invitation revoked for " + invitation.address + "."
@@ -581,8 +602,8 @@ function removeButton(item, member) {
   actions.className = "actions";
   actions.append(
     stepButton("Remove", () =>
-      ask(item, words, "Remove " + member.name, () =>
-        change("/api/members/remove", { membership: member.membership }, member.name + " was removed from " + team + ".")
+      ask(item, words, "Remove " + member.name, (pass) =>
+        change(pass, "/api/members/remove", { membership: member.membership }, member.name + " was removed from " + team + ".")
       )
     )
   );
@@ -634,8 +655,8 @@ function roleButton(item, member, reader) {
         .map((role) =>
           stepButton("Make them " + roles[role], () => {
             offer();
-            ask(item, words(role), "Confirm role change", () =>
-              change("/api/members/role", { membership: member.membership, role }, member.name + " is now " + roles[role] + ".")
+            ask(item, words(role), "Confirm role change", (pass) =>
+              change(pass, "/api/members/role", { membership: member.membership, role }, member.name + " is now " + roles[role] + ".")
             );
           })
         ),
@@ -794,8 +815,14 @@ function showInvite(page) {
           return;
         }
         missing.hidden = true;
-        ask(entry, inviteWords(page.role, who, given) + known.more, "Send invitation", () =>
-          change("/api/members/invite", given, "Invitation sent to " + given.address + ".", { 429: messages.notNow })
+        ask(
+          entry,
+          inviteWords(page.role, who, given) + known.more,
+          "Send invitation",
+          (pass) => change(pass, "/api/members/invite", given, () => {
+            document.getElementById("invitation-status").textContent = "Invitation sent to " + given.address + ".";
+          }, { 429: messages.notNow }),
+          { sections: [asking, actions], focus: () => address.focus() }
         );
       }),
       stepButton("Cancel", begin, true)
@@ -865,7 +892,7 @@ function inviteWords(reader, who, given) {
   const role = roles[given.role] ?? given.role;
   return (
     "Invite " + who + " (" + given.address + ") to " + team + " as " + role + "? " +
-    "They'll receive a one-time link by email that expires in 7 days. They'll use a passkey to join." +
+    "They'll receive a one-time link by email that expires in 7 days." +
     (given.scoped ? " Their access will be limited. They won't be able to view team data." : "") +
     (given.guardianConsent ? " You are confirming that they are under 16 and have a parent or guardian's consent." : "") +
     (reader === "admin" && given.role === "admin" ? " Once they join, only the team owner can change their role." : "")
@@ -873,12 +900,6 @@ function inviteWords(reader, who, given) {
 }
 
 // --- Handing the team over ---
-
-const handOverSays = {
-  cancelled: "Passkey verification was canceled or timed out. You are still the team owner.",
-  cannotOwnYet: (name) => name + " isn't eligible to own a team yet. You are still the owner.",
-  done: (name) => name + " is now the team owner. You are an admin.",
-};
 
 // Whether the reader may hand the team to the member, as the service holds it (#433, ruling 92):
 // the owner, to any live member but a support membership. The service decides, and also refuses a
@@ -888,105 +909,27 @@ function mayHandOver(reader, member) {
   return reader === "owner" && member.role !== "owner" && member.supportReason === null && member.address !== null;
 }
 
-// The button that begins a hand-over, in the member's own entry. Its press gets a passkey's
-// ceremony ready, then asks once more, naming the person and the address and what will happen:
-// they own the team at once, the reader becomes an admin, and only the new owner can give it back.
-// The second press asks for the passkey again (the service hands the team over only with a pass the
-// passkey made in the last two minutes), with nothing awaited before the browser's dialog; then
-// the team's pass is made afresh from it, the hand-over sent with that pass, and the team read
-// again, where the reader is now an admin. A member who cannot own a team yet is said so, and not
-// why: the service does not say.
+// Transferring ownership uses the same fresh verification and exact team as
+// other changes. The service also enforces the owner's role and two-minute limit.
 function handOverButton(item, member) {
   const actions = document.createElement("span");
   actions.className = "actions hand-over";
-  const begin = stepButton("Transfer ownership", async () => {
-    begin.disabled = true;
-    problem(null);
-    let ceremony;
-    try {
-      ceremony = await open();
-    } catch (error) {
-      begin.disabled = false;
-      problem(beginFailure(error, messages.unavailable));
-      return;
-    }
-    begin.disabled = false;
-    const openedAt = Date.now();
-    const words =
-      member.name + " (" + member.address + ") will become the team owner immediately. You will become an admin. " +
-      "Only the new owner can transfer ownership back to you." +
-      (member.scoped ? " Their access restrictions will be removed and they will be able to see all team data." : "") +
-      " Confirm with your passkey.";
-    ask(item, words, "Transfer ownership", () => {
-      // Four minutes, as the page holds a sign-in's ceremony: past them it is not used.
-      if (Date.now() - openedAt >= 4 * 60 * 1000) {
-        problem(messages.pressAgain);
-        return reread();
-      }
-      let asking;
-      try {
-        asking = navigator.credentials.get({ publicKey: requestOptions(ceremony.options) });
-      } catch (error) {
-        asking = Promise.reject(error);
-      }
-      return handOver(member, ceremony, asking);
-    });
-  });
-  actions.append(begin);
+  const words =
+    member.name + " (" + member.address + ") will become the team owner immediately. You will become an admin. " +
+    "Only the new owner can transfer ownership back to you." +
+    (member.scoped ? " Their access restrictions will be removed and they will be able to see all team data." : "");
+  actions.append(stepButton("Transfer ownership", () =>
+    ask(item, words, "Transfer ownership", (pass) =>
+      change(pass, "/api/members/hand-over", { membership: member.membership }, (result) => {
+        if (result.handedOver === true) {
+          note(member.name + " is now the team owner. You are an admin.");
+        } else {
+          problem(member.name + " isn't eligible to own a team yet. You are still the owner.");
+        }
+      })
+    )
+  ));
   return actions;
-}
-
-// The passkey's answer: the account's pass, the team's from it, then the hand-over with that pass.
-async function handOver(member, ceremony, asking) {
-  let credential = null;
-  try {
-    credential = await asking;
-  } catch {
-    credential = null;
-  }
-  if (credential === null) {
-    note(null);
-    await reread();
-    problem(handOverSays.cancelled);
-    return undefined;
-  }
-  note(null);
-  const unanswered = async () => {
-    await reread();
-    problem(messages.unavailable);
-  };
-  const sent = async (path, body) => {
-    try {
-      return await post(path, body);
-    } catch {
-      return null;
-    }
-  };
-  const signed = await sent("/api/sign-in/finish", { ceremony: ceremony.id, credential: credentialJson(credential) });
-  if (signed === null || signed.status !== 200) {
-    return signed?.status === 400 ? lost(messages.notDone) : unanswered();
-  }
-  const picked = await sent("/api/sign-in/team", { pass: signed.body.pass, team: opened.team.id });
-  if (picked === null || picked.status !== 200) {
-    return picked?.status === 400 ? lost(messages.notDone) : unanswered();
-  }
-  keep(picked.body.pass, opened.team);
-  const handed = await sent("/api/members/hand-over", { pass: opened.pass, membership: member.membership });
-  if (handed !== null && handed.status === 400) {
-    return lost(messages.notDone);
-  }
-  if (handed === null || handed.status !== 200) {
-    return unanswered();
-  }
-  if (await reread()) {
-    // A refusal for age is said as a problem, and a hand-over made as done.
-    if (handed.body.handedOver === true) {
-      note(handOverSays.done(member.name));
-    } else {
-      problem(handOverSays.cannotOwnYet(member.name));
-    }
-  }
-  return undefined;
 }
 
 // --- The team's audit log (#434 B9): shown to an owner and an admin alone, whose page has the
@@ -1118,32 +1061,31 @@ function closeAudit() {
   show("audit-more", false);
 }
 
-// A page of the log read with the kept pass: the newest, which replaces what is shown, or, with
-// `older`, the one after the last entry shown, added below it. A refusal takes the team off the
-// page as a refused read of the team does; an answer the service could not give says so and leaves
-// the log as it was.
+// Read the newest audit entries or extend the list from its last cursor.
 async function readAudit(older) {
-  if (timedOut()) {
-    return lost(messages.notShown);
+  if (opened === null || !checkView()) {
+    return;
   }
+  const target = opened;
   const buttons = [document.getElementById("audit-show"), document.getElementById("audit-more")];
   for (const button of buttons) {
     button.disabled = true;
   }
-  let answered;
-  try {
-    answered = await post("/api/members/audit", { pass: opened.pass, before: older && audit !== null ? audit.last : null });
-  } catch {
-    answered = null;
-  }
+  const answered = await posted("/api/view/audit", { ...view, before: older && audit !== null ? audit.last : null });
   for (const button of buttons) {
     button.disabled = false;
   }
-  if (opened === null) {
-    return undefined;
+  if (!checkView() || opened !== target) {
+    return;
   }
-  if (answered !== null && answered.status === 400) {
-    return lost(messages.notShown);
+  if (answered?.status === 400) {
+    expired();
+    return;
+  }
+  if (answered?.status === 403) {
+    closeAudit();
+    await reread();
+    return;
   }
   if (answered === null || answered.status !== 200) {
     problem(messages.unavailable);
@@ -1180,7 +1122,7 @@ function showTeam(name, page) {
   const hasMembers = Array.isArray(page.members);
   document.getElementById("members").replaceChildren(...(hasMembers ? page.members.map((member) => memberItem(member, page.role)) : []));
   show("members-part", hasMembers);
-  document.getElementById("invitations-title").textContent = hasMembers ? "Pending invitations" : "Your pending invitations";
+  document.getElementById("invitations-title").textContent = hasMembers ? "Pending" : "Your pending invitations";
   document.getElementById("invitations").replaceChildren(...page.invitations.map(invitationItem));
   show("no-invitations", page.invitations.length === 0);
   showInvite(page);
@@ -1197,14 +1139,32 @@ function showTeam(name, page) {
 function start() {
   show("retry", false);
   problem(null);
-  if (!passkeysAvailable()) {
-    show("opening", false);
-    problem(messages.noPasskeys);
-    return;
-  }
-  keeper.renew();
+  leaving = false;
+  reread();
 }
 
-document.getElementById("retry").addEventListener("click", start);
-start();
+async function openOnApp(signIn = false) {
+  if (!(await openViewFromApp("team", signIn))) {
+    problem(messages.unavailable);
+    show("retry", !signIn);
+  }
+}
+
 showAppLink("back-to-app");
+document.getElementById("retry").addEventListener("click", () => {
+  if (view === null) {
+    openOnApp();
+  } else {
+    start();
+  }
+});
+document.getElementById("sign-in-again").addEventListener("click", () => openOnApp(true));
+if (view !== null) {
+  document.getElementById("account-link").href = "/account#" + new URLSearchParams({ binding: view.binding });
+  watchView(view, returnHome, () => reread(true));
+  start();
+} else if (hasViewBinding()) {
+  expired();
+} else {
+  openOnApp();
+}
