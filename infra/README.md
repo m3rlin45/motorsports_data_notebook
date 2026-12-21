@@ -917,6 +917,9 @@ each declared security event and ignore ordinary writes and unchanged values.
 The sign-in and web APIs run against two teams. A loopback Storage emulator
 receives the production writer’s uploads. The test checks membership removal
 when the vault refuses the intent, accepts both writes or loses the confirmation.
+The [recovery rehearsal](../cloud/Recovery/README.md#local-rehearsal) drops
+the private primary, replays the independent inventory twice against a copy
+and verifies access through both restored APIs.
 The same checks run in Build Cloud Server on
 PRs and on master. No cloud credentials or staging resources are needed.
 
@@ -926,3 +929,4 @@ The [vault configuration](envs/vault/README.md) defines the independent,
 owner-administered Osaka project, twice-daily managed database backups, and copies of the
 ledger and operator log (#435). Its OpenTofu root is applied manually under the dormant
 account and has no pipeline identity.
+For the security coverage checks and replay, see [offline recovery](../cloud/Recovery/README.md).
