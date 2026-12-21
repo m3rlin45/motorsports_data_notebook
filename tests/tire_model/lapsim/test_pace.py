@@ -266,7 +266,22 @@ class TestOutLap:
         none = table.read_out(table.fastest_lap_s - 1.0, SHARE)
         assert np.isnan(none[0]) and np.isnan(none[1]).all()
 
+    def test_driven_at_an_out_lap_use_of_its_own(self):
+        """#377: the same part from the join, at a use that is no knot's."""
+        _, table = self._piped()
+        got = table.warm_up({"dry": float(table.use[3]), "wet": 0.3})
+        use, lap = got["dry"]
+        assert use == float(table.use[3])
+        np.testing.assert_allclose(lap.v_node_ms, table.out_lap(3).v_node_ms, rtol=1e-12)
+        assert lap.lap_time_s == pytest.approx(table.out_lap(3).lap_time_s)
+        # below the table's slowest knot: slower than every knot's out-lap, begun at the join speed
+        wet = got["wet"][1]
+        assert wet.v_node_ms[0] == pytest.approx(15.0)
+        assert wet.lap_time_s > table.out_lap(0).lap_time_s
+        assert table.warm_up({}) == {}
+
     def test_a_track_without_a_pit_exit_has_none(self, table, tmp_path):
+        assert table.warm_up({"dry": 0.7}) == {}
         assert table.v_out_ms is None and table.out_lap(0) is None
         assert table.out_knots(SHARE) is None and table.read_out(60.0, SHARE) is None
         track, piped = self._piped()
@@ -456,6 +471,29 @@ class TestLapsExport:
         bare = table.laps_export()
         assert bare.out is None and bare.out_knots(SHARE) is None and bare.rolling_s == 0.0
         assert "out" not in bare.to_dict()["knots"][0]
+        assert back.warm_up == {} and "warm_up" not in export.to_dict()
+
+    def test_the_out_lap_at_the_out_lap_use_is_binned_and_read_back(self, piped, tmp_path):
+        export = piped.laps_export(warm_up={"dry": 0.7, "wet": 0.3})
+        laps = piped.warm_up({"dry": 0.7, "wet": 0.3})
+        got = export.warm_up_heat(SHARE)
+        for cond in ("dry", "wet"):
+            use, lap = laps[cond]
+            assert export.warm_up[cond][0] == use
+            assert got[cond][0] == pytest.approx(lap.lap_time_s, rel=1e-12)
+            np.testing.assert_array_equal(got[cond][1], heat.sim_heat(lap, SHARE))
+        assert got["wet"][0] > got["dry"][0] and (got["wet"][1] < got["dry"][1]).all()
+        export.save(tmp_path / "export.json")
+        back = type(export).load(tmp_path / "export.json")
+        for cond in ("dry", "wet"):
+            assert back.warm_up[cond][0] == export.warm_up[cond][0]
+            np.testing.assert_array_equal(
+                back.warm_up_heat(SHARE)[cond][1], export.warm_up_heat(SHARE)[cond][1]
+            )
+        rounded = export.rounded(7)
+        assert rounded.warm_up["dry"][0] == 0.7
+        v = float(export.warm_up["dry"][1].v_ms[5])
+        assert rounded.warm_up["dry"][1].v_ms[5] == float(f"{v:.7g}")
 
 
 class TestPlantedCar:

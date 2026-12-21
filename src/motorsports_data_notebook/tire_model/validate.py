@@ -23,14 +23,9 @@ from .energy_balance import (
     warmup_curve_c,
     warmup_two_stage_c,
 )
-from .predict import (
-    CORNERS,
-    _g2_pace_scale,
-    _lookup_g2,
-    _lookup_lap_time,
-    _lookup_outlap,
-    predict_cold_pressure,
-)
+from .entry_chain import g2_pace_scale, lookup_g2, lookup_lap_time, lookup_outlap
+from .predict import CORNERS, predict_cold_pressure
+from . import predict as _predict
 from .cleaning import clean_laps
 from .wetness import load_condition_overrides
 from .warmup_table import (
@@ -352,18 +347,50 @@ def _calculator_lap_inputs(
     with_outlap: bool,
     corner: str | None = None,
 ) -> tuple[float, float, float, float, float]:
-    """What the calculator would feed the warmup curve for this lap."""
-    lap_time_typ_s, _n, _src = _lookup_lap_time(model, track, car, condition)
-    g2_typ, _n2, _src2 = _lookup_g2(model, track, car, condition, corner)
-    scale, _pace_src = _g2_pace_scale(
+    """Read the research gate's entry chain and return flying and out-lap inputs.
+
+    The target pace is represented by the session's 25th-percentile flying time.
+    The out-lap is included for a pit-exit anchor.
+    """
+    lap_time_typ_s, _n, _src = lookup_lap_time(model, track, car, condition)
+    g2_typ, _n2, _src2 = lookup_g2(model, track, car, condition, corner)
+    scale, _pace_src = g2_pace_scale(
         model, track, car, condition, lap_time_typ_s, session_lap_time_s, corner
     )
     t_flying_s = float(flying_lap_n) * float(session_lap_time_s)
     out_s, out_g2 = 0.0, 0.0
     if with_outlap:
-        hit = _lookup_outlap(model, track, car, condition, corner)
+        hit = lookup_outlap(model, track, car, condition, corner)
         if hit is not None:
             out_s, out_g2 = hit[0], hit[1]
+    return g2_typ * scale, t_flying_s, scale, out_s, out_g2
+
+
+def shipped_lap_inputs(
+    model: dict,
+    track: str,
+    car: str,
+    condition: str,
+    flying_lap_n: int,
+    session_lap_time_s: float,
+    *,
+    with_outlap: bool,
+    corner: str | None = None,
+) -> tuple[float, float, float, float, float]:
+    """Read the shipped calculator's exact simulated cell for the warmup curve.
+
+    Returns the same inputs as _calculator_lap_inputs. A missing simulated cell
+    raises NoPrediction.
+    """
+    lap_time_typ_s = _predict._lookup_lap_time(model, track, car, condition)
+    g2_typ = _predict._lookup_g2(model, track, car, condition, corner)
+    scale, _pace_src = _predict._g2_pace_scale(
+        model, track, car, condition, lap_time_typ_s, session_lap_time_s, corner
+    )
+    t_flying_s = float(flying_lap_n) * float(session_lap_time_s)
+    out_s, out_g2 = 0.0, 0.0
+    if with_outlap:
+        out_s, out_g2 = _predict._lookup_outlap(model, track, car, condition, corner)
     return g2_typ * scale, t_flying_s, scale, out_s, out_g2
 
 

@@ -281,7 +281,7 @@ def recommend(
     (:func:`stints_of`) from ``model``'s entries and constants, at the end of flying lap ``n``:
     ``session_id, stint_id, corner, cold_bar, t_hot_c, q, lap_time_s``.
     """
-    from ..predict import _lookup_lap_time
+    from ..entry_chain import lookup_lap_time
 
     constants = _fold_constants(model)
     rows = []
@@ -289,7 +289,7 @@ def recommend(
         track, car, cond = stint["track_canonical"], stint["car"], stint["condition"]
         fed = lap_time_s
         if fed is None:
-            fed = _lookup_lap_time(model, track, car, cond)[0]
+            fed = lookup_lap_time(model, track, car, cond)[0]
         for c in CORNERS:
             t_start = stint[f"t_start_{c}"]
             K, tau = constants(car, c, cond, stint["compound"])
@@ -471,13 +471,19 @@ def frame_factors(heats: pd.DataFrame) -> dict[str, np.ndarray]:
 
 @dataclass
 class SimSource:
-    """A pace table's export split through one fit's shares: what a simulated entry is read from."""
+    """A pace table's export split through one fit's shares: what a
+    simulated entry is read from. ``heat`` is knots × 4 in the tyres'
+    frame; ``out_part_s`` and ``out_heat`` the out-lap's part from the
+    join to the line at each knot (None without a pit exit); ``warm_up``
+    the same part driven at the cell's out-lap use, per condition that
+    has one (``(part_s, heat)``, #377)."""
 
     export: TableExport
     heat: np.ndarray
     out_part_s: np.ndarray | None = None
     out_heat: np.ndarray | None = None
     share: ShareParams | None = None
+    warm_up: dict[str, tuple[float, np.ndarray]] = field(default_factory=dict)
 
     @classmethod
     def of(cls, export: TableExport, share: ShareParams) -> "SimSource":
@@ -488,6 +494,7 @@ class SimSource:
             out_part_s=None if out is None else out[0],
             out_heat=None if out is None else out[1],
             share=share,
+            warm_up=export.warm_up_heat(share),
         )
 
     def status(self, lap_time_s: float) -> str:
@@ -510,7 +517,25 @@ class SimSource:
         lap_time_s: float | None = None,
         nodes: int | np.ndarray | None = None,
         source: str = "sim",
+        warm_up: str | None = None,
     ) -> Entry | None:
+        """The entry a simulated lap writes, in production's frame
+        (``factor`` per tyre, :func:`frame_factors`).
+
+        Its typical lap is the lap of ``use`` (the car's fed use: the
+        entry supplies its own lap time) or of ``lap_time_s``; its heat
+        there is read log-log between the knots, as the table is. The
+        pace curve is the knots themselves (rising lap times), or with
+        ``nodes`` that many nodes from 0.75 to 1.5 × the typical lap time
+        read off the table, which is the grid the calculators' logged
+        curves have (an array: those multiples of the typical lap time,
+        so that two cars' entries can share their nodes). The out-lap is the track's rolling time to the pit
+        exit's join, with no heat, and the part from the join to the
+        line: read between the knots at the typical lap (the flying
+        lap's use), or with ``warm_up`` (a condition) the part driven at
+        that condition's out-lap use, where the export has one (#377).
+        None where the table has no lap for the use, or the factor is
+        not known."""
         exp = self.export
         if not np.isfinite(factor).all():
             return None
@@ -530,7 +555,11 @@ class SimSource:
                 [exp.at(max(float(t), float(exp.lap_time_s[-1])), hot) for t in curve_t]
             )
         out_s = out_q = None
-        if self.out_part_s is not None and self.out_heat is not None:
+        if warm_up is not None and warm_up in self.warm_up:
+            part, heat = self.warm_up[warm_up]
+            out_s = float(exp.rolling_s) + part
+            out_q = heat * factor * part / out_s
+        elif self.out_part_s is not None and self.out_heat is not None:
             part = float(exp.at(read, self.out_part_s))
             out_s = float(exp.rolling_s) + part
             out_q = exp.at(read, self.out_heat * factor) * part / out_s

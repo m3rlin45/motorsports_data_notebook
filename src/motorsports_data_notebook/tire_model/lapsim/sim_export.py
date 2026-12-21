@@ -1,4 +1,44 @@
-"""The committed export of the simulated laps (the cutover; #208's adoption)."""
+"""The committed export of the simulated laps (the cutover; #208's adoption).
+
+The pressure model's simulated entries are made at every retrain from the
+laps in ``data/lapsim/exports/`` (:mod:`..sim_entries`): per raw car and
+committed track, the pace table of the raw car's latest powertrain as the
+heat chain bins it (:class:`~.export.TableExport`), with the raw car's fed
+use (the use of a session's median flying lap, :func:`~.car_gate.fed_use`:
+the lap an entry stands for). A heat is of one fit's shares, so the export
+holds bins and the retrain splits them through its own; nothing in it
+moves when the pressure model is refitted.
+
+It is made as the standing holdout's ``served`` arm makes a cell's
+(:func:`~.pressure_gate.held_out_drive`, here with nothing held out): the
+car fitted on all its laps, its limit, the driver's braking use and the
+typical use; the fed use per raw car, the layout's own where the raw car
+has run it, else the median over its layouts; and its wet fed use
+(``fed.wet``, :func:`~.pressure_gate.fed_uses`: the same of its wet
+sessions, the layout's own where it has run the layout in the wet, else
+the median over its layouts, else its car model's), which is the lap a
+wet entry stands for; and its out-lap use per condition (``fed.outlap``,
+:mod:`.outlap`, #377: read from its logged out-laps, the layout's own
+where it has them there, else the median over its layouts, else its car
+model's), with the out-lap driven at it (``warm_up``), which is the
+out-lap an entry is given. ``lapsim export-entries``
+writes it, after the gates it rests on (B2's tracks, C2's car fit) on the
+same data.
+
+The car models the export is made from are committed with it, in
+``data/lapsim/cars/`` (the owner, 2026-12-12: a retrain then shows as a
+diff of the cars' parameters, and the simulation in the browser needs a
+car that ships): one file per car (a family: the KK-F-V2 is a powertrain
+of the KK-F), the model every one of its raw cars' tables is solved with
+(:func:`car_json`), and an index of its own. They are written in the same
+run as the export and carry its ``made``, so a car file and the export
+cannot disagree. Gate C2's cars (``workspace/lapsim/cars/``) are that
+gate's own and are not these.
+
+The tracks carry the road's bank from GSI's elevation tiles, so the export
+and every simulated entry made from it carry GSI's attribution
+(``data/lapsim/README.md``; :data:`ATTRIBUTION`).
+"""
 
 from __future__ import annotations
 
@@ -11,6 +51,7 @@ from typing import Any
 from ...tire_etl.paths import repo_root
 from . import car as cm
 from . import car_gate as cg
+from . import outlap as ol
 from . import pace
 from .export import TableExport, sig
 
@@ -27,6 +68,13 @@ ATTRIBUTION = {
     ),
 }
 INDEX = "index.json"
+#: What ``fed.outlap`` says of a condition with no out-lap use.
+NO_OUT_USE = (
+    "none: the car model has no logged out-lap from the pit in this condition; "
+    "the out-lap is driven at the flying lap's use"
+)
+#: The export's numbers are committed to this many significant digits (the
+#: lead, 2026-11-27: it halves the files and moves no arm by 0.001 mbar).
 DIGITS = 7
 
 
@@ -85,6 +133,7 @@ def build_exports(
         }
         model = ranged
         engines = model.power.get("engines") or {}
+        outlaps = {car: own.get("outlap") or {} for car, own in fed.items()}
         for raw_car in sorted(fed):
             engine = latest_powertrain(raw_car, today)
             if engines and engine not in engines:
@@ -96,7 +145,10 @@ def build_exports(
                 table = pace.build_table(
                     model, sim.tracks[layout], powertrain=engine if engines else None
                 )
-                exp = table.laps_export(made=made)
+                out_uses = ol.cell_uses(outlaps, raw_car, layout)
+                exp = table.laps_export(
+                    made=made, warm_up={cond: got["use"] for cond, got in out_uses.items()}
+                )
                 exp.raw_car = raw_car
                 exp.fed = {
                     "use": float((lay or own)["use"]),
@@ -108,11 +160,52 @@ def build_exports(
                     "sessions": int(lay["sessions"]) if lay else 0,
                     "layouts": sorted(own["layouts"]),
                 }
+                if "wet" in own:
+                    exp.fed["wet"] = wet_fed(own["wet"], layout)
+                exp.fed["outlap"] = {
+                    cond: out_uses.get(cond) or {"from": NO_OUT_USE} for cond in ("dry", "wet")
+                }
                 exp.assumes = {**exp.assumes, "powertrain": engine if engines else None}
                 out[(raw_car, layout)] = exp.rounded(DIGITS)
                 cars[model.car] = model
                 notes.append({"car": raw_car, "layout_id": layout, "made": True})
     return out, cars, notes
+
+
+def _out_columns(exp: TableExport) -> dict[str, Any]:
+    """The report's columns of an export's out-lap, per condition: the
+    out-lap use, where it is from (``layout``: the raw car's out-laps at
+    the layout; ``car``: its other layouts; ``model``: the car model's
+    other raw cars; empty where there is none), and the time of the part
+    from the join to the line driven at it."""
+    out: dict[str, Any] = {}
+    for cond in ("dry", "wet"):
+        own = (exp.fed.get("outlap") or {}).get(cond) or {}
+        use = own.get("use")
+        out[f"out_use_{cond}"] = None if use is None else round(float(use), 4)
+        out[f"out_from_{cond}"] = "" if use is None else str(own["kind"])
+        warm = exp.warm_up.get(cond)
+        out[f"out_part_{cond}_s"] = None if warm is None else round(float(warm[1].lap_time_s), 2)
+    return out
+
+
+def wet_fed(wet: dict, layout: str) -> dict:
+    """An export's ``fed.wet`` from a raw car's wet fed use
+    (:func:`~.pressure_gate.fed_uses`): the use at ``layout``, where it is
+    from and the wet sessions and layouts behind it."""
+    lay = wet["layouts"].get(layout)
+    if lay:
+        where = "the raw car's wet sessions at this layout"
+    elif wet["layouts"]:
+        where = "the median over the raw car's layouts with wet sessions (none at this one)"
+    else:
+        where = "the car model's raw cars with wet sessions (" + ", ".join(wet["from"]) + ")"
+    return {
+        "use": float((lay or wet)["use"]),
+        "from": where,
+        "sessions": int(lay["sessions"]) if lay else 0,
+        "layouts": sorted(wet["layouts"]),
+    }
 
 
 def write_exports(
@@ -277,6 +370,8 @@ def export_entries(
     rows: list[dict[str, Any]] = []
     for (raw_car, layout), exp in sorted(exports.items()):
         f = out_dir / file_name(raw_car, layout)
+        wet = exp.fed.get("wet") or {}
+        wet_use = float(wet.get("use", float("nan")))
         rows.append(
             {
                 "raw_car": raw_car,
@@ -285,6 +380,14 @@ def export_entries(
                 "fed_use": round(float(exp.fed["use"]), 4),
                 "fed_lap_s": round(exp.lap_time_at(float(exp.fed["use"])), 2),
                 "fed_from": "layout" if exp.fed.get("sessions") else "car",
+                "wet_fed_use": round(wet_use, 4),
+                "wet_fed_lap_s": round(exp.lap_time_at(wet_use), 2),
+                "wet_fed_from": (
+                    ""
+                    if not wet
+                    else "layout" if wet.get("sessions") else "car" if wet["layouts"] else "model"
+                ),
+                **_out_columns(exp),
                 "knots": len(exp.use),
                 "kb": round(f.stat().st_size / 1024.0, 1),
             }

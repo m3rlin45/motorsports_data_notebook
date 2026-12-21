@@ -11,7 +11,9 @@ from motorsports_data_notebook.tire_model.validate import (
     _score_fold_laps,
     _calculator_lap_inputs,
     _pick_holdout_sessions,
+    shipped_lap_inputs,
 )
+from motorsports_data_notebook.tire_model.predict import NoPrediction
 
 
 def _make_sessions(rows: list[dict]) -> pd.DataFrame:
@@ -607,3 +609,101 @@ def test_score_fold_laps_reads_the_raw_cars_own_entry() -> None:
     pd.testing.assert_frame_equal(
         _score_fold_laps(prep, bare), _score_fold_laps(prep, _harness_model())
     )
+
+
+def _logged_and_simulated_model() -> dict:
+    """A cell (t, c, dry) with a logged row and a simulated one in each entry
+    table, their numbers apart, and a cell (u, c, dry) with logged rows only."""
+    corners = ("fl", "fr", "rl", "rr")
+
+    def heat(track: str, q: float, source: str | None) -> dict:
+        return {
+            "track_canonical": track,
+            "car": "c",
+            "condition": "dry",
+            "g2_typ": q,
+            "n_laps_used": 50,
+            "q_typ_by_corner": {k: q + i for i, k in enumerate(corners)},
+            "g2_vs_lap_time": {
+                "lap_time_s": [55.0, 60.0, 70.0],
+                "g2": [q * 1.3, q, q * 0.6],
+                "g2_by_corner": {
+                    k: [(q + i) * 1.4, q + i, (q + i) * 0.5] for i, k in enumerate(corners)
+                },
+            },
+            **({"source": source} if source else {}),
+        }
+
+    def lap(track: str, t: float, source: str | None) -> dict:
+        row = {"track_canonical": track, "car": "c", "condition": "dry"}
+        return {
+            **row,
+            "lap_time_typ_s": t,
+            "n_laps_used": 50,
+            **({"source": source} if source else {}),
+        }
+
+    def out(track: str, s: float, q: float, source: str | None) -> dict:
+        row = {"track_canonical": track, "car": "c", "condition": "dry"}
+        return {
+            **row,
+            "outlap_moving_s": s,
+            "outlap_g2": q,
+            "outlap_q_by_corner": {k: q + 0.1 * i for i, k in enumerate(corners)},
+            "n_laps_used": 20,
+            **({"source": source} if source else {}),
+        }
+
+    return {
+        "g2_typ_by_track_car_cond": [
+            heat("t", 4.0, None),
+            heat("t", 6.0, "sim"),
+            heat("u", 5.0, None),
+        ],
+        "lap_time_typ_by_track_car_cond": [
+            lap("t", 62.0, None),
+            lap("t", 61.0, "sim"),
+            lap("u", 63.0, None),
+        ],
+        "outlap_typ_by_track_car_cond": [
+            out("t", 80.0, 1.0, None),
+            out("t", 95.0, 1.5, "sim"),
+            out("u", 85.0, 1.2, None),
+        ],
+        "g2_lap_time_model": {
+            "default_exponent": 3.0,
+            "multiplier_clamp": {"min": 0.4, "max": 2.5},
+        },
+    }
+
+
+def test_shipped_lap_inputs_read_the_simulated_row_as_the_chain_does_at_its_exact_step() -> None:
+    """Where a cell has a simulated row the chain reads it first, at its exact
+    step: the shipped calculators' one lookup gives the same inputs, for every
+    corner, with and without the out-lap."""
+    model = _logged_and_simulated_model()
+    for corner in (None, "fl", "fr", "rl", "rr"):
+        for with_outlap in (True, False):
+            for target in (58.0, 61.0, 66.0):
+                args = (model, "t", "c", "dry", 3, target)
+                got = shipped_lap_inputs(*args, with_outlap=with_outlap, corner=corner)
+                want = _calculator_lap_inputs(*args, with_outlap=with_outlap, corner=corner)
+                assert got == want
+    # and it is the simulated row's: the out-lap of 95 s, not the logged 80 s
+    _, _, _, out_s, out_q = shipped_lap_inputs(model, "t", "c", "dry", 1, 61.0, with_outlap=True)
+    assert out_s == 95.0 and out_q == 1.5
+    g2, _, scale, _, _ = shipped_lap_inputs(model, "t", "c", "dry", 1, 61.0, with_outlap=False)
+    assert scale == 1.0 and g2 == 6.0
+
+
+def test_shipped_lap_inputs_refuse_a_cell_with_logged_rows_only() -> None:
+    """No simulated row, no prediction: never the logged rows the chain reads."""
+    model = _logged_and_simulated_model()
+    for with_outlap in (True, False):
+        assert _calculator_lap_inputs(model, "u", "c", "dry", 1, 63.0, with_outlap=with_outlap)
+        with pytest.raises(NoPrediction):
+            shipped_lap_inputs(model, "u", "c", "dry", 1, 63.0, with_outlap=with_outlap)
+    # nor the dry row for the wet, as the chain's condition fallback would
+    assert _calculator_lap_inputs(model, "t", "c", "wet", 1, 61.0, with_outlap=True)
+    with pytest.raises(NoPrediction):
+        shipped_lap_inputs(model, "t", "c", "wet", 1, 61.0, with_outlap=True)

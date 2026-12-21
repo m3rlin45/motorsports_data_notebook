@@ -1,4 +1,4 @@
-# Cold tire pressure model (schema v5)
+# Cold tire pressure model (schema v6)
 
 Given a circuit, car, compound, surface condition, pace, flying lap and target
 hot pressures, the calculator predicts the gauge pressure to set at each
@@ -291,7 +291,8 @@ car mean and finally the artifact prior.
 
 The owner enabled raw-car entries with rule (b). Require two training
 sessions and a pace curve. Write heat, lap time and out-lap together.
-Otherwise use pooled entries. A saved FJ selection still uses the pool.
+This guard applies to the research tables. The calculator uses only
+the simulated entries in §2.7.
 
 The [paired test][raw] required no pooled or exposed-session regression,
 ≤2 mbar loss on the KK-F's then-damp Tsukuba cell and ≤3 mbar in any
@@ -336,7 +337,7 @@ stints can corrupt finite differences in the optimizer's Jacobian.
 ### 2.7 Artifact: `tire_model.json`
 
 The model serializes to a versioned JSON committed under
-`data/tire_dataset/tire_model.json` (`schema_version: 5`). Top-level keys:
+`data/tire_dataset/tire_model.json` (`schema_version: 6`). Top-level keys:
 
 Fitted tables:
 
@@ -350,77 +351,24 @@ Fitted tables:
   (§2.11)
 - `heat_input` — the schema-v5 heat input: form, `v_ref_ms`, `force_exp`,
   `speed_exp`, `geometry_by_car`, `drive_by_car`, `brake_by_car`
-- `g2_typ_by_track_car_cond` — ⟨q⟩ lookup; each entry carries the
-  per-corner `q_typ_by_corner` (schema v5) and may carry a
-  `g2_vs_lap_time` piecewise-linear curve with per-corner series
-  `g2_by_corner` (§2.10 for logged entries, §2.12 for simulated ones)
-- `lap_time_typ_by_track_car_cond` — typical lap time lookup
-- `corner_defaults_by_car_corner_cond` — steady-state median hot temp +
-  hot pressure, used by the calculators to prefill the corner-card targets
-- `outlap_typ_by_track_car_cond` — typical out-lap rolling time and heat intensity per
-  bucket (schema v4, §2.2b); consumers without it treat the out-lap as
-  zero-length
-- `g2_typ_by_track_raw_car_cond`, `lap_time_typ_by_track_raw_car_cond`,
-  `outlap_typ_by_track_raw_car_cond` — the same three entries per *raw*
-  car, for each car `car_aliases` pools under another name (additive in
-  schema 5, `warmup_table.RAW_CAR_ENTRIES`, §2.5a): the same row shape with
-  `car` the car the session names. A raw car has a row only where it has
-  its own heat for the track and condition on at least two training sessions
-  with a pace curve (the guard), and its lap time and pace curve come with
-  it. Consumers that do not know the tables read the pooled
-  entries as before
-- **Simulated rows** (the cutover; additive in schema 5;
-  `sim_entries.place_simulated`): rows of the three entry tables and their
-  raw-car siblings that carry `source: "sim"`. A row without `source` is
-  logged. A simulated row comes from a lap driven on a committed track
-  (`data/lapsim/tracks/`, whose road bank is processed from GSI's elevation
-  tiles), and any prediction that reads one shows GSI's attribution.
-  - **Where they sit:** the FJ's raw cars' rows go in the raw-car tables;
-    the Inferno 86's go in the pooled tables. The pooled FJ rows stay
-    logged. A simulated row is added beside the logged row of the same
-    key, never in its place.
-  - **Shape:** the row shape is unchanged. `n_laps_used` is 0. A simulated
-    heat row's `g2_vs_lap_time` is the pace table's knots: any number of
-    them, rising lap times, `method: "sim"`, read linearly as every curve
-    is. It carries `support: {lap_time_min_s, lap_time_max_s}`: the lap
-    times of the car's logged range of use at the layout, or of its range
-    over its layouts where it has not run this one. A wet row's slow end is
-    the wet laps'.
-  - **Wet:** a wet cell carries a simulated row only where
-    the model has a logged lap time for that exact condition (rule (c),
-    §2.12 "The cutover"). Elsewhere it reads the logged chain.
-  - **How they are read** (schema §9 of the cutover; `predict._entry_row`,
-    `_answering_rows`, mirrored in both ports):
-    - A simulated row answers only its own exact condition, chosen by its
-      `source`, never by its place in the table. The order at the exact
-      step is raw sim, raw logged, pooled sim, pooled logged.
-    - A condition fallback (wet → dry) reads logged rows only, the
-      raw car's before the pooled car's.
-    - The averaged steps (`track_car_pooled`, `track_pooled`, `global`)
-      average logged rows only, and a step with none is skipped. So a car
-      with no simulated entry of its own reads what it read before.
-  - **What a prediction reports:** `predict_cold_pressure` (and both ports)
-    reports `heat_provenance`, `lap_time_provenance`, `outlap_provenance`
-    (`sim` / `logged`) and `uses_simulation`. It also reports
-    `pace_status` for the lap time, read from a simulated curve only:
-    - `no_solution` under its fastest knot (answered there, by the clamp);
-    - `outside_support` outside `support`, or past the slowest knot;
-    - `ok` otherwise.
-
-    Both are display only: the calculators show the GSI line and a short
-    flag. No number depends on them.
-- `entry_coverage` — one row per cell the calculators offer (every track
-  with a row × every car the picker lists × dry, wet), with
-  `layout_id`. For each of `heat`, `lap_time`, `outlap` and `curve` it gives
-  the kind of row the lookup answers with: `sim`, `logged`, `averaged` (a
-  track or global mean) or `none`. It also carries `sim_only`, and a
-  `reason` where nothing answers `sim`. The ports ignore it at run time,
-  and their tests hold their own lookups to it.
-- `simulation` — the cutover's provenance: `placed`, `export` (when, from
-  which commit and dataset), `conditions`, `rules`, `cells`,
-  `logged_cells_moved` (empty by construction) and `attribution`. The last
-  is GSI's wording in `ja` and `en`, which the tests hold equal to the
-  calculators' `GsiAttribution` string.
+- `corner_defaults_by_car_corner_cond` — hot temperature and pressure
+  targets for the corner cards.
+- `g2_typ_by_track_car_cond`, `lap_time_typ_by_track_car_cond` and
+  `outlap_typ_by_track_car_cond` contain simulated heat and its pace
+  curve, typical lap time and out-lap. The corresponding
+  `*_by_track_raw_car_cond` tables hold the individual FJ cars.
+  `sim_entries.ship_entries` retains only `source: "sim"` at export.
+  Logged tables remain in memory for research.
+- Python and JavaScript require all three rows for the exact track, car
+  and condition. The simulated curve interpolates per-corner intensities
+  between knots. The pace flag describes support for the requested time.
+  A missing entry means no prediction.
+- `entry_coverage` records heat, lap time, out-lap and curve for each
+  cell, with a reason for refusals. Five tracks × four raw cars × two
+  conditions give 40 complete cells. The ten pooled FJ cells have no
+  answer. Unsupported layouts have no simulated rows.
+- `simulation` records export provenance, rules, conditions, cells and
+  GSI attribution. The calculator displays attribution for each prediction.
 - `rain_thermal` — how rain τ/K are fitted (τ bound, session minimum; §2.9)
 
 Config + provenance:
@@ -429,16 +377,12 @@ Config + provenance:
   / `KK-SII` → `FJ`: near-identical FJ-series machines on the same tires
   train one car; the KK-F-V2 is the KK-F with a new intake). Every
   constant is looked up by the pooled label, so raw names keep working;
-  the entries (heat, pace curve, lap time, out-lap) are read for a raw car
-  from its own rows first, at each step of the condition chain, then from
-  the pooled car's (§2.5a). The track and global fallbacks average the
-  pooled tables' logged rows only.
+  only the raw car's own simulated entries can answer for its laps.
 - `g2_lap_time_model` — pace-scaling method (`uniform_scaled_lap_shares`), physics fallback exponent, multiplier clamp
 - `energy_balance` — the `w_road` config + T_road proxy formula
 - `gay_lussac`, `conditions`, `corners`, `priors_when_no_fit`,
   `min_samples_per_bucket` — constants the consumers sanity-check against
-- `fallback_order_for_K`, `fallback_order_for_condition_lookups` —
-  declarative fallback chains
+- `fallback_order_for_K` — fitted constant lookup order
 - `sensor_blacklist_applied` — audit trail of masked (session, corner) pairs
 - `schema_version`, `fit_at_utc`, `model_form`
 
@@ -485,7 +429,7 @@ Notes and pace cannot change the label. The old damp class mixed grip
 regimes. Do not restore it or a film-depth term without new evidence.
 The fixed-fold test on 168 sessions improved from 36.09 to 33.76 mbar
 with station inputs and two states together. Neither change alone
-accounted for that gain. A wet lookup falling back to dry may
+accounted for that gain. Using dry heat for a wet lap can
 overestimate heating and recommend too little cold pressure.
 
 ### 2.10 Target lap time and logged pace curves
@@ -997,19 +941,45 @@ Check the shipping arm against `lapsim/served.py` and §2.7.
 
 1. In dry conditions read the table at the predicted typical use and
    write its knots, support and lap time.
-2. In wet conditions require a logged typical time for that exact
-   condition. Keep its time row and read dry-table heat there. Without
-   that time stay on the logged chain. Never prefill wet pace from a
-   dry simulation.
-3. Keep a logged out-lap whenever reachable at this track through the
-   condition chain. Otherwise simulate it at the flying setting (#377).
-4. Retain logged entries alongside simulated ones. Keep the pooled FJ
-   logged. Select by provenance and key. Mirror the order in all ports.
+2. Run the wet car at its representative wet use. Estimate use from the
+   median flying lap of each wet session, then take the median across
+   sessions at the layout. For an unseen layout take the median across
+   the raw car's layouts. A car without wet observations can borrow the
+   car model's estimate. Recompute these estimates inside each fold.
+   A typed time replaces the prefill when scoring pressure.
+3. Simulate the out-lap from the pit exit join to the line at warm-up
+   use (#377). Match the time over the same final distance on measured
+   out-laps. Prefer the raw car's layout and condition, then its other
+   layouts and then the other cars sharing its model. If there is no
+   estimate use the flying setting. No measured out-lap replaces the run.
+4. Read the exact simulated cell (§2.7). Pooled FJ and layouts without
+   a simulation have no prediction.
 
 The [cutover test][cutover] on 5,651 common rows (2026-11-27) gave
 36.15 logged and 36.08 shipped mbar versus 42.40 before the fix series.
 Most improvement came from the anchor and clock. Seven pairs had only
 simulation coverage. Use strict folds for subsequent decisions.
+
+#### Simulation-only calculator (#547)
+
+Strict standing holdout against the shipped rules on d585458e (#547).
+Both runs answer 131 of 131 sessions on 48 dates. All 5,927 measured
+lap and corner rows match across 16 folds, including observed pressure
+and lap time. Seed 0, two sessions per bucket, no leaked inputs.
+
+| Hot-pressure MAE (mbar) | Rows | Before | After | Change |
+|---|---:|---:|---:|---:|
+| All | 5,927 | 35.618 | 35.680 | +0.062 |
+| Dry | 5,078 | 35.711 | 35.763 | +0.052 |
+| Wet | 849 | 35.063 | 35.185 | +0.122 |
+
+Weighting sessions equally gives +0.035 mbar with standard errors of
+0.070 by session and 0.075 by date. The new model was closer to TPMS
+on 52 of 131 sessions. The wet change per session was +0.104 mbar
+with a date-clustered SE of 0.242. The 20 wet sessions span eight dates
+and four combinations already simulated on master. None of the 13
+newly simulated wet combinations entered this draw. The test uses
+the session's pace and does not validate the wet prefill.
 
 ## 3. Validation
 
@@ -1019,9 +989,8 @@ simulation coverage. Use strict folds for subsequent decisions.
   cold settings reflect the driver's judgment and may be in training.
 - `just tire-predict-holdout` refits without selected sessions. It still
   lets the full-data compound inference supply missing held-out labels.
-- `just tire-lapsim check-pressure-holdout` evaluates the logged baseline,
-  pace table, direct lap, direct with setup and shipped rules on strict
-  folds. Use [calculator evaluation](calculator_evaluation.md) for
+- `just tire-lapsim check-pressure-holdout` scores the shipped rules on
+  strict folds. Compare saved runs on the same sessions and rows. Use [calculator evaluation](calculator_evaluation.md) for
   the full comparison, reporting and commit sequence.
 
 ### 3.2 Folds and driver inputs
@@ -1122,7 +1091,7 @@ results][old] for the initial-condition, per-lap and per-second tests.
 ## 5. Limitations
 
 Warm starts, anchor errors, gas loss and long low-speed intervals can
-dominate thermal refinements. Dry-to-wet fallback and sparse compounds
+dominate thermal refinements. Wet estimates from other layouts and sparse compounds
 carry extra uncertainty. Pay attention to `pace_status` outside the
 logged range. Lap-time agreement can conceal compensating errors in
 grip, power, braking and line. Report individual cells and paired
