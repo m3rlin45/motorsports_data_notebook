@@ -5,7 +5,7 @@ namespace InfernoCloud.Tests;
 
 /// <summary>
 /// The database alone (#443 K10.4, the third check): what keeps one team's rows from another is
-/// in the database, and holds with no statement of the web server's. Each test is a transaction
+/// in the database, and holds with no statement of the web server's. Each check is a transaction
 /// under the web server's own login and role that hands the guard a token's hash and then does
 /// what a careless or a hostile server might; every team table is asked, by name from the
 /// catalog, so a table added later is covered with no line written here.
@@ -202,58 +202,65 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
         }
     }
 
-    [Theory]
-    [InlineData("select count(*) from account.sign_in")]
-    [InlineData("select count(*) from account.user_account")]
-    [InlineData("select count(*) from operator.team")]
-    [InlineData("select count(*) from account.credential")]
-    [InlineData("select count(*) from account.webauthn_ceremony")]
-    [InlineData("select count(*) from account.page_pass")]
-    [InlineData("select count(*) from account.auth_code")]
-    [InlineData("select count(*) from account.user_security_event")]
-    [InlineData("select count(*) from account.recovery")]
-    [InlineData("select count(*) from account.address_change")]
-    // An account's birth date and country are the account's (#434 B7).
-    [InlineData("select birth_date from account.user_account")]
-    [InlineData("select country from account.user_account")]
-    // An invitation it reads without its token's hash, and writes none (#434 B4).
-    [InlineData("select token_hash from team.invitation")]
-    [InlineData("select * from team.invitation")]
-    [InlineData("select count(*) from team.invitation where token_hash = sha256('x')")]
-    [InlineData(
-        "insert into team.invitation (team_id, email, role, token_hash, expires_at) "
-            + "values (guard.team_id(), 'friend@example.com', 'owner', sha256('x'), now() + interval '1 day')"
-    )]
-    [InlineData("update team.invitation set expires_at = now() + interval '1 year'")]
-    [InlineData("update team.invitation set accepted_at = null")]
-    [InlineData("update team.invitation set revoked_at = now()")]
-    [InlineData("update team.invitation set scoped = true")]
-    [InlineData("update team.invitation set invited_by = person_id")]
-    [InlineData("update team.invitation set guardian_consent_at = now()")]
-    [InlineData("delete from team.invitation")]
-    [InlineData("select * from guard.resolve(sha256('x'))")]
-    [InlineData("select guard.touch(uuidv7())")]
-    [InlineData("select guard.stamp()")]
-    [InlineData("insert into team.membership select * from team.membership")]
-    [InlineData("update team.membership set role = 'owner'")]
-    [InlineData("update team.membership set guardian_consent_at = now(), guardian_consent_by = person_id")]
-    [InlineData("delete from team.membership")]
-    [InlineData("insert into team.team values (uuidv7())")]
-    [InlineData("delete from team.team")]
-    [InlineData("update team.audit_outbox set detail = 'nothing happened'")]
-    [InlineData("delete from team.audit_outbox")]
-    [InlineData("truncate team.person")]
-    [InlineData("create table team.mine (id integer)")]
-    [InlineData("alter table team.person disable row level security")]
-    public async Task TheWebServersRoleIsRefusedWhatIsNotItsOwn(string statement)
+    [Fact]
+    public async Task TheWebServersRoleIsRefusedWhatIsNotItsOwn()
     {
+        string[] statements =
+        [
+            "select count(*) from account.sign_in",
+            "select count(*) from account.user_account",
+            "select count(*) from operator.team",
+            "select count(*) from account.credential",
+            "select count(*) from account.webauthn_ceremony",
+            "select count(*) from account.page_pass",
+            "select count(*) from account.auth_code",
+            "select count(*) from account.user_security_event",
+            "select count(*) from account.recovery",
+            "select count(*) from account.address_change",
+            // An account's birth date and country are the account's (#434 B7).
+            "select birth_date from account.user_account",
+            "select country from account.user_account",
+            // An invitation it reads without its token's hash, and writes none (#434 B4).
+            "select token_hash from team.invitation",
+            "select * from team.invitation",
+            "select count(*) from team.invitation where token_hash = sha256('x')",
+            "insert into team.invitation (team_id, email, role, token_hash, expires_at) "
+                + "values (guard.team_id(), 'friend@example.com', 'owner', sha256('x'), now() + interval '1 day')",
+            "update team.invitation set expires_at = now() + interval '1 year'",
+            "update team.invitation set accepted_at = null",
+            "update team.invitation set revoked_at = now()",
+            "update team.invitation set scoped = true",
+            "update team.invitation set invited_by = person_id",
+            "update team.invitation set guardian_consent_at = now()",
+            "delete from team.invitation",
+            "select * from guard.resolve(sha256('x'))",
+            "select guard.touch(uuidv7())",
+            "select guard.stamp()",
+            "insert into team.membership select * from team.membership",
+            "update team.membership set role = 'owner'",
+            "update team.membership set guardian_consent_at = now(), guardian_consent_by = person_id",
+            "delete from team.membership",
+            "insert into team.team values (uuidv7())",
+            "delete from team.team",
+            "update team.audit_outbox set detail = 'nothing happened'",
+            "delete from team.audit_outbox",
+            "truncate team.person",
+            "create table team.mine (id integer)",
+            "alter table team.person disable row level security",
+        ];
+
         var (a, _) = await TwoTeams();
 
-        var refused = await Assert.ThrowsAsync<PostgresException>(() =>
-            World.AsServerAsync(cluster, a.Hash, connection => connection.RunAsync(statement, Cancel), Cancel)
-        );
-
-        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
+        await Assert.AllAsync(statements, async statement =>
+        {
+            var refused = await World.AsServerAsync(
+                cluster,
+                a.Hash,
+                connection => Assert.ThrowsAsync<PostgresException>(() => connection.RunAsync(statement, Cancel)),
+                Cancel
+            );
+            Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
+        });
     }
 
     /// <summary>

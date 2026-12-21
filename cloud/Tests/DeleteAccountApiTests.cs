@@ -45,7 +45,8 @@ public sealed class DeleteAccountApiTests(TestCluster cluster)
     /// <inheritdoc cref="EveryRowAsync()"/>
     internal static async Task<Dictionary<string, HashSet<string>>> EveryRowAsync(TestCluster cluster)
     {
-        await using var look = cluster.AsSuperuser();
+        await using var source = cluster.AsSuperuser();
+        await using var look = await source.OpenConnectionAsync(Cancel);
         var tables = await look.ScalarAsync<string[]>(
             """
             select array_agg(format('%I.%I', n.nspname, c.relname) order by n.nspname, c.relname)

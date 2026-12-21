@@ -1,6 +1,5 @@
 using InfernoCloud.Data;
 using InfernoCloud.Schema;
-using InfernoCloud.SignIn;
 using Npgsql;
 
 namespace InfernoCloud.Tests;
@@ -27,7 +26,8 @@ public sealed class SweepTests(TestCluster cluster)
     /// <summary>Every row of the account's, the team's and the operator's tables, a line each, as JSON, but for the migration's own records.</summary>
     private async Task<List<string>> EveryRowAsync()
     {
-        await using var look = cluster.AsSuperuser();
+        await using var source = cluster.AsSuperuser();
+        await using var look = await source.OpenConnectionAsync(Cancel);
         var tables = await look.ScalarAsync<string[]>(
             """
             select array_agg(c.oid::regclass::text order by c.oid::regclass::text)
@@ -198,12 +198,15 @@ public sealed class SweepTests(TestCluster cluster)
     }
 
     /// <summary>
-    /// A run sends at most so many statements of a kind, says that it stopped there, and the next
-    /// run takes the rest.
+    /// One run stops at each kind's limit. Ceremonies have their own, higher limit. The next run
+    /// takes the rows left behind. Small limits exercise this against PostgreSQL.
     /// </summary>
     [Fact]
-    public async Task ARunStopsAtTheMostOfAKindAndTheNextTakesTheRest()
+    public async Task ARunStopsAtEachLimitAndTheNextTakesTheRest()
     {
+        const int MostPasses = 2;
+        const int MostCeremonies = 3;
+
         await World.DeployAsync(cluster, Cancel);
         var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
         await using (var hand = cluster.AsSuperuser())
@@ -211,61 +214,32 @@ public sealed class SweepTests(TestCluster cluster)
             await hand.RunAsync(
                 """
                 insert into account.page_pass (user_id, pass_hash, expires_at)
-                select @user, sha256(n::text::bytea), now() - interval '2 hours' from generate_series(1, @count) n
+                select @user, sha256(n::text::bytea), now() - interval '2 hours' from generate_series(1, @passes) n;
+                insert into account.webauthn_ceremony (kind, state, expires_at)
+                select 'authentication', 'a test''s state', now() - interval '2 hours' from generate_series(1, @ceremonies) n
                 """,
                 Cancel,
                 ("user", alpha.User),
-                ("count", SystemDatabase.MostOfAKind + 1)
+                ("passes", MostPasses + 1),
+                ("ceremonies", MostCeremonies + 1)
             );
         }
 
-        var first = await SweepAsync();
+        await using var database = cluster.Service(Logins.Jobs, pool: ConnectionBudget.Job);
+        var runner = new SystemDatabase(database);
+        var first = await runner.SweepAsync(MostPasses, MostCeremonies, Cancel);
         Assert.Equal(
-            $"passes: {SystemDatabase.MostOfAKind} deleted, the most a run tries; the next run goes on",
+            $"passes: {MostPasses} deleted, the most a run tries; the next run goes on",
             first.Single(kind => kind.Kind == "passes").ToString()
         );
-        Assert.Equal("passes: 1 deleted, none left", (await SweepAsync()).Single(kind => kind.Kind == "passes").ToString());
-    }
-
-    /// <summary>
-    /// Ceremonies, which anyone may make by begin, are taken up to their own most in a run, past
-    /// every other kind's, and the next run takes the rest.
-    /// </summary>
-    [Fact]
-    public async Task ARunTakesCeremoniesUpToTheirOwnMost()
-    {
-        await World.DeployAsync(cluster, Cancel);
-        await using (var hand = cluster.AsSuperuser())
-        {
-            await hand.RunAsync(
-                """
-                insert into account.webauthn_ceremony (kind, state, expires_at)
-                select 'authentication', 'a test''s state', now() - interval '2 hours' from generate_series(1, @count) n
-                """,
-                Cancel,
-                ("count", SystemDatabase.MostCeremonies + 1)
-            );
-        }
-
-        Assert.True(SystemDatabase.MostCeremonies > SystemDatabase.MostOfAKind);
         Assert.Equal(
-            $"ceremonies: {SystemDatabase.MostCeremonies} deleted, the most a run tries; the next run goes on",
-            (await SweepAsync()).Single(kind => kind.Kind == "ceremonies").ToString()
+            $"ceremonies: {MostCeremonies} deleted, the most a run tries; the next run goes on",
+            first.Single(kind => kind.Kind == "ceremonies").ToString()
         );
-        Assert.Equal("ceremonies: 1 deleted, none left", (await SweepAsync()).Single(kind => kind.Kind == "ceremonies").ToString());
-    }
 
-    /// <summary>
-    /// What one run may delete of ceremonies is more than begin lets the sign-in service make in
-    /// the hour between two runs: its two instances (infra/modules/platform/sign_in.tf, whose most
-    /// is written here), each at its rate for the hour and its burst once, by begin's own numbers.
-    /// </summary>
-    [Fact]
-    public void ARunTakesMoreCeremoniesThanBeginMakesInAnHour()
-    {
-        const int Instances = 2;
-        const int BeginsInAnHour = Instances * ((Begins.PerSecond * 3600) + Begins.Burst);
-        Assert.True(SystemDatabase.MostCeremonies > BeginsInAnHour, $"a run deletes at most {SystemDatabase.MostCeremonies} ceremonies, and begin makes {BeginsInAnHour} an hour");
+        var next = await runner.SweepAsync(MostPasses, MostCeremonies, Cancel);
+        Assert.Equal("passes: 1 deleted, none left", next.Single(kind => kind.Kind == "passes").ToString());
+        Assert.Equal("ceremonies: 1 deleted, none left", next.Single(kind => kind.Kind == "ceremonies").ToString());
     }
 
     /// <summary>

@@ -291,10 +291,9 @@ public sealed class SweepLockTests(TestCluster cluster)
     // --- A row that changes while the sweep waits ----------------------------------------------------
 
     /// <summary>
-    /// A pass past its age, which a transaction of the test's makes good again (its expiry moved
-    /// on) or deletes, and holds; the sweep picks the pass and comes to wait for it. Once the test
-    /// commits, the sweep deletes nothing: a pass made good again stays. It does not stop there
-    /// and say the kind is empty on that answer: it picks again, finds nothing due, and says so.
+    /// A transaction makes an expired pass live again or deletes it. The sweep picks that pass
+    /// first and waits for the transaction. When the transaction commits, the sweep skips the
+    /// changed pass and picks the next expired pass.
     /// </summary>
     [Theory]
     [InlineData("update account.page_pass set expires_at = now() + interval '1 hour' where id = @id", 1L)]
@@ -303,8 +302,11 @@ public sealed class SweepLockTests(TestCluster cluster)
     {
         await World.DeployAsync(cluster, Cancel);
         var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
-        var pass = Guid.CreateVersion7();
+        // The sweep picks the lowest ID. Distinct UUID timestamps put the locked pass first.
+        var pass = Guid.CreateVersion7(DateTimeOffset.UnixEpoch);
+        var next = Guid.CreateVersion7(DateTimeOffset.UnixEpoch.AddSeconds(1));
         await OldPassAsync(pass, alpha.User, null);
+        await OldPassAsync(next, alpha.User, null);
 
         Task<string[]> sweeping;
         await using (var held = await Holding.BeginAsync(cluster, change, ("id", pass)))
@@ -314,7 +316,8 @@ public sealed class SweepLockTests(TestCluster cluster)
             await held.CommitAsync();
         }
 
-        Assert.Equal("passes: 0 deleted, none left", (await sweeping.WaitAsync(Ends, Cancel))[1]);
+        Assert.Equal("passes: 1 deleted, none left", (await sweeping.WaitAsync(Ends, Cancel))[1]);
         Assert.Equal(left, await Look<long>("select count(*) from account.page_pass where id = @id", ("id", pass)));
+        Assert.Equal(0L, await Look<long>("select count(*) from account.page_pass where id = @id", ("id", next)));
     }
 }

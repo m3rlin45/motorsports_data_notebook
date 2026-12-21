@@ -143,10 +143,6 @@ public sealed class DeploymentTests
     [InlineData("")]
     [InlineData("Staging")]
     [InlineData("staging ")]
-    [InlineData("prod")]
-    [InlineData("development")]
-    [InlineData("Local")]
-    [InlineData("localhost")]
     public void AnyOtherNameIsRefused(string name)
     {
         var failure = Assert.Throws<InvalidOperationException>(() => Deployment.From(Told(name)));

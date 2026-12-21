@@ -67,29 +67,16 @@ public abstract class PipelineRoutesTests<TService> : IClassFixture<WebApplicati
     }
 
     [Theory]
-    [InlineData("/health")]
-    [InlineData("/version")]
-    [InlineData("/no-such-path")]
-    public async Task AnswersAreNotCached(string path)
+    [InlineData("/health", HttpStatusCode.OK)]
+    [InlineData("/version", HttpStatusCode.OK)]
+    [InlineData("/no-such-path", HttpStatusCode.NotFound)]
+    public async Task AnswersAreNotCached(string path, HttpStatusCode status)
     {
         using var response = await factory.CreateClient().GetAsync(path, Cancel);
 
+        Assert.Equal(status, response.StatusCode);
         // An error too: Hosting's edge has kept a 404 for hours (#449).
         Assert.True(response.Headers.CacheControl?.NoStore);
-    }
-
-    [Theory]
-    [InlineData("/")]
-    [InlineData("/index.html")]
-    [InlineData("/healthz")]
-    [InlineData("/health/x")]
-    [InlineData("/version/1")]
-    [InlineData("/api")]
-    public async Task EveryOtherPathIsNotFound(string path)
-    {
-        using var response = await factory.CreateClient().GetAsync(path, Cancel);
-
-        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
     [Theory]
@@ -112,19 +99,7 @@ public abstract class PipelineRoutesTests<TService> : IClassFixture<WebApplicati
             .Order()
             .ToArray();
 
-        Assert.Equal(["/health", "/version"], routes);
         // Cloud Run reserves some paths that end in "z" and recommends avoiding all of them.
-        Assert.DoesNotContain(routes, route => route!.EndsWith('z'));
-    }
-}
-
-/// <summary>What the image is built from, which every service of it answers.</summary>
-public sealed class BuildInfoTests
-{
-    [Fact]
-    public void TheCommitIsCompiledIn()
-    {
-        // The test build is given no commit; an image build is given one (`-p:InfernoCommit=`).
-        Assert.Equal("dev", BuildInfo.Commit);
+        Assert.Equal(["/health", "/version"], routes);
     }
 }

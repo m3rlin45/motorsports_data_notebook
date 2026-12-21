@@ -118,53 +118,59 @@ public sealed class SupportReaderAloneTests(TestCluster cluster)
         }
     }
 
-    [Theory]
-    [InlineData("select count(*) from account.user_account")]
-    // An account's birth date and country are the account's (#434 B7).
-    [InlineData("select birth_date from account.user_account")]
-    [InlineData("select country from account.user_account")]
-    [InlineData("select count(*) from account.sign_in")]
-    [InlineData("select count(*) from account.sign_in_use")]
-    [InlineData("select count(*) from account.credential")]
-    [InlineData("select count(*) from account.webauthn_ceremony")]
-    [InlineData("select count(*) from account.page_pass")]
-    [InlineData("select count(*) from account.auth_code")]
-    [InlineData("select count(*) from account.user_security_event")]
-    [InlineData("select count(*) from account.recovery")]
-    [InlineData("select count(*) from account.address_change")]
-    [InlineData("select count(*) from operator.team")]
-    // A way in's token hash, which only the sign-in service reads (#434 B4).
-    [InlineData("select token_hash from team.invitation")]
-    [InlineData("select * from team.invitation")]
-    [InlineData("select count(*) from team.invitation where token_hash = sha256('x')")]
-    [InlineData("select count(*) from team.invitation t where t::text like '%'")]
-    // Its own entries are the guard's to read and to write.
-    [InlineData("select count(*) from operator.support_entry")]
-    [InlineData(
-        "insert into operator.support_entry (team_id, reason, login, entered_at, ends_at) "
-            + "values (@b, 'written by the reader itself', session_user, now() - interval '1 minute', now() + interval '1 day')"
-    )]
-    [InlineData("update operator.support_entry set ends_at = ends_at + interval '1 day'")]
-    // The web server's way in, and the guard's own functions.
-    [InlineData("select * from guard.enter(sha256('x'))")]
-    [InlineData("select guard.team_id()")]
-    [InlineData("select * from guard.resolve(sha256('x'))")]
-    [InlineData("select guard.touch(uuidv7())")]
-    [InlineData("select guard.stamp()")]
-    [InlineData("create table team.mine (id integer)")]
-    [InlineData("create temporary table mine (id integer)")]
-    [InlineData("alter table team.person disable row level security")]
-    public async Task TheReadersRoleReachesNothingInAccountOrOperatorAndNoFunctionButItsTwo(string statement)
+    [Fact]
+    public async Task TheReadersRoleReachesNothingInAccountOrOperatorAndNoFunctionButItsTwo()
     {
+        string[] statements =
+        [
+            "select count(*) from account.user_account",
+            // An account's birth date and country are the account's (#434 B7).
+            "select birth_date from account.user_account",
+            "select country from account.user_account",
+            "select count(*) from account.sign_in",
+            "select count(*) from account.sign_in_use",
+            "select count(*) from account.credential",
+            "select count(*) from account.webauthn_ceremony",
+            "select count(*) from account.page_pass",
+            "select count(*) from account.auth_code",
+            "select count(*) from account.user_security_event",
+            "select count(*) from account.recovery",
+            "select count(*) from account.address_change",
+            "select count(*) from operator.team",
+            // A way in's token hash, which only the sign-in service reads (#434 B4).
+            "select token_hash from team.invitation",
+            "select * from team.invitation",
+            "select count(*) from team.invitation where token_hash = sha256('x')",
+            "select count(*) from team.invitation t where t::text like '%'",
+            // Its own entries are the guard's to read and to write.
+            "select count(*) from operator.support_entry",
+            "insert into operator.support_entry (team_id, reason, login, entered_at, ends_at) "
+                + "values (@b, 'written by the reader itself', session_user, now() - interval '1 minute', now() + interval '1 day')",
+            "update operator.support_entry set ends_at = ends_at + interval '1 day'",
+            // The web server's way in, and the guard's own functions.
+            "select * from guard.enter(sha256('x'))",
+            "select guard.team_id()",
+            "select * from guard.resolve(sha256('x'))",
+            "select guard.touch(uuidv7())",
+            "select guard.stamp()",
+            "create table team.mine (id integer)",
+            "create temporary table mine (id integer)",
+            "alter table team.person disable row level security",
+        ];
+
         var (_, b, database, reader) = await EnteredForA();
         await using var _database = database;
         await using var _reader = reader;
 
-        var refused = await Assert.ThrowsAsync<PostgresException>(() =>
-            World.AsReaderAsync(reader, connection => connection.RunAsync(statement, Cancel, ("b", b.Team)), Cancel, commit: true)
-        );
-
-        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
+        await Assert.AllAsync(statements, async statement =>
+        {
+            var refused = await World.AsReaderAsync(
+                reader,
+                connection => Assert.ThrowsAsync<PostgresException>(() => connection.RunAsync(statement, Cancel, ("b", b.Team))),
+                Cancel
+            );
+            Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
+        });
     }
 
     /// <summary>

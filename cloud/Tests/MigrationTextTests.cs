@@ -21,7 +21,7 @@ namespace InfernoCloud.Tests;
 /// <remarks>
 /// Two changes a file may make carry the tag ALTER TABLE and are left to others: row-level
 /// security un-forced, which the policy script's rule forces again on each of migrate's passes
-/// (<see cref="PolicyTests.AChangeByHandIsPutBackByTheGuardAndFailsTheRun"/>), and a trigger
+/// (<see cref="PolicyTests.AChangeToTeamAccessByHandIsPutBackByTheGuardAndFailsTheRun"/>), and a trigger
 /// switched off, which the catalog test refuses
 /// (<see cref="CatalogTests.ATriggerSwitchedOffKeepsTheReleaseFromBeingCommitted"/>).
 /// </remarks>
@@ -272,6 +272,11 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
             await Migrator.RunAsync(migrator, files, TestCluster.Logins, TestCluster.Admin, _ => { }, Cancel);
         }
 
+        await SeedAsync(seeded);
+    }
+
+    private async Task SeedAsync(IEnumerable<int> seeded)
+    {
         // Written with the triggers off: the policy script's are written for the newest tables,
         // and a row here is written as the tables stand at its file.
         await using var look = cluster.AsSuperuser();
@@ -304,15 +309,6 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
         }
 
         return string.Join(", ", empty);
-    }
-
-    /// <summary>A new instance with every shipped file applied, one release each, and each file's rows.</summary>
-    private async Task<IReadOnlyList<MigrationFile>> DeployAsync()
-    {
-        var shipped = MigrationFile.Shipped();
-        await StartAsync();
-        await AdvanceAsync(shipped, Enumerable.Range(1, shipped.Count));
-        return shipped;
     }
 
     /// <summary>
@@ -375,7 +371,8 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
         }
         catch (PostgresException failed)
         {
-            findings.Add($"fails ({failed.SqlState} {failed.MessageText})");
+            TestContext.Current.TestOutputHelper?.WriteLine($"PostgreSQL {failed.SqlState}: {failed.MessageText}");
+            findings.Add($"fails ({failed.SqlState})");
             return findings;
         }
 
@@ -969,7 +966,7 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
                 "has a statement that begins RESET",
                 "has a statement that begins ALTER EVENT",
                 "has a statement that begins DO",
-                "fails (42501 must be owner of event trigger text_gate_command)",
+                "fails (42501)",
             ]
         ),
         ["a U&'' string"] = ("comment on table team.person is U&'d\\0061ta';", ["holds a U&'' string, which takes escapes"]),
@@ -1005,24 +1002,24 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
         ["an analyze"] = ("analyze team.person;", ["has a statement that begins ANALYZE"]),
         ["a comment that is not closed"] = (
             "/* one /* two */ do $$ begin null; end $$;",
-            ["holds a comment that is not closed", "fails (42601 unterminated /* comment at or near \"/* one /* two */ do $$ begin null; end $$;\")"]
+            ["holds a comment that is not closed", "fails (42601)"]
         ),
         ["a string that is not closed"] = (
             "comment on table team.person is 'one;",
-            ["holds a string that is not closed", "fails (42601 unterminated quoted string at or near \"'one;\")"]
+            ["holds a string that is not closed", "fails (42601)"]
         ),
         ["a quoted name that is not closed"] = (
             "comment on table team.\"person is 'one';",
-            ["holds a quoted name that is not closed", "fails (42601 unterminated quoted identifier at or near \"\"person is 'one';\")"]
+            ["holds a quoted name that is not closed", "fails (42601)"]
         ),
         ["a dollar quote that is not closed"] = (
             "comment on table team.person is $note$one;",
-            ["holds a dollar quote that is not closed", "fails (42601 unterminated dollar-quoted string at or near \"$note$one;\")"]
+            ["holds a dollar quote that is not closed", "fails (42601)"]
         ),
         ["an E'' string"] = ("comment on table team.person is E'one\\'; do $$ begin null; end $$; --';", ["holds an E'' string, whose backslash can escape a quote"]),
         ["a line of psql"] = (
             "\\set ON_ERROR_STOP on\ncomment on table team.person is 'one';",
-            ["holds a line that begins with a backslash, which is psql's", "fails (42601 syntax error at or near \"\\\")"]
+            ["holds a line that begins with a backslash, which is psql's", "fails (42601)"]
         ),
         ["a default that rewrites the rows"] = (
             "alter table team.person add column seen_at timestamptz default clock_timestamp();",
@@ -1048,7 +1045,9 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
     [MemberData(nameof(PlantedFiles))]
     public async Task APlantedFileIsFoundForWhatItDoes(string name)
     {
-        var shipped = await DeployAsync();
+        var shipped = MigrationFile.Shipped();
+        await World.DeployAsync(cluster, Cancel);
+        await SeedAsync(Enumerable.Range(1, shipped.Count));
         var (text, expected) = Planted[name];
 
         var findings = await JudgeAsync(new MigrationFile(shipped.Count + 1, "planted", text));

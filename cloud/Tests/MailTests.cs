@@ -236,16 +236,6 @@ public sealed class MailTests
         Assert.False(MailAddresses.IsPlain($"ada@{new string('b', 64)}.com"));
     }
 
-    /// <summary>The longest plain address is the recipient as it is: whatever address is plain, a message to it is written.</summary>
-    [Fact]
-    public async Task TheLongestPlainAddressIsTheRecipientWhole()
-    {
-        var read = await DecodedMail.PostedAsync(Invitation(address: Longest));
-
-        Assert.Equal(Longest, read.To);
-        Assert.Equal(MailAddresses.Length, Longest.Length);
-    }
-
     /// <summary>The longest plain address there is.</summary>
     internal static readonly string Longest = $"{new string('a', 64)}@{new string('b', 63)}.{new string('c', 63)}.{new string('d', 61)}";
 

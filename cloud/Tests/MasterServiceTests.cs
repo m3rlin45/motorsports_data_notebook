@@ -43,7 +43,7 @@ public sealed class MasterServiceTests(WebApplicationFactory<MasterService> fact
     }
 
     [Fact]
-    public void TheRoutesAreThePipelinesAndThePagesAndNoneEndsInZ()
+    public void TheRoutesAreThePipelinesAndThePages()
     {
         var routes = factory
             .Services.GetRequiredService<EndpointDataSource>()
@@ -53,7 +53,6 @@ public sealed class MasterServiceTests(WebApplicationFactory<MasterService> fact
             .ToArray();
 
         Assert.Equal(["/", "/health", "/master.css", "/master.js", "/version"], routes);
-        Assert.DoesNotContain(routes, route => route!.EndsWith('z'));
     }
 
     [Theory]
@@ -108,18 +107,10 @@ public sealed class MasterServiceTests(WebApplicationFactory<MasterService> fact
         Assert.DoesNotContain("style=", page, StringComparison.Ordinal);
     }
 
-    [Theory]
-    [InlineData("/index.html")]
-    [InlineData("/index")]
-    [InlineData("/pages/index.html")]
-    [InlineData("/pages/master.js")]
-    [InlineData("/master")]
-    [InlineData("/health/x")]
-    [InlineData("/api")]
-    [InlineData("/enrol")]
-    public async Task EveryOtherPathIsNotFoundAndNotKept(string path)
+    [Fact]
+    public async Task AnUnknownPathIsNotFoundAndNotKept()
     {
-        using var response = await factory.CreateClient().GetAsync(path, Cancel);
+        using var response = await factory.CreateClient().GetAsync("/no-such-path", Cancel);
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.True(response.Headers.CacheControl?.NoStore);

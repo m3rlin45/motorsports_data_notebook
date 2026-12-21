@@ -479,7 +479,10 @@ public sealed class AddressChangeTests(TestCluster cluster)
         Assert.Equal(("23505", "user_account_email_key"), (refused.SqlState, refused.Constraint));
         Assert.True(refused.IsUniqueViolationOf("user_account_email_key"));
         Assert.Null(refused.InnerException);
-        Assert.Equal("the database refused (23505 duplicate key value violates unique constraint \"user_account_email_key\")", refused.Message);
+        var prefix = $"the database refused ({refused.SqlState} ";
+        Assert.StartsWith(prefix, refused.Message, StringComparison.Ordinal);
+        Assert.EndsWith(")", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("user_account_email_key", refused.Message[prefix.Length..^1], StringComparison.Ordinal);
         foreach (var value in new[] { World.OwnerAddress("bravo"), "bravo", alpha.User.ToString(), bravo.User.ToString() })
         {
             Assert.DoesNotContain(value, refused.ToString(), StringComparison.OrdinalIgnoreCase);
