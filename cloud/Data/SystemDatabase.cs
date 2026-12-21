@@ -56,16 +56,18 @@ public sealed class SystemDatabase(MainDatabase database)
     /// </summary>
     /// <param name="cancel">Stops the sweep between two rows.</param>
     /// <returns>Each kind, in the order swept: how many rows went, and how the kind ended.</returns>
-    public async Task<IReadOnlyList<Swept>> SweepAsync(CancellationToken cancel)
+    public Task<IReadOnlyList<Swept>> SweepAsync(CancellationToken cancel) => SweepAsync(MostOfAKind, MostCeremonies, cancel);
+
+    internal async Task<IReadOnlyList<Swept>> SweepAsync(int mostOfAKind, int mostCeremonies, CancellationToken cancel)
     {
         var swept = new List<Swept>();
-        swept.Add(await SweepAsync("ceremonies", SystemSql.SweepCeremony, MostCeremonies, cancel));
-        swept.Add(await SweepAsync("passes", SystemSql.SweepPass, MostOfAKind, cancel));
-        swept.Add(await SweepAsync("codes", SystemSql.SweepCode, MostOfAKind, cancel));
-        swept.Add(await SweepAsync("recoveries", SystemSql.SweepRecovery, MostOfAKind, cancel));
-        swept.Add(await SweepAsync("changes of address", SystemSql.SweepAddressChange, MostOfAKind, cancel));
-        swept.Add(await SweepAsync("sign-ins ended over 30 days ago", SystemSql.SweepSignIn, MostOfAKind, cancel));
-        swept.Add(await SweepAsync("uses of a sign-in that is gone", SystemSql.SweepSignInUse, MostOfAKind, cancel));
+        swept.Add(await SweepAsync("ceremonies", SystemSql.SweepCeremony, mostCeremonies, cancel));
+        swept.Add(await SweepAsync("passes", SystemSql.SweepPass, mostOfAKind, cancel));
+        swept.Add(await SweepAsync("codes", SystemSql.SweepCode, mostOfAKind, cancel));
+        swept.Add(await SweepAsync("recoveries", SystemSql.SweepRecovery, mostOfAKind, cancel));
+        swept.Add(await SweepAsync("changes of address", SystemSql.SweepAddressChange, mostOfAKind, cancel));
+        swept.Add(await SweepAsync("sign-ins ended over 30 days ago", SystemSql.SweepSignIn, mostOfAKind, cancel));
+        swept.Add(await SweepAsync("uses of a sign-in that is gone", SystemSql.SweepSignInUse, mostOfAKind, cancel));
         return swept;
     }
 

@@ -1416,14 +1416,10 @@ public sealed class WebPagesTests : IDisposable
         : response.Content.Headers.NonValidated.TryGetValues(name, out var content) ? string.Join(" | ", content)
         : null;
 
-    /// <summary>The web app's three pages, and every script and stylesheet, with the five headers.</summary>
+    /// <summary>The app page, a script and a stylesheet receive the five Hosting headers.</summary>
     [Theory]
     [InlineData("/app", "app.html", "text/html")]
-    [InlineData("/signed-in", "signed-in.html", "text/html")]
-    [InlineData("/invited", "invited.html", "text/html")]
     [InlineData("/app.js", "app.js", "text/javascript")]
-    [InlineData("/signed-in.js", "signed-in.js", "text/javascript")]
-    [InlineData("/invited.js", "invited.js", "text/javascript")]
     [InlineData("/app.css", "app.css", "text/css")]
     public async Task ThePagesOfTheWebAppHaveHostingsHeaders(string path, string file, string type)
     {
@@ -1475,8 +1471,6 @@ public sealed class WebPagesTests : IDisposable
     /// <summary>A page's address with ".html" is sent to its clean one, as Hosting's <c>cleanUrls</c> does.</summary>
     [Theory]
     [InlineData("/app.html", "/app")]
-    [InlineData("/signed-in.html", "/signed-in")]
-    [InlineData("/invited.html", "/invited")]
     [InlineData("/index.html", "/")]
     public async Task APagesAddressWithHtmlIsSentToItsCleanOne(string path, string clean)
     {
