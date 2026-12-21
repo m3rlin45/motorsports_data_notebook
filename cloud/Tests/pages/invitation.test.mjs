@@ -568,3 +568,19 @@ test("an invitation of a team being deleted says the team cannot be joined now, 
   assert.deepEqual(paths(page), ["/api/invitation/open", "/api/web-app"]);
   assert.equal(page.found.get("back-to-app").href, "https://staging.inferno.racing");
 });
+
+test("invitation acceptance awaiting protection is reported without reopening its ceremony", async () => {
+  const page = load({ hash: fromTheApp(), answers: service({ "/api/invitation/accept": answer(503, { error: "protection-incomplete" }) }) });
+  await settle();
+  page.press();
+  await settle();
+
+  assert.match(page.text("problem"), /Your change was made.*Do not repeat the change/);
+  assert.equal(page.shown("invited"), false);
+  assert.equal(page.shown("saved"), false);
+  assert.equal(page.shown("joined"), false);
+  assert.equal(page.shown("retry"), false);
+  assert.equal(page.shown("back-to-app"), true);
+  assert.equal(page.found.get("save").disabled, true);
+  assert.deepEqual(paths(page), ["/api/invitation/open", "/api/invitation/accept", "/api/web-app"]);
+});

@@ -168,7 +168,7 @@ resource "google_firebase_hosting_custom_domain" "sign_in" {
 # (infra/bootstrap/prove_mail.sh), opens no database, and stays until production's switch decides
 # whether production's key is proved with it.
 resource "google_cloud_run_v2_job" "command" {
-  for_each = var.identity ? toset(["break-glass", "make-team", "operator-action", "prove-mail", "support-person"]) : toset([])
+  for_each = var.identity ? toset(["break-glass", "make-team", "operator-action", "prove-mail", "security-ledger", "support-person"]) : toset([])
 
   project  = var.project_id
   location = var.region
@@ -245,5 +245,6 @@ resource "google_cloud_run_v2_job" "command" {
     google_secret_manager_secret_iam_member.sign_in_reads_mail_key,
     google_sql_user.login,
     google_storage_bucket_iam_member.sign_in_writes_operator_log,
+    google_storage_bucket_iam_member.sign_in_writes_ledger,
   ]
 }
