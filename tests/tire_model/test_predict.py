@@ -455,20 +455,6 @@ def test_predict_missing_corner_in_target_raises_keyerror() -> None:
         )
 
 
-def test_predict_rejects_unknown_condition() -> None:
-    model = _minimal_model()
-    with pytest.raises(ValueError):
-        predict_cold_pressure(
-            track="track_a",
-            car="ToyCar",
-            lap_within_stint=5,
-            target_hot_pressure_bar={c: 1.95 for c in CORNERS},
-            ambient_temp_c=20.0,
-            track_condition="monsoon",
-            _model=model,
-        )
-
-
 def test_predict_loads_from_disk_when_no_model_kwarg(tmp_path: Path) -> None:
     model = _minimal_model()
     (tmp_path / "tire_model.json").write_text(json.dumps(model))

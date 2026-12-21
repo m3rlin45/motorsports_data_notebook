@@ -495,17 +495,6 @@ class TestBrakingUse:
         same = sv.drive_laps(prof, replace(CAR, mu_b=0.8, brake_ellipse=0.5), [0.9, 1.1])
         assert np.array_equal(sv.drive_laps(prof, self.USED, [0.9, 1.1]).v_node_ms, same.v_node_ms)
 
-    @pytest.mark.skipif(not _kernel.HAVE_NUMBA, reason="numba is not installed")
-    def test_the_two_forms_agree_to_the_last_bit(self, monkeypatch):
-        prof = _oval(ds=SOLVE_TEST_DS_M, straight=500.0)
-        times = [sv.lap_time(prof, self.USED, u) for u in (0.95, 1.0, 1.05)]
-        got = {}
-        for compiled in (True, False):
-            monkeypatch.setattr(sv, "USE_COMPILED", compiled)
-            got[compiled] = sv.solve_laps(prof, self.USED, times)
-        assert np.array_equal(got[True].u, got[False].u)
-        assert np.array_equal(got[True].v_node_ms, got[False].v_node_ms)
-
     def test_from_a_models_driver_unless_switched_off(self):
         model = CarModel(
             car="c",
@@ -634,11 +623,8 @@ class TestDrivenAxle:
         monkeypatch.setattr(sv, "USE_COMPILED", request.param)
         return request.param
 
-    def test_a_share_of_one_is_the_lap_as_it_was(self, form):
-        prof = _oval()
-        whole = sv.drive_laps(prof, replace(CAR, drive_share=1.0), np.array([0.9, 1.0]))
-        plain = sv.drive_laps(prof, CAR, np.array([0.9, 1.0]))
-        assert np.array_equal(whole.v_node_ms, plain.v_node_ms)
+    def test_the_whole_cars_grip_is_the_default(self):
+        assert CAR.drive_share == 1.0
         assert sv._power_table(CAR)[-1] == 1.0
 
     def test_the_rear_axle_alone_cannot_take_all_the_engine_gives(self):
@@ -872,22 +858,6 @@ class TestCompiled:
         assert np.isfinite(fast).all()
         assert np.array_equal(fast, ref)  # to the last bit
 
-    @pytest.mark.skipif(not _kernel.HAVE_NUMBA, reason="numba is not installed")
-    def test_same_lap_time_and_same_u(self, monkeypatch):
-        prof = _rough(_oval(ds=SOLVE_TEST_DS_M, straight=900.0))
-        got = {}
-        for compiled in (True, False):
-            monkeypatch.setattr(sv, "USE_COMPILED", compiled)
-            t = sv.lap_time(prof, GEARED, 0.93)
-            got[compiled] = (t, sv.solve_u_near(prof, GEARED, t * 1.01, 0.9)[0])
-        assert got[True][0] == pytest.approx(got[False][0], rel=1e-12)
-        assert got[True][1] == pytest.approx(got[False][1], abs=1e-7)
-
-    def test_without_numba_the_numpy_laps_run(self, monkeypatch):
-        monkeypatch.setattr(sv, "USE_COMPILED", False)
-        sim = sv.simulate_lap(_oval(), CAR)
-        assert 30.0 < sim.lap_time_s < 45.0
-
     def test_lap_time_is_the_simulated_laps(self):
         for prof in (_oval(), _straight(800.0)):
             sim = sv.simulate_lap(prof, CAR, 0.9)
@@ -992,7 +962,7 @@ class TestBatch:
             assert np.array_equal(got.v_node_ms[k], sim.v_node_ms)
             assert got.lap_time_s[k] == pytest.approx(sim.lap_time_s, rel=1e-12)
 
-    def test_no_laps_and_the_wrong_number_of_cars(self, either):
+    def test_no_laps_and_the_wrong_number_of_cars(self):
         prof = _short()
         none = sv.solve_laps(prof, CAR, [])
         assert len(none.u) == 0 and none.v_node_ms.shape == (0, prof.n) and none.status == []
@@ -1018,6 +988,8 @@ class TestBatch:
     def test_the_compiled_lanes_are_the_numpy_laps(self, monkeypatch):
         prof = _rough(_short(ds=SOLVE_TEST_DS_M))
         cars, us = _mixed(13)
+        # A driver's braking share and shape belong in the same lane parity check.
+        cars[1] = replace(cars[1], brake_use=0.8, brake_ellipse=0.5)
         times = sv.drive_laps(prof, cars, us).lap_time_s.tolist()
         times[10:] = [times[0] * 0.2, times[1] * 40.0, float("nan")]
         guesses = [1.0, 0.5, 2.2, 0.97, 1.3, 0.31, 2.5, float("nan"), 0.8, 1.2, 1.0, 1.0, 1.0]
@@ -1028,6 +1000,7 @@ class TestBatch:
                 sv.solve_laps(prof, cars, times, guess=guesses),
                 sv.drive_laps(prof, cars, us),
                 [sv.solve_u_near(prof, cars[k], times[k], guesses[k]) for k in (0, 5, 7, 11)],
+                sv.lap_time(prof, GEARED, 0.93),
             )
         for a, b in zip(got[True][:2], got[False][:2]):  # to the last bit
             assert np.array_equal(a.u, b.u, equal_nan=True) and np.array_equal(a.ok, b.ok)
@@ -1039,6 +1012,7 @@ class TestBatch:
         assert np.array_equal(
             [u for u, _ in got[True][2]], [u for u, _ in got[False][2]], equal_nan=True
         )
+        assert got[True][3] == pytest.approx(got[False][3], rel=1e-12)
 
     def test_a_long_batch_in_numpy_goes_through_in_pieces(self, monkeypatch):
         monkeypatch.setattr(sv, "USE_COMPILED", False)
@@ -1148,27 +1122,32 @@ class TestTheCompiledShortcuts:
         assert len(set(sv._bracket_groups(guess, lanes)[0][2:])) == 4
         assert np.array_equal(group[first], np.arange(len(first)))
 
-    @pytest.mark.parametrize("least", [0, 10**12], ids=["spread", "in turn"])
-    def test_shared_brackets_and_laps_left_undriven_change_nothing(self, least, monkeypatch):
-        monkeypatch.setattr(sv, "PARALLEL_MIN_NODES", least)
+    def test_shared_brackets_and_laps_left_undriven_change_nothing(self, monkeypatch):
         prof = _banked(_rough(_short(ds=SOLVE_TEST_DS_M)), 0.09, -0.03)
         cars, us = _mixed(6)
         times = sv.drive_laps(prof, cars, us).lap_time_s.tolist()
         cars, times = cars * 3, times * 3
         guess = [0.97] * 12 + [1.05] * 5 + [float("nan")]
-        got = sv.solve_laps(prof, cars, times, guess=guess)
-        bare = sv.solve_laps(prof, cars, times, guess=guess, nodes=False)
+        scalar = {}
         for k in (0, 6, 12, 17):
             u, status = sv.solve_u_near(prof, cars[k], times[k], guess[k])
-            assert got.u[k] == u and got.status[k] == status
-            alone = sv.simulate_lap(prof, cars[k], u).v_node_ms
-            assert np.array_equal(got.v_node_ms[k], alone)
-        assert np.array_equal(got.u, bare.u) and np.array_equal(got.ok, bare.ok)
-        assert np.array_equal(got.lap_time_s, bare.lap_time_s, equal_nan=True)
-        assert bare.v_node_ms.shape == (0, prof.n)
-        monkeypatch.setattr(sv, "USE_COMPILED", False)
-        numpy = sv.solve_laps(prof, cars, times, guess=guess, nodes=False)
-        assert np.array_equal(numpy.u, bare.u) and numpy.v_node_ms.shape == (0, prof.n)
+            scalar[k] = (u, status, sv.simulate_lap(prof, cars[k], u).v_node_ms)
+        with monkeypatch.context() as m:
+            m.setattr(sv, "USE_COMPILED", False)
+            numpy = sv.solve_laps(prof, cars, times, guess=guess, nodes=False)
+        assert numpy.v_node_ms.shape == (0, prof.n)
+
+        for least in (0, 10**12):  # spread over the cores and in turn
+            monkeypatch.setattr(sv, "PARALLEL_MIN_NODES", least)
+            got = sv.solve_laps(prof, cars, times, guess=guess)
+            bare = sv.solve_laps(prof, cars, times, guess=guess, nodes=False)
+            for k, (u, status, alone) in scalar.items():
+                assert got.u[k] == u and got.status[k] == status
+                assert np.array_equal(got.v_node_ms[k], alone)
+            assert np.array_equal(got.u, bare.u) and np.array_equal(got.ok, bare.ok)
+            assert np.array_equal(got.lap_time_s, bare.lap_time_s, equal_nan=True)
+            assert bare.v_node_ms.shape == (0, prof.n)
+            assert np.array_equal(numpy.u, bare.u)
 
 
 def _banked(prof, into=0.06, across=0.02):

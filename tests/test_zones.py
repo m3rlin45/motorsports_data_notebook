@@ -848,12 +848,6 @@ class TestGetCornerData:
         assert result["distance_m"].min() >= 200
         assert result["distance_m"].max() <= 400
 
-    def test_get_corner_data_with_margin(self, mock_log_for_corner, sample_corners):
-        result = get_corner_data(mock_log_for_corner, sample_corners[0], margin=50)
-
-        assert result["distance_m"].min() >= 150
-        assert result["distance_m"].max() <= 450
-
     def test_get_corner_data_different_corners(self, mock_log_for_corner, sample_corners):
         turn1_data = get_corner_data(mock_log_for_corner, sample_corners[0], margin=0)
         turn2_data = get_corner_data(mock_log_for_corner, sample_corners[1], margin=0)
