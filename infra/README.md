@@ -475,7 +475,10 @@ A local commit followed by missing confirmation answers 503 `protection-incomple
 its revocations have already taken effect. Further grants and ownership transfers wait
 while previous events are pending (503 `protection-pending`). Recovery replacing keys,
 removals and role downgrades continue locally. The retry job also fails visibly when a
-copy cannot be confirmed.
+copy cannot be confirmed. Production adds the same failed/absent execution alerts as the
+account sweep, specifically for `security-ledger`; run `infra/bootstrap/owner_alerts.sh make production`
+after applying the new policies and `check production` after the first completed drain.
+These alerts supplement independent replication and backup alerts.
 Operator revocations proceed locally when the attempted operator
 log write fails and the ledger records the committed change; the command reports incomplete
 protection. An attempted log entry alone never proves that the action committed.
@@ -851,8 +854,8 @@ just cloud-infra-check   # OpenTofu plans, shell checks and deploy tests
 
 ## Independent production recovery vault
 
-The [vault configuration](envs/vault/README.md) defines the independent,
-owner-administered Osaka project, twice-daily managed database backups, and copies of the
-ledger and operator log (#435). Its OpenTofu root is applied manually under the dormant
-account and has no pipeline identity.
+The [vault setup and rehearsal runbook](envs/vault/README.md) defines the independent,
+owner-administered Osaka project, twice-daily managed database backups, copies of the
+ledger and operator log, and independent status monitoring (#435). Its OpenTofu root
+is applied manually under the dormant account and has no pipeline identity.
 For the security coverage checks and replay, see [offline recovery](../cloud/Recovery/README.md).

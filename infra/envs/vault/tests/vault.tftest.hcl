@@ -51,7 +51,7 @@ run "initial_vault" {
   }
 
   assert {
-    condition     = length(google_storage_transfer_job.pull) == 0
+    condition     = length(google_storage_transfer_job.pull) == 0 && length(google_workflows_workflow.health) == 0
     error_message = "Creating the vault must precede attaching production and enabling the pulls."
   }
 }
@@ -60,7 +60,8 @@ run "enabled_transfers" {
   command = plan
 
   variables {
-    enable_transfers = true
+    enable_transfers     = true
+    notification_channel = "projects/inferno-racing-vault/notificationChannels/123"
   }
 
   assert {
@@ -78,4 +79,29 @@ run "enabled_transfers" {
     )
     error_message = "The vault must pull from production alone each hour, without overwrites or deletion."
   }
+
+  assert {
+    condition = (
+      google_cloud_scheduler_job.health[0].region == "asia-northeast2"
+      && google_workflows_workflow.health[0].project == "inferno-racing-vault"
+      && google_monitoring_alert_policy.health_failed[0].project == "inferno-racing-vault"
+      && google_monitoring_alert_policy.health_stopped[0].project == "inferno-racing-vault"
+      && google_monitoring_alert_policy.restore_failed[0].project == "inferno-racing-vault"
+      && one(google_monitoring_alert_policy.health_failed[0].notification_channels) == var.notification_channel
+      && one(google_monitoring_alert_policy.health_stopped[0].notification_channels) == var.notification_channel
+      && one(google_monitoring_alert_policy.restore_failed[0].notification_channels) == var.notification_channel
+      && can(yamldecode(google_workflows_workflow.health[0].source_contents))
+    )
+    error_message = "The schedule, check and alerts all belong to the independent vault."
+  }
+}
+
+run "requires_alert_channel" {
+  command = plan
+
+  variables {
+    enable_transfers = true
+  }
+
+  expect_failures = [var.notification_channel]
 }
