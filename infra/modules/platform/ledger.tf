@@ -31,8 +31,7 @@ resource "google_storage_bucket" "ledger" {
   # needed either: the entries are ids of deleted accounts and removed people.
   #
   # Left unlocked: while it is, the pipeline and the owner's login can take the policy away and
-  # delete entries. Locking cannot be undone, so it is left for production's switch
-  # (infra/README.md, "The ledger").
+  # delete entries. Both environments leave retention unlocked (infra/README.md, "The ledger").
   retention_policy {
     retention_period = local.ledger_keep_days * 24 * 60 * 60 # in seconds
     is_locked        = false

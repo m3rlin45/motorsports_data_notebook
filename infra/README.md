@@ -8,7 +8,7 @@ run in Tokyo (`asia-northeast1`).
 | Project | `inferno-racing-staging` | `inferno-racing-prod` |
 | Main site | `staging.inferno.racing` | `inferno.racing`, `www.inferno.racing` |
 | Hosting address | `inferno-racing-staging.web.app` | `inferno-racing-prod.web.app` |
-| Sign-in site | `auth.staging.inferno.racing` | `auth.inferno.racing`, held by the identity switch |
+| Sign-in site | `auth.staging.inferno.racing` | `auth.inferno.racing` |
 | Sign-in Hosting address | `inferno-racing-staging-auth.web.app` | `inferno-racing-prod-auth.web.app` |
 
 See the [previous infrastructure record](https://github.com/m3rlin45/motorsports_data_notebook/blob/80a0027ffeb03bcaf8d30a15bedb6d76d616d465/infra/README.md)
@@ -27,12 +27,18 @@ identity and database login.
 | `cloud/Master/` | `master` | Bundled from `cloud/Master/pages/`, served on its own IAP-protected `run.app` address |
 | `cloud/Jobs/` | `jobs` | Hourly Cloud Run job |
 
-The `identity` switch in `infra/envs/production/main.tf` is off (#433, ruling 57). Turning it on
-requires the owner's decision after #434 works in staging. Set `identity = true` and
-`sign_in_domains`, then merge and release. Decide then whether to lock retention for the
-[ledger](#the-ledger) and [operator log](#the-operators-log). Production's separate `mail_key`
-switch makes the empty Secret Manager container ahead of identity, with no service grant or proof
-job (#433, ruling 85).
+The Phase B activation sets `identity = true` and `sign_in_domains` to `auth.inferno.racing`
+in `infra/envs/production/main.tf` (#434). Production applies these settings on a published
+release. The owner provisions the send-only key in production's existing Secret Manager slot
+before release. The separate `mail_key` switch keeps the slot independent of identity
+(#433, ruling 85).
+
+For activation, verify production organization policies (#647), sizing, budget, DNS and
+mail readiness (#527), then release the candidate that passed staging. Confirm working
+production DNS and HTTPS, operator enrollment and sign-in, and a clean second plan from
+`settled`. Initial access is for operator accounts. Before the first outside invitation,
+remove the Resend setup connector, revoke its grant and decide backup and recovery readiness
+under #435.
 
 Deploy steps use the module's `services`, `sites` and `settings` outputs. The plans for both
 switch positions are tested without Google Cloud in `infra/envs/*/tests/switch.tftest.hcl`. The
@@ -45,10 +51,11 @@ caller-supplied forwarded headers.
 ## The database
 
 `infra/modules/platform/database.tf` declares a Cloud SQL PostgreSQL 18 instance `main` and
-database `inferno` behind the switch. Staging uses shared-core (#433, rulings 60 and 78), with
-19 of 25 connections available to us and a 10 GB disk. Choose production sizing when switching
-on. Backups run nightly with point-in-time recovery. Both plan and API deletion protections
-must be lifted deliberately.
+database `inferno` behind the switch. Both environments use shared-core `db-f1-micro`
+with a 10 GB initial SSD and automatic growth up to 20 GB. The staging instance measured
+19 of 25 connections available to the application (#433, rulings 60 and 78). Backups run
+nightly with point-in-time recovery. Both plan and API deletion protections must be
+lifted deliberately.
 
 Cloud SQL enforces its connector, with no authorized network and no password for `postgres`.
 Services use IAM database authentication through the Cloud Run socket. Two instance flags
@@ -453,9 +460,9 @@ OpenTofu provisions the bucket behind the switch with IAM-only access and no wri
 
 Objects are retained for 365 days, deleted by lifecycle at age 366 days and recoverable
 during the seven-day soft-delete window. Retention must outlast every restorable database
-copy. The policy is unlocked. The owner decides whether to lock production's at the switch.
-Locking is irreversible and the period can only grow. Retained objects also block deletion
-of the bucket during an apply. The deploy never empties it first.
+copy. Both environments use unlocked policies. Locking is irreversible and the period can
+only grow. Retained objects also block deletion of the bucket during an apply. The deploy
+never empties it first.
 
 ## The operator's log
 
@@ -465,10 +472,9 @@ show what committed, since the separate object is written first. Failed ends get
 attempt ID on retry. The sign-in service has object-create permission only, and uploads
 use `ifGenerationMatch=0` so an entry already at that name cannot be overwritten.
 
-Objects are held 180 days and deleted the following day. Retention is unlocked, so the
-owner and pipeline can still remove the protection. Decide whether to lock it at the
-production switch. Commands bypassed by the project Owner are outside this log until the
-operator identity is separated (#442).
+Objects are held 180 days and deleted the following day. Both environments use unlocked
+policies, so the owner and pipeline can remove the protection. Commands bypassed by the
+project Owner are outside this log until the operator identity is separated (#442).
 
 ## The master tool
 
