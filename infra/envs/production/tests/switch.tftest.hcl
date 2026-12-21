@@ -70,7 +70,7 @@ run "production_has_identity" {
   }
 
   assert {
-    condition     = output.scheduled == "jobs"
+    condition     = output.scheduled == "jobs security-ledger"
     error_message = "Production's pipeline must configure the scheduled job runner."
   }
 
@@ -379,5 +379,23 @@ run "the_mail_keys_slot_alone" {
   assert {
     condition     = strcontains(google_workflows_workflow.hosting_off.source_contents, "sites: [\"inferno-racing-prod\"]")
     error_message = "The off switch does not name exactly the one site."
+  }
+}
+
+run "production_vault_cutover_names_both_independent_buckets" {
+  command = plan
+
+  variables {
+    recovery_vault_enabled = true
+  }
+
+  assert {
+    condition = (
+      strcontains(output.settings, "INFERNO_SECURITY_LEDGER=inferno-racing-prod-ledger")
+      && strcontains(output.settings, "INFERNO_VAULT_LEDGER=inferno-racing-vault-ledger")
+      && strcontains(output.settings, "INFERNO_VAULT_OPERATOR_LOG=inferno-racing-vault-operator-log")
+      && [for entry in split(" ", output.settings) : split("=", entry)[0] if strcontains(entry, "INFERNO_VAULT_LEDGER=")] == ["signin"]
+    )
+    error_message = "Enabling the independently provisioned vault must configure both buckets for the sign-in service alone."
   }
 }

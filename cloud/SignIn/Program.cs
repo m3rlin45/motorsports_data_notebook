@@ -9,6 +9,36 @@ public sealed class SignInService
 
     public static int Main(string[] args)
     {
+        if (args is ["security-ledger", .. var ledgerArguments])
+        {
+            return Command(async cancel =>
+            {
+                var backfill = ledgerArguments is ["backfill"];
+                if (ledgerArguments.Length != 0 && !backfill)
+                {
+                    return 2;
+                }
+                await using var database = CommandDatabase();
+                if (database is null || !database.SecurityLedgerConfigured)
+                {
+                    Console.Error.WriteLine("Security ledger drain has no configured database and writer.");
+                    return 1;
+                }
+                if (backfill && !database.IndependentSecurityLedgerConfigured)
+                {
+                    Console.Error.WriteLine("Security ledger backfill requires an independent bucket.");
+                    return 1;
+                }
+                if (!await database.DrainSecurityLedgerAsync(cancel, backfill))
+                {
+                    Console.Error.WriteLine("Security ledger drain incomplete; committed records remain pending.");
+                    return 1;
+                }
+                Console.WriteLine("Security ledger drain completed.");
+                return 0;
+            });
+        }
+
         if (args is [MakeTeamCommand.Name, .. var arguments])
         {
             var told = Deployment.FromEnvironment();
@@ -103,6 +133,18 @@ public sealed class SignInService
                     $"The sign-in service was told its environment and its database but no mail key ({MailKeySecret.Variable}), "
                         + "so it could not mail a recovery's link: it does not start."
                 );
+            if (StorageSecurityLedger.FromEnvironment() is { } ledger)
+            {
+                database.ConfigureSecurityLedger(ledger);
+                if (!ledger.HasIndependentBucket)
+                {
+                    app.Use(async (http, next) =>
+                    {
+                        http.Response.Headers["X-Inferno-Recovery-Protection"] = "unconfigured";
+                        await next(http);
+                    });
+                }
+            }
             app.MapSignInApi(deployment, database, mail);
         }
 
@@ -133,6 +175,11 @@ public sealed class SignInService
             return MainDatabase.FromLocalEnvironment(ConnectionBudget.Command);
         }
 #endif
-        return MainDatabase.FromEnvironment(ConnectionBudget.Command);
+        var database = MainDatabase.FromEnvironment(ConnectionBudget.Command);
+        if (database is not null && StorageSecurityLedger.FromEnvironment() is { } ledger)
+        {
+            database.ConfigureSecurityLedger(ledger);
+        }
+        return database;
     }
 }

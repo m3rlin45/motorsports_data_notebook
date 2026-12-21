@@ -97,6 +97,8 @@ public sealed class StatementCheckTests(TestCluster cluster)
                 "driver | MainDatabase | set transaction read write; set local role {role}",
                 "driver | Transaction | select set_config('audit.actor_kind', @kind, true), set_config('audit.actor_id', @id, true)",
                 "driver | Transaction | select set_config('lock_timeout', @most, true)",
+                "driver | Transaction | select set_config('recovery.transaction_id', @operation, true)",
+                "role | MainDatabase | signin_role",
                 "role | MasterDatabase | master_role",
                 "role | SignInDatabase | signin_role",
                 "role | SystemDatabase | system_role",
@@ -805,7 +807,7 @@ internal static class PlantedRoles
     public static Task<int> NotALiteral(MainDatabase database, [ConstantExpected] string role) =>
         database.InTransactionAsync(role, _ => Task.FromResult(1), CancellationToken.None);
 
-    public static Func<string, Func<Transaction, Task<int>>, CancellationToken, Actor?, bool, Task<int>> Delegate(MainDatabase database) =>
+    public static Func<string, Func<Transaction, Task<int>>, CancellationToken, Actor?, bool, bool, Task<int>> Delegate(MainDatabase database) =>
         database.InTransactionAsync;
 }
 
