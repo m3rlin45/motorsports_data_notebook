@@ -184,7 +184,7 @@ Invitation clearing makes one update per team, and audit pruning makes up to twe
 1,000 entries per team. The runner reads only the columns needed to age and locate rows.
 The database supplies the audit entry timestamp, which the writing roles cannot backdate.
 
-The runner has no team/account purge or replay ledger writer yet. The audit outbox is
+Team purge remains for #734. The separate security ledger drain uses the sign-in identity. The audit outbox is
 currently the only copy of team audit rows before their 180-day deletion. Use the
 [runner alerts](#6-the-owners-mail-when-the-job-runner-stops) to diagnose missed executions.
 
@@ -445,9 +445,49 @@ The pinned record holds the browser and Hosting measurements.
 
 ## The ledger
 
-`<project>-ledger` in Tokyo holds deletion IDs and times for replay after restoring a
-database backup. The replay writer and separate vault replica are still pending (#435).
-OpenTofu provisions the bucket behind the switch with IAM-only access and no writer.
+`<project>-ledger` in Tokyo records committed security changes for replay (#435 C3).
+Migration 0015 captures account deletion, credential removal (including recovery), address
+changes, membership removal, role and ownership changes, support list changes and team
+status transitions. Grants, invitation changes and ended operator outcome rows are also
+captured. Triggers write the immutable event fields to `operator.security_ledger` in the
+same transaction as the change, independently of whether storage can be reached. An action
+attempt in the operator log and its committed security changes are separate records.
+
+The sign-in service and its commands copy committed events to Storage. Each attempt writes
+`security/<event ID>/<attempt ID>.json` with `ifGenerationMatch=0`; both copies carry
+the same event ID and contents. A retry uses a new name. A 412 response does not confirm
+durability. Each object's version 1 JSON contains `id`, `at`, `kind`, `accountId`,
+`teamId`, `targetId`, `role`, `priorRole` and `state`, with nulls where a field
+does not apply. It contains no credential material, address, name, free text or session
+secret. The local outbox records completed source and independent copies separately.
+The hourly `security-ledger` job drains rows without a confirmation, including interrupted
+commits and uploads. A repeated copy can be deduplicated by event ID.
+
+Production's `recovery_vault_enabled` is initially false. Source writes are active in both
+environments, and the sign-in service reports an unconfigured independent copy in the
+`X-Inferno-Recovery-Protection` response header. Enable the production switch through a
+reviewed Cloud Build deployment after the vault administrator confirms the create-only grants
+on both independent buckets. Drain the accumulated ledger before relying on independent
+protection. No independent copy is claimed before that cutover. Staging stays source-only.
+
+Once enabled, successful security-change responses require a completed independent copy.
+A local commit followed by missing confirmation answers 503 `protection-incomplete`;
+its revocations have already taken effect. Further grants and ownership transfers wait
+while previous events are pending (503 `protection-pending`). Recovery replacing keys,
+removals and role downgrades continue locally. The retry job also fails visibly when a
+copy cannot be confirmed. Production adds the same failed/absent execution alerts as the
+account sweep, specifically for `security-ledger`; run `infra/bootstrap/owner_alerts.sh make production`
+after applying the new policies and `check production` after the first completed drain.
+These alerts supplement independent replication and backup alerts.
+Operator revocations proceed locally when the attempted operator
+log write fails and the ledger records the committed change; the command reports incomplete
+protection. An attempted log entry alone never proves that the action committed.
+
+A successful drain proves the copies it observed. A lost source could have committed a
+revocation during a vault outage just before it disappeared, leaving no independent entry.
+The recovery boundary must establish coverage against a frozen source or independently
+establish current rights; otherwise access remains closed. A clean list of object IDs or a
+recent replication timestamp cannot establish the absence of a missing tail.
 
 Objects are retained for 365 days, deleted by lifecycle at age 366 days and recoverable
 during the seven-day soft-delete window. Retention must outlast every restorable database
@@ -462,6 +502,11 @@ by `operator-action`. Entries contain IDs and times. The team audit row and job 
 show what committed, since the separate object is written first. Failed ends get a new
 attempt ID on retry. The sign-in service has object-create permission only, and uploads
 use `ifGenerationMatch=0` so an entry already at that name cannot be overwritten.
+With production's vault switch enabled, the same attempted entry is written directly
+to the independent operator log as well. The vault's replication schedule also copies
+source objects, including earlier attempts. A failed attempt write prevents granting
+emergency access. Ending emergency access with an interrupted log write leaves committed
+revocation evidence in the security ledger and reports incomplete protection.
 
 Objects are held 180 days and deleted the following day. Both environments use unlocked
 policies, so the owner and pipeline can remove the protection. The project Owner retains
@@ -806,3 +851,11 @@ just cloud-test          # The services' tests
 just cloud-snapshot      # Regenerate schema and statements under cloud/Snapshot/
 just cloud-infra-check   # OpenTofu plans, shell checks and deploy tests
 ```
+
+## Independent production recovery vault
+
+The [vault setup and rehearsal runbook](envs/vault/README.md) defines the independent,
+owner-administered Osaka project, twice-daily managed database backups, copies of the
+ledger and operator log, and independent status monitoring (#435). Its OpenTofu root
+is applied manually under the dormant account and has no pipeline identity.
+For the security coverage checks and replay, see [offline recovery](../cloud/Recovery/README.md).

@@ -191,6 +191,11 @@ public static class BreakGlassCommand
             );
             return 1;
         }
+        catch (SecurityProtectionException failed) when (failed.LocallyApplied)
+        {
+            output.WriteLine($"{Name}: failed: {failed.Message}.");
+            return 1;
+        }
         catch (DatabaseException failed) when (logged is not null)
         {
             output.WriteLine(
@@ -241,6 +246,7 @@ public static class BreakGlassCommand
         }
 
         string? logged = null;
+        bool logFailed = false;
         SignInStep<BreakGlassEnded> result;
         try
         {
@@ -259,8 +265,16 @@ public static class BreakGlassCommand
                         null,
                         execution
                     );
-                    await log.WriteAsync(name, entry, cancel);
-                    logged = name;
+                    try
+                    {
+                        await log.WriteAsync(name, entry, cancel);
+                        logged = name;
+                    }
+                    catch (OperatorLogFailed failed) when (database.SecurityLedgerConfigured)
+                    {
+                        logFailed = true;
+                        output.WriteLine($"{Name}: failed: operator log protection incomplete ({failed.Message}); ending access locally.");
+                    }
                 },
                 cancel
             );
@@ -268,6 +282,11 @@ public static class BreakGlassCommand
         catch (OperatorLogFailed failed)
         {
             output.WriteLine($"{Name}: failed: the operator's log took no entry ({failed.Message}). Nothing is changed.");
+            return 1;
+        }
+        catch (SecurityProtectionException failed) when (failed.LocallyApplied)
+        {
+            output.WriteLine($"{Name}: failed: {failed.Message}.");
             return 1;
         }
         catch (DatabaseException failed)
@@ -283,9 +302,10 @@ public static class BreakGlassCommand
             case SignInStep<BreakGlassEnded>.Done { Made: var made }:
                 output.WriteLine(
                     $"{Done} ended membership {made.Membership} of {made.SupportPerson} in team {made.Team} (\"{made.TeamName}\"), "
-                        + $"with {made.SignIns} sign-ins, {made.Passes} passes and {made.Codes} codes there; the operator's log keeps {logged}."
+                        + $"with {made.SignIns} sign-ins, {made.Passes} passes and {made.Codes} codes there"
+                        + (logFailed ? "; operator log protection is incomplete." : $"; the operator's log keeps {logged}.")
                 );
-                return 0;
+                return logFailed ? 1 : 0;
             case SignInStep<BreakGlassEnded>.Refused { Why: var why }:
                 output.WriteLine($"{Name}: refused: {why}. Nothing is changed.");
                 return 1;

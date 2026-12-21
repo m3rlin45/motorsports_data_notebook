@@ -789,10 +789,104 @@ public sealed record Function(
 
             """
         ),
+        // Capture committed security mutations even when an older service revision is still
+        // running during migration. Replay and test fixtures operate as the migrator; job sweeps
+        // only age transient artifacts, and have no ledger write rights.
+        new(
+            Roles.OperatorSchema,
+            "capture_security_change",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            $$"""
+
+            declare
+                change_kind text;
+                account_id uuid;
+                team_id uuid;
+                target_id uuid;
+                new_role text;
+                prior_role text;
+                change_state text;
+                operation_id uuid;
+            begin
+                if current_user <> '{{Roles.SignIn}}' then
+                    return null;
+                end if;
+                case tg_table_schema || '.' || tg_table_name
+                    when 'account.user_account' then
+                        account_id := coalesce(new.id, old.id);
+                        if tg_op = 'INSERT' then
+                            change_kind := 'account-created';
+                        elsif tg_op = 'DELETE' then
+                            change_kind := 'account-deleted';
+                        elsif old.email is distinct from new.email or old.email_verified_at is distinct from new.email_verified_at then
+                            change_kind := 'address-changed';
+                        end if;
+                    when 'account.credential' then
+                        account_id := coalesce(new.user_id, old.user_id);
+                        target_id := coalesce(new.id, old.id);
+                        change_kind := case tg_op when 'INSERT' then 'credential-created' when 'DELETE' then 'credential-deleted' end;
+                    when 'team.membership' then
+                        account_id := coalesce(new.user_id, old.user_id);
+                        team_id := coalesce(new.team_id, old.team_id);
+                        target_id := coalesce(new.id, old.id);
+                        new_role := new.role;
+                        prior_role := old.role;
+                        change_state := case when coalesce(new.scoped, old.scoped) then 'scoped' else 'unscoped' end;
+                        if tg_op = 'INSERT' then
+                            change_kind := 'membership-created';
+                        elsif tg_op = 'DELETE' then
+                            change_kind := 'membership-deleted';
+                        elsif old.role is distinct from new.role or old.scoped is distinct from new.scoped
+                            or old.ends_at is distinct from new.ends_at or old.by_operator is distinct from new.by_operator then
+                            change_kind := 'membership-changed';
+                        end if;
+                    when 'operator.team' then
+                        team_id := coalesce(new.id, old.id);
+                        if tg_op = 'INSERT' or old.status is distinct from new.status or old.purge_after is distinct from new.purge_after then
+                            change_kind := 'team-changed';
+                            change_state := new.status;
+                        end if;
+                    when 'operator.support_person' then
+                        account_id := coalesce(new.user_id, old.user_id);
+                        target_id := coalesce(new.id, old.id);
+                        if tg_op = 'INSERT' then
+                            change_kind := 'support-person-created';
+                        elsif new.removed_at is not null and old.removed_at is null then
+                            change_kind := 'support-person-removed';
+                        end if;
+                    when 'team.invitation' then
+                        team_id := coalesce(new.team_id, old.team_id);
+                        target_id := coalesce(new.id, old.id);
+                        if tg_op = 'INSERT' then
+                            change_kind := 'invitation-created';
+                        elsif new.revoked_at is not null and old.revoked_at is null then
+                            change_kind := 'invitation-revoked';
+                        end if;
+                    when 'operator.operator_action' then
+                        if old.ended_at is null and new.ended_at is not null then
+                            target_id := new.id;
+                            team_id := new.team_id;
+                            change_kind := 'operator-action-ended';
+                            change_state := 'ended';
+                        end if;
+                end case;
+                if change_kind is not null then
+                    operation_id := coalesce(nullif(current_setting('recovery.transaction_id', true), '')::uuid, uuidv7());
+                    insert into operator.security_ledger (transaction_id, kind, account_id, team_id, target_id, role, prior_role, state)
+                    values (operation_id, change_kind, account_id, team_id, target_id, new_role, prior_role, change_state);
+                end if;
+                return null;
+            end
+
+            """
+        ),
     ];
 }
 
-public sealed record Trigger(string Schema, string Table, string Name, string Create, string Printed)
+public sealed record Trigger(string Schema, string Table, string Name, string Create, string Printed, string RequiresTable = "")
 {
     public static readonly Trigger[] All =
     [
@@ -888,5 +982,19 @@ public sealed record Trigger(string Schema, string Table, string Name, string Cr
             "create trigger sign_in_delete before delete on account.sign_in for each row execute function account.sign_in_delete()",
             "CREATE TRIGGER sign_in_delete BEFORE DELETE ON account.sign_in FOR EACH ROW EXECUTE FUNCTION account.sign_in_delete()"
         ),
+        .. new[] {
+            (Schema: Roles.AccountSchema, Table: "user_account", Events: "insert or update or delete"),
+            (Schema: Roles.AccountSchema, Table: "credential", Events: "insert or delete"),
+            (Schema: Roles.TeamSchema, Table: "membership", Events: "insert or update or delete"),
+            (Schema: Roles.TeamSchema, Table: "invitation", Events: "insert or update"),
+            (Schema: Roles.OperatorSchema, Table: "team", Events: "insert or update"),
+            (Schema: Roles.OperatorSchema, Table: "support_person", Events: "insert or update"),
+            (Schema: Roles.OperatorSchema, Table: "operator_action", Events: "update"),
+        }.Select(table => new Trigger(
+            table.Schema, table.Table, "security_ledger_change",
+            $"create trigger security_ledger_change after {table.Events} on {table.Schema}.{table.Table} for each row execute function operator.capture_security_change()",
+            $"CREATE TRIGGER security_ledger_change AFTER {string.Join(" OR ", new[] { "insert", "delete", "update" }.Where(e => table.Events.Split(" or ").Contains(e, StringComparer.Ordinal)).Select(e => e.ToUpperInvariant()))} ON {table.Schema}.{table.Table} FOR EACH ROW EXECUTE FUNCTION operator.capture_security_change()",
+            RequiresTable: "operator.security_ledger"
+        )),
     ];
 }

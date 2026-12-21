@@ -64,10 +64,10 @@ output "ledger_bucket" {
 
 output "commands" {
   description = "The operator's commands (#434 B9), each a Cloud Run job updated after the services serve the new image. Empty where the switch is off."
-  value       = join(" ", keys(google_cloud_run_v2_job.command))
+  value       = join(" ", [for name in keys(google_cloud_run_v2_job.command) : name if name != "security-ledger"])
 }
 
 output "scheduled" {
   description = "The jobs started on a schedule (#434 B8), each a Cloud Run job that a run gives its image once the services serve it; empty where the switch is off."
-  value       = join(" ", [for job in google_cloud_run_v2_job.jobs : job.name])
+  value       = join(" ", concat([for job in google_cloud_run_v2_job.jobs : job.name], [for name in keys(google_cloud_run_v2_job.command) : name if name == "security-ledger"]))
 }
