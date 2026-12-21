@@ -6,12 +6,6 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The bounds of the job runner's deletes (#702, #709): of ceremonies, passes, codes, recoveries,
-/// changes of address and sign-ins' last uses. Its delete right is on the whole of each table, and
-/// a trigger on each refuses its role any row the sweep would not take, whatever it sends, by the
-/// sweep's own condition; the sweep still takes every row due, and every other role is as it was.
-/// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class SweepBoundTests(TestCluster cluster)
 {
@@ -19,7 +13,6 @@ public sealed class SweepBoundTests(TestCluster cluster)
 
     private static readonly Logins Logins = TestCluster.Logins;
 
-    /// <summary>Each table bounded, what its trigger says of a row it refuses (the row's key for {0}), and the sweep's statement for it.</summary>
     internal static readonly (string Table, string Says, Statement<None, SweptRow> Sweep)[] Bounded =
     [
         ("webauthn_ceremony", "ceremony {0}: not expired or used over an hour ago", SystemSql.SweepCeremony),
@@ -30,14 +23,11 @@ public sealed class SweepBoundTests(TestCluster cluster)
         ("sign_in_use", "last use of sign-in {0}: its sign-in is still there", SystemSql.SweepSignInUse),
     ];
 
-    /// <summary>The tables whose rows go an hour after their end.</summary>
     private static readonly string[] Hourly = ["webauthn_ceremony", "page_pass", "auth_code"];
 
-    /// <summary>What the trigger says as it refuses the runner a row.</summary>
     internal static string Refused(string table, Guid id) =>
         $"{PostgresErrorCodes.InsufficientPrivilege} {string.Format(CultureInfo.InvariantCulture, Bounded.Single(bounded => bounded.Table == table).Says, id)}, so not the job runner's to delete";
 
-    /// <summary>A statement sent under the login, as the role, in a transaction of its own that commits: the rows it touched, or the refusal.</summary>
     internal static async Task<string> AsRoleAsync(TestCluster cluster, string login, string role, string statement, params (string, object)[] parameters)
     {
         await using var source = cluster.As(login, errorDetail: true);
@@ -56,10 +46,6 @@ public sealed class SweepBoundTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// A ceremony of a sign-in (no invitation, no account) and a code of the account to the team,
-    /// expiring and used at the times given (SQL), with ids of their own. The two ids.
-    /// </summary>
     internal static async Task<(Guid Ceremony, Guid Code)> PlantAsync(NpgsqlDataSource hand, TeamOf team, string expires, string used, byte[]? codeHash = null)
     {
         var (ceremony, code) = (Guid.CreateVersion7(), Guid.CreateVersion7());
@@ -81,7 +67,6 @@ public sealed class SweepBoundTests(TestCluster cluster)
         return (ceremony, code);
     }
 
-    /// <summary>A pass of the account to the team, expiring at the time given (SQL). Its id.</summary>
     internal static async Task<Guid> PlantPassAsync(NpgsqlDataSource hand, TeamOf team, string expires)
     {
         var id = Guid.CreateVersion7();
@@ -96,12 +81,6 @@ public sealed class SweepBoundTests(TestCluster cluster)
         return id;
     }
 
-    /// <summary>
-    /// Each trigger tests the condition the sweep's delete tests, written on the row's old values
-    /// and no more, held to false where it is null; the sweep's pick tests the same; and each is a
-    /// trigger before each row's delete on its table. A change to the sweep's ages, or to which
-    /// times make a row due, fails here until the trigger is changed with it.
-    /// </summary>
     [Fact]
     public void EachTriggerTestsTheSweepsOwnCondition()
     {
@@ -146,14 +125,11 @@ public sealed class SweepBoundTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// The runner's role, sending a bare delete of its own, deletes only a row past the sweep's
-    /// age: of ceremonies and codes, one expired or used 61 minutes ago; of passes, one expired 61
-    /// minutes ago. The trigger refuses it one expired or used 59 minutes ago, one used a moment
-    /// ago, and a live one never used, whose null use admits nothing, each with why. A delete of
-    /// the whole table, a due row beside live ones, is refused whole and takes none; the sweep
-    /// then takes the due one and leaves the live ones, the team's own among them.
-    /// </summary>
+    // The runner's role, sending a bare delete of its own, deletes only a row past the sweep's age: of ceremonies
+    // and codes, one expired or used 61 minutes ago; of passes, one expired 61 minutes ago. The trigger refuses it
+    // one expired or used 59 minutes ago, one used a moment ago, and a live one never used, whose null use admits
+    // nothing, each with why. A delete of the whole table, a due row beside live ones, is refused whole and takes
+    // none; the sweep then takes the due one and leaves the live ones, the team's own among them.
     [Fact]
     public async Task TheTriggersHoldTheRunnersDeleteToRowsTheSweepWouldTake()
     {
@@ -162,7 +138,6 @@ public sealed class SweepBoundTests(TestCluster cluster)
         await using var look = cluster.AsSuperuser();
         async Task<Guid[]> LeftAsync(string table) => await look.ScalarAsync<Guid[]>($"select coalesce(array_agg(id order by id), '{{}}') from account.{table}", Cancel);
 
-        // What the team's making left, live: kept throughout.
         var live = new List<(string Table, Guid Id)>();
         foreach (var table in Hourly)
         {
@@ -213,7 +188,6 @@ public sealed class SweepBoundTests(TestCluster cluster)
             Assert.Equal("1 row(s)", await AsRoleAsync(cluster, Logins.Jobs, SystemDatabase.Role, $"delete from account.{table} where id = @id", ("id", id)));
         }
 
-        // A due row beside the live ones: the whole table's delete is refused whole.
         var beside = new List<(string Table, Guid Id)>();
         await using (var hand = cluster.AsSuperuser())
         {
@@ -251,14 +225,6 @@ public sealed class SweepBoundTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// Every other role is as it was: the sign-in service deletes a live pass, as a recovery or a
-    /// removal does, and a live sign-in's last use, as an account's deletion does; and an account's
-    /// deletion takes its live ceremonies, passes, codes, recoveries and changes of address by the
-    /// keys' cascade. The runner is refused a live recovery, and so its live ceremony stays; the
-    /// runner's deletion of a recovery the sweep takes takes its ceremony by the key's cascade,
-    /// which runs as the tables' owner and not as the runner.
-    /// </summary>
     [Fact]
     public async Task EveryOtherRoleAndTheKeysCascadeAreAsTheyWere()
     {
@@ -296,7 +262,6 @@ public sealed class SweepBoundTests(TestCluster cluster)
         Assert.Equal("1 row(s)", await AsRoleAsync(cluster, Logins.Jobs, SystemDatabase.Role, "delete from account.recovery where id = @id", ("id", due)));
         Assert.Equal(0L, await CeremoniesAsync(duesCeremony));
 
-        // Dee's account, out of alpha, deleted by the sign-in service's statements.
         var (membership, dee) = await World.AddMemberAsync(cluster, alpha, "Dee Driver", "driver", Cancel);
         var dees = alpha with { User = dee };
         var (deesCeremony, deesCode) = await PlantAsync(hand, dees, "now() + interval '5 minutes'", "null");
@@ -337,13 +302,6 @@ public sealed class SweepBoundTests(TestCluster cluster)
         Assert.Equal("1 row(s)", await AsRoleAsync(cluster, Logins.SignIn, Roles.SignIn, "delete from account.sign_in_use where sign_in_id = @id", ("id", alpha.SignIn)));
     }
 
-    /// <summary>
-    /// Recoveries and changes of address, either side of the sweep's rule: used, ended or expired
-    /// 48 hours ago and made 49 hours ago, the runner's to delete; the same made 47 hours ago,
-    /// one made 49 hours ago and still open, and one made now, refused, each with why. A delete of
-    /// the whole table, a due row beside live ones, is refused whole; the sweep then takes the due
-    /// one and leaves the live ones.
-    /// </summary>
     [Fact]
     public async Task TheTriggersHoldTheRunnersDeleteToRecoveriesAndChangesTheSweepWouldTake()
     {
@@ -426,12 +384,6 @@ public sealed class SweepBoundTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// A sign-in's last use is the runner's to delete only once its sign-in is gone: the owner's
-    /// live sign-in keeps its use, with why, and so its browser stays signed in; a use whose
-    /// sign-in is gone goes. A delete of the whole table is refused whole, and the sweep then takes
-    /// the use whose sign-in is gone and leaves the live one.
-    /// </summary>
     [Fact]
     public async Task TheTriggerHoldsTheRunnersDeleteToLastUsesWhoseSignInIsGone()
     {
@@ -464,11 +416,6 @@ public sealed class SweepBoundTests(TestCluster cluster)
         Assert.Equal([alpha.SignIn], await hand.ScalarAsync<Guid[]>("select array_agg(sign_in_id) from account.sign_in_use", Cancel));
     }
 
-    /// <summary>
-    /// The runner's every attempt on the last uses, each alone and the whole table, leaves every
-    /// live sitting entering its team: the guard still finds each sign-in with its use, and
-    /// answers its team, after the runner has tried.
-    /// </summary>
     [Fact]
     public async Task EveryUseTheRunnerTriesToDeleteLeavesEveryLiveSittingEnteringItsTeam()
     {

@@ -17,10 +17,6 @@ using Microsoft.Extensions.Logging;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The sign-in service hosted with staging's addresses and the test database, as a revision of it
-/// runs behind the sign-in host: its routes, the passkey library and the data layer, end to end.
-/// </summary>
 internal sealed class SignInSite : IAsyncDisposable
 {
     public const string Origin = "https://auth.staging.inferno.racing";
@@ -28,8 +24,6 @@ internal sealed class SignInSite : IAsyncDisposable
     private readonly WebApplicationFactory<SignInService> factory;
     private readonly MainDatabase database;
 
-    /// <param name="mail">What the service mails a recovery's link through: a <see cref="RecordingMail"/> unless given.</param>
-    /// <param name="clock">The service's time, where a test steps it.</param>
     public SignInSite(
         TestCluster cluster,
         Deployment? deployment = null,
@@ -61,26 +55,17 @@ internal sealed class SignInSite : IAsyncDisposable
 
     public HttpClient Client { get; }
 
-    /// <summary>What the service mails through.</summary>
     public IMailSender Mail { get; }
 
-    /// <summary>What the service wrote to its log, a line a message, oldest first.</summary>
     public CapturedLog Log { get; } = new();
 
-    /// <summary>
-    /// A way to the service with no network between, for the web server's client of it: what a
-    /// test hosts both services in one process with.
-    /// </summary>
     public HttpMessageHandler Handler() => factory.Server.CreateHandler();
 
-    /// <summary>Every route of the service as hosted.</summary>
     public IEnumerable<RouteEndpoint> Routes =>
         factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>();
 
-    /// <summary>
-    /// A POST as the sign-in host's own page sends one, unless told otherwise. Whatever the answer,
-    /// it carries no <c>Access-Control-*</c> header: the service allows another origin nothing.
-    /// </summary>
+    // A POST as the sign-in host's own page sends one, unless told otherwise. Whatever the answer, it carries no
+    // `Access-Control-*` header: the service allows another origin nothing.
     public async Task<Answer> PostAsync(
         string path,
         string body,
@@ -132,11 +117,6 @@ internal sealed class SignInSite : IAsyncDisposable
     public Task<Answer> OpenAsync(InvitationLink link, string? cookie = null) =>
         PostAsync(SignInApi.OpenPath, OpenBody(link), cookie: cookie);
 
-    /// <summary>
-    /// An invitation accepted: a new account's passkey answer goes with what it declares
-    /// (<paramref name="declared"/>; <see cref="World.Adult"/> where the test is not about it), an
-    /// account's passkey answer with nothing.
-    /// </summary>
     public Task<Answer> AcceptAsync(InvitationLink link, Guid ceremony, string credential, Declared? declared = null, string? cookie = null) =>
         PostAsync(SignInApi.AcceptPath, AcceptBody(link, ceremony, credential, declared), cookie: cookie);
 
@@ -172,11 +152,9 @@ internal sealed class SignInSite : IAsyncDisposable
     public Task<Answer> CodeAsync(string pass, string challenge) =>
         PostAsync(SignInApi.CodePath, new JsonObject { ["pass"] = pass, ["challenge"] = challenge }.ToJsonString());
 
-    /// <summary>The token route, as the web app's server calls it: no <c>Origin</c>, no write header.</summary>
     public Task<Answer> TokenAsync(string code, string verifier, string? origin = null, string? header = null) =>
         PostAsync(ApiRoutes.TokenPath, new JsonObject { ["code"] = code, ["verifier"] = verifier }.ToJsonString(), origin: origin, header: header);
 
-    /// <summary>The revocation route, as the web app's server calls it: no <c>Origin</c>, no write header.</summary>
     public Task<Answer> RevokeAsync(string token, string? origin = null, string? header = null) =>
         PostAsync(ApiRoutes.RevokePath, new JsonObject { ["token"] = token }.ToJsonString(), origin: origin, header: header);
 
@@ -187,7 +165,6 @@ internal sealed class SignInSite : IAsyncDisposable
         await database.DisposeAsync();
     }
 
-    /// <summary>A body sent with no length, as a browser streaming one would.</summary>
     private sealed class UnsizedContent(byte[] bytes) : HttpContent
     {
         protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) => stream.WriteAsync(bytes).AsTask();
@@ -200,18 +177,12 @@ internal sealed class SignInSite : IAsyncDisposable
     }
 }
 
-/// <summary>
-/// A log that keeps every message the service's own code writes to it (not the framework's), to
-/// read why a request was refused.
-/// </summary>
 internal sealed class CapturedLog : ILoggerProvider
 {
     private readonly System.Collections.Concurrent.ConcurrentQueue<string> lines = new();
 
-    /// <summary>Every message so far, as "level: message".</summary>
     public IReadOnlyList<string> Lines => [.. lines];
 
-    /// <summary>The messages written since <paramref name="mark"/> (a count of <see cref="Lines"/> taken before).</summary>
     public IReadOnlyList<string> Since(int mark) => [.. lines.Skip(mark)];
 
     public ILogger CreateLogger(string categoryName) =>
@@ -231,7 +202,6 @@ internal sealed class CapturedLog : ILoggerProvider
     }
 }
 
-/// <summary>An answer of the sign-in service's, as the tests read it.</summary>
 internal sealed record Answer(HttpStatusCode Status, string Body, bool NoStore, bool SetsCookie, string? MediaType)
 {
     public const string RefusedBody = """{"error":"refused"}""";
@@ -243,11 +213,6 @@ internal sealed record Answer(HttpStatusCode Status, string Body, bool NoStore, 
     public JsonElement Options => Json.GetProperty("options");
 }
 
-/// <summary>
-/// Enrolling by invitation (#434 B2, B7; slice 4), end to end through the sign-in service's routes
-/// with a software authenticator: what a good enrolment leaves, exactly, and every answer that is
-/// refused, each leaving no account.
-/// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class EnrolmentTests(TestCluster cluster)
 {
@@ -255,7 +220,6 @@ public sealed class EnrolmentTests(TestCluster cluster)
 
     private const string Address = "ada@example.com";
 
-    /// <summary>A deployed database with one team made, and the owner's link.</summary>
     private async Task<InvitationLink> TeamAsync(string name = "Alpha Racing", string address = Address)
     {
         var token = InvitationLink.NewToken();
@@ -282,7 +246,6 @@ public sealed class EnrolmentTests(TestCluster cluster)
         await hand.RunAsync(sql, Cancel, parameters);
     }
 
-    /// <summary>How many accounts, passkeys, memberships and passes there are: none, after a refusal.</summary>
     private Task<string> Enrolled() =>
         Look<string>(
             """
@@ -319,8 +282,6 @@ public sealed class EnrolmentTests(TestCluster cluster)
             )
         );
 
-        // The options: staging's relying party, the new account's id as the user handle, the user
-        // verified, a discoverable credential, no attestation, five minutes.
         var options = opened.Options;
         Assert.Equal("auth.staging.inferno.racing", options.GetProperty("rp").GetProperty("id").GetString());
         var account = SoftAuthenticator.UserHandleOf(options);
@@ -347,7 +308,6 @@ public sealed class EnrolmentTests(TestCluster cluster)
         Assert.Equal(32, Base64Url.DecodeFromChars(pass).Length);
         Assert.Equal((true, false, "application/json"), (accepted.NoStore, accepted.SetsCookie, accepted.MediaType));
 
-        // Exactly what it leaves.
         Assert.Equal(
             $"{account} {Address} verified, no name",
             await Look<string>(
@@ -408,8 +368,6 @@ public sealed class EnrolmentTests(TestCluster cluster)
             $"{account} enrolled: by invitation {invitation} of team {link.Team}, passkey {passkey}",
             await Look<string>("select format('%s %s: %s', user_id, kind, detail) from account.user_security_event")
         );
-        // The account's pass, as finish makes one: the account's, no team, five minutes, kept as
-        // the SHA-256 of what the answer holds.
         Assert.Equal(
             $"{account} no team, 5 minutes, the answer's hash",
             await Look<string>(
@@ -431,14 +389,9 @@ public sealed class EnrolmentTests(TestCluster cluster)
             )
         );
 
-        // Used, the link opens nothing more.
         Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), ((await site.OpenAsync(link)).Status, (await site.OpenAsync(link)).Body));
     }
 
-    /// <summary>
-    /// What a real browser's <c>toJSON()</c> writes, and what the library reads alone, are both
-    /// taken: the page sends the first.
-    /// </summary>
     [Fact]
     public async Task TheAnswerIsTakenWithOrWithoutWhatABrowserAddsToIt()
     {
@@ -453,10 +406,6 @@ public sealed class EnrolmentTests(TestCluster cluster)
         Assert.Equal("accounts 1, passkeys 1, memberships 1, passes 1", await Enrolled());
     }
 
-    /// <summary>
-    /// The transports a browser reports go into the row as they are: none, when a browser cannot
-    /// say (the page's own answer without <c>getTransports</c>), or an empty list.
-    /// </summary>
     [Theory]
     [InlineData(true, null, "none")]
     [InlineData(false, new string[0], "{}")]
@@ -479,11 +428,6 @@ public sealed class EnrolmentTests(TestCluster cluster)
         Assert.Equal(kept, await Look<string>("select coalesce(transports::text, 'none') from account.credential"));
     }
 
-    /// <summary>
-    /// The transports are read as the library reads the answer: a null says none, a name in any
-    /// case is the same name, and of a name given twice the last stands. The members are put into
-    /// the answer's <c>response</c> in their order, and the body sent holds them so.
-    /// </summary>
     [Theory]
     [InlineData("""{"transports":null}""", "none")]
     [InlineData("""{"Transports":["usb"]}""", "{usb}")]
@@ -513,11 +457,6 @@ public sealed class EnrolmentTests(TestCluster cluster)
         Assert.Equal(kept, await Look<string>("select coalesce(transports::text, 'none') from account.credential"));
     }
 
-    /// <summary>
-    /// A passkey already an account's, offered for another invitation (one authenticator, two
-    /// teams' links): refused by the library from the real row, the ceremony used, no second
-    /// account.
-    /// </summary>
     [Fact]
     public async Task APasskeyAlreadyAnAccountsIsRefusedForAnotherInvitation()
     {
@@ -547,7 +486,6 @@ public sealed class EnrolmentTests(TestCluster cluster)
         { "a host under the sign-in host", "https://x.auth.staging.inferno.racing" },
     };
 
-    /// <summary>The origin the browser signed is not the sign-in host's: refused, though the request's own <c>Origin</c> is.</summary>
     [Theory]
     [MemberData(nameof(WrongOrigins))]
     public async Task AnAnswerSignedForAnotherOriginIsRefused(string what, string origin)
@@ -590,7 +528,6 @@ public sealed class EnrolmentTests(TestCluster cluster)
         Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), (answer.Status, answer.Body));
         Assert.Equal(NoneEnrolled, await Enrolled());
         Assert.True(await Spent(opened.Ceremony), what);
-        // The invitation is still open: a fresh ceremony enrols.
         var again = await site.OpenAsync(link);
         Assert.Equal(
             HttpStatusCode.OK,
@@ -598,7 +535,6 @@ public sealed class EnrolmentTests(TestCluster cluster)
         );
     }
 
-    /// <summary>An answer to one ceremony's challenge, handed to another ceremony of the same invitation.</summary>
     [Fact]
     public async Task TheChallengeOfAnotherCeremonyIsRefused()
     {
@@ -615,10 +551,6 @@ public sealed class EnrolmentTests(TestCluster cluster)
         Assert.True(await Spent(second.Ceremony));
     }
 
-    /// <summary>
-    /// A ceremony opened for one invitation, answered with another's link: in the same team (a
-    /// second invitation, made by hand) and in another team. The ceremony is used either way.
-    /// </summary>
     [Fact]
     public async Task ACeremonyOfAnotherInvitationIsRefused()
     {
@@ -665,7 +597,6 @@ public sealed class EnrolmentTests(TestCluster cluster)
         Assert.Equal(NoneEnrolled, await Enrolled());
     }
 
-    /// <summary>A good answer, given again: the ceremony is used, and the second enrols nothing.</summary>
     [Fact]
     public async Task ASpentCeremonyIsRefused()
     {
@@ -682,7 +613,6 @@ public sealed class EnrolmentTests(TestCluster cluster)
         Assert.Equal("accounts 1, passkeys 1, memberships 1, passes 1", await Enrolled());
     }
 
-    /// <summary>The same good answer twice at once: one has the ceremony, and there is one account.</summary>
     [Fact]
     public async Task TheSameAnswerTwiceAtOnceMakesOneAccount()
     {
@@ -702,7 +632,6 @@ public sealed class EnrolmentTests(TestCluster cluster)
         Assert.Equal("accounts 1, passkeys 1, memberships 1, passes 1", await Enrolled());
     }
 
-    /// <summary>Two ceremonies of one invitation, both answered: the invitation is accepted once.</summary>
     [Fact]
     public async Task AnInvitationAcceptedIsRefusedToItsOtherCeremonies()
     {
@@ -722,10 +651,6 @@ public sealed class EnrolmentTests(TestCluster cluster)
         Assert.Equal("accounts 1, passkeys 1, memberships 1, passes 1", await Enrolled());
     }
 
-    /// <summary>
-    /// What makes an invitation one that cannot be accepted, done by hand, at the link's opening
-    /// and between the opening and the answer. Each time the same refusal and no account.
-    /// </summary>
     public static readonly TheoryData<string, string> Unacceptable = new()
     {
         { "expired", "update team.invitation set expires_at = now() - interval '1 second'" },
@@ -737,12 +662,6 @@ public sealed class EnrolmentTests(TestCluster cluster)
         { "its team suspended", "update operator.team set status = 'suspended'" },
     };
 
-    /// <summary>
-    /// An account that takes the invitation's address between its opening for a new account and
-    /// the answer (a change of address cannot, while the invitation is pending; made by hand here):
-    /// the registration is refused, the ceremony used, no second account. Opened again, the
-    /// invitation asks for that account's passkey.
-    /// </summary>
     [Fact]
     public async Task ARegistrationIsRefusedWhereAnAccountHasTakenTheAddressSince()
     {
@@ -796,7 +715,6 @@ public sealed class EnrolmentTests(TestCluster cluster)
         Assert.True(await Spent(opened.Ceremony));
     }
 
-    /// <summary>A link that names no invitation: an unknown token, another team's, or a team that does not exist.</summary>
     [Fact]
     public async Task ALinkThatNamesNoInvitationIsRefused()
     {
@@ -821,10 +739,6 @@ public sealed class EnrolmentTests(TestCluster cluster)
         Assert.Equal(0L, await Look<long>("select count(*) from account.webauthn_ceremony"));
     }
 
-    /// <summary>
-    /// No key ring (#434 B2): the provider every service is given refuses, and an enrolment, end
-    /// to end, never asks it (a counting one in its place, which refuses the same way).
-    /// </summary>
     [Fact]
     public async Task AnEnrolmentNeverAsksForAKeyRing()
     {

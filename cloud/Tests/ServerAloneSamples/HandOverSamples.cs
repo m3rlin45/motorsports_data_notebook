@@ -2,11 +2,8 @@ using InfernoCloud.Data;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The team handed over on the members page (#434 B4; #433, rulings 92 and 94; slice 6): the
-/// owner's membership of team A made an admin's and the first account's, a driver's, made the
-/// owner's, and the security event.
-/// </summary>
+// The team handed over on the members page (#434 B4; #433, rulings 92 and 94; slice 6): the owner's membership of
+// team A made an admin's and the first account's, a driver's, made the owner's, and the security event.
 internal sealed class HandOverSamples : SampleFile
 {
     public override IEnumerable<Sample> Of(TwoTeams world)
@@ -24,13 +21,6 @@ internal sealed class HandOverSamples : SampleFile
 
     private static DateOnly Today => DateOnly.FromDateTime(DateTime.UtcNow);
 
-    /// <summary>
-    /// One of a hand-over's two writes, sent as the step sends both, in one transaction of the
-    /// sign-in service's that names the owner's person first: the owner's membership made an
-    /// admin's, then the member's (of age, as the world plants the first account) made the
-    /// owner's. Neither commits alone: a team keeps one owner at once (the unique index) and at
-    /// commit (the deferred trigger). Its one run answers the rows its own statement wrote, one.
-    /// </summary>
     private sealed class HandOverSample(object sampled, OwnerChange demote, HeirOfAge promote, Actor actor) : Sample
     {
         public override object Statement => sampled;

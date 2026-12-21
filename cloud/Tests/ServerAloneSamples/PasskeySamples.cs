@@ -3,10 +3,8 @@ using InfernoCloud.Data;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// Several passkeys for one account (#434 B2): A's owner's passkeys listed, counted, added to in a
-/// free place, named and removed, and its ceremony to add one used, and nothing of B's owner's.
-/// </summary>
+// Several passkeys for one account (#434 B2): A's owner's passkeys listed, counted, added to in a free place,
+// named and removed, and its ceremony to add one used, and nothing of B's owner's.
 internal sealed class PasskeySamples : SampleFile
 {
     public override IEnumerable<Sample> Of(TwoTeams world)

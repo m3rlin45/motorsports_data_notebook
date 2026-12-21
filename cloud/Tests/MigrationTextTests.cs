@@ -30,15 +30,8 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    /// <summary>The commands a file may run.</summary>
     private static readonly string[] Allowed = ["CREATE TABLE", "ALTER TABLE", "CREATE INDEX", "COMMENT"];
 
-    /// <summary>
-    /// The rows written after the files up to each number: each table a file makes gets at least
-    /// one, and a column a file adds is filled on a later row, so that a later file's change to
-    /// any of them is seen. Every row is one the release of its day could write and holds every
-    /// later file's checks. A file that makes a table adds its rows here, or the test stops.
-    /// </summary>
     private static readonly Dictionary<int, string> Seeds = new()
     {
         [1] = """
@@ -182,15 +175,12 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
             """,
     };
 
-    /// <summary>
-    /// What the gate makes, as the server's superuser, before a file runs, and takes away after:
-    /// a record of what the event triggers saw, two functions that read a table's rows past its
-    /// row-level security, and the triggers, made last so that nothing of the gate's own is
-    /// recorded. All of it is the superuser's, out of the file's reach: the file runs as the
-    /// migrator's login. A command is recorded as it starts, which a drop is seen at too; a
-    /// rewrite is the table whose every row PostgreSQL writes again, as a default computed per row
-    /// or a changed type makes it.
-    /// </summary>
+    // What the gate makes, as the server's superuser, before a file runs, and takes away after: a record of what
+    // the event triggers saw, two functions that read a table's rows past its row-level security, and the
+    // triggers, made last so that nothing of the gate's own is recorded. All of it is the superuser's, out of the
+    // file's reach: the file runs as the migrator's login. A command is recorded as it starts, which a drop is
+    // seen at too; a rewrite is the table whose every row PostgreSQL writes again, as a default computed per row
+    // or a changed type makes it.
     private const string Watch = """
         create schema text_gate;
         create table text_gate.seen (
@@ -242,14 +232,12 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
         create event trigger text_gate_rewrite on table_rewrite execute function text_gate.rewrite();
         """;
 
-    /// <summary>The gate's watch taken away, so that the runner and its catalog test never see it.</summary>
     private const string Unwatch = """
         drop event trigger text_gate_command;
         drop event trigger text_gate_rewrite;
         drop schema text_gate cascade;
         """;
 
-    /// <summary>Every table but PostgreSQL's own and the gate's.</summary>
     private const string Ours = """
         from pg_class c join pg_namespace n on n.oid = c.relnamespace
         where c.relkind in ('r', 'p') and n.nspname not in ('pg_catalog', 'information_schema', 'pg_toast', 'text_gate')
@@ -264,7 +252,6 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
         Assert.True(await Guard.RunAsync(setup, TestCluster.Logins, TestCluster.Admin, _ => { }, Cancel));
     }
 
-    /// <summary>The database brought to the given files by the runner, and their rows written.</summary>
     private async Task AdvanceAsync(IReadOnlyList<MigrationFile> files, IEnumerable<int> seeded)
     {
         await using (var migrator = cluster.As(TestCluster.Logins.Migrator, TimeSpan.Zero, errorDetail: true))
@@ -277,8 +264,6 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
 
     private async Task SeedAsync(IEnumerable<int> seeded)
     {
-        // Written with the triggers off: the policy script's are written for the newest tables,
-        // and a row here is written as the tables stand at its file.
         await using var look = cluster.AsSuperuser();
         await using var connection = await look.OpenConnectionAsync(Cancel);
         await using var transaction = await connection.BeginTransactionAsync(Cancel);
@@ -294,7 +279,6 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
         await transaction.CommitAsync(Cancel);
     }
 
-    /// <summary>The tables a file made that hold no row: the gate would not see a change to them.</summary>
     private async Task<string> EmptyAsync(IReadOnlySet<string> before)
     {
         await using var look = cluster.AsSuperuser();
@@ -311,10 +295,6 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
         return string.Join(", ", empty);
     }
 
-    /// <summary>
-    /// What the file did that a migration file may not, as the gate words it; none for a file that
-    /// only makes and alters tables. Nothing of the file or the gate is left.
-    /// </summary>
     private async Task<List<string>> JudgeAsync(MigrationFile file)
     {
         var (statements, unread) = Split(file.Text);
@@ -345,11 +325,9 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// The file run as the runner runs it (Migrator.Contained), under the gate's watch: the
-    /// migrator's login and role, the runner's lock timeout, no search path, and the file inside a
-    /// block, in a transaction that is rolled back.
-    /// </summary>
+    // The file run as the runner runs it (Migrator.Contained), under the gate's watch: the migrator's login and
+    // role, the runner's lock timeout, no search path, and the file inside a block, in a transaction that is
+    // rolled back.
     private async Task<List<string>> WatchedAsync(
         MigrationFile file,
         List<string> statements,
@@ -471,18 +449,6 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
         return findings;
     }
 
-    /// <summary>
-    /// The file's statements, split as PostgreSQL's lexer splits them (scan.l): at each semicolon
-    /// outside a string, a quoted name, a dollar quote and a comment, which may nest. Comments are
-    /// left out. Where the reading and PostgreSQL's could part, the file is refused rather than the
-    /// reading taught, with the reason: a carriage return or another control character but a line
-    /// feed and a tab, anywhere (PostgreSQL ends a line comment at a carriage return); a character
-    /// beyond ASCII outside a string, a quoted name and a comment (PostgreSQL reads it as part of
-    /// a name, which a dollar sign after it continues); an E'' string, whose backslash escapes a
-    /// quote; a U&'' string or a U&"" name, which take escapes; a backslash in any other string,
-    /// which is an escape where standard_conforming_strings is off; a line that begins with a backslash, which is psql's; and a string, a quoted name, a
-    /// dollar quote or a comment that the file leaves open.
-    /// </summary>
     internal static (List<string> Statements, string? Unread) Split(string text)
     {
         var statements = new List<string>();
@@ -650,24 +616,17 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
 
     private static int LineOf(string text, int index) => text.AsSpan(0, index).Count('\n') + 1;
 
-    /// <summary>
-    /// A character that continues a name, as PostgreSQL's lexer reads one in a file with nothing
-    /// beyond ASCII outside its strings and comments: a letter, a digit, an underscore or a dollar
-    /// sign. A dollar sign after one is part of the name and opens no dollar quote.
-    /// </summary>
     private static bool IsWordCharacter(char c) => char.IsAsciiLetterOrDigit(c) || c is '_' or '$';
 
     [GeneratedRegex(@"\G\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")]
     private static partial Regex DollarQuote();
 
-    /// <summary>The statement's first words, lower-case, up to five.</summary>
     private static string[] Words(string statement) =>
         [.. FirstWords().Match(statement).Groups[1].Captures.Select(word => word.Value.ToLowerInvariant())];
 
     [GeneratedRegex(@"^\s*(?:([A-Za-z_]+)(?![A-Za-z0-9_$]|[^\x00-\x7F])\s*){1,5}")]
     private static partial Regex FirstWords();
 
-    /// <summary>The command a statement's first words say it is, when it is one a file may run.</summary>
     private static string? TagOf(string statement) =>
         Words(statement) switch
         {
@@ -678,7 +637,6 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
             _ => null,
         };
 
-    /// <summary>How a refused statement begins: its command's words, as PostgreSQL names commands.</summary>
     private static string Opening(string statement)
     {
         var words = Words(statement);
@@ -696,7 +654,6 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
         return string.Join(' ', words.Take(kept)).ToUpperInvariant();
     }
 
-    /// <summary>Every table, with its columns and, when asked, the hash of its rows over them.</summary>
     private static async Task<List<Table>> ListAsync(NpgsqlConnection connection, bool hashed)
     {
         var tables = new List<Table>();
@@ -729,10 +686,6 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
         return tables;
     }
 
-    /// <summary>
-    /// The rows this transaction has inserted, updated and deleted in each table so far, as
-    /// PostgreSQL counts them: an insert undone by a delete leaves the hash as it was, but not these.
-    /// </summary>
     private static async Task<Dictionary<long, (long Inserted, long Updated, long Deleted)>> WrittenAsync(
         NpgsqlConnection connection
     )
@@ -777,10 +730,6 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
         return result is DBNull ? default! : (T)result!;
     }
 
-    /// <summary>
-    /// Every shipped file, each on the database as the files before it left it, with rows in
-    /// every table those files made: each only makes and alters tables, and changes no row.
-    /// </summary>
     [Fact]
     public async Task EachShippedFileOnlyMakesAndAltersTablesAndChangesNoRow()
     {
@@ -814,10 +763,6 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
         Assert.Empty(findings);
     }
 
-    /// <summary>
-    /// Files planted after the shipped ones, on a database with rows in every table, and what the
-    /// gate finds in each. The first is what a file is for, and passes.
-    /// </summary>
     private static readonly Dictionary<string, (string Text, string[] Findings)> Planted = new()
     {
         ["a table, an index, a column and a comment"] = (

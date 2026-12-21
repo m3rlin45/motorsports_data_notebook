@@ -4,12 +4,6 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The tables of enrolling and signing in (#434 B2, B9; #443 K3.1, K3.3; slice 4 of #434): what
-/// they hold by themselves, the cap of ten passkeys, what goes with an account, and the sign-in
-/// service's limits on them. <see cref="World.MakeTeamAsync"/> walks the flows, so every right
-/// they rest on is used there; this is what no flow may do.
-/// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class SignInTablesTests(TestCluster cluster)
 {
@@ -23,12 +17,7 @@ public sealed class SignInTablesTests(TestCluster cluster)
 
     private Task SignIn(Func<NpgsqlConnection, Task> work) => World.AsSignInAsync(cluster, work, Cancel);
 
-    /// <summary>
-    /// Each refused by a rule of its table, whoever writes it (here the server's superuser, on a
-    /// team made by the flows).
-    /// </summary>
     [Theory]
-    // A passkey.
     [InlineData("update account.credential set place = 11", PostgresErrorCodes.CheckViolation, "credential_place_range")]
     [InlineData("update account.credential set place = 0", PostgresErrorCodes.CheckViolation, "credential_place_range")]
     [InlineData(
@@ -52,14 +41,12 @@ public sealed class SignInTablesTests(TestCluster cluster)
     [InlineData("update account.credential set sign_count = -1", PostgresErrorCodes.CheckViolation, "credential_sign_count_range")]
     [InlineData("update account.credential set sign_count = 4294967296", PostgresErrorCodes.CheckViolation, "credential_sign_count_range")]
     [InlineData("update account.credential set user_id = uuidv7()", PostgresErrorCodes.ForeignKeyViolation, "credential_user_id_fkey")]
-    // A ceremony is bound to an invitation by both of its ids, or by neither.
     [InlineData("update account.webauthn_ceremony set invitation_id = null", PostgresErrorCodes.CheckViolation, "webauthn_ceremony_invitation")]
     [InlineData(
         "update account.webauthn_ceremony set team_id = uuidv7() where team_id is null",
         PostgresErrorCodes.CheckViolation,
         "webauthn_ceremony_invitation"
     )]
-    // A pass and a code.
     [InlineData("update account.page_pass set pass_hash = sha224('x')", PostgresErrorCodes.CheckViolation, "page_pass_pass_hash_length")]
     [InlineData(
         "insert into account.page_pass (user_id, pass_hash, expires_at) select user_id, pass_hash, expires_at from account.page_pass",
@@ -68,7 +55,6 @@ public sealed class SignInTablesTests(TestCluster cluster)
     )]
     [InlineData("update account.auth_code set code_hash = sha512('x')", PostgresErrorCodes.CheckViolation, "auth_code_code_hash_length")]
     [InlineData(
-        // The challenge as the page sends it (base64url, 43 characters) is not what is kept.
         "update account.auth_code set pkce_challenge = convert_to(rtrim(translate(encode(sha256('verifier'), 'base64'), '+/', '-_'), '='), 'UTF8')",
         PostgresErrorCodes.CheckViolation,
         "auth_code_pkce_challenge_length"
@@ -80,7 +66,6 @@ public sealed class SignInTablesTests(TestCluster cluster)
         "auth_code_code_hash_key"
     )]
     [InlineData("update account.user_security_event set user_id = uuidv7()", PostgresErrorCodes.ForeignKeyViolation, "user_security_event_user_id_fkey")]
-    // An invitation.
     [InlineData(
         "update team.invitation set accepted_at = null, email = 'Owner@alpha.example'",
         PostgresErrorCodes.CheckViolation,
@@ -105,7 +90,6 @@ public sealed class SignInTablesTests(TestCluster cluster)
         Assert.Equal((state, constraint), (refused.SqlState, refused.ConstraintName));
     }
 
-    /// <summary>Every row that ends has its end: none is written without one.</summary>
     [Fact]
     public async Task NothingThatEndsIsWrittenWithoutItsEnd()
     {
@@ -135,11 +119,6 @@ public sealed class SignInTablesTests(TestCluster cluster)
         });
     }
 
-    /// <summary>
-    /// A user has at most ten passkeys, each in a place of its own (#434 B2): written by the
-    /// lowest free place, the eleventh finds none and is refused, and deleting one frees its
-    /// place for the next.
-    /// </summary>
     [Fact]
     public async Task AUserHasAtMostTenPasskeysAndDeletingOneFreesItsPlace()
     {
@@ -184,10 +163,6 @@ public sealed class SignInTablesTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// Deleting an account takes its passkeys, passes, codes, events and sign-ins with it, and
-    /// no other account's. A ceremony belongs to no account and stays until it is cleared.
-    /// </summary>
     [Fact]
     public async Task AnAccountDeletedTakesItsPasskeysPassesCodesAndEventsWithIt()
     {
@@ -209,11 +184,6 @@ public sealed class SignInTablesTests(TestCluster cluster)
         Assert.Equal(4L, await look.ScalarAsync<long>("select count(*) from account.webauthn_ceremony", Cancel));
     }
 
-    /// <summary>
-    /// The person an invitation names, deleted before it is accepted, leaves the invitation with
-    /// no person (#443 K3.3: "→ person null"), even when the web server deletes it: the key's
-    /// action is the tables' owner's. The address, the role and the token stay.
-    /// </summary>
     [Fact]
     public async Task APersonDeletedLeavesTheirPendingInvitationWithNoPerson()
     {
@@ -255,15 +225,6 @@ public sealed class SignInTablesTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// What no step of enrolling, signing in, recovering or changing an address asks of the
-    /// sign-in service's role, refused for want of the right: a passkey's key, id, owner or place;
-    /// a ceremony's state, end or binding; a pass's account or end; a code's challenge or end; an
-    /// event changed (the account's page reads them); an invitation's token, role, person or end;
-    /// a recovery's or a change of address's account, address, token or times; and deleting any
-    /// of them but a passkey and a pass, which a recovery deletes (only an
-    /// account's deletion deletes the rest, by its keys), or emptying a table.
-    /// </summary>
     [Fact]
     public async Task TheSignInServicesRoleIsRefusedWhatNoFlowAsksOf()
     {
@@ -297,14 +258,12 @@ public sealed class SignInTablesTests(TestCluster cluster)
             "update team.invitation set expires_at = expires_at",
             "update team.invitation set team_id = team_id",
             "delete from team.invitation",
-            // A recovery is made, used or ended, and nothing else.
             "update account.recovery set user_id = user_id",
             "update account.recovery set token_hash = token_hash",
             "update account.recovery set created_at = created_at",
             "update account.recovery set expires_at = expires_at",
             "delete from account.recovery",
             "truncate account.recovery",
-            // A change of address is asked for, made or ended, and nothing else.
             "update account.address_change set user_id = user_id",
             "update account.address_change set new_email = new_email",
             "update account.address_change set token_hash = token_hash",

@@ -4,10 +4,6 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The support reader's entries (#434 B9, step 3): how the guard admits the reader to one team at
-/// a time, for an hour, and only once the entry and the team's audit row are committed.
-/// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class SupportEntryTests(TestCluster cluster)
 {
@@ -15,7 +11,6 @@ public sealed class SupportEntryTests(TestCluster cluster)
 
     private const string Reason = "Looking into a report from the team";
 
-    /// <summary>Two teams and the reader's login, dressed by the deploy; no entry yet.</summary>
     private async Task<(TeamOf A, TeamOf B, NpgsqlDataSource Database, NpgsqlConnection Reader)> TwoTeams()
     {
         await World.DeployAsync(cluster, Cancel, reader: true);
@@ -25,7 +20,6 @@ public sealed class SupportEntryTests(TestCluster cluster)
         return (a, b, database, await database.OpenConnectionAsync(Cancel));
     }
 
-    /// <summary>What the reader sees, in one statement: the team the guard answers, and its people by team.</summary>
     private static Task<string> Seen(NpgsqlConnection connection, TeamOf a, TeamOf b) =>
         connection.ScalarAsync<string>(
             """
@@ -43,7 +37,6 @@ public sealed class SupportEntryTests(TestCluster cluster)
     private const string Alpha = "team alpha, people of alpha 1, of bravo 0";
     private const string Bravo = "team bravo, people of alpha 0, of bravo 1";
 
-    /// <summary>The entries and the support reader's audit rows there are, as the superuser sees them.</summary>
     private async Task<string> Recorded()
     {
         await using var look = cluster.AsSuperuser();
@@ -80,10 +73,6 @@ public sealed class SupportEntryTests(TestCluster cluster)
         Assert.Equal("entries 1, audit rows 1", await Recorded());
     }
 
-    /// <summary>
-    /// An entry rolled back leaves no entry and no audit row, and admits to nothing: the reader
-    /// cannot read a team and then take back that it did.
-    /// </summary>
     [Fact]
     public async Task AnEntryRolledBackLeavesNothingAndAdmitsToNothing()
     {
@@ -116,7 +105,6 @@ public sealed class SupportEntryTests(TestCluster cluster)
         );
         Assert.Equal(Alpha, await World.AsReaderAsync(reader, connection => Seen(connection, a, b), Cancel));
 
-        // By hand: the hour is over.
         await look.RunAsync(
             "update operator.support_entry set entered_at = now() - interval '61 minutes', ends_at = now() - interval '1 minute'",
             Cancel
@@ -125,7 +113,6 @@ public sealed class SupportEntryTests(TestCluster cluster)
         Assert.Equal(Nothing, await World.AsReaderAsync(reader, connection => Seen(connection, a, b), Cancel));
     }
 
-    /// <summary>One team at a time: a later entry, for another team, ends the one before.</summary>
     [Fact]
     public async Task ALaterEntryForAnotherTeamEndsTheOneBefore()
     {
@@ -140,7 +127,6 @@ public sealed class SupportEntryTests(TestCluster cluster)
         Assert.Equal(Bravo, await World.AsReaderAsync(reader, connection => Seen(connection, a, b), Cancel));
     }
 
-    /// <summary>An entry is its login's: one written for another login admits this one to nothing.</summary>
     [Fact]
     public async Task AnEntryOfAnotherLoginIsNotThisLogins()
     {
@@ -162,10 +148,6 @@ public sealed class SupportEntryTests(TestCluster cluster)
         Assert.Equal(Nothing, await World.AsReaderAsync(reader, connection => Seen(connection, a, b), Cancel));
     }
 
-    /// <summary>
-    /// A transaction that would read on its first snapshot would go on seeing an entry that has
-    /// ended: it reads nothing, and cannot enter.
-    /// </summary>
     [Theory]
     [InlineData(IsolationLevel.RepeatableRead)]
     [InlineData(IsolationLevel.Serializable)]
@@ -192,7 +174,6 @@ public sealed class SupportEntryTests(TestCluster cluster)
         Assert.Equal("entries 1, audit rows 1", await Recorded());
     }
 
-    /// <summary>What the guard refuses to enter, and writes nothing for. <c>@a</c> is a team.</summary>
     [Theory]
     [InlineData("a team that is not in the registry", "uuidv7()", "'Looking into a report from the team'")]
     [InlineData("no team", "null", "'Looking into a report from the team'")]
@@ -221,10 +202,6 @@ public sealed class SupportEntryTests(TestCluster cluster)
         Assert.Equal("entries 0, audit rows 0", await Recorded());
     }
 
-    /// <summary>
-    /// A reason is 10 to 500 characters once the spaces around it are taken off; it is kept as it
-    /// was given.
-    /// </summary>
     [Theory]
     [InlineData("repeat('x', 10)", 10)]
     [InlineData("repeat('x', 500)", 500)]
@@ -247,10 +224,6 @@ public sealed class SupportEntryTests(TestCluster cluster)
         Assert.Equal(kept, await look.ScalarAsync<int>("select length(reason) from operator.support_entry", Cancel));
     }
 
-    /// <summary>
-    /// A team in the registry whose anchor row is gone is refused like any other refusal, and no
-    /// entry is left, even where the caller goes on past the refusal and commits.
-    /// </summary>
     [Fact]
     public async Task ATeamInTheRegistryWithNoAnchorRowIsRefusedAndLeavesNoEntry()
     {
@@ -278,7 +251,6 @@ public sealed class SupportEntryTests(TestCluster cluster)
         Assert.Equal("entries 0, audit rows 0", await Recorded());
     }
 
-    /// <summary>This way in does not depend on the team being active: a suspended team is entered.</summary>
     [Fact]
     public async Task ASuspendedTeamCanBeEntered()
     {
@@ -295,10 +267,6 @@ public sealed class SupportEntryTests(TestCluster cluster)
         Assert.Equal(Alpha, await World.AsReaderAsync(reader, connection => Seen(connection, a, b), Cancel));
     }
 
-    /// <summary>
-    /// The entry is told to the team, in its own outbox, with the reason: a support reader
-    /// entered. Which login entered is kept in the entry and nowhere in the team's rows.
-    /// </summary>
     [Fact]
     public async Task TheEntryIsInTheTeamsAuditOutboxAndNeverNamesTheLogin()
     {
@@ -334,7 +302,6 @@ public sealed class SupportEntryTests(TestCluster cluster)
         );
     }
 
-    /// <summary>Neither function is the web server's or the sign-in service's to run.</summary>
     [Theory]
     [InlineData("select guard.support_enter(@a, 'Looking into a report from the team')")]
     [InlineData("select guard.support_team_id()")]

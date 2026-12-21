@@ -4,25 +4,13 @@ using InfernoCloud.SignIn;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// An invitation against the steps that run beside it (#434 B1, B4; #433, rulings 98, 102 and
-/// 104; slice 6), with real concurrency and in both orders, each step by the data layer's own
-/// method: the first stopped inside it by a lock the test holds, the second sent to wait on what
-/// the first holds. Against an acceptance of the earlier invitation to the address it replaces;
-/// against the inviter's removal, the lowering of their role and their being scoped; and against
-/// another invitation to the same address, or naming the same person. The team's lock puts every
-/// step of the members page in a line, and the invitation's row decides between it and an
-/// acceptance.
-/// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class InviteMemberLockTests(TestCluster cluster)
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    /// <summary>How long a transaction let go may take to end: far beyond the database's wait for a deadlock (a second).</summary>
     private static readonly TimeSpan Ends = TimeSpan.FromSeconds(30);
 
-    /// <summary>What the test holds to stop a step of the team at its first row that names the team's anchor: an audit row, a person.</summary>
     private const string TeamsAnchor = "select from team.team where team_id = @team for update";
 
     private async Task<T> Look<T>(string sql, params (string, object)[] parameters)
@@ -31,7 +19,6 @@ public sealed class InviteMemberLockTests(TestCluster cluster)
         return await look.ScalarAsync<T>(sql, Cancel, parameters);
     }
 
-    /// <summary>A team's pass for the account, planted in the database: its hash.</summary>
     private async Task<byte[]> TeamPassAsync(Guid user, Guid team)
     {
         var hash = World.MadeUp();
@@ -46,7 +33,6 @@ public sealed class InviteMemberLockTests(TestCluster cluster)
         return hash;
     }
 
-    /// <summary>An invitation, by the data layer's own method, of a new person by name or one of the team's, no count reached; nothing is mailed.</summary>
     private async Task<SignInStep<Inviting>> InviteAsync(byte[] pass, string role, string address, string? name = "Dee Driver", Guid? person = null, bool scoped = false)
     {
         var now = DateTimeOffset.UtcNow;
@@ -72,11 +58,6 @@ public sealed class InviteMemberLockTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// Two steps at once: the first begun while the test holds a row (<paramref name="hold"/>),
-    /// and once it waits, the second; once both wait, and the second waits on the first (on a
-    /// lock the first holds, not on the test's alone), the test lets go, and both are awaited.
-    /// </summary>
     private async Task<(TFirst First, TSecond Second)> RaceAsync<TFirst, TSecond>(
         string hold,
         (string, object) held,
@@ -111,7 +92,6 @@ public sealed class InviteMemberLockTests(TestCluster cluster)
         return (await firsts.WaitAsync(Ends, Cancel), await seconds.WaitAsync(Ends, Cancel));
     }
 
-    /// <summary>The team's invitations to the address, oldest first: each pending, revoked or accepted, and its audit rows.</summary>
     private Task<string> InvitationsToAsync(Guid team, string address) =>
         Look<string>(
             """
@@ -125,10 +105,6 @@ public sealed class InviteMemberLockTests(TestCluster cluster)
             ("address", address)
         );
 
-    /// <summary>
-    /// A team, a driver's invitation to it made by its owner, opened (its registration ceremony
-    /// begun, as the invitation's page does), and the owner's team pass.
-    /// </summary>
     private async Task<(TeamOf Team, InvitationKey Key, Guid Invitation, Guid Ceremony, Guid Account, byte[] Pass)> OpenedAsync()
     {
         await World.DeployAsync(cluster, Cancel);
@@ -170,7 +146,6 @@ public sealed class InviteMemberLockTests(TestCluster cluster)
         return (team, key, invitation, opened.Ceremony, account, await TeamPassAsync(team.User, team.Team));
     }
 
-    /// <summary>The acceptance, by the data layer's own method, the passkey library stood in for.</summary>
     private async Task<InvitationAcceptance> AcceptAsync(InvitationKey key, Guid ceremony)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
@@ -189,14 +164,6 @@ public sealed class InviteMemberLockTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// The acceptance of the earlier invitation first: it has closed the invitation and is stopped
-    /// at the account it makes, whose id the test holds a row of. The invitation to the same
-    /// address, sent then, reads the earlier one as pending and waits on its row to revoke it.
-    /// Once the test lets go, the acceptance commits; the revocation finds the invitation
-    /// accepted and leaves it, and the address, read after it, is now a member's: the invitation
-    /// is not made now, and nothing of it is left.
-    /// </summary>
     [Fact]
     public async Task AnAcceptanceFirstLeavesTheInvitationToItsAddressNotMade()
     {
@@ -218,12 +185,6 @@ public sealed class InviteMemberLockTests(TestCluster cluster)
         Assert.Equal("driver", await Look<string>("select role from team.membership where user_id = @user", ("user", account)));
     }
 
-    /// <summary>
-    /// The invitation first: it has revoked the earlier invitation to the address and is stopped
-    /// at its audit row. The acceptance of the earlier one, sent then, waits on its row. Once the
-    /// test lets go, the invitation is made, and the acceptance finds the earlier one revoked:
-    /// refused, it makes no account and no membership.
-    /// </summary>
     [Fact]
     public async Task AnInvitationFirstRefusesTheAcceptanceOfTheOneItReplaced()
     {
@@ -242,7 +203,6 @@ public sealed class InviteMemberLockTests(TestCluster cluster)
         Assert.Equal(0L, await Look<long>("select count(*) from account.user_account where id = @id", ("id", account)));
     }
 
-    /// <summary>A team, an engineer of it, and the passes of both.</summary>
     private async Task<(TeamOf Team, (Guid Membership, Guid User) Engineer, byte[] OwnersPass, byte[] EngineersPass)> CrewAsync()
     {
         await World.DeployAsync(cluster, Cancel);
@@ -263,11 +223,6 @@ public sealed class InviteMemberLockTests(TestCluster cluster)
         return await new SignInDatabase(database).ChangeRoleAsync(pass, membership, role, Cancel);
     }
 
-    /// <summary>
-    /// The engineer's removal first, stopped at its audit row with the team's lock held; the
-    /// engineer's invitation, sent then, waits for the team's lock. Once the removal commits, the
-    /// engineer is no member: the invitation is refused and nothing is written.
-    /// </summary>
     [Fact]
     public async Task ARemovalFirstRefusesTheRemovedMembersInvitation()
     {
@@ -286,11 +241,6 @@ public sealed class InviteMemberLockTests(TestCluster cluster)
         Assert.Equal(0L, await Look<long>("select count(*) from team.person where name = 'Dee Driver'"));
     }
 
-    /// <summary>
-    /// The engineer's invitation first, stopped at the person it makes with the team's lock held;
-    /// the engineer's removal, sent then, waits for the team's lock. Once the invitation commits,
-    /// the removal revokes it with the rest the engineer made (#433, ruling 104).
-    /// </summary>
     [Fact]
     public async Task AnInvitationFirstIsRevokedByTheInvitersRemoval()
     {
@@ -308,12 +258,6 @@ public sealed class InviteMemberLockTests(TestCluster cluster)
         Assert.Equal("driver revoked, audited made and revoked", await InvitationsToAsync(team.Team, "dee@example.com"));
     }
 
-    /// <summary>
-    /// The engineer made scoped first, by hand (no step of this release scopes a member), in a
-    /// transaction that holds the team's lock; the engineer's invitation with no scope, sent then,
-    /// waits for the team's lock. Once the scope commits, the membership read again under the
-    /// locks is scoped: refused, nothing written. Marked scoped, the same invitation is made.
-    /// </summary>
     [Fact]
     public async Task AnEngineerScopedFirstIsRefusedAnInvitationWithNoScope()
     {
@@ -335,13 +279,6 @@ public sealed class InviteMemberLockTests(TestCluster cluster)
         Assert.Equal("driver pending, audited made", await InvitationsToAsync(team.Team, "dee@example.com"));
     }
 
-    /// <summary>
-    /// The engineer's invitation with no scope first, stopped at its audit row with the
-    /// engineer's membership shared; the engineer made scoped by hand, sent then, waits for that
-    /// membership. The invitation commits unscoped and stays pending once the scope commits: a
-    /// member scoped after inviting keeps the invitations they made, which the scope editor (#438),
-    /// the first step that scopes a member, must settle.
-    /// </summary>
     [Fact]
     public async Task AnInvitationFirstStaysUnscopedWhenItsEngineerIsScopedAfter()
     {
@@ -365,11 +302,6 @@ public sealed class InviteMemberLockTests(TestCluster cluster)
         Assert.False(await Look<bool>("select bool_or(scoped) from team.invitation where team_id = @team and email = 'dee@example.com'", ("team", team.Team)));
     }
 
-    /// <summary>
-    /// The engineer made a viewer first, stopped at its audit row with the team's lock held; the
-    /// engineer's invitation of a driver, sent then, waits for the team's lock. Once the change
-    /// commits, the role read again under the locks invites nobody: refused, nothing written.
-    /// </summary>
     [Fact]
     public async Task ALoweredRoleFirstRefusesTheInvitationItNoLongerMakes()
     {
@@ -387,12 +319,6 @@ public sealed class InviteMemberLockTests(TestCluster cluster)
         Assert.Equal("none", await InvitationsToAsync(team.Team, "dee@example.com"));
     }
 
-    /// <summary>
-    /// The admin made an engineer first, stopped at its audit row with the team's lock held; the
-    /// admin's invitation naming one of the team's people, sent then, waits for the team's lock.
-    /// Once the change commits, the role read again under the locks names none of the team's
-    /// people: refused, nothing written.
-    /// </summary>
     [Fact]
     public async Task ALoweredAdminFirstIsRefusedOneOfTheTeamsPeople()
     {
@@ -418,13 +344,6 @@ public sealed class InviteMemberLockTests(TestCluster cluster)
         Assert.Equal("none", await InvitationsToAsync(team.Team, "fay@example.com"));
     }
 
-    /// <summary>
-    /// The admin's invitation naming one of the team's people first, stopped at the invitation it
-    /// writes; the admin made an engineer, sent then, waits for the team's lock. Once the
-    /// invitation commits, the change keeps it: a change of role revokes the invitations of roles
-    /// the new one does not invite, and an engineer invites drivers. What it is pinned here; that a
-    /// lowered admin's invitation naming one of the team's people stays is the lead's to rule on.
-    /// </summary>
     [Fact]
     public async Task AnInvitationOfTheTeamsPersonFirstIsKeptByTheInvitersLoweredRole()
     {
@@ -450,11 +369,6 @@ public sealed class InviteMemberLockTests(TestCluster cluster)
         Assert.Equal("driver pending, audited made", await InvitationsToAsync(team.Team, "fay@example.com"));
     }
 
-    /// <summary>
-    /// The engineer's invitation of a driver first, stopped at the person it makes; the engineer
-    /// made a viewer, sent then, waits for the team's lock. Once the invitation commits, the change
-    /// revokes it, as one a viewer does not make.
-    /// </summary>
     [Fact]
     public async Task AnInvitationFirstIsRevokedByTheInvitersLoweredRole()
     {
@@ -472,11 +386,6 @@ public sealed class InviteMemberLockTests(TestCluster cluster)
         Assert.Equal("driver revoked, audited made and revoked", await InvitationsToAsync(team.Team, "dee@example.com"));
     }
 
-    /// <summary>
-    /// Two invitations to one address at once, the owner's and an admin's, in both orders: the
-    /// first stopped at the person it makes, the second waiting for the team's lock. The second
-    /// finds the first pending and replaces it: one invitation to the address is pending.
-    /// </summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -500,11 +409,6 @@ public sealed class InviteMemberLockTests(TestCluster cluster)
         Assert.Equal("driver revoked, audited made and revoked; viewer pending, audited made", await InvitationsToAsync(team.Team, "dee@example.com"));
     }
 
-    /// <summary>
-    /// Two invitations naming one of the team's people at once, the owner's and an admin's, in both
-    /// orders: the first stopped at the invitation it writes, the second waiting for the team's lock. The
-    /// second finds the person invited and is not made now: one invitation names them.
-    /// </summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

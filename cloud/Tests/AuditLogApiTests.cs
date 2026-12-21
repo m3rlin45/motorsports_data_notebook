@@ -9,13 +9,10 @@ using InfernoCloud.SignIn;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The team's audit log on the members page (#434 B9), through the sign-in service's route: what
-/// an owner and an admin are shown, newest first and a page at a time; who acted, named by the
-/// team's person where that is who acted and never by the support reader's login; nothing of
-/// another team's; and the one refusal to everyone else, which the statement holds as well as the
-/// step. Who may read it was built without a ruling: the owner and admins.
-/// </summary>
+// The team's audit log on the members page (#434 B9), through the sign-in service's route: what an owner and an
+// admin are shown, newest first and a page at a time; who acted, named by the team's person where that is who
+// acted and never by the support reader's login; nothing of another team's; and the one refusal to everyone else,
+// which the statement holds as well as the step. Who may read it was built without a ruling: the owner and admins.
 [Collection(DatabaseCollection.Name)]
 public sealed partial class AuditLogApiTests(TestCluster cluster)
 {
@@ -39,7 +36,6 @@ public sealed partial class AuditLogApiTests(TestCluster cluster)
         return await look.ScalarAsync<T>(sql, Cancel, parameters);
     }
 
-    /// <summary>A pass planted in the database, the account's or a team's: the token the page would hold.</summary>
     private async Task<string> PlantedPassAsync(Guid user, Guid? team, string lasts = "5 minutes")
     {
         var pass = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
@@ -53,7 +49,6 @@ public sealed partial class AuditLogApiTests(TestCluster cluster)
         return pass;
     }
 
-    /// <summary>An entry planted in a team's log, written now, with the id given or a new one.</summary>
     private Task EntryAsync(Guid team, string actorKind, Guid? actor, string action, string? targetKind, Guid? target, string? detail, Guid? id = null) =>
         HandAsync(
             """
@@ -73,10 +68,8 @@ public sealed partial class AuditLogApiTests(TestCluster cluster)
     private Task<Guid> PersonOfAsync(Guid membership) =>
         Look<Guid>("select person_id from team.membership where id = @membership", ("membership", membership));
 
-    /// <summary>
-    /// Team alpha with a member of every role, a support membership, and a second team, bravo,
-    /// whose owner is alpha's driver too.
-    /// </summary>
+    // Team alpha with a member of every role, a support membership, and a second team, bravo, whose owner is
+    // alpha's driver too.
     private sealed record Crew(
         TeamOf Alpha,
         TeamOf Bravo,
@@ -108,11 +101,6 @@ public sealed partial class AuditLogApiTests(TestCluster cluster)
 
     private static string? Text(JsonElement value) => value.ValueKind == JsonValueKind.Null ? null : value.GetString();
 
-    /// <summary>
-    /// An entry as a line: what was done, by whom (kind and name), to whom, and what it says
-    /// besides, part by part: its kind, then its name (a former member's as "(none)"), its text, or
-    /// "(a time)".
-    /// </summary>
     private static string Line(JsonElement entry)
     {
         var kind = entry.GetProperty("actorKind").GetString()!;
@@ -134,14 +122,6 @@ public sealed partial class AuditLogApiTests(TestCluster cluster)
             : kind;
     }
 
-    /// <summary>
-    /// An owner is shown every entry of the team, newest first: who acted by the team's person
-    /// where that is who acted (a member by their person, an account by its membership's person,
-    /// whether that membership is live or not), and by their kind alone otherwise (the operator,
-    /// the support reader, a database role), never the reader's login; the person an entry names,
-    /// by its membership or invitation; and what it says besides, as written, an address included.
-    /// Nothing of another team's, though its entries have the same ids. An admin is shown the same.
-    /// </summary>
     [Fact]
     public async Task AnOwnerAndAnAdminAreShownTheTeamsLogNewestFirstWithWhoActedByName()
     {
@@ -185,10 +165,8 @@ public sealed partial class AuditLogApiTests(TestCluster cluster)
             await World.EnterAsReaderAsync(reader, crew.Alpha.Team, Cancel, "Looking at the team's laps");
         }
 
-        // The viewer removed: the membership is gone, and the entry names its person, who stays.
         await HandAsync("delete from team.membership where id = @id", ("id", crew.Viewer.Membership));
 
-        // Bravo's entries, with alpha's ids: a statement that lost its team would show them.
         var alphas = await Look<Guid[]>("select array_agg(id) from team.audit_outbox where team_id = @team", ("team", crew.Alpha.Team));
         foreach (var id in alphas)
         {
@@ -240,7 +218,6 @@ public sealed partial class AuditLogApiTests(TestCluster cluster)
             Assert.DoesNotContain(hidden, read.Body, StringComparison.Ordinal);
         }
 
-        // No id but each entry's own is answered: every one in a detail is a name, or not shown.
         Assert.Empty(AnId().Matches(read.Json.GetProperty("entries").EnumerateArray().Aggregate(read.Body, (body, entry) => body.Replace(entry.GetProperty("id").GetString()!, "", StringComparison.Ordinal))));
 
         var byTheAdmin = await site.PostAsync(SignInApi.ReadAuditLogPath, Body(await PlantedPassAsync(crew.Admin.User, crew.Alpha.Team)));
@@ -248,10 +225,6 @@ public sealed partial class AuditLogApiTests(TestCluster cluster)
         Assert.Equal(read.Json.GetProperty("entries").GetRawText(), byTheAdmin.Json.GetProperty("entries").GetRawText());
     }
 
-    /// <summary>
-    /// The log is read a page at a time: the newest page, then each page after the last entry of
-    /// the one before, until a page says there is no older one. Every entry comes once, in order.
-    /// </summary>
     [Fact]
     public async Task TheLogIsReadAPageAtATimeAfterTheLastEntryShown()
     {
@@ -286,13 +259,11 @@ public sealed partial class AuditLogApiTests(TestCluster cluster)
         Assert.Equal((0, false), (Entries(past).Count, past.Json.GetProperty("more").GetBoolean()));
     }
 
-    /// <summary>
-    /// What is refused, alike and with the one answer that says nothing of why, its reason in the
-    /// log: an engineer, a driver, a viewer, a support membership; the pass of a team where the
-    /// account is a driver, though it owns another; an account's pass, an expired pass, one that
-    /// names nothing; an owner whose person was removed or whose membership ended after the pass was
-    /// given; a team no longer active; and a body that is not the route's.
-    /// </summary>
+    // What is refused, alike and with the one answer that says nothing of why, its reason in the log: an engineer,
+    // a driver, a viewer, a support membership; the pass of a team where the account is a driver, though it owns
+    // another; an account's pass, an expired pass, one that names nothing; an owner whose person was removed or
+    // whose membership ended after the pass was given; a team no longer active; and a body that is not the
+    // route's.
     [Fact]
     public async Task EveryoneElseIsRefusedAlike()
     {
@@ -350,11 +321,6 @@ public sealed partial class AuditLogApiTests(TestCluster cluster)
         Assert.All(refused, answer => Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody, true), (answer.Status, answer.Body, answer.NoStore)));
     }
 
-    /// <summary>
-    /// The statements hold the reader's role themselves, whatever the step does: sent by the sign-in
-    /// service for an account that is no live owner or admin of the active team, the log's and the
-    /// names' answer no row.
-    /// </summary>
     [Fact]
     public async Task TheStatementAnswersNoRowToAnAccountThatIsNoOwnerOrAdminOfTheActiveTeam()
     {

@@ -4,11 +4,6 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The <c>guard</c> step on a real PostgreSQL 18 (#434 B10; #433, ruling 73): the roles script
-/// sets a new instance up, changes nothing when nothing differs, and puts back and reports what
-/// was changed by hand.
-/// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class GuardTests(TestCluster cluster)
 {
@@ -26,7 +21,6 @@ public sealed class GuardTests(TestCluster cluster)
         await Migrator.RunAsync(migrator, [], Logins, TestCluster.Admin, _ => { }, Cancel);
     }
 
-    /// <summary>A run of the guard: whether it passed, and what it said after what it found.</summary>
     private async Task<(bool Passed, List<string> Lines, List<string> Found)> RunGuard()
     {
         var said = new List<string>();
@@ -80,10 +74,6 @@ public sealed class GuardTests(TestCluster cluster)
         Assert.Equal(ConnectionBudget.ServiceLogin, 8);
     }
 
-    /// <summary>
-    /// Each login's limit, the support reader's among them, is the one its constant gives
-    /// (<see cref="ConnectionBudget"/>). Their sum is held to nothing (#433, ruling 82).
-    /// </summary>
     [Fact]
     public async Task EachLoginsLimitIsItsConstant()
     {
@@ -107,10 +97,6 @@ public sealed class GuardTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// The script sets the limits of the logins it is given in pairs it lines up by place; a login
-    /// with no limit beside it would be passed over and keep none. Every login has one, once.
-    /// </summary>
     [Fact]
     public void EveryLoginHasItsLimitOnce() =>
         Assert.Equal(Logins.All.Order(StringComparer.Ordinal), Roles.Limits(Logins).Select(limit => limit.Login).Order(StringComparer.Ordinal));
@@ -167,10 +153,6 @@ public sealed class GuardTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// A migration file cannot make a login or a membership: the database refuses the migrator's
-    /// role, whatever a gate on the file's text says (#434, the committee's measurement).
-    /// </summary>
     [Fact]
     public async Task TheMigratorsLoginTakesItsRoleAndCannotMakeARoleOrAMembership()
     {
@@ -211,8 +193,6 @@ public sealed class GuardTests(TestCluster cluster)
     {
         await cluster.ResetAsync(Cancel);
         await RunGuard();
-        // By hand: another member of the admin role lets the web server become the migrator, and
-        // raises its connection limit.
         await using var superuser = cluster.AsSuperuser();
         await superuser.RunAsync(
             $"""
@@ -251,7 +231,6 @@ public sealed class GuardTests(TestCluster cluster)
     {
         await cluster.ResetAsync(Cancel);
         await RunGuard();
-        // The database last saw another script: what differs now is the release's to change.
         await using var superuser = cluster.AsSuperuser();
         await superuser.RunAsync(
             $"""
@@ -268,7 +247,6 @@ public sealed class GuardTests(TestCluster cluster)
         Assert.NotEqual("an earlier script", await superuser.ScalarAsync<string>("select hash from setup.script", Cancel));
     }
 
-    /// <summary>The settings stored on the logins, as PostgreSQL keeps them, one login a line: in which database, and what.</summary>
     private static async Task<string> StoredSettingsAsync(NpgsqlDataSource look) =>
         await look.ScalarAsync<string>(
             """
@@ -281,14 +259,9 @@ public sealed class GuardTests(TestCluster cluster)
             Cancel
         );
 
-    /// <summary>The job runner's settings as the roles script stores them (#650).</summary>
     private static readonly string RunnersSettings =
         $"{Logins.Jobs} in every database: {{idle_in_transaction_session_timeout=10s,statement_timeout=30s}}";
 
-    /// <summary>
-    /// The job runner's login has its two timeouts stored on it, in every database, and no other
-    /// login has any setting (#650): what its sessions start with.
-    /// </summary>
     [Fact]
     public async Task TheJobRunnersLoginHasItsTimeoutsAndNoOtherLoginHasASetting()
     {
@@ -303,12 +276,6 @@ public sealed class GuardTests(TestCluster cluster)
         Assert.Equal("30s 10s", await jobs.ScalarAsync<string>("select current_setting('statement_timeout') || ' ' || current_setting('idle_in_transaction_session_timeout')", Cancel));
     }
 
-    /// <summary>
-    /// A setting changed by hand between two deploys of one script: a timeout of the runner's
-    /// taken away or changed, a setting given to another login, or one given to the runner's in
-    /// this database alone. The next run puts the stored settings back as listed, says what it did,
-    /// and fails; the run after it passes.
-    /// </summary>
     [Theory]
     [InlineData(
         "alter role \"jobrunner@example.iam\" reset statement_timeout",
@@ -405,7 +372,6 @@ public sealed class GuardTests(TestCluster cluster)
                 $"migrator<{Logins.Migrator} set",
                 $"signin_role<{TestCluster.Admin}",
                 $"signin_role<{Logins.SignIn} set",
-                // Held by no login until the support reader's is made by hand.
                 $"support_role<{TestCluster.Admin}",
                 $"system_role<{TestCluster.Admin}",
                 $"system_role<{Logins.Jobs} set",
@@ -442,7 +408,6 @@ public sealed class GuardTests(TestCluster cluster)
                 Cancel
             )
         );
-        // Nothing of ours is in the schema "public", and no role is given it by default.
         Assert.False(await look.ScalarAsync<bool>($"select has_schema_privilege('{Logins.Server}', 'public', 'usage')", Cancel));
     }
 
@@ -486,7 +451,6 @@ public sealed class GuardTests(TestCluster cluster)
         await cluster.ResetAsync(Cancel);
         await RunGuard();
         await Migrate();
-        // The database last ran another policy script: what differs now is the release's.
         await using var superuser = cluster.AsSuperuser();
         await superuser.RunAsync(
             $"""
@@ -529,10 +493,6 @@ public sealed class GuardTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// What the setup's role cannot put back fails the run with the database's own refusal, and
-    /// the rest of the run's changes are not kept: nothing is half put back.
-    /// </summary>
     [Fact]
     public async Task AChangeItCannotPutBackFailsTheRunAndKeepsNothing()
     {
@@ -549,7 +509,6 @@ public sealed class GuardTests(TestCluster cluster)
 
         var failure = await Assert.ThrowsAsync<GuardException>(RunGuard);
 
-        // The run's log names the rule, the statement and the database's own reason.
         Assert.Contains("no login but the setup's can make a role or a database, or pass row-level security", failure.Message);
         Assert.Contains($"alter role \"{Logins.Server}\" nobypassrls", failure.Message);
         Assert.Contains("Only roles with the BYPASSRLS attribute may change the BYPASSRLS attribute.", failure.Message);
@@ -563,11 +522,6 @@ public sealed class GuardTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// The setup login's own limit is in the script. On Cloud SQL the guard sets it; PostgreSQL
-    /// itself refuses, which is where this test database differs from the real one
-    /// (<see cref="TestCluster.ResetAsync"/>). What is held here is that the rule asks for it.
-    /// </summary>
     [Fact]
     public async Task TheSetupLoginsLimitIsInTheScript()
     {
@@ -583,10 +537,6 @@ public sealed class GuardTests(TestCluster cluster)
         Assert.Contains($"alter role \"{Logins.Setup}\" connection limit 1", failure.Message);
     }
 
-    /// <summary>
-    /// Before it changes anything a run says what it found: on a real instance that is what a
-    /// refusal is read against, and what the first run measures of Cloud SQL (#434, slice 2).
-    /// </summary>
     [Fact]
     public async Task ARunSaysWhatItFoundBeforeItChangesAnything()
     {
@@ -612,7 +562,6 @@ public sealed class GuardTests(TestCluster cluster)
         Assert.Contains(found, line => line.StartsWith("found: connections now: ") && line.Contains($"{Logins.Setup}: 1"));
     }
 
-    /// <summary>A later run names the tables there are, with whose each is.</summary>
     [Fact]
     public async Task ALaterRunNamesTheTables()
     {

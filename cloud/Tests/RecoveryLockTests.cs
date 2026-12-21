@@ -4,20 +4,16 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// A recovery beside the steps of signing in (#434, slice 5): every transaction that holds an
-/// account's row takes it before any other row of the account (<see cref="SignInDatabase"/>'s
-/// remarks), so a recovery and a step that turns a pass or a code into the next thing run one
-/// after the other, in either order, and end without a deadlock; and a sign-in by a passkey the
-/// recovery deletes makes nothing that outlives it. Each test holds one of the two at a lock by a
-/// transaction of its own, starts the other, waits until it too waits, and lets them go.
-/// </summary>
+// A recovery beside the steps of signing in (#434, slice 5): every transaction that holds an account's row takes
+// it before any other row of the account (`SignInDatabase`'s remarks), so a recovery and a step that turns a pass
+// or a code into the next thing run one after the other, in either order, and end without a deadlock; and a
+// sign-in by a passkey the recovery deletes makes nothing that outlives it. Each test holds one of the two at a
+// lock by a transaction of its own, starts the other, waits until it too waits, and lets them go.
 [Collection(DatabaseCollection.Name)]
 public sealed class RecoveryLockTests(TestCluster cluster)
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    /// <summary>How long a transaction let go may take to end: far beyond the database's wait for a deadlock (a second).</summary>
     private static readonly TimeSpan Ends = TimeSpan.FromSeconds(30);
 
     private async Task<T> Look<T>(string sql, params (string, object)[] parameters)
@@ -26,10 +22,8 @@ public sealed class RecoveryLockTests(TestCluster cluster)
         return await look.ScalarAsync<T>(sql, Cancel, parameters);
     }
 
-    /// <summary>Until at least <paramref name="count"/> transactions of the test database wait on a lock.</summary>
     private Task WaitingAsync(int count) => WaitingAsync(cluster, count);
 
-    /// <inheritdoc cref="WaitingAsync(int)"/>
     internal static async Task WaitingAsync(TestCluster cluster, int count)
     {
         await using var look = cluster.AsSuperuser();
@@ -67,7 +61,6 @@ public sealed class RecoveryLockTests(TestCluster cluster)
         }
     }
 
-    /// <summary>Where a stood-in library stops a transaction, and lets it go.</summary>
     private sealed class Gate
     {
         public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -81,7 +74,6 @@ public sealed class RecoveryLockTests(TestCluster cluster)
         }
     }
 
-    /// <summary>A team, its owner signed in part of the way, and a recovery of the owner opened.</summary>
     private async Task<(TeamOf Team, (byte[] Pass, byte[] TeamPass, byte[] Code, byte[] Challenge) Made, byte[] Link, Guid Ceremony)> SetUpAsync()
     {
         await World.DeployAsync(cluster, Cancel);
@@ -93,7 +85,6 @@ public sealed class RecoveryLockTests(TestCluster cluster)
         return (team, made, link, opened.Ceremony);
     }
 
-    /// <summary>The step, to <paramref name="makes"/> (the hash of the pass, code or token it makes): what came of it.</summary>
     private async Task<string> StepAsync(string step, TeamOf team, (byte[] Pass, byte[] TeamPass, byte[] Code, byte[] Challenge) made, byte[] makes)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
@@ -108,7 +99,6 @@ public sealed class RecoveryLockTests(TestCluster cluster)
         return done.GetType().Name;
     }
 
-    /// <summary>What is left of what the step made: the team's pass, the code, or the sign-in.</summary>
     private Task<string> LeftOfAsync(string step, byte[] makes) =>
         Look<string>(
             step switch
@@ -121,11 +111,6 @@ public sealed class RecoveryLockTests(TestCluster cluster)
             ("hash", makes)
         );
 
-    /// <summary>
-    /// The recovery first: it holds the account's row while its answer is verified, the step comes
-    /// to wait for the row, and once the recovery commits the step finds its pass or code gone
-    /// and is refused, having made nothing.
-    /// </summary>
     [Theory]
     [InlineData("pick")]
     [InlineData("code")]
@@ -158,11 +143,6 @@ public sealed class RecoveryLockTests(TestCluster cluster)
         Assert.Equal("nothing", await LeftOfAsync(step, makes));
     }
 
-    /// <summary>
-    /// The step first, held after it took the account's row (by a transaction of the test's that
-    /// holds the very row it is about to write); the recovery comes to wait for the account's
-    /// row; once the step commits the recovery ends what it made.
-    /// </summary>
     [Theory]
     [InlineData("pick")]
     [InlineData("code")]
@@ -210,10 +190,6 @@ public sealed class RecoveryLockTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// A sign-in whose passkey a recovery deletes between the library's lookup of it and the
-    /// counter's move is refused there, and makes no pass.
-    /// </summary>
     [Fact]
     public async Task ASignInWhosePasskeyIsDeletedAfterItsLookupIsRefusedAndMakesNoPass()
     {
@@ -244,10 +220,6 @@ public sealed class RecoveryLockTests(TestCluster cluster)
         Assert.Equal(0L, await Look<long>("select count(*) from account.page_pass where pass_hash = @hash", ("hash", pass)));
     }
 
-    /// <summary>
-    /// A sign-in that moved its passkey's counter first is waited for by the recovery (its row is
-    /// the passkey's), and the pass it made is deleted: it can make no sign-in after.
-    /// </summary>
     [Fact]
     public async Task ASignInThatMovedItsCounterFirstHasItsPassDeleted()
     {

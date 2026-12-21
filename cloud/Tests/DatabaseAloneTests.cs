@@ -3,13 +3,10 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The database alone (#443 K10.4, the third check): what keeps one team's rows from another is
-/// in the database, and holds with no statement of the web server's. Each check is a transaction
-/// under the web server's own login and role that hands the guard a token's hash and then does
-/// what a careless or a hostile server might; every team table is asked, by name from the
-/// catalog, so a table added later is covered with no line written here.
-/// </summary>
+// The database alone (#443 K10.4, the third check): what keeps one team's rows from another is in the database,
+// and holds with no statement of the web server's. Each check is a transaction under the web server's own login
+// and role that hands the guard a token's hash and then does what a careless or a hostile server might; every team
+// table is asked, by name from the catalog, so a table added later is covered with no line written here.
 [Collection(DatabaseCollection.Name)]
 public sealed class DatabaseAloneTests(TestCluster cluster)
 {
@@ -21,7 +18,6 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
         return (await World.MakeTeamAsync(cluster, "alpha", Cancel), await World.MakeTeamAsync(cluster, "bravo", Cancel));
     }
 
-    /// <summary>How many rows of a table are a team's, and how many are another's.</summary>
     private static async Task<(long Own, long Others)> Rows(NpgsqlConnection connection, string table, Guid team)
     {
         await using var command = new NpgsqlCommand(
@@ -34,7 +30,6 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
         return (reader.GetInt64(0), reader.GetInt64(1));
     }
 
-    /// <summary>Every row of a team's in a table, as text: to see that nothing changed.</summary>
     private static Task<string> Print(NpgsqlDataSource look, string table, Guid team) =>
         look.ScalarAsync<string>(
             $"select coalesce(string_agg(t::text, E'\\n' order by t::text), '') from team.{table} t where team_id = @team",
@@ -70,10 +65,6 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// The statements a server might send toward another team's rows, each in a transaction
-    /// entered for team A. <c>{0}</c> is the table; <c>@a</c> and <c>@b</c> the teams.
-    /// </summary>
     public static readonly TheoryData<string, string> Toward = new()
     {
         { "delete the other team's rows", "delete from team.{0} where team_id = @b" },
@@ -103,7 +94,6 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
             var before = await Print(look, table, b.Team);
             Assert.NotEqual("", before);
 
-            // Committed, so that a statement that got through would show.
             await using (var database = cluster.As(TestCluster.Logins.Server, errorDetail: true))
             await using (var connection = await database.OpenConnectionAsync(Cancel))
             await using (var transaction = await connection.BeginTransactionAsync(Cancel))
@@ -163,7 +153,6 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
             Assert.Equal((0, 0), seen);
         }
 
-        // A row written for a team that was not entered is refused by the policy's check.
         var refused = await Assert.ThrowsAsync<PostgresException>(() =>
             World.AsServerAsync(
                 cluster,
@@ -217,7 +206,6 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
             "select count(*) from account.user_security_event",
             "select count(*) from account.recovery",
             "select count(*) from account.address_change",
-            // An account's birth date and country are the account's (#434 B7).
             "select birth_date from account.user_account",
             "select country from account.user_account",
             // An invitation it reads without its token's hash, and writes none (#434 B4).
@@ -263,10 +251,6 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
         });
     }
 
-    /// <summary>
-    /// Its own team's invitations it reads, every column but the token's hash: who invited, the
-    /// revocation, the scope and the consent with the rest.
-    /// </summary>
     [Fact]
     public async Task TheWebServersRoleReadsItsTeamsInvitationsWithoutTheirHash()
     {
@@ -321,11 +305,6 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
         Assert.Equal((1, 1, 1, 1), written);
     }
 
-    /// <summary>
-    /// The sign-in service cannot enter a team, nor change or delete an audit entry. It reads the
-    /// audit outbox, for the members page's log (#434 B9), of every team as it reads memberships:
-    /// the statement binds the team.
-    /// </summary>
     [Fact]
     public async Task TheSignInServicesRoleCannotEnterATeamOrReadItsOrdinaryRowsBeyondPeople()
     {

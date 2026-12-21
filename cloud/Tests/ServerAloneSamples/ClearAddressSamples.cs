@@ -2,12 +2,10 @@ using InfernoCloud.Data;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The job runner's clearing of closed invitations' addresses (#434 B8): the registry's first team, and
-/// team A's invitation, revoked and made old enough by the superuser before the statement is sent,
-/// its address cleared. Nothing of the planted world is closed by itself, so the invitation the
-/// clearing writes is that one, and team B's, which has the same id, is not touched.
-/// </summary>
+// The job runner's clearing of closed invitations' addresses (#434 B8): the registry's first team, and team A's
+// invitation, revoked and made old enough by the superuser before the statement is sent, its address cleared.
+// Nothing of the planted world is closed by itself, so the invitation the clearing writes is that one, and team
+// B's, which has the same id, is not touched.
 internal sealed class ClearAddressSamples : SampleFile
 {
     public override IEnumerable<Sample> Of(TwoTeams world)
@@ -26,11 +24,9 @@ internal sealed class ClearAddressSamples : SampleFile
         ];
     }
 
-    /// <summary>
-    /// Team A's invitation revoked a day and an hour after it was made (by the superuser,
-    /// committed), then the statement sent as the job runner sends it, for team A, in a
-    /// transaction of its own. Its one run clears that invitation alone.
-    /// </summary>
+    // Team A's invitation revoked a day and an hour after it was made (by the superuser, committed), then the
+    // statement sent as the job runner sends it, for team A, in a transaction of its own. Its one run clears that
+    // invitation alone.
     private sealed class ClearSample(Guid team, Guid invitation) : Sample
     {
         public override object Statement => SystemSql.ClearInvitationAddresses;

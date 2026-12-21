@@ -5,19 +5,11 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The break-glass (#434 B9) against the steps that run beside it, with real concurrency: an
-/// opening and a team's grant of the same account, both orders; an opening while the team removes
-/// that account's ended support membership; an end while the support account picks the team, with
-/// a pass it took before. Each takes the support account first and the team's lock after, so each
-/// pair runs in a line and none waits on the other in a circle.
-/// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class BreakGlassLockTests(TestCluster cluster)
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    /// <summary>How long a transaction let go may take to end: far beyond the database's wait for a deadlock (a second).</summary>
     private static readonly TimeSpan Ends = TimeSpan.FromSeconds(30);
 
     private const string TeamsLock = "select from team.membership where team_id = @team and role = 'owner' for update";
@@ -34,7 +26,6 @@ public sealed class BreakGlassLockTests(TestCluster cluster)
     private Task<(int Code, string Said)> EndAsync(Guid team, Guid person) =>
         BreakGlassTests.RunAsync(cluster, BreakGlassTests.Ending(team, person), null, new BreakGlassTests.RecordingLog(), Deployment.Staging, Cancel);
 
-    /// <summary>The account's memberships of the team that are live, and how many of them the operator's.</summary>
     private Task<string> LiveAsync(Guid user, Guid team) =>
         Look<string>(
             "select format('%s live, %s by the operator', count(*), count(*) filter (where by_operator)) from team.membership where user_id = @user and team_id = @team and ends_at > now()",
@@ -42,11 +33,6 @@ public sealed class BreakGlassLockTests(TestCluster cluster)
             ("team", team)
         );
 
-    /// <summary>
-    /// The team's grant first: it holds the support account and waits on the team's lock, which the
-    /// test holds; the opening waits on the account. Once let go the grant is made, and the
-    /// opening, after it, finds the membership live and is refused.
-    /// </summary>
     [Fact]
     public async Task AGrantFirstMakesTheOpeningThatWaitedRefuse()
     {
@@ -72,11 +58,6 @@ public sealed class BreakGlassLockTests(TestCluster cluster)
         Assert.Equal("1 live, 0 by the operator", await LiveAsync(sam.User, alpha.Team));
     }
 
-    /// <summary>
-    /// The opening first: it holds the support account and waits on the team's lock, which the test
-    /// holds; the team's grant waits on the account. Once let go the break-glass is opened, and the
-    /// grant, after it, finds the membership live and is refused.
-    /// </summary>
     [Fact]
     public async Task AnOpeningFirstMakesTheGrantThatWaitedRefuse()
     {
@@ -98,12 +79,6 @@ public sealed class BreakGlassLockTests(TestCluster cluster)
         Assert.Equal("1 live, 1 by the operator", await LiveAsync(sam.User, alpha.Team));
     }
 
-    /// <summary>
-    /// The team removes the account's ended support membership while the operator opens: the
-    /// removal holds the account and waits on the team's lock, which the test holds; the opening
-    /// waits on the account. Once let go the removal is made, and the opening, after it, finds no
-    /// membership and opens.
-    /// </summary>
     [Fact]
     public async Task AnOpeningWhileTheTeamRemovesTheEndedMembershipOpensAfterIt()
     {
@@ -136,12 +111,6 @@ public sealed class BreakGlassLockTests(TestCluster cluster)
         Assert.Equal("1 live, 1 by the operator", await LiveAsync(sam.User, alpha.Team));
     }
 
-    /// <summary>
-    /// The support account picks the team while the operator ends the break-glass: the end holds
-    /// the account and waits on the team's lock, which the test holds; the pick shares the account
-    /// and waits. Once let go the end removes the membership with the pass the account took before,
-    /// and the pick, after it, finds no membership and is refused.
-    /// </summary>
     [Fact]
     public async Task APickDuringTheEndFindsNothingAndAPassBeforeItEndsWithIt()
     {
@@ -181,7 +150,6 @@ public sealed class BreakGlassLockTests(TestCluster cluster)
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
         return await new SignInDatabase(database).PickTeamAsync(pass, team, World.MadeUp(), Cancel);
     }
-    /// <summary>An operator's log that stops inside its write, until let go: the opening's transaction open.</summary>
     private sealed class PausingLog : IOperatorLog
     {
         public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -195,13 +163,6 @@ public sealed class BreakGlassLockTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// The web server removes the support person's team person while an opening is under way, the
-    /// opening stopped in its log's write (security-review's race): the person an earlier, ended,
-    /// break-glass was given is the web server's to remove, as nothing live names it, and the
-    /// opening never takes it, but makes a person of its own, which the web server cannot see
-    /// until the membership is committed with it; then the trigger refuses its removal.
-    /// </summary>
     [Fact]
     public async Task TheWebServerRemovingAnEarlierPersonDuringAnOpeningLeavesTheBreakGlassIn()
     {
@@ -244,12 +205,6 @@ public sealed class BreakGlassLockTests(TestCluster cluster)
         Assert.Equal("1 live, 1 by the operator", await LiveAsync(sam.User, alpha.Team));
     }
 
-    /// <summary>
-    /// A team's deletion mark under way while the operator opens: a stand-in for the mark holds the
-    /// team's registry row for update and moves its status; the opening holds the support account
-    /// and waits on the row. Once the stand-in commits, the opening reads the status under its hold
-    /// and is refused, with nothing made and nobody mailed.
-    /// </summary>
     [Fact]
     public async Task AnOpeningWaitsForAMarkUnderWayAndIsRefused()
     {

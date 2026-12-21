@@ -4,12 +4,6 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The support reader's login as the guard and the catalog test find it (#434 B9, step 3). It is
-/// made by hand, as Cloud SQL's API makes a person's login, at any moment between deploys; the
-/// guard gives it the support role only while it is the one login in Cloud SQL's role for
-/// people, and holds every login in that role to the rules of a login of ours.
-/// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class SupportReaderLoginTests(TestCluster cluster)
 {
@@ -38,7 +32,6 @@ public sealed class SupportReaderLoginTests(TestCluster cluster)
         return said;
     }
 
-    /// <summary>What a deploy that finds everything in place says.</summary>
     private async Task NothingToChange()
     {
         var guard = await RunGuard();
@@ -54,7 +47,6 @@ public sealed class SupportReaderLoginTests(TestCluster cluster)
         );
     }
 
-    /// <summary>What a person's login holds and may do, as one line, from the catalog.</summary>
     private async Task<string> Dressing(string login)
     {
         await using var look = cluster.AsSuperuser();
@@ -78,27 +70,17 @@ public sealed class SupportReaderLoginTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// As Cloud SQL's API leaves a person's login, before the guard has seen it: it connects by
-    /// its role for people, which a deploy has given that right.
-    /// </summary>
     private const string Undressed =
         "holds cloudsqliamuser (set t, inherit t, admin f); inherit; limit -1; connect t; no right of its own";
 
-    /// <summary>As the guard leaves the reader's login.</summary>
     private static readonly string Dressed =
         $"holds cloudsqliamuser (set t, inherit t, admin f), {Roles.Support} (set t, inherit f, admin f); "
         + $"noinherit; limit {ConnectionBudget.SupportReader}; connect t; no right of its own";
 
-    /// <summary>As the guard leaves a person's login it gives nothing to.</summary>
     private static readonly string HeldOnly =
         $"holds cloudsqliamuser (set t, inherit t, admin f); noinherit; limit {ConnectionBudget.SupportReader}; "
         + "connect t; no right of its own";
 
-    /// <summary>
-    /// A person's login that the guard has given nothing signs in and reaches nothing: no schema
-    /// of ours, and no role of ours to become.
-    /// </summary>
     private async Task ConnectsAndReachesNothing(string login)
     {
         await using var person = cluster.As(login);
@@ -125,11 +107,6 @@ public sealed class SupportReaderLoginTests(TestCluster cluster)
             $"no login but the setup's inherits from a role it is given: alter role \"{login}\" noinherit",
         ];
 
-    /// <summary>
-    /// An instance where Cloud SQL's role for people does not exist (as it may be before anyone
-    /// made a person's login): every rule and clause about the reader answers nothing, and a
-    /// deploy goes through as before.
-    /// </summary>
     [Fact]
     public async Task WithoutCloudSqlsRoleForPeopleADeployGoesThroughAndTheReaderIsNobody()
     {
@@ -159,12 +136,6 @@ public sealed class SupportReaderLoginTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// Two logins in Cloud SQL's role for people: the guard cannot tell which is the reader, so
-    /// it gives neither the support role, holds both to a login's rules, and the release is
-    /// refused until one is removed. Both connect, by that role's right, and reach nothing. Then
-    /// the one left is the reader at the next run.
-    /// </summary>
     [Fact]
     public async Task TwoPersonsLoginsGetNothingAndStopTheReleaseUntilOneIsRemoved()
     {
@@ -221,11 +192,6 @@ public sealed class SupportReaderLoginTests(TestCluster cluster)
         await NothingToChange();
     }
 
-    /// <summary>
-    /// A second person's login made beside a reader the guard has dressed: the guard takes the
-    /// support role back from the first, so that neither can read, and the release is refused
-    /// until one is removed. Either can be removed: neither holds a right of its own.
-    /// </summary>
     [Fact]
     public async Task ASecondPersonsLoginBesideADressedReaderTakesTheSupportRoleBack()
     {
@@ -261,17 +227,14 @@ public sealed class SupportReaderLoginTests(TestCluster cluster)
         await NothingToChange();
     }
 
-    /// <summary>
-    /// What another member of the admin role might give the reader's login, each put back by the
-    /// guard with the line given, so that the reader holds the support role, taken inside a
-    /// transaction, and nothing else. (What only a superuser could give, such as passing
-    /// row-level security, the guard cannot take back: it stops with the database's refusal, as
-    /// for any login of ours. A role the guard does not know is the catalog test's, below.)
-    /// </summary>
+    // What another member of the admin role might give the reader's login, each put back by the guard with the
+    // line given, so that the reader holds the support role, taken inside a transaction, and nothing else. (What
+    // only a superuser could give, such as passing row-level security, the guard cannot take back: it stops with
+    // the database's refusal, as for any login of ours. A role the guard does not know is the catalog test's,
+    // below.)
     public static readonly TheoryData<string, string[]> GivenByHand = new()
     {
         {
-            // A role of ours: the reader would write as the web server.
             $"grant {Roles.Team} to \"{TestCluster.Reader}\"",
             [
                 $"nobody holds a role of ours but its login and the setup's role, each in its one way: revoke {Roles.Team} "
@@ -306,12 +269,10 @@ public sealed class SupportReaderLoginTests(TestCluster cluster)
             [$"each login has its connection limit: alter role \"{TestCluster.Reader}\" connection limit {ConnectionBudget.SupportReader}"]
         },
         {
-            // Every session would start as another role.
             $"alter role \"{TestCluster.Reader}\" set role = '{Roles.Support}'",
             [$"each login has exactly its listed settings: alter role \"{TestCluster.Reader}\" reset all"]
         },
         {
-            // A right of its own: Cloud SQL could no longer drop the login.
             $"grant connect on database {TestCluster.Database} to \"{TestCluster.Reader}\"",
             [
                 $"no person's login holds a right on the database by name: revoke all on database {TestCluster.Database} "
@@ -356,11 +317,6 @@ public sealed class SupportReaderLoginTests(TestCluster cluster)
         await NothingToChange();
     }
 
-    /// <summary>
-    /// A login may store settings on itself, which PostgreSQL lets any role do: the reader's, like
-    /// a service's, can so make the next deploy's guard put a change back and stop once. Nothing
-    /// is gained by it: the setting is the login's own session default.
-    /// </summary>
     [Fact]
     public async Task ASettingTheReaderStoresOnItsOwnLoginIsPutBackAndStopsTheNextRunOnce()
     {
@@ -386,10 +342,6 @@ public sealed class SupportReaderLoginTests(TestCluster cluster)
         await NothingToChange();
     }
 
-    /// <summary>
-    /// A role the guard does not know, given to the reader's login or to Cloud SQL's role for
-    /// people, is not the guard's to take back: the catalog test refuses the release on it.
-    /// </summary>
     [Theory]
     [InlineData(
         $"grant pg_read_all_data to \"{TestCluster.Reader}\"",
@@ -413,10 +365,6 @@ public sealed class SupportReaderLoginTests(TestCluster cluster)
         Assert.Contains(finding, refused.Message);
     }
 
-    /// <summary>
-    /// A login of ours put in Cloud SQL's role for people is not the reader: the guard gives it
-    /// nothing more and keeps its own limit, and the catalog test refuses the release.
-    /// </summary>
     [Fact]
     public async Task ALoginOfOursInTheRoleForPeopleIsNotTheReader()
     {
@@ -445,11 +393,6 @@ public sealed class SupportReaderLoginTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// The reader's login before the guard has seen it connects, by the right of Cloud SQL's role
-    /// for people, and reaches nothing: the support role is the guard's to give. (Its connection
-    /// limit is Cloud SQL's, none, until then.)
-    /// </summary>
     [Fact]
     public async Task AReadersLoginTheGuardHasNotSeenConnectsAndReachesNothing()
     {
@@ -460,11 +403,6 @@ public sealed class SupportReaderLoginTests(TestCluster cluster)
         await ConnectsAndReachesNothing(TestCluster.Reader);
     }
 
-    /// <summary>
-    /// The reader's login holds no right of its own, so Cloud SQL can drop it (PostgreSQL drops
-    /// no role that holds one): its membership of the support role goes with it, and the next
-    /// deploy finds nothing to put right.
-    /// </summary>
     [Fact]
     public async Task ADressedReaderCanBeDroppedAndLeavesNothingToPutRight()
     {

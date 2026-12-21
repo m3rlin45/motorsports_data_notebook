@@ -8,68 +8,45 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>What a finding of the statement check is about, one kind each, so that a test can say why a statement is refused.</summary>
 internal enum StatementRule
 {
-    /// <summary>An argument the check cannot type as the driver sends it.</summary>
     Argument,
 
-    /// <summary>A placeholder that names no argument, or an argument named by position.</summary>
     Placeholder,
 
-    /// <summary>The database refused to prepare the statement: a name the migrations do not make, a type that does not fit.</summary>
     Prepared,
 
-    /// <summary>More than one statement in one text.</summary>
     OneStatement,
 
-    /// <summary>The columns it answers and its row record, by the data layer's rule (Dapper's).</summary>
     Row,
 
-    /// <summary>It has no plan (a utility statement), or the database refused to plan it.</summary>
     Planned,
 
-    /// <summary>It calls a function that is not an immutable built-in, <c>now</c> or <c>clock_timestamp</c>.</summary>
     Function,
 
-    /// <summary>A node reads a team table with no <c>team_id = @team</c> among its own conditions.</summary>
     Read,
 
-    /// <summary>The same, where its condition is a correlated <c>n.team_id = s.team_id</c>: refused on purpose.</summary>
     Correlated,
 
-    /// <summary>The same, where <c>team_id</c> is compared with an argument that is not <c>@team</c>.</summary>
     OtherArgument,
 
-    /// <summary>An insert into a team table that does not write <c>@team</c> to <c>team_id</c>.</summary>
     Insert,
 
-    /// <summary>The same, by a multi-row <c>VALUES</c>: refused on purpose.</summary>
     MultiRowValues,
 
-    /// <summary>The same, by an <c>insert … select</c> whose rows come through a subquery (<c>order by … limit</c>): refused on purpose.</summary>
     InsertSubquery,
 
-    /// <summary>An <c>ON CONFLICT</c> on a team table whose target does not include <c>team_id</c>.</summary>
     Conflict,
 
-    /// <summary>A <c>MERGE</c>.</summary>
     Merge,
 
-    /// <summary>An update that writes a team table's <c>team_id</c>, which moves a row to another team.</summary>
     TeamWritten,
 
-    /// <summary>A statement of the file of those that cross teams which does not need to.</summary>
     NeedlessCrossing,
 
-    /// <summary>
-    /// A statement that writes <c>team.membership</c> and is not a <see cref="MembershipWrite{TArguments}"/>,
-    /// which only a transaction that has named who acts sends; or one made a membership's that writes none.
-    /// </summary>
     MembershipWrite,
 }
 
-/// <summary>One thing the statement check refuses in one statement.</summary>
 internal sealed record Finding(FoundStatement Statement, StatementRule Rule, string What)
 {
     public override string ToString() => $"{Statement}: {What}";
@@ -140,22 +117,12 @@ internal sealed record Finding(FoundStatement Statement, StatementRule Rule, str
 /// </remarks>
 internal static class StatementCheck
 {
-    /// <summary>The column every team table holds its team in.</summary>
     private const string TeamColumn = "team_id";
 
-    /// <summary>The argument a statement binds its team with.</summary>
     private const string TeamArgument = "Team";
 
-    /// <summary>The team table whose every write leaves an audit row naming who acted (<see cref="StatementRule.MembershipWrite"/>).</summary>
     private const string MembershipTable = "membership";
 
-    /// <summary>
-    /// How the driver sends an argument of each type the data layer's records hold, as Dapper hands it
-    /// to Npgsql: a type is added here with a line of its test (<c>StatementCheckTests</c>, which sends
-    /// each through the data layer and asks the server). A <see cref="DateTime"/> is sent as the type
-    /// its kind says; the data layer's are UTC (each is read from a <c>timestamptz</c>), which is sent
-    /// as one.
-    /// </summary>
     public static readonly IReadOnlyDictionary<Type, string> SentAs = new Dictionary<Type, string>
     {
         [typeof(Guid)] = "uuid",
@@ -172,17 +139,11 @@ internal static class StatementCheck
         [typeof(Guid[])] = "uuid[]",
     };
 
-    /// <summary>
-    /// The routines a statement may call: an immutable built-in (in <c>pg_catalog</c>, made by initdb:
-    /// an object id under 16384), <c>now()</c> and <c>clock_timestamp()</c>.
-    /// </summary>
     private const string Allowed = """
         (p.pronamespace = 'pg_catalog'::regnamespace and p.oid < 16384 and p.provolatile = 'i')
         or p.oid in ('pg_catalog.now()'::regprocedure, 'pg_catalog.clock_timestamp()'::regprocedure)
         """;
 
-    /// <summary>Plans every statement on the database <paramref name="database"/> reaches, as a superuser.</summary>
-    /// <param name="database">A superuser's way to a database migrated from empty by the real <c>migrate</c>.</param>
     public static async Task<IReadOnlyList<Finding>> RunAsync(
         NpgsqlDataSource database,
         IEnumerable<FoundStatement> statements,
@@ -226,8 +187,6 @@ internal static class StatementCheck
             cancel
         );
 
-        // The planning role is held off every other routine and every team's team_id, or the check
-        // does not run: a right it kept by a membership would let a statement through unseen.
         var kept = await ScalarAsync<string?>(
             connection,
             $"""
@@ -269,10 +228,8 @@ internal static class StatementCheck
         return findings;
     }
 
-    /// <summary>What the check knows of the team tables: their columns in order, and their indexes.</summary>
     private sealed record TeamTables(IReadOnlyDictionary<string, string[]> Columns, IReadOnlyList<TeamIndex> Indexes);
 
-    /// <summary>An index of a team table, with its columns in order (an expression's is empty); unique or exclusion, it can be what an <c>ON CONFLICT</c> is decided by.</summary>
     private sealed record TeamIndex(string Name, string Table, bool Arbiter, string[] Columns);
 
     private static async Task<TeamTables> TeamTablesAsync(NpgsqlConnection connection, CancellationToken cancel)
@@ -314,13 +271,6 @@ internal static class StatementCheck
         return new TeamTables(columns, indexes);
     }
 
-    /// <summary>
-    /// A statement's arguments as the data layer sends them: its record's readable properties, as
-    /// the library sends them; and, where it names no team, the team the request's transaction adds
-    /// beside them (Transaction.OfTeam, a Guid), as a statement of TeamSql is sent. A statement sent
-    /// without one leaves @team unbound and fails, closed. The snapshot of the statements writes the
-    /// same list (<see cref="Snapshot"/>).
-    /// </summary>
     internal static List<(string Name, Type Type)> ArgumentsOf(FoundStatement statement)
     {
         var arguments = statement
@@ -336,7 +286,6 @@ internal static class StatementCheck
         return arguments;
     }
 
-    /// <summary>One statement, inside its savepoint.</summary>
     private static async Task PlanAsync(
         NpgsqlConnection connection,
         FoundStatement statement,
@@ -503,7 +452,6 @@ internal static class StatementCheck
         findings.AddRange(reading.Refusals.Select(found => new Finding(statement, found.Rule, found.What)));
     }
 
-    /// <summary>The columns a prepared statement answers, as the server describes them, with the types the driver reads them as.</summary>
     private static async Task<(string[] Names, Type[] Types)> ColumnsAsync(NpgsqlCommand command, CancellationToken cancel)
     {
         await using var reader = await command.ExecuteReaderAsync(CommandBehavior.SchemaOnly, cancel);
@@ -512,7 +460,6 @@ internal static class StatementCheck
         return (names, types);
     }
 
-    /// <summary>A statement's columns against its row record, by the rule the data layer reads rows by.</summary>
     private static void CheckRow(FoundStatement statement, string[] names, Type[] types, Action<StatementRule, string> find)
     {
         var columns = string.Join(", ", names.Zip(types, (name, type) => $"{name} {type.Name}"));
@@ -554,7 +501,6 @@ internal static class StatementCheck
         }
     }
 
-    /// <summary>The statements the connection holds prepared: the driver's, with the text the server holds and the number of arguments.</summary>
     private static async Task<List<(string Name, string Text, int Count)>> PreparedAsync(NpgsqlConnection connection, CancellationToken cancel)
     {
         var prepared = new List<(string, string, int)>();
@@ -571,11 +517,7 @@ internal static class StatementCheck
         return prepared;
     }
 
-    /// <summary>
-    /// Which <c>$n</c> the driver made of which <c>@name</c>: the text it sent set beside the text as
-    /// written, which differ only where it put a number for a name (and in a trailing semicolon or
-    /// space it leaves off). Null when they differ in any other way.
-    /// </summary>
+    // Match the driver's positional rewrite against the named SQL, ignoring a trailing semicolon or space.
     internal static Dictionary<int, string>? Align(string written, string sent)
     {
         var placed = new Dictionary<int, string>();
@@ -612,10 +554,6 @@ internal static class StatementCheck
         return written[at..].All(c => char.IsWhiteSpace(c) || c == ';') ? placed : null;
     }
 
-    /// <summary>
-    /// The placeholders of a text as PostgreSQL's lexer would leave them outside literals, quoted
-    /// names and comments: <c>@name</c>, and <c>$n</c>.
-    /// </summary>
     internal static IEnumerable<string> Lexed(string text)
     {
         var at = 0;
@@ -692,16 +630,12 @@ internal static class StatementCheck
         }
     }
 
-    /// <summary>A generic plan, read node by node.</summary>
     private sealed class Reading(int? team, IReadOnlyDictionary<int, string> placed, TeamTables tables)
     {
-        /// <summary>The nodes that read a team table not bound to <c>@team</c>: what a statement of the file that crosses teams is spared, and all it is spared.</summary>
         public List<(StatementRule Rule, string What)> Unbound { get; } = [];
 
-        /// <summary>What is refused of every statement.</summary>
         public List<(StatementRule Rule, string What)> Refusals { get; } = [];
 
-        /// <summary>The nodes that write <c>team.membership</c>, whose trigger writes an audit row naming who acted.</summary>
         public List<string> MembershipWrites { get; } = [];
 
         public void Node(JsonElement node, string within)
@@ -735,7 +669,6 @@ internal static class StatementCheck
 
                 if (inTeam && node.TryGetProperty("Conflict Resolution", out _))
                 {
-                    // With no target, every unique or exclusion index of the table decides a conflict.
                     var arbiters = node.TryGetProperty("Conflict Arbiter Indexes", out var named) && named.GetArrayLength() > 0
                         ? named.EnumerateArray().Select(index => index.GetString()!).ToList()
                         : tables.Indexes.Where(index => index.Table == relation && index.Arbiter).Select(index => index.Name).ToList();
@@ -762,7 +695,6 @@ internal static class StatementCheck
             }
         }
 
-        /// <summary>A node that reads a team table: one of its own conditions' conjuncts is <c>alias.team_id = $team</c>.</summary>
         private void Read(JsonElement node, string alias, string label)
         {
             var conjuncts = new[] { "Index Cond", "Recheck Cond", "Filter", "TID Cond" }
@@ -806,7 +738,6 @@ internal static class StatementCheck
             }
         }
 
-        /// <summary>An insert into a team table: what its child hands it for <c>team_id</c> is <c>$team</c>.</summary>
         private void Insert(JsonElement node, string relation, string label)
         {
             var source = node.GetProperty("Plans").EnumerateArray().First(child => child.GetProperty("Parent Relationship").GetString() == "Outer");
@@ -837,10 +768,6 @@ internal static class StatementCheck
             }
         }
 
-        /// <summary>
-        /// What a conjunct compares this node's <c>team_id</c> with by <c>=</c> (an argument <c>$n</c>,
-        /// another table's column, any expression); null when it is not such a comparison.
-        /// </summary>
         private static string? Compared(string conjunct, string alias)
         {
             if (Unwrapped(conjunct) is not { } inner || Split(inner, " = ") is not [var left, var right])
@@ -856,11 +783,6 @@ internal static class StatementCheck
             && (column.Groups[1].Success ? column.Groups[1].Value.Replace("\"\"", "\"") : column.Groups[2].Value) == alias;
     }
 
-    /// <summary>
-    /// The functions written as SQL syntax (<c>CURRENT_USER</c>, <c>CURRENT_DATE</c>, …) anywhere in a
-    /// plan. They are no calls of a routine, so no right to execute one is checked for them; EXPLAIN
-    /// prints each as its keyword, in capitals and unquoted, which no name of ours can be printed as.
-    /// </summary>
     private static IEnumerable<string> Syntax(JsonElement element)
     {
         switch (element.ValueKind)
@@ -888,14 +810,12 @@ internal static class StatementCheck
         }
     }
 
-    /// <summary>The conjuncts of a condition as EXPLAIN prints it: <c>((a) AND (b))</c> is <c>(a)</c> and <c>(b)</c>.</summary>
     internal static IReadOnlyList<string> Conjuncts(string condition)
     {
         var text = condition.Trim();
         return Unwrapped(text) is { } inner && Split(inner, " AND ") is { Count: > 1 } parts ? parts : [text];
     }
 
-    /// <summary>The inside of a text that one pair of parentheses encloses whole; null when none does.</summary>
     private static string? Unwrapped(string text)
     {
         if (text.Length < 2 || text[0] != '(' || text[^1] != ')')
@@ -916,7 +836,6 @@ internal static class StatementCheck
         return text[1..^1];
     }
 
-    /// <summary>A text split at every <paramref name="separator"/> outside parentheses, literals and quoted names.</summary>
     private static List<string> Split(string text, string separator)
     {
         var parts = new List<string>();
@@ -935,7 +854,6 @@ internal static class StatementCheck
         return parts;
     }
 
-    /// <summary>The characters of a printed expression outside its literals and quoted names, with where each is.</summary>
     private static IEnumerable<(char C, int At)> Scanned(string text)
     {
         char? quote = null;
@@ -994,7 +912,6 @@ internal static class StatementCheck
         return pairs;
     }
 
-    /// <summary>The findings as a test's failure shows them.</summary>
     public static string Describe(IEnumerable<Finding> findings)
     {
         var lines = findings.Select(finding => finding.ToString()).ToList();

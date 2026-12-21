@@ -3,19 +3,15 @@ using InfernoCloud.Data;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// A removal against the steps that run beside it (#434 B4, B8; #443 K8; slice 6), with real
-/// concurrency and both orders: a code redeemed, or made and redeemed, while a member is removed
-/// leaves no live sign-in that the person's next membership would find; members who remove each
-/// other both end, with no deadlock; and the member's own recovery runs before or after the
-/// removal, never beside it.
-/// </summary>
+// A removal against the steps that run beside it (#434 B4, B8; #443 K8; slice 6), with real concurrency and both
+// orders: a code redeemed, or made and redeemed, while a member is removed leaves no live sign-in that the
+// person's next membership would find; members who remove each other both end, with no deadlock; and the member's
+// own recovery runs before or after the removal, never beside it.
 [Collection(DatabaseCollection.Name)]
 public sealed class RemoveMemberLockTests(TestCluster cluster)
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    /// <summary>How long a transaction let go may take to end: far beyond the database's wait for a deadlock (a second).</summary>
     private static readonly TimeSpan Ends = TimeSpan.FromSeconds(30);
 
     private async Task<T> Look<T>(string sql, params (string, object)[] parameters)
@@ -30,7 +26,6 @@ public sealed class RemoveMemberLockTests(TestCluster cluster)
         await hand.RunAsync(sql, Cancel, parameters);
     }
 
-    /// <summary>A team's pass for the account, unexpired, planted in the database: its hash.</summary>
     private async Task<byte[]> TeamPassAsync(Guid user, Guid team)
     {
         var hash = World.MadeUp();
@@ -43,14 +38,12 @@ public sealed class RemoveMemberLockTests(TestCluster cluster)
         return hash;
     }
 
-    /// <summary>A removal, in a transaction of the sign-in service's own, on a way to the database of its own.</summary>
     private async Task<SignInStep<MemberRemoved>> RemoveAsync(byte[] pass, Guid membership)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
         return await new SignInDatabase(database).RemoveMemberAsync(pass, membership, Cancel);
     }
 
-    /// <summary>How many of the account's sign-ins to the team are live.</summary>
     private Task<long> LiveSignInsAsync(Guid user, Guid team) =>
         Look<long>(
             "select count(*) from account.sign_in where user_id = @user and team_id = @team and revoked_at is null",
@@ -58,11 +51,6 @@ public sealed class RemoveMemberLockTests(TestCluster cluster)
             ("team", team)
         );
 
-    /// <summary>
-    /// The redeem first: it shares the account's row and waits on its code's row, which the test
-    /// holds; the removal comes to wait for the account's row. Once let go the redeem makes its
-    /// sign-in, and the removal, after it, ends it with the rest.
-    /// </summary>
     [Fact]
     public async Task ACodeRedeemedFirstIsWaitedForAndItsSignInEnded()
     {
@@ -97,13 +85,6 @@ public sealed class RemoveMemberLockTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// The removal first: held, by a transaction of the test's that holds the row of an invitation
-    /// it is to revoke, after it removed the membership and ended the account's ways in to the
-    /// team. A code made from the member's pass in that time, and redeemed, would find the pass and
-    /// the membership still there, and leave a sign-in live: they wait for the account's row
-    /// instead, and once the removal commits the code is refused, so nothing is made.
-    /// </summary>
     [Fact]
     public async Task ACodeMadeWhileTheRemovalRunsWaitsAndIsRefused()
     {
@@ -146,7 +127,6 @@ public sealed class RemoveMemberLockTests(TestCluster cluster)
         return await new SignInDatabase(database).RedeemCodeAsync(code, code, new SessionToMake(session, DateTimeOffset.UtcNow.AddDays(90)), Cancel);
     }
 
-    /// <summary>A code made with the team's pass, then redeemed: what came of it.</summary>
     private async Task<string> CodeThenRedeemAsync(byte[] pass, byte[] code, byte[] session)
     {
         await using (var database = cluster.Service(TestCluster.Logins.SignIn))
@@ -160,13 +140,10 @@ public sealed class RemoveMemberLockTests(TestCluster cluster)
         return await RedeemAsync(code, session) is SignInStep<SignInMade>.Done ? "a sign-in was made" : "the redeem was refused";
     }
 
-    /// <summary>
-    /// The owner removes an admin while the admin tries to remove the owner, and two admins each
-    /// try to remove the other: each step names the other's account. Both of a pair wait on the
-    /// account with the lower id, held by the test, and once it is let go both end, with no
-    /// deadlock: the owner's removal is done, and every attempt on the owner or on an admin by an
-    /// admin is refused.
-    /// </summary>
+    // The owner removes an admin while the admin tries to remove the owner, and two admins each try to remove the
+    // other: each step names the other's account. Both of a pair wait on the account with the lower id, held by
+    // the test, and once it is let go both end, with no deadlock: the owner's removal is done, and every attempt
+    // on the owner or on an admin by an admin is refused.
     [Fact]
     public async Task MembersWhoRemoveEachOtherBothEnd()
     {
@@ -220,10 +197,6 @@ public sealed class RemoveMemberLockTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// A member of alpha who owns bravo, so that their account can be recovered by its address; the
-    /// recovery asked and opened.
-    /// </summary>
     private async Task<(TeamOf Alpha, TeamOf Bravo, Guid Membership, byte[] Link, Guid Ceremony)> RecoverableMemberAsync()
     {
         await World.DeployAsync(cluster, Cancel);
@@ -236,7 +209,6 @@ public sealed class RemoveMemberLockTests(TestCluster cluster)
         return (alpha, bravo, membership, link, opened.Ceremony);
     }
 
-    /// <summary>How many of alpha's audit rows of an action name the membership.</summary>
     private Task<long> AuditedAsync(Guid team, Guid membership, string action) =>
         Look<long>(
             "select count(*) from team.audit_outbox where team_id = @team and target_id = @membership and action = @action",
@@ -245,11 +217,6 @@ public sealed class RemoveMemberLockTests(TestCluster cluster)
             ("action", action)
         );
 
-    /// <summary>
-    /// The member's recovery first: it holds the account's row while its answer is verified, and
-    /// the removal comes to wait for it. The recovery tells alpha, of which the account is still a
-    /// member; then the removal removes the membership.
-    /// </summary>
     [Fact]
     public async Task TheMembersRecoveryFirstIsWaitedFor()
     {
@@ -281,11 +248,6 @@ public sealed class RemoveMemberLockTests(TestCluster cluster)
         Assert.Equal((1L, 1L), (await AuditedAsync(alpha.Team, membership, "account recovered"), await AuditedAsync(alpha.Team, membership, "membership removed")));
     }
 
-    /// <summary>
-    /// The removal first: held at the team's lock (the owner's row, held by the test) after it took
-    /// the member's account's row; the recovery comes to wait for that row. Once the removal
-    /// commits, the recovery finds the account a member of bravo alone, and tells bravo alone.
-    /// </summary>
     [Fact]
     public async Task ARemovalFirstIsWaitedForByTheMembersRecovery()
     {

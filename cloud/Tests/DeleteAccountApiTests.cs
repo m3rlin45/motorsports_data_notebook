@@ -7,13 +7,11 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// Deleting an account through the sign-in service's route (#434 B8; #443 K8; #433, rulings 100
-/// and 104; slice 6), the one step that cannot be undone: every row of every table read before and
-/// after, and what changed held to exactly what the deletion says, beside a second account that is
-/// a member of the same teams and whose every row is unchanged; the refusal of an account that owns
-/// a team, which changes nothing; and every other refusal, alike, changing nothing either.
-/// </summary>
+// Deleting an account through the sign-in service's route (#434 B8; #443 K8; #433, rulings 100 and 104; slice 6),
+// the one step that cannot be undone: every row of every table read before and after, and what changed held to
+// exactly what the deletion says, beside a second account that is a member of the same teams and whose every row
+// is unchanged; the refusal of an account that owns a team, which changes nothing; and every other refusal, alike,
+// changing nothing either.
 [Collection(DatabaseCollection.Name)]
 public sealed class DeleteAccountApiTests(TestCluster cluster)
 {
@@ -36,13 +34,8 @@ public sealed class DeleteAccountApiTests(TestCluster cluster)
         await hand.RunAsync(sql, Cancel, parameters);
     }
 
-    /// <summary>
-    /// Every row of every table of ours (every schema but the database's own), each as the JSON of
-    /// the whole row, by table: what the tests compare before and after.
-    /// </summary>
     private Task<Dictionary<string, HashSet<string>>> EveryRowAsync() => EveryRowAsync(cluster);
 
-    /// <inheritdoc cref="EveryRowAsync()"/>
     internal static async Task<Dictionary<string, HashSet<string>>> EveryRowAsync(TestCluster cluster)
     {
         await using var source = cluster.AsSuperuser();
@@ -64,11 +57,9 @@ public sealed class DeleteAccountApiTests(TestCluster cluster)
         return rows;
     }
 
-    /// <summary>The rows of <paramref name="from"/> that <paramref name="to"/> does not have, each with its table.</summary>
     internal static List<(string Table, JsonObject Row)> Missing(Dictionary<string, HashSet<string>> from, Dictionary<string, HashSet<string>> to) =>
         [.. from.SelectMany(table => table.Value.Except(to[table.Key]).Select(row => (table.Key, JsonNode.Parse(row)!.AsObject())))];
 
-    /// <summary>A pass planted in the database, the account's or a team's: the token the page would hold, made <paramref name="ago"/> before now.</summary>
     private async Task<string> PlantedPassAsync(Guid user, Guid? team = null, string ago = "0 seconds", string lasts = "5 minutes")
     {
         var pass = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
@@ -86,11 +77,6 @@ public sealed class DeleteAccountApiTests(TestCluster cluster)
         return pass;
     }
 
-    /// <summary>
-    /// What hangs on an account, planted: a passkey, its account's pass and a pass for each team,
-    /// a code for each team, a sign-in to each team (with its last use), an event, a recovery
-    /// under way with its ceremony, and a change of address asked for.
-    /// </summary>
     private async Task PlantAccountsRowsAsync(Guid user, params Guid[] teams)
     {
         var recovery = Guid.CreateVersion7();
@@ -127,7 +113,6 @@ public sealed class DeleteAccountApiTests(TestCluster cluster)
     private Task<Guid> PersonOfAsync(Guid membership) =>
         Look<Guid>("select person_id from team.membership where id = @membership", ("membership", membership));
 
-    /// <summary>An invitation planted in the team, by the person given, pending unless told otherwise: its id.</summary>
     private async Task<Guid> InvitationAsync(Guid team, Guid by, string state = "pending", Guid? person = null, string? address = null)
     {
         var id = Guid.CreateVersion7();
@@ -151,7 +136,6 @@ public sealed class DeleteAccountApiTests(TestCluster cluster)
         return id;
     }
 
-    /// <summary>Whether the guard admits a request with the sign-in's token.</summary>
     private async Task<bool> AdmittedAsync(byte[] hash)
     {
         try
@@ -167,19 +151,6 @@ public sealed class DeleteAccountApiTests(TestCluster cluster)
 
     private static string? Text(JsonObject row, string column) => row[column] is { } value ? value.ToString() : null;
 
-    /// <summary>
-    /// An account that is a driver of alpha and an admin of bravo deletes itself, with a fresh pass.
-    /// Every table is read before and after. What went is exactly: its account row; every row of
-    /// the account schema that is its (passkey, sign-ins and their last uses, passes, codes, event,
-    /// recovery and the recovery's ceremony, change of address); its two memberships; and the one version of the
-    /// pending invitation its person in bravo made. What came is exactly: that invitation again,
-    /// revoked and nothing else changed (its address kept); each team's audit row of its
-    /// membership removed, and bravo's of the invitation revoked, all naming the account as who
-    /// acted, and the address in none. Everything else is as it was, the other account's every row
-    /// with it, which is a member of both teams too, and the people, the invitation to the
-    /// deleted account's address, and its invitations that were not pending. Its sign-ins' last uses,
-    /// which have no key to the account, go with it. Its sign-in to alpha is no longer admitted.
-    /// </summary>
     [Fact]
     public async Task AnAccountDeletesItselfAndNothingElseChanges()
     {
@@ -293,11 +264,6 @@ public sealed class DeleteAccountApiTests(TestCluster cluster)
         Assert.Equal(HttpStatusCode.BadRequest, (await site.PostAsync(SignInApi.DeleteAccountPath, Body(pass, deesAddress))).Status);
     }
 
-    /// <summary>
-    /// An account that owns a team (alpha's owner, a driver of bravo too) is answered that it owns a
-    /// team and is not deleted: every row of every table is as it was, its membership of bravo
-    /// and the invitation it made included. The page then says to hand the team over first.
-    /// </summary>
     [Fact]
     public async Task AnAccountThatOwnsATeamIsNotDeletedAndNothingChanges()
     {
@@ -321,13 +287,6 @@ public sealed class DeleteAccountApiTests(TestCluster cluster)
         Assert.Empty(Missing(after, before));
     }
 
-    /// <summary>
-    /// Refused alike, with the one answer, its reason in the log, and every row of every table as
-    /// it was: a pass made more than two minutes before (deleting takes the passkey again), a
-    /// team's pass, an expired pass, a word that is not the one asked for, a body that is not the
-    /// route's, an address that is no address or not the account's, a pass that is no pass, and a
-    /// pass that names no account.
-    /// </summary>
     [Fact]
     public async Task EveryOtherDeletionIsRefusedAlikeAndChangesNothing()
     {
@@ -342,8 +301,6 @@ public sealed class DeleteAccountApiTests(TestCluster cluster)
         [
             ("a pass made three minutes before", Body(await PlantedPassAsync(dee.User, ago: "3 minutes"), address), "the pass was not made within the last two minutes"),
             ("a team's pass", Body(await PlantedPassAsync(dee.User, alpha.Team), address), "the pass is not an account's pass that is unexpired"),
-            // Made now, but ending as a pass whose passkey was used three minutes ago: what the time
-            // left says, which is what a team's pass, made later than its passkey, says too.
             ("a pass with less than three minutes left", Body(await PlantedPassAsync(dee.User, lasts: "2 minutes 59 seconds"), address), "the pass was not made within the last two minutes"),
             ("an expired pass", Body(await PlantedPassAsync(dee.User, lasts: "-1 second"), address), "the pass is not an account's pass that is unexpired"),
             ("the word capitalised", Body(fresh, address, "Delete"), "the word typed is not the one the page asks for"),
@@ -375,13 +332,6 @@ public sealed class DeleteAccountApiTests(TestCluster cluster)
         Assert.Empty(Missing(after, before));
     }
 
-    /// <summary>
-    /// The address the page showed must be the account's as it is now. A fresh pass of a second
-    /// account (its passkey offered on a shared device) sent with the first account's address
-    /// deletes nothing, nor does the first account's own fresh pass once its address has changed
-    /// since the page read it; every row of every table is as it was, and no log line names an
-    /// address. With the address as it is now, the same pass deletes the account.
-    /// </summary>
     [Fact]
     public async Task OnlyTheAccountThePageShowedIsDeleted()
     {

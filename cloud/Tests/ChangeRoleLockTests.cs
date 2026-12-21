@@ -2,24 +2,19 @@ using InfernoCloud.Data;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// A member's role changed while another step of the members page of the same team runs (#434 B4;
-/// #433, ruling 91; slice 6), with real concurrency and in both orders: an admin demoted while
-/// their own change waits is refused, and so is an admin's change of a member the owner made an
-/// admin meanwhile; taken the other way round, both changes are made, one after the other. A
-/// change against a removal of the same member, both ways round: the change of a member removed
-/// meanwhile is refused, and an admin's removal of a member the owner made an admin meanwhile is
-/// refused too.
-/// </summary>
+// A member's role changed while another step of the members page of the same team runs (#434 B4; #433, ruling 91;
+// slice 6), with real concurrency and in both orders: an admin demoted while their own change waits is refused,
+// and so is an admin's change of a member the owner made an admin meanwhile; taken the other way round, both
+// changes are made, one after the other. A change against a removal of the same member, both ways round: the
+// change of a member removed meanwhile is refused, and an admin's removal of a member the owner made an admin
+// meanwhile is refused too.
 [Collection(DatabaseCollection.Name)]
 public sealed class ChangeRoleLockTests(TestCluster cluster)
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    /// <summary>How long a transaction let go may take to end: far beyond the database's wait for a deadlock (a second).</summary>
     private static readonly TimeSpan Ends = TimeSpan.FromSeconds(30);
 
-    /// <summary>A team's pass for the account, unexpired, planted in the database: its hash.</summary>
     private async Task<byte[]> TeamPassAsync(Guid user, Guid team)
     {
         var hash = World.MadeUp();
@@ -34,12 +29,6 @@ public sealed class ChangeRoleLockTests(TestCluster cluster)
         return hash;
     }
 
-    /// <summary>
-    /// A change of a role made as the step makes one, in a transaction of the sign-in service's
-    /// own: its locks, the acting member's person named, the role changed. Held, once made, until
-    /// <paramref name="until"/> ends, then committed.
-    /// </summary>
-    /// <param name="took">Told once the change is made.</param>
     private async Task HeldChangeAsync(byte[] pass, (Guid Membership, Guid User) target, string role, Task until, TaskCompletionSource took)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
@@ -62,14 +51,12 @@ public sealed class ChangeRoleLockTests(TestCluster cluster)
         );
     }
 
-    /// <summary>The step itself, on a way to the database of its own.</summary>
     private async Task<SignInStep<RoleChanged>> ChangeAsync(byte[] pass, Guid membership, string role)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
         return await new SignInDatabase(database).ChangeRoleAsync(pass, membership, role, Cancel);
     }
 
-    /// <summary>A membership's role, and how many role changes its audit rows and its account's events hold.</summary>
     private async Task<string> StateOfAsync((Guid Membership, Guid User) member)
     {
         await using var look = cluster.AsSuperuser();
@@ -96,12 +83,6 @@ public sealed class ChangeRoleLockTests(TestCluster cluster)
         return new Crew(alpha, admin, driver, await TeamPassAsync(alpha.User, alpha.Team), await TeamPassAsync(admin.User, alpha.Team));
     }
 
-    /// <summary>
-    /// The owner makes the admin an engineer and holds the team's lock; the admin's change of the
-    /// driver's role waits on it, and once the owner's change commits it is refused, since the
-    /// admin's role is read after the team's lock, and leaves nothing. The other way round, the
-    /// admin's change is made first and the owner's waits on it, then is made too.
-    /// </summary>
     [Fact]
     public async Task AnAdminDemotedWhileTheirChangeWaitsIsRefused()
     {
@@ -122,7 +103,6 @@ public sealed class ChangeRoleLockTests(TestCluster cluster)
         Assert.Equal("driver, audited 0, told 0", await StateOfAsync(crew.Driver));
     }
 
-    /// <inheritdoc cref="AnAdminDemotedWhileTheirChangeWaitsIsRefused"/>
     [Fact]
     public async Task AnAdminsChangeMadeBeforeTheirDemotionStands()
     {
@@ -143,13 +123,6 @@ public sealed class ChangeRoleLockTests(TestCluster cluster)
         Assert.Equal("viewer, audited 1, told 0", await StateOfAsync(crew.Driver));
     }
 
-    /// <summary>
-    /// The owner makes the driver an admin and holds the team's lock; an admin's change of the
-    /// driver's role waits on it, and once the owner's change commits it is refused, since the
-    /// membership is read again under the locks and an admin changes no admin's role (#433, ruling
-    /// 91), and leaves nothing. The other way round, the admin's change is made first and the
-    /// owner's waits on it, then is made too.
-    /// </summary>
     [Fact]
     public async Task AnAdminsChangeOfAMemberMadeAnAdminMeanwhileIsRefused()
     {
@@ -169,7 +142,6 @@ public sealed class ChangeRoleLockTests(TestCluster cluster)
         Assert.Equal("admin, audited 1, told 0", await StateOfAsync(crew.Driver));
     }
 
-    /// <inheritdoc cref="AnAdminsChangeOfAMemberMadeAnAdminMeanwhileIsRefused"/>
     [Fact]
     public async Task AnAdminsChangeMadeBeforeTheOwnersStands()
     {
@@ -189,27 +161,18 @@ public sealed class ChangeRoleLockTests(TestCluster cluster)
         Assert.Equal("admin, audited 2, told 1", await StateOfAsync(crew.Driver));
     }
 
-    /// <summary>A removal, the step itself, on a way to the database of its own.</summary>
     private async Task<SignInStep<MemberRemoved>> RemoveAsync(byte[] pass, Guid membership)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
         return await new SignInDatabase(database).RemoveMemberAsync(pass, membership, Cancel);
     }
 
-    /// <summary>Whether the membership is still there.</summary>
     private async Task<bool> StandsAsync((Guid Membership, Guid User) member)
     {
         await using var look = cluster.AsSuperuser();
         return await look.ScalarAsync<bool>("select exists (select from team.membership where id = @id)", Cancel, ("id", member.Membership));
     }
 
-    /// <summary>
-    /// The owner removes the driver, and the removal is held, by a transaction of the test's that
-    /// holds the row of a pending invitation to the driver's person, after it removed the
-    /// membership and while it holds the team's lock. The owner's change of the driver's role waits
-    /// on it, and once the removal commits it is refused, since the membership is read again under
-    /// the locks and the update names it again, and writes nothing.
-    /// </summary>
     [Fact]
     public async Task AChangeOfAMemberRemovedMeanwhileIsRefused()
     {
@@ -256,12 +219,6 @@ public sealed class ChangeRoleLockTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// The owner makes the driver an admin and holds the team's lock; the admin's removal of the
-    /// driver waits on it, and once the owner's change commits it is refused, since the membership
-    /// is read again under the locks and an admin removes no admin (#433, ruling 91): the driver
-    /// stays, an admin.
-    /// </summary>
     [Fact]
     public async Task AnAdminsRemovalOfAMemberMadeAnAdminMeanwhileIsRefused()
     {
@@ -282,11 +239,6 @@ public sealed class ChangeRoleLockTests(TestCluster cluster)
         Assert.Equal("admin, audited 1, told 0", await StateOfAsync(crew.Driver));
     }
 
-    /// <summary>
-    /// The owner makes the driver a viewer and holds the team's lock; the owner's removal of the
-    /// driver waits on it, and once the change commits it removes the member, read again under
-    /// the locks as a viewer.
-    /// </summary>
     [Fact]
     public async Task ARemovalAfterAChangeOfRoleRemovesTheMember()
     {

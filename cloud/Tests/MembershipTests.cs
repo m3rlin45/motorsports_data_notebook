@@ -3,11 +3,9 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// What the first tables hold by themselves (#434 B4, B9; #443 K3): one owner, the shapes of a
-/// membership, the audit entry of every write to one, and the purge of a team by its anchor row.
-/// Written as the sign-in service writes, under its login and role.
-/// </summary>
+// What the first tables hold by themselves (#434 B4, B9; #443 K3): one owner, the shapes of a membership, the
+// audit entry of every write to one, and the purge of a team by its anchor row. Written as the sign-in service
+// writes, under its login and role.
 [Collection(DatabaseCollection.Name)]
 public sealed class MembershipTests(TestCluster cluster)
 {
@@ -48,7 +46,6 @@ public sealed class MembershipTests(TestCluster cluster)
             Assert.Equal($"team {team.Team} would have 0 owners", refused.MessageText);
         }
 
-        // Two owners are refused at once, by the index.
         var second = await Assert.ThrowsAsync<PostgresException>(() =>
             SignIn(connection => connection.RunAsync("update team.membership set role = 'owner' where id = @id", Cancel, ("id", engineer)))
         );
@@ -61,7 +58,6 @@ public sealed class MembershipTests(TestCluster cluster)
             await connection.RunAsync("update team.membership set role = 'owner' where id = @id", Cancel, ("id", engineer));
         });
 
-        // And the last member of a team may leave it.
         await SignIn(async connection =>
         {
             await connection.RunAsync("delete from team.membership where id = @id", Cancel, ("id", team.Membership));
@@ -69,11 +65,6 @@ public sealed class MembershipTests(TestCluster cluster)
         });
     }
 
-    /// <summary>
-    /// A membership of a shape that means nothing is refused by the table, whoever writes it: by
-    /// the tables' owner here, since the sign-in service may change a membership's role and scope
-    /// but not its end or its operator's mark (MembersTablesTests).
-    /// </summary>
     [Theory]
     [InlineData("role", "'manager'", "membership_role")]
     [InlineData("scoped", "true", "membership_owner_shape")]
@@ -96,7 +87,6 @@ public sealed class MembershipTests(TestCluster cluster)
         Assert.Equal((PostgresErrorCodes.CheckViolation, constraint), (refused.SqlState, refused.ConstraintName));
     }
 
-    /// <summary>A support membership (#434 B9): a viewer of the whole team, for a reason, for three days at most.</summary>
     [Theory]
     [InlineData("'viewer'", "false", "now() + interval '72 hours'", "'The owner asked for help with an upload'", true)]
     [InlineData("'viewer'", "false", "now() + interval '73 hours'", "'The owner asked for help with an upload'", false)]

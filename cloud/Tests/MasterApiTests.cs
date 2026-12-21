@@ -15,11 +15,6 @@ using Microsoft.Extensions.Logging;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The master tool hosted with staging's addresses and the test database, as its revision runs
-/// behind IAP: its routes, the passkey library and the data layer, end to end, each request with
-/// the assertion IAP signs (the tests' IAP key, <see cref="IapSigner"/>).
-/// </summary>
 internal sealed class MasterSite : IAsyncDisposable
 {
     public static readonly string Origin = Deployment.Staging.MasterOrigin;
@@ -60,7 +55,6 @@ internal sealed class MasterSite : IAsyncDisposable
                 .Order(StringComparer.Ordinal),
         ];
 
-    /// <summary>A POST as the master tool's own page sends one, unless told otherwise.</summary>
     public async Task<MasterAnswer> PostAsync(string route, string body = "{}", string? session = null, string? origin = null, string? header = ApiRoutes.WriteHeaderValue)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, ApiRoutes.PagesPrefix + route) { Content = new ByteArrayContent(Encoding.UTF8.GetBytes(body)) };
@@ -96,7 +90,6 @@ internal sealed class MasterSite : IAsyncDisposable
     }
 }
 
-/// <summary>An answer of the master tool's, as the tests read it.</summary>
 internal sealed record MasterAnswer(HttpStatusCode Status, string Body, string[] Cookies)
 {
     public JsonElement Json => JsonDocument.Parse(Body).RootElement.Clone();
@@ -105,18 +98,12 @@ internal sealed record MasterAnswer(HttpStatusCode Status, string Body, string[]
 
     public JsonElement Options => Json.GetProperty("options");
 
-    /// <summary>The session's token the answer sets; null where it sets none.</summary>
     public string? Session =>
         Cookies.Select(cookie => cookie.Split(';')[0]).Where(pair => pair.StartsWith(MasterApi.SessionCookie + "=", StringComparison.Ordinal))
             .Select(pair => pair[(MasterApi.SessionCookie.Length + 1)..])
             .SingleOrDefault();
 }
 
-/// <summary>
-/// The master tool's accounts and sign-in (#434 B9; slice 8, piece B2), end to end through its
-/// routes with software authenticators: the master-enrol command, an enrolment, a second key under
-/// a touch of the first, sign-in, sign-out, the session's ten minutes, and what each refuses.
-/// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class MasterApiTests(TestCluster cluster)
 {
@@ -126,10 +113,8 @@ public sealed class MasterApiTests(TestCluster cluster)
     private const string SignedOut = """{"error":"signed-out"}""";
     private const string Forbidden = """{"error":"forbidden"}""";
 
-    /// <summary>A hardware key: a credential that stays on it, the user verified.</summary>
     private const byte HardwareKey = SoftAuthenticator.Present | SoftAuthenticator.Verified | SoftAuthenticator.Attested;
 
-    /// <summary>The master-enrol command, run as the job runs it; its exit code and what it printed.</summary>
     private async Task<(int Exit, string Said)> CommandAsync(params string[] arguments)
     {
         using var output = new StringWriter();
@@ -137,7 +122,6 @@ public sealed class MasterApiTests(TestCluster cluster)
         return (exit, output.ToString());
     }
 
-    /// <summary>An enrolment made by the command, as the script makes it: the token's text, whose hash alone the command is given.</summary>
     private async Task<string> EnrolmentAsync(string name = "Ada Operator", bool replace = false)
     {
         var token = Secret.New();
@@ -150,7 +134,6 @@ public sealed class MasterApiTests(TestCluster cluster)
 
     private static string TokenBody(string token) => new JsonObject { ["token"] = token }.ToJsonString();
 
-    /// <summary>An enrolment's key, from the link to the session: its session's token.</summary>
     private static async Task<string> EnrolKeyAsync(MasterSite site, string token, SoftAuthenticator key)
     {
         var opened = await site.PostAsync(MasterApi.EnrolBeginRoute, TokenBody(token));
@@ -160,7 +143,6 @@ public sealed class MasterApiTests(TestCluster cluster)
         return finished.Session!;
     }
 
-    /// <summary>A further key, approved by a touch of <paramref name="approver"/>: the answer to its registration.</summary>
     private static async Task<MasterAnswer> AddKeyAsync(MasterSite site, string session, SoftAuthenticator approver, uint count, SoftAuthenticator added, byte flags = HardwareKey)
     {
         var opened = await site.PostAsync(MasterApi.KeyBeginRoute, session: session);
@@ -221,7 +203,6 @@ public sealed class MasterApiTests(TestCluster cluster)
         );
     }
 
-    /// <summary>The master tool serves its pages and pipeline routes with the API enabled.</summary>
     [Fact]
     public async Task HealthSaysTheDatabaseAnswersAndThePagesAreServed()
     {
@@ -238,11 +219,6 @@ public sealed class MasterApiTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// The whole way in: the command's enrolment, the key's registration for the master tool's own
-    /// host, a session of ten minutes in a cookie no script and no other host or site has, and a home
-    /// page that asks for the second key before anything else.
-    /// </summary>
     [Fact]
     public async Task AnEnrolmentGivesTheFirstKeyAndASessionAndAsksForTheSecondKey()
     {
@@ -311,7 +287,6 @@ public sealed class MasterApiTests(TestCluster cluster)
         Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(await site.PostAsync(MasterApi.EnrolBeginRoute, TokenBody("not a token"))));
     }
 
-    /// <summary>Two ceremonies opened on one link, both answered: the first enrols, the second finds the enrolment used.</summary>
     [Fact]
     public async Task TwoAnswersToOneLinkEnrolOneKey()
     {
@@ -331,10 +306,6 @@ public sealed class MasterApiTests(TestCluster cluster)
         Assert.Equal(1L, await CountAsync("select count(*) from operator.operator_session"));
     }
 
-    /// <summary>
-    /// A ceremony opened on a link enrols nothing once the link is closed by a later enrolment of
-    /// the command's, or once the link's fifteen minutes are over (aged sixteen), though the ceremony is still open.
-    /// </summary>
     [Fact]
     public async Task AnAnswerOnALinkClosedOrExpiredSinceEnrolsNothing()
     {
@@ -376,7 +347,6 @@ public sealed class MasterApiTests(TestCluster cluster)
         { "the user not verified", SoftAuthenticator.Present | SoftAuthenticator.Attested },
     };
 
-    /// <summary>A key that is not a hardware key's, with the user verified, is refused, and the link still opens for one that is.</summary>
     [Theory]
     [MemberData(nameof(NotAHardwareKey))]
     public async Task OnlyAHardwareKeyWithTheUserVerifiedIsEnrolled(string what, byte flags)
@@ -396,7 +366,6 @@ public sealed class MasterApiTests(TestCluster cluster)
         _ = what;
     }
 
-    /// <summary>A key made for another host or origin, the staging sign-in host's included, is refused.</summary>
     [Theory]
     [InlineData("https://auth.staging.inferno.racing", null)]
     [InlineData("https://master-113795248249.asia-northeast1.run.app", null)]
@@ -418,10 +387,6 @@ public sealed class MasterApiTests(TestCluster cluster)
         Assert.Equal(0L, await CountAsync("select count(*) from operator.operator_credential"));
     }
 
-    /// <summary>
-    /// The second key, under a touch of the first: the approval asks for the operator's own keys,
-    /// the registration leaves them out, and with two the home page shows the registry.
-    /// </summary>
     [Fact]
     public async Task TheSecondKeyIsAddedUnderATouchOfTheFirstAndThenTheRegistryIsShown()
     {
@@ -447,13 +412,11 @@ public sealed class MasterApiTests(TestCluster cluster)
         Assert.Equal([1, 2], home.Json.GetProperty("keys").EnumerateArray().Select(key => key.GetProperty("place").GetInt32()));
         Assert.Equal(["alpha"], home.Json.GetProperty("teams").EnumerateArray().Select(team => team.GetProperty("name").GetString()));
 
-        // Either key signs in, and a counter that does not rise is refused.
         Assert.Equal(HttpStatusCode.OK, (await SignInAsync(site, second, 1)).Status);
         Assert.Equal(HttpStatusCode.OK, (await SignInAsync(site, first, 2)).Status);
         Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(await SignInAsync(site, first, 2)));
     }
 
-    /// <summary>Two sign-ins at once with one key's same counter: they take turns on the account, and the second finds the counter not risen.</summary>
     [Fact]
     public async Task TwoSignInsAtOnceWithOneCounterSignInOnce()
     {
@@ -474,7 +437,6 @@ public sealed class MasterApiTests(TestCluster cluster)
         Assert.Equal(1L, await CountAsync("select sign_count from operator.operator_credential"));
     }
 
-    /// <summary>A key of another operator's cannot approve a key, nor can a key that is not enrolled, nor a session of another's ceremony.</summary>
     [Fact]
     public async Task OnlyTheOperatorsOwnKeyApprovesAKeyInTheirOwnSession()
     {
@@ -502,7 +464,6 @@ public sealed class MasterApiTests(TestCluster cluster)
 
         Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(await AddKeyAsync(site, adaSession, stranger, 1, new SoftAuthenticator())));
 
-        // Ada's approval, answered in Bea's session.
         var opened = await site.PostAsync(MasterApi.KeyBeginRoute, session: adaSession);
         var crossed = await site.PostAsync(MasterApi.KeyApproveRoute, MasterSite.AnswerBody(opened.Ceremony, ada.Assert(opened.Options, MasterSite.Origin, 1)), beaSession);
         Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(crossed));
@@ -539,7 +500,6 @@ public sealed class MasterApiTests(TestCluster cluster)
         Assert.Equal(1L, await CountAsync("select count(*) from operator.operator_credential"));
     }
 
-    /// <summary>A session ends ten minutes after it began, however it was used, and at sign-out.</summary>
     [Fact]
     public async Task ASessionEndsAfterTenMinutesAndAtSignOut()
     {
@@ -575,10 +535,6 @@ public sealed class MasterApiTests(TestCluster cluster)
         Assert.DoesNotContain(site.Log.Lines, line => line.Contains(IapSigner.Operator, StringComparison.Ordinal));
     }
 
-    /// <summary>
-    /// Both keys lost: the command enrols the operator again only with replace, which removes the
-    /// keys and ends the sessions in the same transaction; the new link enrols a new first key.
-    /// </summary>
     [Fact]
     public async Task AnOperatorWithKeysIsEnrolledAgainOnlyToReplaceThem()
     {
@@ -612,7 +568,6 @@ public sealed class MasterApiTests(TestCluster cluster)
         { "https://master-883572809751.asia-northeast1.run.app", "0" },
     };
 
-    /// <summary>Every route refuses a write that is not the master tool's own page's, before it reads the body or the session.</summary>
     [Theory]
     [MemberData(nameof(NotTheMasterToolsPage))]
     public async Task AWriteFromAnywhereButTheMasterToolsPageIsForbidden(string? origin, string? header)
@@ -631,12 +586,6 @@ public sealed class MasterApiTests(TestCluster cluster)
         Assert.Equal(0L, await CountAsync("select count(*) from operator.operator_ceremony"));
     }
 
-    /// <summary>
-    /// The command's replacement and a key being added, for one operator at once: the step holds the
-    /// operator's account before the session it rests on, as the command holds it before the keys
-    /// and sessions it changes, so the two take turns and neither is ended by the database (no
-    /// 40P01). Both wait on the account, which the test holds, and go on once it lets go.
-    /// </summary>
     [Fact]
     public async Task AReplacementAndAKeyAddedAtOnceTakeTurns()
     {
@@ -671,11 +620,6 @@ public sealed class MasterApiTests(TestCluster cluster)
 
     private static (HttpStatusCode, string) Said(MasterAnswer answer) => (answer.Status, answer.Body);
 
-    /// <summary>
-    /// Of an operator's account the master tool's role may write one column, removed_at: the
-    /// update right a row lock asks for (a step holds the account first), which could shut an
-    /// operator out and never let one in. Every other column, and a delete, is refused.
-    /// </summary>
     [Fact]
     public async Task OfAnAccountTheToolMayWriteItsRemovalAlone()
     {
@@ -710,7 +654,6 @@ public sealed class MasterApiTests(TestCluster cluster)
     }
 }
 
-/// <summary>The master-enrol command refuses bad arguments before opening the database.</summary>
 public sealed class MasterEnrolValidationTests
 {
     [Theory]

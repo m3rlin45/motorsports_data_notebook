@@ -9,14 +9,11 @@ using InfernoCloud.SignIn;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// Inviting a member by mail through the sign-in service's route (#434 B1, B4, B9; #433, rulings
-/// 93, 98, 101 and 102; slice 6): the mail sent before the invitation commits, and the link it
-/// holds enrolling the person as the role invited; who invites whom; an earlier invitation to the
-/// address replaced; a member's address, a person who may not be invited, and the counts, each
-/// answered alike; and what is refused. No line of the log holds the address or the link. The
-/// passes are planted in the database, and the mail is recorded, never sent.
-/// </summary>
+// Inviting a member by mail through the sign-in service's route (#434 B1, B4, B9; #433, rulings 93, 98, 101 and
+// 102; slice 6): the mail sent before the invitation commits, and the link it holds enrolling the person as the
+// role invited; who invites whom; an earlier invitation to the address replaced; a member's address, a person who
+// may not be invited, and the counts, each answered alike; and what is refused. No line of the log holds the
+// address or the link. The passes are planted in the database, and the mail is recorded, never sent.
 [Collection(DatabaseCollection.Name)]
 public sealed partial class InviteMemberApiTests(TestCluster cluster)
 {
@@ -51,7 +48,6 @@ public sealed partial class InviteMemberApiTests(TestCluster cluster)
         await hand.RunAsync(sql, Cancel, parameters);
     }
 
-    /// <summary>A pass planted in the database, the account's or a team's: the token the page would hold.</summary>
     private async Task<string> PlantedPassAsync(Guid user, Guid? team)
     {
         var pass = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
@@ -67,7 +63,6 @@ public sealed partial class InviteMemberApiTests(TestCluster cluster)
     private Task<Guid> PersonOfAsync(Guid membership) =>
         Look<Guid>("select person_id from team.membership where id = @membership", ("membership", membership));
 
-    /// <summary>An invitation planted in the team, pending, made by <paramref name="by"/>, to the address, as the role: its id.</summary>
     private async Task<Guid> PlantedInvitationAsync(Guid team, string address, string role, Guid by, string made = "0 hours")
     {
         var id = Guid.CreateVersion7();
@@ -87,7 +82,6 @@ public sealed partial class InviteMemberApiTests(TestCluster cluster)
         return id;
     }
 
-    /// <summary>The team's invitations to the address, oldest first: role, person's name, who invited, pending or not.</summary>
     private Task<string> InvitationsToAsync(Guid team, string address) =>
         Look<string>(
             """
@@ -101,7 +95,6 @@ public sealed partial class InviteMemberApiTests(TestCluster cluster)
             ("address", address)
         );
 
-    /// <summary>The team's audit rows of invitations, oldest first.</summary>
     private Task<string> AuditsAsync(Guid team) =>
         Look<string>(
             """
@@ -111,10 +104,8 @@ public sealed partial class InviteMemberApiTests(TestCluster cluster)
             ("team", team)
         );
 
-    /// <summary>The link a mail holds.</summary>
     private static InvitationLink LinkOf(OutgoingMail mail) => InvitationLink.FromFragment(LinkInText().Match(mail.Text).Groups[1].Value)!;
 
-    /// <summary>No line of the log since <paramref name="mark"/> holds any of <paramref name="secrets"/>.</summary>
     private static void NoneLogged(SignInSite site, int mark, params string[] secrets)
     {
         foreach (var line in site.Log.Since(mark))
@@ -126,15 +117,6 @@ public sealed partial class InviteMemberApiTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// The owner invites a new person as a driver, the address given in another case. The mail is
-    /// sent while the invitation is not yet committed, to the address as an account keeps it,
-    /// naming the team, the person, the inviter and the role, with the link to the web app. The
-    /// invitation names the new person and the owner's person as who invited, for 7 days, with the
-    /// team's audit row (its role and person, not its address). The log holds neither the address
-    /// nor the link. The link, opened and accepted through the invitation's routes, makes the
-    /// person a driver of the team.
-    /// </summary>
     [Fact]
     public async Task AnInvitationIsMailedBeforeItCommitsAndItsLinkMakesADriver()
     {
@@ -196,13 +178,6 @@ public sealed partial class InviteMemberApiTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// The two marks asked on the page (#433, rulings 95, 96 and 103): an engineer invites a
-    /// driver scoped and says a parent or guardian has agreed; the invitation is scoped, its
-    /// consent confirmed then, and its audit row says both. The link, accepted by someone of 14,
-    /// makes a scoped driver whose membership carries the consent and, as who confirmed it, the
-    /// engineer's person. An invitation with neither mark carries neither.
-    /// </summary>
     [Fact]
     public async Task AScopedInvitationWithAGuardiansConsentMakesAScopedMemberOf14()
     {
@@ -266,11 +241,6 @@ public sealed partial class InviteMemberApiTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// A scoped member invites scoped members alone (#433, ruling 96): a scoped engineer's
-    /// invitation not marked scoped is refused with the one answer, writing and mailing nothing;
-    /// marked, it is made scoped. The members page tells the engineer they are scoped.
-    /// </summary>
     [Fact]
     public async Task AScopedMembersInvitationIsScopedOrRefused()
     {
@@ -300,7 +270,6 @@ public sealed partial class InviteMemberApiTests(TestCluster cluster)
         Assert.True(await Look<bool>("select scoped from team.invitation where email = 'kit@example.com'"));
     }
 
-    /// <summary>The mail, word for word, for each role a member is invited to; the owner's role is no member's to be mailed.</summary>
     [Fact]
     public void TheMailNamesTheInviterTheTeamAndTheRole()
     {
@@ -335,12 +304,6 @@ public sealed partial class InviteMemberApiTests(TestCluster cluster)
         Assert.Throws<ArgumentException>(() => MemberInvitationMail.Compose(Deployment.Staging, "dee@example.com", "Alpha Racing", "Dee Driver", "Ada Owner", "owner", link));
     }
 
-    /// <summary>
-    /// No name reaches a header: the subject is the constant and the sender the environment's,
-    /// whatever the names (one beyond ASCII among them, which a header would refuse), and the
-    /// recipient is the one address. A name that would break a line is refused in each of the three
-    /// places a name goes, and so is an address that is more than one plain address.
-    /// </summary>
     [Fact]
     public void NoNameReachesAHeaderAndALineBreakIsRefused()
     {
@@ -366,11 +329,6 @@ public sealed partial class InviteMemberApiTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// Each stored name that could be read as an address or a link is left out of the mail alone,
-    /// with words in its place, and named for the log; a name that would break a line is still
-    /// refused, the composer's last guard.
-    /// </summary>
     [Fact]
     public void EachStoredNameThatCouldBeALinkIsLeftOutAlone()
     {
@@ -401,13 +359,6 @@ public sealed partial class InviteMemberApiTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// A mail that cannot be sent, or is not sent within <see cref="Invitations.SendBudget"/> (given
-    /// up at it and not a tick before): the answer is 503, and nothing is left, neither the
-    /// invitation, nor its person, nor its audit row, and the earlier invitation to the address it
-    /// replaced is pending still, with no audit row of its revocation. Asked again where the mail
-    /// is sent, it is made, and the earlier one revoked.
-    /// </summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -459,13 +410,6 @@ public sealed partial class InviteMemberApiTests(TestCluster cluster)
         Assert.StartsWith($"person {alpha.Person}: invitation revoked {earlier}, role viewer; person {alpha.Person}: invitation made ", await AuditsAsync(alpha.Team), StringComparison.Ordinal);
     }
 
-    /// <summary>
-    /// Who invites whom (#433, rulings 93 and 102): the owner and an admin invite an admin, an
-    /// engineer, a driver or a viewer; an engineer, a driver or a viewer; a driver and a viewer
-    /// invite nobody. No one is invited to be the owner, nor to a role there is not. Each refusal
-    /// is the one answer, and writes nothing. (The invitations made are moved to the day before,
-    /// so that no count is reached.)
-    /// </summary>
     [Fact]
     public async Task EachRoleInvitesTheRolesItMay()
     {
@@ -530,13 +474,6 @@ public sealed partial class InviteMemberApiTests(TestCluster cluster)
         Assert.Equal(10L, await Look<long>("select count(*) from team.audit_outbox where team_id = @team and action = 'invitation made'", ("team", alpha.Team)));
     }
 
-    /// <summary>
-    /// An earlier pending invitation of the team to the address is replaced where the member who
-    /// invites may revoke it (as <see cref="SignInDatabase.MayRevoke"/> says): an engineer replaces
-    /// their own, the owner an engineer's, each revocation with its audit row. One the engineer may
-    /// not revoke (the owner's) is not replaced: the answer is the one "not now", and nothing is
-    /// written. The link of a replaced invitation opens nothing.
-    /// </summary>
     [Fact]
     public async Task AnEarlierInvitationIsReplacedWhereTheInviterMayRevokeIt()
     {
@@ -580,12 +517,6 @@ public sealed partial class InviteMemberApiTests(TestCluster cluster)
         Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), ((await site.OpenAsync(first)).Status, (await site.OpenAsync(first)).Body));
     }
 
-    /// <summary>
-    /// An address that an account with a membership of the team has is not invited, whatever its
-    /// case: the owner's, a driver's, and one whose membership has ended. The answer is the one
-    /// "not now", and nothing is written or mailed. An address an account has with a membership of
-    /// another team only is invited.
-    /// </summary>
     [Fact]
     public async Task AMembersAddressIsNotInvited()
     {
@@ -619,13 +550,6 @@ public sealed partial class InviteMemberApiTests(TestCluster cluster)
         _ = bravo;
     }
 
-    /// <summary>
-    /// One of the team's people is invited again by their id: one with no membership and no
-    /// pending invitation. The invitation names them, no person is made, and its link, accepted,
-    /// makes that person a member. The same person again
-    /// (now invited), a removed person, a member's person and the other team's person are each the
-    /// one "not now", and nothing is written.
-    /// </summary>
     [Fact]
     public async Task OneOfTheTeamsPeopleIsInvitedWhereTheyMayBe()
     {
@@ -667,19 +591,12 @@ public sealed partial class InviteMemberApiTests(TestCluster cluster)
         Assert.Equal(people, await Look<long>("select count(*) from team.person"));
         Assert.Equal(0L, await Look<long>("select count(*) from team.invitation where email like 'other%'"));
 
-        // The link, opened and accepted through the invitation's routes, makes the same person a driver.
         var link = LinkOf(Assert.Single(mail.Sent));
         var opened = await site.OpenAsync(link);
         Assert.Equal(HttpStatusCode.OK, (await site.AcceptAsync(link, opened.Ceremony, new SoftAuthenticator().Register(opened.Options, SignInSite.Origin), World.Adult)).Status);
         Assert.Equal("driver", await Look<string>("select role from team.membership where team_id = @team and person_id = @person", ("team", alpha.Team), ("person", former)));
     }
 
-    /// <summary>
-    /// Names stored before a name that could be read as an address or a link was refused, which
-    /// nothing renames: the team's, the inviter's, and that of one of the team's people invited
-    /// again. Each is left out of the mail with words in its place, and the invitation is still made
-    /// and sent; the log says which were left out, and never the names or the address.
-    /// </summary>
     [Fact]
     public async Task StoredNamesThatCouldBeLinksAreLeftOutAndTheInvitationGoes()
     {
@@ -714,11 +631,6 @@ public sealed partial class InviteMemberApiTests(TestCluster cluster)
         Assert.Equal($"driver Fay https://example.net by {alpha.Person}, pending", await InvitationsToAsync(alpha.Team, "fay@example.com"));
     }
 
-    /// <summary>
-    /// An invitation this step makes to the address of an account that is a member of another team
-    /// (#433, ruling 97) is opened as one an account has, and accepted with that account's own
-    /// passkey: the account joins as the person and the role invited, and no account is made.
-    /// </summary>
     [Fact]
     public async Task AnInvitationToAnotherTeamsAccountIsAcceptedWithItsOwnPasskey()
     {
@@ -760,7 +672,6 @@ public sealed partial class InviteMemberApiTests(TestCluster cluster)
         Assert.Equal((HttpStatusCode.OK, bravo.Team), (accepted.Status, accepted.Json.GetProperty("team").GetGuid()));
 
         Assert.Equal(accounts, await Look<long>("select count(*) from account.user_account"));
-        // The membership is the invitation's person, as its role.
         Assert.Equal(
             "engineer",
             await Look<string>(
@@ -787,13 +698,6 @@ public sealed partial class InviteMemberApiTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// What is refused, with the one answer, writing and mailing nothing: a reader who is a driver
-    /// or a viewer, or whose pass is the account's and not a team's; a request that names both a
-    /// new person and one of the team's, or neither; a name that cannot be one; an address that is
-    /// not plain; an admin scoped (ruling 103); and a request that names what is not the page's to
-    /// say, a team or who invited.
-    /// </summary>
     [Fact]
     public async Task WhatMayNotBeAskedIsRefusedAlike()
     {
@@ -850,13 +754,6 @@ public sealed partial class InviteMemberApiTests(TestCluster cluster)
         Assert.Empty(mail.Sent);
     }
 
-    /// <summary>
-    /// The counts of staging (#433, ruling 98), each answered with the one "not now", which says
-    /// nothing of which count or of another team, and nothing written or mailed: the environment's
-    /// day, which another team's invitations and make-team's fill; and an address's 24 hours, which
-    /// another team's invitations to it fill, one of them revoked and keeping its address. Moved to
-    /// the day before, the environment's invitations no longer count.
-    /// </summary>
     [Fact]
     public async Task StagingsCountsAnswerNotNowAndNameNoTeam()
     {
@@ -866,7 +763,6 @@ public sealed partial class InviteMemberApiTests(TestCluster cluster)
         var mail = new RecordingMail();
         await using var site = new SignInSite(cluster, mail: mail);
         var pass = await PlantedPassAsync(alpha.User, alpha.Team);
-        // Two made by make-team, and four of bravo's: six, staging's day.
         for (var i = 0; i < MailDay.Staging.Invitations - 2; i++)
         {
             await PlantedInvitationAsync(bravo.Team, $"bravo{i}@example.com", "viewer", bravo.Person);

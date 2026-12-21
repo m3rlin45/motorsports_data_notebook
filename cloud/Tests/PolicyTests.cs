@@ -6,12 +6,6 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The policy script on a real PostgreSQL 18 (#443 K10.2): what the first deploy of the first
-/// tables says and makes, what it puts back when a hand changed a grant, a policy, a function or
-/// a trigger between deploys (the guard, under the recorded script), and what a release that
-/// changes a function does (the migration, under a new one).
-/// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class PolicyTests(TestCluster cluster)
 {
@@ -30,7 +24,6 @@ public sealed class PolicyTests(TestCluster cluster)
 
     private static readonly IReadOnlyList<Rule> Script = Policies.Script();
 
-    /// <summary>A run of the guard: whether it passed, and what it said after what it found.</summary>
     private async Task<(bool Passed, List<string> Lines)> RunGuard(string database = TestCluster.Database)
     {
         var said = new List<string>();
@@ -47,10 +40,6 @@ public sealed class PolicyTests(TestCluster cluster)
         return said;
     }
 
-    /// <summary>
-    /// What a deploy that finds everything in place says, from the guard and from the migration:
-    /// of the shipped files, or of the files given.
-    /// </summary>
     private async Task NothingToChange(IReadOnlyList<MigrationFile>? files = null)
     {
         await GuardFindsNothingToChange();
@@ -76,7 +65,6 @@ public sealed class PolicyTests(TestCluster cluster)
         );
     }
 
-    /// <summary>The rule of the script a line was said by: its position in the script.</summary>
     private static int RuleOf(string line)
     {
         var found = Script
@@ -89,11 +77,6 @@ public sealed class PolicyTests(TestCluster cluster)
 
     private static int RuleNamed(string what) => Script.Select(rule => rule.What).ToList().IndexOf(what);
 
-    /// <summary>
-    /// What the first deploy of the shipped files says: the first pass before the files, each in
-    /// the script's order, with nothing taken away; the files; the second pass, which gives the
-    /// new tables everything; and a count that is the lines said.
-    /// </summary>
     private static void AssertTheFirstDeployOfTheTables(List<string> lines, string[] firstPass, string[] teamTables)
     {
         var shipped = MigrationFile.Shipped();
@@ -114,7 +97,6 @@ public sealed class PolicyTests(TestCluster cluster)
             lines[made..]
         );
 
-        // Nothing is taken away from a database that had nothing to take.
         Assert.DoesNotContain(lines, line => line.Contains(": drop ", StringComparison.Ordinal) || line.Contains(": revoke ", StringComparison.Ordinal));
 
         // The second pass in the script's order, and nothing of the first: row-level security
@@ -170,7 +152,6 @@ public sealed class PolicyTests(TestCluster cluster)
         );
     }
 
-    /// <summary>Who may run the support reader's two functions (#434 B9).</summary>
     private static readonly string[] SupportMayRun =
     [
         "each role runs the functions of guard_owner's that name it: grant execute on function "
@@ -181,7 +162,6 @@ public sealed class PolicyTests(TestCluster cluster)
     private const string SupportUsesTeam =
         "each role that works in a schema of migrator's may use it: grant usage on schema team to support_role";
 
-    /// <summary>The rights of 0011 and 0012 (<see cref="OperatorAccountsTaken"/>): the role, the right, the table of `operator`.</summary>
     private static readonly (string, string, string)[] OperatorGrants =
     [
         ("master_role", "select", "operator_account"),
@@ -231,12 +211,6 @@ public sealed class PolicyTests(TestCluster cluster)
         ("guard_owner", "delete", "operator_enrolment"),
     ];
 
-    /// <summary>
-    /// What 0011 and 0012 add to a deploy (slice 8, pieces B2 and C): the files, the master tool's
-    /// rights on its five tables, then the rights on the operator's actions, the master tool's and
-    /// the operator-action command's, in the policy script's order. The stack below it (0008 to
-    /// 0010) adds its own lines between 0007's and these.
-    /// </summary>
     private static readonly string[] OperatorAccountsTaken =
     [
         "Applying 0011_operator_accounts.",
@@ -248,7 +222,6 @@ public sealed class PolicyTests(TestCluster cluster)
         ),
     ];
 
-    /// <summary>Every row, less 0011's and 0012's tables, which a deploy that applies them makes empty.</summary>
     private static string OperatorAccountsAside(string rows) =>
         string.Join(
             '\n',
@@ -265,21 +238,17 @@ public sealed class PolicyTests(TestCluster cluster)
     private const string SupportUsesGuard =
         "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to support_role";
 
-    /// <summary>The job runner's way to the deletion of the operator's records past their ages (#674): the guard's schema, and the function.</summary>
     private const string SystemUsesGuard =
         "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to system_role";
     private const string SystemMayRun =
         "each role runs the functions of guard_owner's that name it: grant execute on function guard.operator_forget() to system_role";
 
-    /// <summary>The job runner's right to run the deletion of the support reader's entries past their 180 days (#678).</summary>
     private const string SystemMayRunSupport =
         "each role runs the functions of guard_owner's that name it: grant execute on function guard.support_forget() to system_role";
 
-    /// <summary>The guard's right to delete the support reader's entries, which only that function uses.</summary>
     private const string GuardDeletesEntries =
         "guard_owner may delete on operator.support_entry: grant delete on operator.support_entry to guard_owner";
 
-    /// <summary>The job runner's deletion of sign-ins ended over 30 days ago (#615): the two times it tests, and the delete, which the trigger on the table bounds.</summary>
     private static readonly string[] SystemDeletesSignIns =
     [
         "system_role may select the column revoked_at on account.sign_in: grant select (revoked_at) on account.sign_in to system_role",
@@ -287,7 +256,6 @@ public sealed class PolicyTests(TestCluster cluster)
         "system_role may delete on account.sign_in: grant delete on account.sign_in to system_role",
     ];
 
-    /// <summary>The functions as the first pass makes them, and the rights to run them.</summary>
     private static readonly string[] FunctionsMade =
     [
         "a function migrator makes can be run by nobody until it says who: "
@@ -304,7 +272,6 @@ public sealed class PolicyTests(TestCluster cluster)
         SystemMayRunSupport,
     ];
 
-    /// <summary>Who may ask the name of the team entered: the web server's role.</summary>
     private const string TeamNameMayRun =
         "each role runs the functions of guard_owner's that name it: grant execute on function guard.team_name() to team_role";
 
@@ -350,15 +317,6 @@ public sealed class PolicyTests(TestCluster cluster)
         await NothingToChange();
     }
 
-    /// <summary>
-    /// The database dropped and made again on an instance that keeps its roles and logins (#433,
-    /// ruling 80: staging's may be reset while it holds no real account). Every record of a run
-    /// is a table in the database (the roles script's in <c>setup</c>, the policy script's and
-    /// the files' in <c>operator</c>), so the guard finds both scripts new, makes again only what
-    /// lives in a database (the schemas, who may connect) and leaves the roles, their memberships
-    /// and the logins' limits as the instance kept them; the migration is a new instance's, line
-    /// for line; and the next deploy changes nothing.
-    /// </summary>
     [Fact]
     public async Task ADatabaseDroppedAndMadeAgainUnderKeptRolesIsRebuiltInOneDeploy()
     {
@@ -409,18 +367,6 @@ public sealed class PolicyTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// A rehearsal of a release from empty in a second database of the same instance, as
-    /// staging's run makes one (#645): the guard and the migration on a database made empty for
-    /// them, beside the real one, which is then dropped. Roles, their memberships and the logins'
-    /// limits belong to the instance, so the rehearsal makes only what lives in a database (the
-    /// schemas, who may connect) and migrates as a new instance does, line for line; and the real
-    /// database's next deploy finds nothing to change, while the rehearsal's is there and after
-    /// it is gone. Every login may connect to the rehearsal, the job runner's too, as the guard
-    /// grants on a new instance: those rights are the rehearsal database's own and go with it.
-    /// The real database's rights are the same while the rehearsal is there, and what the instance
-    /// holds of who may do what is the same after the drop as before the rehearsal.
-    /// </summary>
     [Fact]
     public async Task ARehearsalFromEmptyInASecondDatabaseLeavesTheRealOneAsItWas()
     {
@@ -477,9 +423,6 @@ public sealed class PolicyTests(TestCluster cluster)
         await NothingToChange();
         Assert.Equal(before, await Rights());
 
-        // Who may do what on the instance: each database's own rights; every right, ownership
-        // and default right any database records against a role (pg_shdepend, which drop
-        // database clears of that database's); the memberships, and the logins' limits.
         async Task<string[]> Rights() =>
             await look.ScalarAsync<string[]>(
                 """
@@ -505,12 +448,6 @@ public sealed class PolicyTests(TestCluster cluster)
             );
     }
 
-    /// <summary>
-    /// An instance that the release before the first table left at version 0, with that
-    /// release's scripts recorded (813262838: who may use each schema, and nothing else; no
-    /// support role), takes every table in one deploy. That release's state is made by a run of
-    /// this one with nothing to apply, less what the earlier scripts never made.
-    /// </summary>
     [Fact]
     public async Task AnInstanceAtVersionZeroUnderTheEarlierScriptTakesTheFirstTablesInOneDeploy()
     {
@@ -574,23 +511,15 @@ public sealed class PolicyTests(TestCluster cluster)
         await NothingToChange();
     }
 
-    /// <summary>When the support reader's login is made, against the deploy that brings stage 3.</summary>
     public enum ReaderMade
     {
-        /// <summary>Not at all: production's and staging's state until the owner's step by hand.</summary>
         Never,
 
-        /// <summary>Before the deploy that brings the new scripts: dressing it is the release's.</summary>
         WithTheRelease,
 
-        /// <summary>After it, under the scripts the database recorded: dressing it is a hand's.</summary>
         AfterTheRelease,
     }
 
-    /// <summary>
-    /// What the guard says as it dresses the reader's login, as Cloud SQL's API leaves one. The
-    /// login connects through Cloud SQL's role for people, which the release gives that right.
-    /// </summary>
     private static readonly string[] ReaderDressed =
     [
         $"each login can become its role, and inherits nothing from it: grant {Roles.Support} to \"{TestCluster.Reader}\" "
@@ -604,16 +533,6 @@ public sealed class PolicyTests(TestCluster cluster)
     private static readonly string ReaderNoInherit =
         $"no login but the setup's inherits from a role it is given: alter role \"{TestCluster.Reader}\" noinherit";
 
-    /// <summary>
-    /// Staging's path to the support reader (#434 B9, step 3), with that release's two files: the
-    /// instance as master b76189a59411 left it (version 1, that release's two scripts recorded, no
-    /// support role, the services' limits 8) takes the support role, 0002 and every new rule in
-    /// one deploy, and the next deploy changes nothing. That state is made by a deploy of this
-    /// release with the first file only, less what b76189a59411 never made. The reader's login is
-    /// made by hand at one of three moments: never, before the deploy (its dressing is the
-    /// release's, and the run goes on), or after it (the guard dresses it, says a hand did it, and
-    /// stops the run once).
-    /// </summary>
     [Theory]
     [InlineData(ReaderMade.Never)]
     [InlineData(ReaderMade.WithTheRelease)]
@@ -672,7 +591,6 @@ public sealed class PolicyTests(TestCluster cluster)
         var guard = await RunGuard();
 
         Assert.True(guard.Passed);
-        // The services keep b76189a59411's limits (ConnectionBudget).
         string[] roles = made == ReaderMade.WithTheRelease
             ? [$"each role exists: create role {Roles.Support} nologin noinherit", ReaderDressed[0], PeopleConnect, ReaderDressed[1], ReaderNoInherit]
             : [$"each role exists: create role {Roles.Support} nologin noinherit", PeopleConnect];
@@ -757,24 +675,9 @@ public sealed class PolicyTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// Every right on a table of ours, and on each of its columns, as one line each: to see that a
-    /// release changes none on the tables it found.
-    /// </summary>
-    /// <summary>
-    /// Rights as <see cref="RightsOn"/> reads them, less the column a person's support person (0008)
-    /// adds, which the policy script gives the web server to write as the rest of a person: to hold
-    /// the rights after a deploy that takes 0008 to those before it.
-    /// </summary>
     private static string BeforeTheSupportPerson(string rights) =>
         string.Join("\n", rights.Split('\n').Where(line => !line.StartsWith("team.person (support_person_id): ", StringComparison.Ordinal)));
 
-    /// <summary>
-    /// Rights as <see cref="RightsOn"/> reads them, less the master tool's read of the support list
-    /// (0012, <see cref="MasterReadsSupportList"/>), which must be there, as that one right alone:
-    /// to hold the rights after a deploy that takes 0012 to those before it, every other role's on
-    /// the table included.
-    /// </summary>
     private static string BeforeTheMasterReadsTheSupportList(string rights)
     {
         const string Table = "operator.support_person: ";
@@ -785,7 +688,6 @@ public sealed class PolicyTests(TestCluster cluster)
         return rights.Replace(line, Table + "{" + string.Join(",", items.Where(item => item != read)) + "}", StringComparison.Ordinal);
     }
 
-    /// <summary>The columns added to existing tables, omitted when comparing rows across an upgrade.</summary>
     private static readonly Dictionary<string, string[]> AddedByLaterFiles = new()
     {
         ["team.person"] = ["support_person_id"],
@@ -813,15 +715,6 @@ public sealed class PolicyTests(TestCluster cluster)
             ("tables", tables)
         );
 
-    /// <summary>
-    /// Staging's path to slice 4's tables (#434 B2): the instance as master 5214b593719c left it
-    /// (version 2, its two scripts recorded; the roles script is this release's too) takes 0003 in
-    /// one deploy. The policy script's first pass says nothing (none of its new lines is on a
-    /// table that is there yet, and the web server's reading of the tables that are is the same
-    /// right under a new line), its second gives the new tables theirs, the rights on the tables
-    /// it found are as they were, and the next deploy changes nothing. That state is made by a
-    /// deploy of this release with the first two files, under the recorded hash of master's.
-    /// </summary>
     [Fact]
     public async Task AnInstanceAtTheSupportReaderTakesTheEnrolmentTablesInOneDeploy()
     {
@@ -878,7 +771,6 @@ public sealed class PolicyTests(TestCluster cluster)
         await NothingToChange(three);
     }
 
-    /// <summary>What the policy script's second pass gives the tables of 0003, in the script's order.</summary>
     private static readonly string[] ThirdFileGiven =
     [
         "row-level security is on on every team table: alter table team.invitation enable row level security",
@@ -939,15 +831,6 @@ public sealed class PolicyTests(TestCluster cluster)
         ),
     ];
 
-    /// <summary>
-    /// Staging's path to recovery by email (#434, slice 5): the instance as master fa7961fcc8e6
-    /// left it (version 3, its policy script recorded, which gave the sign-in service no delete on
-    /// passkeys or passes) takes 0004 in one deploy. The policy script's first pass gives the two
-    /// deletes on tables that are there, its second gives the recovery table its rights, the other
-    /// rights on the tables it found are as they were, and the next deploy changes nothing. That
-    /// state is made by a deploy of this release with the first three files, less the two deletes,
-    /// under the recorded hash of master's.
-    /// </summary>
     [Fact]
     public async Task AnInstanceAtTheEnrolmentTablesTakesRecoveryInOneDeploy()
     {
@@ -1008,15 +891,6 @@ public sealed class PolicyTests(TestCluster cluster)
         await NothingToChange(four);
     }
 
-    /// <summary>
-    /// Staging's path to a change of address (#434, slice 5): the instance as master d72f04866978
-    /// left it (version 4, its policy script recorded, which gave the sign-in service no read of
-    /// an account's security events) takes 0005 in one deploy. The policy script's first pass
-    /// gives the read on the table that is there, its second gives the table of changes its
-    /// rights, the other rights on the tables it found are as they were, and the next deploy
-    /// changes nothing. That state is made by a deploy of this release with the first four files,
-    /// less the read, under the recorded hash of master's.
-    /// </summary>
     [Fact]
     public async Task AnInstanceAtRecoveryTakesTheChangeOfAddressInOneDeploy()
     {
@@ -1077,18 +951,6 @@ public sealed class PolicyTests(TestCluster cluster)
         await NothingToChange(five);
     }
 
-    /// <summary>
-    /// Staging's path to slice 6's tables (#434 B1, B4, B7, B8): the instance as master
-    /// 154c2d23bb7d left it (version 5, its policy script recorded, which gave the sign-in service
-    /// the update of an account's every column) takes 0006, 0007, the support list (0008), the passkeys' names (0009) and the team's mark (0010) in one deploy, holding what staging
-    /// holds: an account in a team, a team with no member, and a pending invitation. The policy
-    /// script's first pass writes the membership audit trigger's new body, takes the update of the
-    /// whole account back and gives the two columns that master's statements write; its second gives the new columns their rights; the other
-    /// rights on the tables it found are as they were; no row is changed, and every new column of
-    /// every row is empty; the sign-in service's statements are each planned under its role and
-    /// its flows run; and the next deploy changes nothing. That state is made by
-    /// <see cref="AtTheChangeOfAddressAsync"/>.
-    /// </summary>
     [Fact]
     public async Task AnInstanceAtTheChangeOfAddressTakesTheMembersTablesInOneDeploy()
     {
@@ -1185,8 +1047,6 @@ public sealed class PolicyTests(TestCluster cluster)
             ],
             lines
         );
-        // A membership's consent columns, which 0006 adds, are given to the sign-in service to
-        // write by a right on each; every other right is as it was.
         Assert.Equal(
             rightsBefore,
             string.Join(
@@ -1214,9 +1074,6 @@ public sealed class PolicyTests(TestCluster cluster)
             )
         );
 
-        // The sign-in service as it is, on the new schema: every statement planned under its role,
-        // and its flows (a team made and joined, and signed in; a change of address and a
-        // recovery, which hold the account's row) run.
         Assert.Empty(await MembersTablesTests.RefusedToTheSignInServiceAsync(cluster, Cancel));
         await World.MakeTeamAsync(cluster, "delta", Cancel);
         await World.ChangeAddressAsync(cluster, alpha, "owner@alpha.example.com", Cancel);
@@ -1224,14 +1081,6 @@ public sealed class PolicyTests(TestCluster cluster)
         await NothingToChange();
     }
 
-    /// <summary>
-    /// The files up to the members tables (0006), deployed as the release before this one runs
-    /// them, with the rows that release writes and the ones its tables allow: an owner, a member
-    /// made an admin by a change of role, an admin's invitation pending, and a driver's
-    /// membership and invitation scoped (none of which that release makes, but 0006 allows them).
-    /// And the rights that release's script gives and this one's does not: the sign-in service's
-    /// update of an account's birth date and of its country.
-    /// </summary>
     private async Task<(TeamOf Alpha, Guid Admin)> AtTheMembersTablesAsync()
     {
         await cluster.ResetAsync(Cancel);
@@ -1308,13 +1157,6 @@ public sealed class PolicyTests(TestCluster cluster)
         return string.Join("\n", rows);
     }
 
-    /// <summary>
-    /// An admin is never scoped (0007; #433, ruling 103): an instance at the members tables,
-    /// holding rows of the release before, takes it (and the support list after it, which it
-    /// leaves empty) in one deploy that changes no row and no right on a team table (of the account's, see the test after this one), after which a scoped admin is refused on either table and the next deploy changes
-    /// nothing. The release before writes no scoped admin: its change of role unscopes the member
-    /// it makes an admin, and it makes no scoped invitation.
-    /// </summary>
     [Fact]
     public async Task AnInstanceAtTheMembersTablesTakesTheAdminsCheckInOneDeploy()
     {
@@ -1362,13 +1204,6 @@ public sealed class PolicyTests(TestCluster cluster)
         await NothingToChange();
     }
 
-    /// <summary>
-    /// What a deploy from the members tables says once it has taken back the release before's
-    /// update of a birth date and of a country: 0007, then the support list (#434 B9) and its rights,
-    /// and a person's support person (0008), the web server's to write as the rest of a person,
-    /// a passkey's name (0009), the sign-in service's to write; then the master tool's operator
-    /// accounts (0011) and its rights on them.
-    /// </summary>
     private static readonly string[] TheSupportListTaken =
     [
         "Applying 0007_admin_unscoped.",
@@ -1391,16 +1226,6 @@ public sealed class PolicyTests(TestCluster cluster)
         CurrentVersionReached,
     ];
 
-    /// <summary>
-    /// Staging's path to the job runner (#434 B8): the instance as the release before it left it
-    /// (version 8, its two scripts recorded, no job runner's role, its login as Cloud SQL's API
-    /// makes it, rows in the tables) takes the runner's role and its rights in one deploy, with no
-    /// file to apply: the guard makes the role and dresses the login, the policy script gives the
-    /// role the account schema and its rights on the tables there, no row and no other right is
-    /// changed, the catalog test passes, and the next deploy changes nothing. That state is made
-    /// by a deploy of this release less what the release before never made. (The tests of the
-    /// earlier instances above find the role as this release makes it.)
-    /// </summary>
     [Fact]
     public async Task AnInstanceWithTheSupportListTakesTheJobRunnerInOneDeploy()
     {
@@ -1502,14 +1327,6 @@ public sealed class PolicyTests(TestCluster cluster)
         await NothingToChange();
     }
 
-    /// <summary>
-    /// The bounds of the job runner's deletes: an instance as the sweep left it, which takes those
-    /// of ceremonies, passes and codes (#702), and one with those, which takes those of recoveries,
-    /// changes of address and sign-ins' last uses (#709). With an account signed in and a row of
-    /// its own in each table, it takes the triggers' functions and the triggers in one deploy that
-    /// changes no row and no right of any role, and the next deploy changes nothing. That state is
-    /// made by a deploy of this release, less what the bounds add.
-    /// </summary>
     [Theory]
     [InlineData("webauthn_ceremony page_pass auth_code")]
     [InlineData("recovery address_change sign_in_use")]
@@ -1582,13 +1399,6 @@ public sealed class PolicyTests(TestCluster cluster)
         await NothingToChange();
     }
 
-    /// <summary>
-    /// A policy that waits for a column a later file adds (<see cref="TablePolicy.Later"/>) waits
-    /// only until the database is at that file: there, a column it names that is not there (here
-    /// dropped by hand, with the policies that named it, as a misnamed one would be) is the
-    /// migration's finding, and the deploy changes nothing, where the policy script alone would
-    /// leave the table without the policies.
-    /// </summary>
     [Fact]
     public async Task APolicyHeldBackPastItsFileIsAFinding()
     {
@@ -1611,13 +1421,6 @@ public sealed class PolicyTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// The job runner's clearing of closed invitations' addresses: an instance as the sweep left it
-    /// (the job runner's role and grants, the policy script of 9ca46aff97f4 recorded), holding
-    /// teams, takes the clearing's rights and policies in one deploy that changes no row and no
-    /// right of any other role, and the next deploy changes nothing. That state is made by a deploy
-    /// of this release, less what the clearing adds.
-    /// </summary>
     [Fact]
     public async Task AnInstanceWithTheSweepTakesTheClearingInOneDeploy()
     {
@@ -1679,16 +1482,6 @@ public sealed class PolicyTests(TestCluster cluster)
         await NothingToChange();
     }
 
-    /// <summary>
-    /// The job runner's deletion of the operator's records past their ages (#674): an instance as
-    /// the operator's actions left it (the policy script of the release before recorded, no such
-    /// function, the runner given nothing in the guard's schema, the guard's owner nothing on the
-    /// operator's records), holding an operator, a session and an action, takes the function, the
-    /// runner's right to run it and the guard's rights to read the times and delete in one deploy
-    /// that changes no row and no right of any role on a table but the guard's owner's, and the
-    /// next deploy changes nothing. That state is made by a deploy of this release, less what the
-    /// deletion adds.
-    /// </summary>
     [Fact]
     public async Task AnInstanceWithTheOperatorsActionsTakesTheDeletionOfOldRecordsInOneDeploy()
     {
@@ -1760,13 +1553,6 @@ public sealed class PolicyTests(TestCluster cluster)
         await NothingToChange();
     }
 
-    /// <summary>
-    /// The job runner's deletion of audit entries past their 180 days: an instance as the clearing
-    /// left it (the policy script of the release before recorded), holding teams and their audit
-    /// entries, takes the deletion's rights and policies in one deploy that changes no row and no
-    /// right of any other role, and the next deploy changes nothing. That state is made by a deploy
-    /// of this release, less what the deletion adds.
-    /// </summary>
     [Fact]
     public async Task AnInstanceWithTheClearingTakesTheDeletionOfOldAuditEntriesInOneDeploy()
     {
@@ -1823,15 +1609,6 @@ public sealed class PolicyTests(TestCluster cluster)
         await NothingToChange();
     }
 
-    /// <summary>
-    /// The job runner's deletion of the support reader's entries past their 180 days (#678): an
-    /// instance as the deletion of old audit entries left it (the policy script of the release
-    /// before recorded, no such function, the runner given nothing in the guard's schema), holding
-    /// a team and an entry, takes the function, the runner's right to run it and the guard's right
-    /// to delete in one deploy that changes no row and no right of any role on a table but that
-    /// one of the guard's owner, and the next deploy changes nothing. That state is made by a
-    /// deploy of this release, less what the deletion adds.
-    /// </summary>
     [Fact]
     public async Task AnInstanceWithTheAuditDeletionTakesTheDeletionOfOldSupportEntriesInOneDeploy()
     {
@@ -1893,15 +1670,6 @@ public sealed class PolicyTests(TestCluster cluster)
         await NothingToChange();
     }
 
-    /// <summary>
-    /// An audit entry's time made the database's own (#643): an instance as the deletion of the
-    /// support reader's entries left it, where the web server's, the sign-in service's and the
-    /// guard's roles hold the insert of the whole outbox and the job runner reads no entry's id,
-    /// takes back each whole-table insert, gives each every column but the time, and gives the
-    /// runner the id, in one deploy that changes no row; every right on a table is then as this
-    /// release gives it, and the next deploy changes nothing. That state is made by a deploy of
-    /// this release, less what this change adds.
-    /// </summary>
     [Fact]
     public async Task AnInstanceWithTheSupportDeletionTakesTheOutboxsTimeInOneDeploy()
     {
@@ -1958,13 +1726,6 @@ public sealed class PolicyTests(TestCluster cluster)
         await NothingToChange();
     }
 
-    /// <summary>
-    /// The deletion of sign-ins ended over 30 days ago (#615): an instance as the audit entry's
-    /// time left it, with an account signed in, takes the trigger's function, the trigger, and the
-    /// job runner's right to read a sign-in's two times and to delete one, in one deploy that
-    /// changes no row and no right of any role on a table but the runner's, and the next deploy
-    /// changes nothing. That state is made by a deploy of this release, less what the deletion adds.
-    /// </summary>
     [Fact]
     public async Task AnInstanceWithTheOutboxsTimeTakesTheDeletionOfOldSignInsInOneDeploy()
     {
@@ -2017,10 +1778,6 @@ public sealed class PolicyTests(TestCluster cluster)
         await NothingToChange();
     }
 
-    /// <summary>
-    /// Every right on a table of ours and on each of its columns that a role other than the one
-    /// named holds, as one line each: to see that a release changes none but that role's.
-    /// </summary>
     private async Task<string> RightsOfOthersOn(NpgsqlDataSource look, string[] tables, string role) =>
         await look.ScalarAsync<string>(
             """
@@ -2041,16 +1798,6 @@ public sealed class PolicyTests(TestCluster cluster)
             ("role", role)
         );
 
-    /// <summary>
-    /// A passkey's name and a ceremony's account (0009) over the rows of the release before, which
-    /// staging's real accounts hold and nothing fills in: an instance at the support list (0008),
-    /// with an account whose passkey has signed in, a sign-in ceremony opened and not answered,
-    /// and a recovery opened and not finished, takes 0009 in one deploy, with the team's mark
-    /// (0010) after it, which changes no row it found (each new column empty on every row) and
-    /// gives the sign-in service the update of a passkey's name and, with 0010, of a team's status
-    /// and mark. After it the ceremonies are answered as before, a second
-    /// passkey is added and named, and the next deploy changes nothing.
-    /// </summary>
     [Fact]
     public async Task AnInstanceAtTheSupportListTakesThePasskeyNamesInOneDeploy()
     {
@@ -2160,22 +1907,12 @@ public sealed class PolicyTests(TestCluster cluster)
         await NothingToChange();
     }
 
-    /// <summary>
-    /// What a deploy says as it gives the master tool the read of the support list (0012), on a
-    /// table an instance past 0008 holds before the files run: the policy script's first pass
-    /// gives it, with the rights on the tables it finds.
-    /// </summary>
     private const string MasterReadsSupportList =
         "master_role may select on operator.support_person: grant select on operator.support_person to master_role";
 
-    /// <summary>What a deploy says as it gives the sign-in service the update of a passkey's name (0009).</summary>
     private const string LabelGiven =
         "signin_role may update the column label on account.credential: grant update (label) on account.credential to signin_role";
 
-    /// <summary>
-    /// What 0011 and 0012 add, taken away by hand: the master tool's operator accounts and the
-    /// operator's actions, which an instance of the release before does not hold.
-    /// </summary>
     private const string OperatorAccountsTakenAway =
         "drop table operator.operator_action_address, operator.operator_action; "
         + "drop table operator.operator_ceremony, operator.operator_session, operator.operator_enrolment, operator.operator_credential, operator.operator_account;";
@@ -2198,10 +1935,6 @@ public sealed class PolicyTests(TestCluster cluster)
         revoke update (status) on operator.team from {Roles.SignIn};
         """;
 
-    /// <summary>
-    /// The guard's resolve and entry as the release before wrote them: an active team alone
-    /// admitted, and no request made read-only.
-    /// </summary>
     private static string ReleaseBeforesGuard()
     {
         var resolve = Function.All.Single(function => function.Schema == Roles.GuardSchema && function.Name == "resolve").Create;
@@ -2213,11 +1946,6 @@ public sealed class PolicyTests(TestCluster cluster)
         return $"{resolveBefore};\n{enterBefore};";
     }
 
-    /// <summary>
-    /// What a deploy says as it writes the guard's status rule (ruling 109) over the release
-    /// before's: the resolve that names the statuses it admits, and the entry that makes a request
-    /// to a team that is not active read-only.
-    /// </summary>
     private static string[] GuardStatusRuleWritten =>
         [
             .. new[] { "resolve", "enter" }.Select(name =>
@@ -2225,10 +1953,8 @@ public sealed class PolicyTests(TestCluster cluster)
             ),
         ];
 
-    /// <summary>What a deploy says as it gives the sign-in service the update of a team's status, a column the registry had before 0010.</summary>
     private const string StatusGiven = "signin_role may update the column status on operator.team: grant update (status) on operator.team to signin_role";
 
-    /// <summary>What a deploy says as it makes the registry's two triggers, on the registry it finds: the one that holds the moves of a team's mark, and the one that writes their audit rows.</summary>
     private static string[] MarksHeld =>
         [
             .. new[] { "team_status_moves", "team_mark_audit" }.Select(name =>
@@ -2236,7 +1962,6 @@ public sealed class PolicyTests(TestCluster cluster)
             ),
         ];
 
-    /// <summary>What a deploy says as it writes the two functions of the registry's triggers: the moves of a mark, and their audit rows.</summary>
     private static string[] MarkFunctionsWritten =>
         [
             .. new[] { "team_status_moves", "team_mark_audit" }.Select(name =>
@@ -2244,7 +1969,6 @@ public sealed class PolicyTests(TestCluster cluster)
             ),
         ];
 
-    /// <summary>What a deploy says as it gives the sign-in service the update of the columns 0010 adds.</summary>
     private static string[] MarkColumnsGiven =>
         [
             .. new[] { "deleted_at", "purge_after", "deleted_by" }.Select(column =>
@@ -2252,16 +1976,6 @@ public sealed class PolicyTests(TestCluster cluster)
             ),
         ];
 
-    /// <summary>
-    /// A team's mark (0010; #433, rulings 107 to 109) over the rows of the release before, which
-    /// staging holds: an instance one file before it, with a team, its owner and a driver, an
-    /// invitation pending and a team suspended by hand, takes 0010 in one deploy. The policy
-    /// script's first pass makes the trigger's function, gives the sign-in service the update of a
-    /// team's status and makes the trigger on the registry it finds; its second gives the update
-    /// of the new columns; no row is changed and every new column of every row is empty; the rights
-    /// on every other table are as they were. After it a team is made, marked and restored, and
-    /// the next deploy changes nothing.
-    /// </summary>
     [Fact]
     public async Task AnInstanceOfTheReleaseBeforeTakesTheTeamMarksInOneDeploy()
     {
@@ -2297,8 +2011,6 @@ public sealed class PolicyTests(TestCluster cluster)
             """,
             Cancel
         );
-        // The support list takes the master tool's read (0012, MasterReadsSupportList) in the same
-        // deploy, and no other right changes on it: BeforeTheMasterReadsTheSupportList.
         string[] untouched = [.. found.Where(table => table != "operator.team")];
         var rights = await RightsOn(look, untouched);
         string[] held = [.. found.Where(table => table != Migrator.VersionTable && table != Migrator.PolicyTable)];
@@ -2363,7 +2075,6 @@ public sealed class PolicyTests(TestCluster cluster)
         await NothingToChange();
     }
 
-    /// <summary>What a deploy says as it takes back the release before's update of a birth date and of a country.</summary>
     private static readonly string[] BirthDateAndCountryTakenBack =
     [
         .. new[] { "birth_date", "country" }.Select(column =>
@@ -2371,7 +2082,6 @@ public sealed class PolicyTests(TestCluster cluster)
         ),
     ];
 
-    /// <summary>The columns of an account the sign-in service may change.</summary>
     private static Task<string> ChangedBySignIn(NpgsqlDataSource look) =>
         look.ScalarAsync<string>(
             $"""
@@ -2382,13 +2092,6 @@ public sealed class PolicyTests(TestCluster cluster)
             Cancel
         );
 
-    /// <summary>
-    /// The release before let the sign-in service change an account's birth date and its country;
-    /// this one does not (no step changes either once declared). An instance at the members
-    /// tables, holding both rights as that release left them, has them taken back by the deploy,
-    /// by column, which says so; the catalog test passes, the address and the time it was verified
-    /// are still the service's to change, and the next deploy changes nothing.
-    /// </summary>
     [Fact]
     public async Task TheReleaseBeforesUpdateOfABirthDateAndACountryIsTakenBack()
     {
@@ -2403,11 +2106,6 @@ public sealed class PolicyTests(TestCluster cluster)
         await NothingToChange();
     }
 
-    /// <summary>
-    /// A right on another column of an account, given by hand, is on no list and withdrawn by
-    /// none: the catalog test finds it and the deploy stops whole, the instance at version 6 with
-    /// every right as it was, the release before's two among them.
-    /// </summary>
     [Fact]
     public async Task AnotherColumnsUpdateGivenByHandStillStopsTheDeploy()
     {
@@ -2428,16 +2126,6 @@ public sealed class PolicyTests(TestCluster cluster)
         Assert.Equal("birth_date, country, email, email_verified_at, id", await ChangedBySignIn(look));
     }
 
-    /// <summary>
-    /// 0007 beside a change of role of the release before, which serves until the deploy ends,
-    /// with real concurrency in both orders. 0007 takes the invitation and then the membership. A
-    /// change of role takes the team's lock (the owner's membership) first and the invitations the
-    /// member made after it (#433, ruling 104): begun first, it holds the table the deploy waits for
-    /// and comes to wait for the one the deploy holds, and the database ends one of the two whole
-    /// (40P01); the other ends, and where the deploy was ended the next takes 0007. Begun once the
-    /// deploy waits (on a membership a transaction of the test's reads), it waits behind the deploy
-    /// and ends after it, on the new table.
-    /// </summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -2536,11 +2224,6 @@ public sealed class PolicyTests(TestCluster cluster)
         await NothingToChange();
     }
 
-    /// <summary>
-    /// A scoped admin, which the release before does not write but 0006's tables allow (by hand),
-    /// stops the deploy: 0007 fails whole and the instance stays at version 6, so the rows are
-    /// looked at and put right by hand before it is taken.
-    /// </summary>
     [Theory]
     [InlineData("update team.membership set scoped = true where id = @admin")]
     [InlineData("update team.invitation set scoped = true where role = 'admin'")]
@@ -2558,15 +2241,12 @@ public sealed class PolicyTests(TestCluster cluster)
         Assert.Equal(rows, await EveryRowAsync(look));
     }
 
-    /// <summary>
-    /// The instance as master 154c2d23bb7d left it, holding what staging holds: an account in a
-    /// team (alpha), a team whose one member has gone, with its person (bravo), and a team made
-    /// and its owner's invitation pending (charlie, with its link's hash). Made by a deploy of this
-    /// release, whose flows write none of 0006's columns, less what master never made: 0006's
-    /// columns, their checks and its indexes, its record, the narrowing, the support list and a
-    /// person's support person of a later file, and the audit trigger's body as master writes it; under the recorded hash of
-    /// master's script.
-    /// </summary>
+    // The instance as master 154c2d23bb7d left it, holding what staging holds: an account in a team (alpha), a
+    // team whose one member has gone, with its person (bravo), and a team made and its owner's invitation pending
+    // (charlie, with its link's hash). Made by a deploy of this release, whose flows write none of 0006's columns,
+    // less what master never made: 0006's columns, their checks and its indexes, its record, the narrowing, the
+    // support list and a person's support person of a later file, and the audit trigger's body as master writes
+    // it; under the recorded hash of master's script.
     private async Task<(TeamOf Alpha, TeamOf Bravo, TeamMaking.Made Charlie, byte[] CharlieLink)> AtTheChangeOfAddressAsync()
     {
         await World.DeployAsync(cluster, Cancel);
@@ -2651,15 +2331,8 @@ public sealed class PolicyTests(TestCluster cluster)
         ) as is_taken
         """;
 
-    /// <summary>One statement of the release before, with its arguments.</summary>
     private sealed record Sent(string Text, params (string Name, object Value)[] Arguments);
 
-    /// <summary>
-    /// A transaction of the release before 0006, in the order it sends its statements: an
-    /// acceptance of charlie's invitation; make-team for a new team; a pick of alpha's team by
-    /// alpha's pass; an address change asked by alpha. The statements this release changes are
-    /// sent as master's text; the rest are the same in both.
-    /// </summary>
     private static Sent[] TransactionOf(string transaction, TeamOf alpha, TeamMaking.Made charlie, byte[] link)
     {
         var (account, delta) = (Guid.CreateVersion7(), Guid.CreateVersion7());
@@ -2701,20 +2374,16 @@ public sealed class PolicyTests(TestCluster cluster)
         };
     }
 
-    /// <summary>
-    /// 0006 beside a transaction of the release before it, which serves until the deploy ends: the
-    /// transaction sends its first statement, the deploy comes to wait on a lock it took, and the
-    /// transaction goes on. 0006 alters the account, the invitation and then the membership. A pick
-    /// of a team holds the account and reads the membership after it, an address change holds the
-    /// account and reads the invitation after it, and an acceptance that starts before the deploy
-    /// reads the invitation and the account in its first statement: each ends, and the deploy after
-    /// it. make-team reads the invitation and then the account: it meets the deploy holding the
-    /// table the deploy waits for and waiting for one the deploy holds, so the database ends one of
-    /// the two whole (40P01), nothing of it is left, the other ends, and the next deploy takes 0006
-    /// and 0007.
-    /// An acceptance that starts between the deploy's first two alters can meet it in a deadlock
-    /// the same way; it is not held here.
-    /// </summary>
+    // 0006 beside a transaction of the release before it, which serves until the deploy ends: the transaction
+    // sends its first statement, the deploy comes to wait on a lock it took, and the transaction goes on. 0006
+    // alters the account, the invitation and then the membership. A pick of a team holds the account and reads the
+    // membership after it, an address change holds the account and reads the invitation after it, and an
+    // acceptance that starts before the deploy reads the invitation and the account in its first statement: each
+    // ends, and the deploy after it. make-team reads the invitation and then the account: it meets the deploy
+    // holding the table the deploy waits for and waiting for one the deploy holds, so the database ends one of the
+    // two whole (40P01), nothing of it is left, the other ends, and the next deploy takes 0006 and 0007. An
+    // acceptance that starts between the deploy's first two alters can meet it in a deadlock the same way; it is
+    // not held here.
     [Theory]
     [InlineData("acceptance", false)]
     [InlineData("make-team", true)]
@@ -2795,13 +2464,6 @@ public sealed class PolicyTests(TestCluster cluster)
         await NothingToChange();
     }
 
-    /// <summary>
-    /// An acceptance of the release before 0006 that comes once the deploy has altered the account
-    /// and the invitation and waits for the membership, which a transaction of the test's holds:
-    /// the acceptance comes to wait for the invitation. Let go,
-    /// the deploy ends, and the acceptance, its statements sent as master sends them, ends on the
-    /// new tables: the account, the membership, the invitation accepted.
-    /// </summary>
     [Fact]
     public async Task AnAcceptanceOfTheReleaseBeforeThatComesDuringTheUpgradeWaitsAndEnds()
     {
@@ -2860,7 +2522,6 @@ public sealed class PolicyTests(TestCluster cluster)
         await NothingToChange();
     }
 
-    /// <summary>The membership audit trigger's body as master 154c2d23bb7d writes it.</summary>
     private const string MastersMembershipAudit = """
 
         declare
@@ -2905,7 +2566,6 @@ public sealed class PolicyTests(TestCluster cluster)
 
         """;
 
-    /// <summary>The columns 0006, 0008, 0009 and 0010 add, by table: null, or false, on every row they find.</summary>
     private static readonly Dictionary<string, string[]> ColumnsAdded = new()
     {
         ["account.auth_code"] = ["view_hash"],
@@ -2913,18 +2573,12 @@ public sealed class PolicyTests(TestCluster cluster)
         ["account.user_account"] = ["birth_date", "country"],
         ["team.invitation"] = ["invited_by", "revoked_at", "scoped", "guardian_consent_at"],
         ["team.membership"] = ["guardian_consent_at", "guardian_consent_by"],
-        // 0008's and 0009's, which the same path takes.
         ["team.person"] = ["support_person_id"],
         ["account.credential"] = ["label"],
         ["account.webauthn_ceremony"] = ["user_id"],
-        // 0010's, which the same path takes.
         ["operator.team"] = ["deleted_at", "purge_after", "deleted_by"],
     };
 
-    /// <summary>
-    /// Every row of the tables given, omitting columns added by the upgrade, to verify that an
-    /// upgrade preserves the rows it found.
-    /// </summary>
     private async Task<string> RowsOf(NpgsqlDataSource source, string[] tables)
     {
         await using var look = await source.OpenConnectionAsync(Cancel);
@@ -2946,15 +2600,6 @@ public sealed class PolicyTests(TestCluster cluster)
         return string.Join("\n", lines);
     }
 
-    /// <summary>
-    /// Staging's path to the guard's two further conditions and the team's name (#434 B2): the
-    /// instance as master 43e24b48b8bc left it (version 3; its scripts recorded, which are
-    /// 9b705c220be2's; resolve without the last use or the person; no team_name; the guard given
-    /// nothing on people) takes them in one deploy with no file: the guard leaves them to the
-    /// migration, whose first pass replaces resolve in place, makes team_name and says who runs
-    /// it, and gives the guard the people, and the next deploy changes nothing. That state is made
-    /// by a deploy of this release, less what master never made.
-    /// </summary>
     [Fact]
     public async Task AnInstanceAtTheSignInTablesTakesTheGuardsSecondStageInOneDeploy()
     {
@@ -3016,16 +2661,6 @@ public sealed class PolicyTests(TestCluster cluster)
         await NothingToChange();
     }
 
-    /// <summary>
-    /// Staging's and production's path to the narrowed rights on memberships and sign-ins (the
-    /// review before production, P3-1): an instance as the release before left it (its policy
-    /// script recorded, which gave the sign-in service the update of a membership's and a
-    /// sign-in's every column, and none of a column's; rows in the tables) takes them in one
-    /// deploy, with no file to apply: the policy script takes each whole right back and gives the
-    /// columns the statements write, the same rights a new instance is given; no row and no other
-    /// right is changed; every statement of the sign-in service is planned under its role, and its
-    /// flows that write a membership and end a sign-in run; and the next deploy changes nothing.
-    /// </summary>
     [Fact]
     public async Task AnInstanceOfTheReleaseBeforeTakesTheColumnsOfAMembershipAndASignInInOneDeploy()
     {
@@ -3101,9 +2736,6 @@ public sealed class PolicyTests(TestCluster cluster)
         Assert.Equal(rightsBefore, await RightsOn(look, untouched));
         Assert.Equal(rowsBefore, await RowsOf(look, held));
 
-        // The sign-in service as it is: every statement planned under its role, and the flows that
-        // write a membership (a team made and joined, a role changed) and end a sign-in (a
-        // recovery, which ends every sign-in of the account) run.
         Assert.Empty(await MembersTablesTests.RefusedToTheSignInServiceAsync(cluster, Cancel));
         var bravo = await World.MakeTeamAsync(cluster, "bravo", Cancel);
         await World.AddMemberAsync(cluster, bravo, "Made-up Engineer", "engineer", Cancel);
@@ -3115,10 +2747,6 @@ public sealed class PolicyTests(TestCluster cluster)
         await NothingToChange();
     }
 
-    /// <summary>
-    /// What a hand might change between deploys, each put back by the guard under the recorded
-    /// script, with the line that puts it back. Done as the server's superuser.
-    /// </summary>
     public static readonly TheoryData<string, string[]> TeamAccessChangedByHand = new()
     {
         {
@@ -3134,7 +2762,6 @@ public sealed class PolicyTests(TestCluster cluster)
             ["team.membership has the policy guard_p, as written: create policy guard_p on team.membership for select to guard_owner using (true)"]
         },
         {
-            // Every sign-in would be refused: the guard would find no member's person.
             "drop policy guard_p on team.person",
             ["team.person has the policy guard_p, as written: create policy guard_p on team.person for select to guard_owner using (true)"]
         },
@@ -3159,7 +2786,6 @@ public sealed class PolicyTests(TestCluster cluster)
             ]
         },
         {
-            // The web server's role would read every team's people.
             "alter policy signin_read on team.person to signin_role, team_role",
             [
                 "team.person has the policy signin_read, as written: drop policy signin_read on team.person",
@@ -3175,7 +2801,6 @@ public sealed class PolicyTests(TestCluster cluster)
             ["team_role may select every column but token_hash on team.invitation: grant select (email) on team.invitation to team_role"]
         },
         {
-            // Every team's invitations could no longer be accepted.
             "drop policy signin_p on team.invitation",
             ["team.invitation has the policy signin_p, as written: create policy signin_p on team.invitation for all to signin_role using (true) with check (true)"]
         },
@@ -3230,7 +2855,6 @@ public sealed class PolicyTests(TestCluster cluster)
             ]
         },
         {
-            // The web server could not say which team it entered.
             "revoke execute on function guard.team_name() from team_role",
             [TeamNameMayRun]
         },
@@ -3258,7 +2882,6 @@ public sealed class PolicyTests(TestCluster cluster)
             ]
         },
         {
-            // Every policy that calls it goes with it, and all come back.
             "drop function guard.team_id() cascade",
             [
                 $"the function guard.team_id is as written: {Function.All.Single(function => function.Name == "team_id").Create}",
@@ -3274,7 +2897,6 @@ public sealed class PolicyTests(TestCluster cluster)
             ["guard_owner has no function but the listed ones: drop function guard.extra()"]
         },
         {
-            // An index made by hand is given no statistics either.
             "create index person_name_lower on team.person (team_id, lower(name))",
             [
                 "no statistics are gathered on an expression of a team table's index: "
@@ -3289,7 +2911,6 @@ public sealed class PolicyTests(TestCluster cluster)
 
     public static readonly TheoryData<string, string[]> SupportAndSignInAccessChangedByHand = new()
     {
-        // The support reader's way in (#434 B9).
         {
             "drop policy support_p on team.person",
             [
@@ -3298,7 +2919,6 @@ public sealed class PolicyTests(TestCluster cluster)
             ]
         },
         {
-            // The reader would read every team's memberships.
             "alter policy support_p on team.membership using (true)",
             [
                 "every team table has the policy support_p, as written: drop policy support_p on team.membership",
@@ -3307,7 +2927,6 @@ public sealed class PolicyTests(TestCluster cluster)
             ]
         },
         {
-            // The web server's role would read the team the reader entered.
             "alter policy support_p on team.person to support_role, team_role",
             [
                 "every team table has the policy support_p, as written: drop policy support_p on team.person",
@@ -3335,7 +2954,6 @@ public sealed class PolicyTests(TestCluster cluster)
             [$"the function guard.support_team_id is as written: {Function.All.Single(function => function.Name == "support_team_id").Create}"]
         },
         {
-            // Entered with no row in the team's outbox.
             "create or replace function guard.support_enter(team uuid, reason text) returns void language plpgsql volatile "
                 + "security definer set search_path = pg_catalog, pg_temp as $$ begin "
                 + "insert into operator.support_entry (team_id, reason, login, entered_at, ends_at) "
@@ -3354,7 +2972,6 @@ public sealed class PolicyTests(TestCluster cluster)
             ]
         },
         {
-            // Every policy that calls it goes with it, and all come back.
             "drop function guard.support_team_id() cascade",
             [
                 $"the function guard.support_team_id is as written: {Function.All.Single(function => function.Name == "support_team_id").Create}",
@@ -3384,8 +3001,6 @@ public sealed class PolicyTests(TestCluster cluster)
             ]
         },
         {
-            // The sign-in service would change every column of an account: the right withdrawn is
-            // taken back, which takes its two columns with it, and they are given again.
             "grant update on account.user_account to signin_role",
             [
                 "signin_role may not update the whole of account.user_account: revoke update on account.user_account from signin_role",
@@ -3395,8 +3010,6 @@ public sealed class PolicyTests(TestCluster cluster)
             ]
         },
         {
-            // The sign-in service would change every column of a membership, or of a sign-in: the
-            // right withdrawn is taken back, and the columns its statements write given again.
             "grant update on team.membership to signin_role",
             [
                 "signin_role may not update the whole of team.membership: revoke update on team.membership from signin_role",
@@ -3455,8 +3068,6 @@ public sealed class PolicyTests(TestCluster cluster)
             await MigrationFindsNothingToChange(MigrationFile.Shipped());
         }
 
-        // And a request entered for one team sees its own rows in every team table, and none of
-        // the other team's, which are there.
         const string Counted =
             "select format('%s own, %s other', count(*) filter (where team_id = @a), count(*) filter (where team_id <> @a)) from team.{0}";
         await using var look = cluster.AsSuperuser();
@@ -3492,8 +3103,6 @@ public sealed class PolicyTests(TestCluster cluster)
             }
         }
 
-        // The support reader, entered for the same team, sees its rows and none of the other's
-        // (the entry has added one to the team's outbox).
         await using var readers = cluster.As(TestCluster.Reader, errorDetail: true);
         await using var reader = await readers.OpenConnectionAsync(Cancel);
         await World.EnterAsReaderAsync(reader, a.Team, Cancel);
@@ -3509,18 +3118,11 @@ public sealed class PolicyTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// A release that changes a function: the script's hash is new, so the guard leaves the
-    /// differences to the migration, which drops a function of ours the list no longer names
-    /// (what a change of arguments leaves behind) and replaces one whose body differs.
-    /// </summary>
     [Fact]
     public async Task AReleaseDropsAFunctionTheListNoLongerNamesAndReplacesOneWhoseBodyDiffers()
     {
         await World.DeployAsync(cluster, Cancel);
         await using var look = cluster.AsSuperuser();
-        // As the earlier release left them: touch with the arguments it had then, and a stamp
-        // as it was written then.
         await look.RunAsync(
             $"""
             set role {Roles.GuardOwner};
@@ -3562,17 +3164,11 @@ public sealed class PolicyTests(TestCluster cluster)
         await NothingToChange();
     }
 
-    /// <summary>
-    /// A function the policies call cannot be dropped to change its result: a release that would
-    /// do so fails with the database's own refusal and changes nothing, rather than leaving the
-    /// team tables without their policy.
-    /// </summary>
     [Fact]
     public async Task AReleaseThatWouldDropAFunctionThePoliciesCallFailsAndChangesNothing()
     {
         await World.DeployAsync(cluster, Cancel);
         await using var look = cluster.AsSuperuser();
-        // As an earlier release would have left it, had team_id answered text.
         await look.RunAsync(
             $"""
             drop function guard.team_id() cascade;
@@ -3599,7 +3195,6 @@ public sealed class PolicyTests(TestCluster cluster)
             "while putting right \"the function guard.team_id is as written\": drop function guard.team_id(). Nothing is changed.",
             failure.Message
         );
-        // The function, the record of the script, and the one policy on it, as they were.
         Assert.Equal(
             "text; an earlier script; team_p on team.person",
             await look.ScalarAsync<string>(
@@ -3614,13 +3209,6 @@ public sealed class PolicyTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// The guard reads policies and triggers as PostgreSQL prints them, and PostgreSQL leaves a
-    /// schema's name out where the search path finds it. A search path set on the database, the
-    /// setup's role's to set, finds our schemas for a role that may use them: the setup's role
-    /// may once it holds <c>pg_read_all_data</c>, which gives the use of every schema and is on
-    /// no list of ours. The guard sets its own search path, none, as the migrate step does.
-    /// </summary>
     [Fact]
     public async Task TheGuardReadsThePoliciesTheSameWhateverTheSearchPath()
     {
@@ -3642,11 +3230,6 @@ public sealed class PolicyTests(TestCluster cluster)
         Assert.Equal([RolesUnchanged, PoliciesUnchanged], lines);
     }
 
-    /// <summary>
-    /// A script that does not settle fails the guard and keeps nothing of the run: a team table
-    /// made by hand whose team_id is a domain over uuid is given its policy, which PostgreSQL
-    /// prints with a cast and so never reads as written.
-    /// </summary>
     [Fact]
     public async Task AGuardWhoseScriptDoesNotSettleChangesNothing()
     {
@@ -3685,11 +3268,6 @@ public sealed class PolicyTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// An index on an expression keeps statistics of its own (#433, ruling 55): a file that makes
-    /// one is given none by the second pass, and none are gathered. A target set on it by hand
-    /// is put back by the guard.
-    /// </summary>
     [Fact]
     public async Task AnIndexOnAnExpressionGathersNoStatistics()
     {
@@ -3697,8 +3275,6 @@ public sealed class PolicyTests(TestCluster cluster)
         await World.MakeTeamAsync(cluster, "alpha", Cancel);
         await World.MakeTeamAsync(cluster, "bravo", Cancel);
         var shipped = MigrationFile.Shipped();
-        // The team's column is the table's, with no target of its own; the name's lower case is
-        // the index's.
         MigrationFile[] files =
         [
             .. shipped,
@@ -3730,8 +3306,6 @@ public sealed class PolicyTests(TestCluster cluster)
             )
         );
 
-        // By hand, between deploys; with a target the same rows give statistics, so the count of
-        // none above is not for want of rows.
         await look.RunAsync("alter index team.person_name_lower alter column 2 set statistics 100", Cancel);
         await look.RunAsync("analyze team.person", Cancel);
         Assert.NotEqual(
@@ -3755,11 +3329,6 @@ public sealed class PolicyTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// A listed function made again by another role is not the policy script's to put back: its
-    /// owner's statement is refused, and the run fails with the database's refusal, changing
-    /// nothing. (The catalog test names the function by its owner.)
-    /// </summary>
     [Fact]
     public async Task AListedFunctionMadeAgainByAnotherRoleFailsTheGuardWithTheRefusal()
     {

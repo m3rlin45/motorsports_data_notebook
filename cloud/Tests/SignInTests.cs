@@ -15,29 +15,17 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// Signing in on the sign-in host and the web app's session by redirect (#434 B2; slice 4), end to
-/// end through the sign-in service's routes with a software authenticator: the passkey, the pass,
-/// the team, the code, the token, the guard's entry with it, the sign-out; and every refusal, each
-/// for its own reason as the service's log says it, leaving nothing made.
-/// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class SignInTests(TestCluster cluster)
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    /// <summary>The web app's page a sign-in returns to, in staging.</summary>
     private const string ReturnTo = "https://staging.inferno.racing/signed-in";
 
-    /// <summary>The start of every line the API logs for a refusal.</summary>
     private const string RefusedAt = "Warning: A sign-in step was refused at ";
 
     private const string LibraryRefused = "Warning: A sign-in was refused by the passkey library: ";
 
-    /// <summary>
-    /// A person enrolled through the invitation's routes: the team, the account, the authenticator
-    /// holding the passkey, and the account's pass the enrolment answered.
-    /// </summary>
     public sealed record Enrolled(Guid Team, Guid Account, SoftAuthenticator Key, string EnrolmentPass);
 
     private async Task<Enrolled> EnrolAsync(SignInSite site, string team = "Alpha Racing", string address = "ada@example.com", bool rs256 = false)
@@ -63,14 +51,12 @@ public sealed class SignInTests(TestCluster cluster)
         return new Enrolled(made.Team, SoftAuthenticator.UserHandleOf(opened.Options), key, accepted.Json.GetProperty("pass").GetString()!);
     }
 
-    /// <summary>A PKCE verifier as the web app makes one, and its S256 challenge.</summary>
     private static (string Verifier, string Challenge) NewPkce()
     {
         var verifier = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
         return (verifier, Base64Url.EncodeToString(SHA256.HashData(Encoding.ASCII.GetBytes(verifier))));
     }
 
-    /// <summary>The account's pass, by a passkey answered with <paramref name="count"/>.</summary>
     private static async Task<string> PassAsync(SignInSite site, Enrolled who, uint count = 0)
     {
         var begun = await site.BeginAsync();
@@ -86,7 +72,6 @@ public sealed class SignInTests(TestCluster cluster)
         return picked.Json.GetProperty("pass").GetString()!;
     }
 
-    /// <summary>A code for the team, as the web app's page is handed it, and the verifier the web app kept.</summary>
     private static async Task<(string Code, string Verifier)> CodeAsync(SignInSite site, Enrolled who, Guid? team = null)
     {
         var (verifier, challenge) = NewPkce();
@@ -117,10 +102,6 @@ public sealed class SignInTests(TestCluster cluster)
             """
         );
 
-    /// <summary>
-    /// A driver of the owner's team, enrolled through the invitation's routes: the team's person
-    /// and the invitation are written by hand, as the members tool will write them.
-    /// </summary>
     private async Task<Enrolled> EnrolDriverAsync(SignInSite site, Enrolled owner, string address = "dee@example.com")
     {
         var (person, token) = (Guid.CreateVersion7(), InvitationLink.NewToken());
@@ -144,7 +125,6 @@ public sealed class SignInTests(TestCluster cluster)
         return new Enrolled(owner.Team, SoftAuthenticator.UserHandleOf(opened.Options), key, accepted.Json.GetProperty("pass").GetString()!);
     }
 
-    /// <summary>A member's membership of the team ended (an owner's has no end: the database holds it to none).</summary>
     private Task EndMembershipAsync(Enrolled who) =>
         Hand(
             "update team.membership set ends_at = now() - interval '1 second' where team_id = @team and user_id = @user",
@@ -152,7 +132,6 @@ public sealed class SignInTests(TestCluster cluster)
             ("user", who.Account)
         );
 
-    /// <summary>The team the guard admits a request to with the hash of <paramref name="token"/>; it refuses with 28000.</summary>
     private Task<Guid> EnteredAsync(string token) =>
         World.AsServerAsync(
             cluster,
@@ -178,7 +157,6 @@ public sealed class SignInTests(TestCluster cluster)
         var who = await EnrolAsync(site, rs256: rs256);
         var answers = new List<Answer>();
 
-        // Begin: options for a discoverable passkey, for nobody.
         var begun = await site.BeginAsync();
         answers.Add(begun);
         Assert.Equal(HttpStatusCode.OK, begun.Status);
@@ -196,7 +174,6 @@ public sealed class SignInTests(TestCluster cluster)
         Assert.True(!options.TryGetProperty("allowCredentials", out var allowed) || allowed.GetArrayLength() == 0);
         Assert.DoesNotContain(who.Account.ToString("D"), begun.Body, StringComparison.OrdinalIgnoreCase);
 
-        // Finish: the account's pass, identity and teams.
         var finished = await site.FinishAsync(begun.Ceremony, who.Key.Assert(options, SignInSite.Origin, count: 1));
         answers.Add(finished);
         Assert.Equal(HttpStatusCode.OK, finished.Status);
@@ -210,7 +187,6 @@ public sealed class SignInTests(TestCluster cluster)
             finished.Json.GetProperty("teams").GetRawText()
         );
 
-        // Team: a pass for the account and the team.
         var picked = await site.TeamAsync(pass, who.Team);
         answers.Add(picked);
         Assert.Equal(["pass"], picked.Json.EnumerateObject().Select(property => property.Name));
@@ -238,7 +214,6 @@ public sealed class SignInTests(TestCluster cluster)
         Assert.NotEqual(view, token);
         Assert.Equal(who.Team, await EnteredAsync(token));
 
-        // Exactly what it leaves.
         Assert.Equal(
             "authentication, used, no team, no invitation",
             await Look<string>(
@@ -250,7 +225,6 @@ public sealed class SignInTests(TestCluster cluster)
             )
         );
         Assert.Equal("count 1, used", await Look<string>("select format('count %s, %s', sign_count, case when last_used_at is not null then 'used' end) from account.credential"));
-        // The enrolment's pass, the finish's, and the team's, which ends when the finish's does.
         Assert.Equal(
             $"""
             {who.Account} no team, 5 minutes
@@ -328,13 +302,6 @@ public sealed class SignInTests(TestCluster cluster)
         Assert.All(answers, answer => Assert.Equal((true, false, "application/json"), (answer.NoStore, answer.SetsCookie, answer.MediaType)));
     }
 
-    /// <summary>
-    /// Enrolling by invitation signs in (#433 rulings 88, 101): the pass the enrolment answered is
-    /// the new account's, for no team, and goes on by the sign-in's own routes, the team's (which
-    /// finds the membership the enrolment made live) and the code's, to a session the guard admits
-    /// to the invitation's team. No passkey is asked for a second time, and the enrolment and the
-    /// sign-in are the account's two events.
-    /// </summary>
     [Fact]
     public async Task AnEnrolmentsPassGoesOnToASessionOfTheInvitationsTeam()
     {
@@ -373,12 +340,6 @@ public sealed class SignInTests(TestCluster cluster)
         Assert.Equal("count 0, never used", await Look<string>("select format('count %s, %s', sign_count, coalesce(last_used_at::text, 'never used')) from account.credential"));
     }
 
-    /// <summary>
-    /// The enrolment's pass is an account's pass like any other: it names no team, so the code's
-    /// route refuses it until the team's route has found the membership; that route refuses it for
-    /// a team the account is not a member of, or whose membership has ended, and once its five
-    /// minutes are over. Nothing is made by a refusal.
-    /// </summary>
     [Theory]
     [InlineData("for the code, without the team", "code", "the pass is the account's, where a team's is needed")]
     [InlineData("for a team the account is not a member of", "team", "the account has no live membership of the team")]
@@ -417,7 +378,6 @@ public sealed class SignInTests(TestCluster cluster)
         Assert.Equal(before, await Made());
     }
 
-    /// <summary>The web app's origin, for a page that must link to it and cannot know it from its own address.</summary>
     [Fact]
     public async Task ThePagesAreToldTheWebAppsOrigin()
     {
@@ -430,11 +390,6 @@ public sealed class SignInTests(TestCluster cluster)
         Assert.Equal(HttpStatusCode.BadRequest, (await site.PostAsync(SignInApi.WebAppPath, """{"origin":"https://evil.example"}""")).Status);
     }
 
-    /// <summary>
-    /// The teams of the finish's answer are the account's live memberships, by name: not one
-    /// ended, nor one whose person was removed, nor one in a team that is not active; and the
-    /// team picked is the one the sign-in admits to.
-    /// </summary>
     [Fact]
     public async Task TheTeamsAreTheAccountsLiveMembershipsAndThePickIsTheSignInsTeam()
     {
@@ -489,7 +444,6 @@ public sealed class SignInTests(TestCluster cluster)
         Assert.Equal(others["Bravo Racing"], await EnteredAsync(token));
     }
 
-    /// <summary>An account with no live membership signs in on the host and is listed no team.</summary>
     [Fact]
     public async Task AnAccountWithNoLiveMembershipIsListedNoTeam()
     {
@@ -504,11 +458,6 @@ public sealed class SignInTests(TestCluster cluster)
         Assert.Equal((HttpStatusCode.OK, "[]"), (finished.Status, finished.Json.GetProperty("teams").GetRawText()));
     }
 
-    /// <summary>
-    /// An account whose one team is being deleted (#433, ruling 107) signs in on the host and is
-    /// listed no team to pick, and the team apart, as its owner's: the page says it is being deleted
-    /// and where to restore it, and a pick of it is refused.
-    /// </summary>
     [Fact]
     public async Task ATeamBeingDeletedIsListedApartAndCannotBePicked()
     {
@@ -562,11 +511,6 @@ public sealed class SignInTests(TestCluster cluster)
         },
     };
 
-    /// <summary>
-    /// An answer the library refuses is logged, and the response leaves out the reason. The
-    /// refusal uses the ceremony, makes no pass or security event, and leaves the passkey's
-    /// counter and last use as they were. A good answer to a fresh ceremony is then taken.
-    /// </summary>
     [Theory]
     [MemberData(nameof(WrongAnswers))]
     public async Task AnAnswerTheLibraryRefusesUsesTheCeremonyAndMakesNothing(
@@ -601,7 +545,6 @@ public sealed class SignInTests(TestCluster cluster)
         await PassAsync(site, who, stored + 1);
     }
 
-    /// <summary>A ceremony answered a second time, or after it ended, is refused before the library is asked.</summary>
     [Theory]
     [InlineData("used")]
     [InlineData("expired")]
@@ -641,11 +584,6 @@ public sealed class SignInTests(TestCluster cluster)
         Assert.Equal(before, await Made());
     }
 
-    /// <summary>
-    /// The database holds the counter whatever the library does: with the library stood in for
-    /// and taking every answer, a counter that does not rise above the stored one is refused
-    /// (nothing written but the ceremony used), and one that rises, or zero over zero, is taken.
-    /// </summary>
     [Theory]
     [InlineData(5u, 5u, false)]
     [InlineData(5u, 4u, false)]
@@ -691,7 +629,6 @@ public sealed class SignInTests(TestCluster cluster)
         }
     }
 
-    /// <summary>A pass the team route must not take, each for its own reason, and nothing made.</summary>
     [Theory]
     [InlineData("expired", "the pass has expired")]
     [InlineData("another account's team", "the account has no live membership of the team")]
@@ -746,7 +683,6 @@ public sealed class SignInTests(TestCluster cluster)
         Assert.Equal(before, await Made());
     }
 
-    /// <summary>A code the code route must not make, each for its own reason, and nothing made.</summary>
     [Theory]
     [InlineData("the account's pass", "the pass is the account's, where a team's is needed")]
     [InlineData("an expired team's pass", "the pass has expired")]
@@ -777,11 +713,6 @@ public sealed class SignInTests(TestCluster cluster)
         Assert.Equal(before, await Made());
     }
 
-    /// <summary>
-    /// A challenge that is not S256's (the base64url of exactly 32 bytes, no padding, in its one
-    /// spelling) is refused, and no code made: a text of 43 characters whose last one sets the
-    /// bits past the 32nd byte is not one.
-    /// </summary>
     [Theory]
     [InlineData(31, "")]
     [InlineData(33, "")]
@@ -810,11 +741,6 @@ public sealed class SignInTests(TestCluster cluster)
         Assert.Equal(before, await Made());
     }
 
-    /// <summary>
-    /// A code redeemed wrongly, each for its own reason, and no sign-in made: twice, after it
-    /// ended, with the wrong verifier (which spends it: the right one is refused after), and when
-    /// the membership ended between the code and the token.
-    /// </summary>
     [Theory]
     [InlineData("twice", "the code is not open: unknown, used or expired")]
     [InlineData("expired", "the code is not open: unknown, used or expired")]
@@ -866,10 +792,6 @@ public sealed class SignInTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// A verifier that is not one (RFC 7636: 43 to 128 characters of letters, digits and
-    /// <c>-._~</c>) is refused with the request, before the code is looked at: it is not spent.
-    /// </summary>
     [Theory]
     [InlineData(42, "")]
     [InlineData(129, "")]
@@ -890,7 +812,6 @@ public sealed class SignInTests(TestCluster cluster)
         Assert.Equal(HttpStatusCode.OK, (await site.TokenAsync(code, verifier)).Status);
     }
 
-    /// <summary>Verifiers of either end of RFC 7636's lengths, and of every character it allows, redeem their codes.</summary>
     [Theory]
     [InlineData("0123456789abcdefghijklmnopqrstuvwxyzABCDEFG")]
     [InlineData("-._~-._~-._~-._~-._~-._~-._~-._~-._~-._~-._")]
@@ -916,11 +837,6 @@ public sealed class SignInTests(TestCluster cluster)
         { "a site of another", "https://evil.example", null },
     };
 
-    /// <summary>
-    /// The web app's server's routes are refused to any request that carries an <c>Origin</c>,
-    /// which every browser's POST does, the sign-in host's own pages included, before the body is
-    /// read: the code is not spent and no sign-in ended.
-    /// </summary>
     [Theory]
     [MemberData(nameof(BrowsersAtTheServersRoutes))]
     public async Task TheServersRoutesAreForbiddenToABrowser(string what, string origin, string? header)
@@ -940,10 +856,6 @@ public sealed class SignInTests(TestCluster cluster)
         Assert.Equal(who.Team, await EnteredAsync(token));
     }
 
-    /// <summary>
-    /// The pages' routes are refused to a request with no <c>Origin</c>, as the web app's server
-    /// would send, before the body is read: no ceremony, pass or code is made.
-    /// </summary>
     [Fact]
     public async Task ThePagesRoutesAreForbiddenToAServer()
     {
@@ -971,7 +883,6 @@ public sealed class SignInTests(TestCluster cluster)
         Assert.Equal(before, (await Made(), await Look<long>("select count(*) from account.webauthn_ceremony")));
     }
 
-    /// <summary>A token that names no sign-in is answered as one that does, and changes nothing; one that is not a token is refused.</summary>
     [Fact]
     public async Task RevokingATokenThatNamesNoSignInIsAnsweredTheSame()
     {
@@ -989,10 +900,6 @@ public sealed class SignInTests(TestCluster cluster)
         Assert.Equal([$"{RefusedAt}revoke: the token is not 32 bytes in base64url."], site.Log.Since(mark));
     }
 
-    /// <summary>
-    /// An answer with a property twice is not read: what the library reads and what is held here
-    /// again must be one answer.
-    /// </summary>
     [Fact]
     public async Task AnAnswerWithAPropertyTwiceIsRefused()
     {
@@ -1013,11 +920,6 @@ public sealed class SignInTests(TestCluster cluster)
         Assert.Equal(before, await Made());
     }
 
-    /// <summary>
-    /// What came of the one request to finish, as it leaves the service's own pipeline: the
-    /// exception that left it, or null and the status it answered. Nothing is caught: an exception
-    /// goes on as it came.
-    /// </summary>
     private sealed class FinishEnding : IStartupFilter
     {
         public TaskCompletionSource<Exception?> Ended { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1053,16 +955,6 @@ public sealed class SignInTests(TestCluster cluster)
             };
     }
 
-    /// <summary>
-    /// A request given up while the passkey library waits on the database (its question whether
-    /// the account exists, held up by a lock) still cancels: the cancellation leaves the route as
-    /// one, is taken neither for a refused passkey (400) nor for the database's failure (503,
-    /// logged as an error), the service's log has nothing of it, and the transaction is rolled
-    /// back, the ceremony's spending with it. The test host runs as Development, whose developer
-    /// exception page answers an aborted request's cancellation with 499 and logs it at debug, and
-    /// sets that status for nothing else; a deployed service has no such page, and the web server
-    /// logs an aborted request's cancellation at debug, not as an error.
-    /// </summary>
     [Fact]
     public async Task ARequestGivenUpInsideThePasskeyLibraryStillCancels()
     {
@@ -1112,7 +1004,6 @@ public sealed class SignInTests(TestCluster cluster)
         Assert.True(await Look<bool>("select used_at is null from account.webauthn_ceremony where id = @id", ("id", begun.Ceremony)));
     }
 
-    /// <summary>The account lookup's statement, waiting on a lock.</summary>
     private const string Waiting = """
         select count(*) from pg_stat_activity
         where wait_event_type = 'Lock' and query like 'select exists (select from account.user_account where id = %'

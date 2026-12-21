@@ -3,19 +3,11 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The database alone for the support reader (#434 B9, step 3; #443 K10.4): the one role that
-/// reads across what the web server's guard keeps apart. Each test signs in under the reader's
-/// own login, on the one connection its limit allows, with a committed entry for team A, and
-/// does what a careless or a hostile reader might; every team table is asked, by name from the
-/// catalog, so a table added later is covered with no line written here.
-/// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class SupportReaderAloneTests(TestCluster cluster)
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    /// <summary>Two teams, the reader's login dressed by the deploy, and its entry for team A.</summary>
     private async Task<(TeamOf A, TeamOf B, NpgsqlDataSource Database, NpgsqlConnection Reader)> EnteredForA()
     {
         await World.DeployAsync(cluster, Cancel, reader: true);
@@ -27,7 +19,6 @@ public sealed class SupportReaderAloneTests(TestCluster cluster)
         return (a, b, database, reader);
     }
 
-    /// <summary>How many rows of a table are a team's, and how many are another's.</summary>
     private static async Task<(long Own, long Others)> Rows(NpgsqlConnection connection, string table, Guid team)
     {
         await using var command = new NpgsqlCommand(
@@ -40,7 +31,6 @@ public sealed class SupportReaderAloneTests(TestCluster cluster)
         return (reader.GetInt64(0), reader.GetInt64(1));
     }
 
-    /// <summary>Every row of a team's in a table, as text: to see that nothing changed.</summary>
     private static Task<string> Print(NpgsqlDataSource look, string table, Guid team) =>
         look.ScalarAsync<string>(
             $"select coalesce(string_agg(t::text, E'\\n' order by t::text), '') from team.{table} t where team_id = @team",
@@ -73,10 +63,6 @@ public sealed class SupportReaderAloneTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// What a reader might send toward a team's rows, A's or B's: each refused for want of the
-    /// right, whatever the policy would let it see. <c>{0}</c> is the table.
-    /// </summary>
     public static readonly TheoryData<string, string> Writes = new()
     {
         { "copy its rows", "insert into team.{0} select * from team.{0}" },
@@ -100,7 +86,6 @@ public sealed class SupportReaderAloneTests(TestCluster cluster)
         {
             var (beforeA, beforeB) = (await Print(look, table, a.Team), await Print(look, table, b.Team));
 
-            // Committed, so that a statement that got through would show.
             var refused = await Assert.ThrowsAsync<PostgresException>(() =>
                 World.AsReaderAsync(
                     reader,
@@ -124,7 +109,6 @@ public sealed class SupportReaderAloneTests(TestCluster cluster)
         string[] statements =
         [
             "select count(*) from account.user_account",
-            // An account's birth date and country are the account's (#434 B7).
             "select birth_date from account.user_account",
             "select country from account.user_account",
             "select count(*) from account.sign_in",
@@ -142,12 +126,10 @@ public sealed class SupportReaderAloneTests(TestCluster cluster)
             "select * from team.invitation",
             "select count(*) from team.invitation where token_hash = sha256('x')",
             "select count(*) from team.invitation t where t::text like '%'",
-            // Its own entries are the guard's to read and to write.
             "select count(*) from operator.support_entry",
             "insert into operator.support_entry (team_id, reason, login, entered_at, ends_at) "
                 + "values (@b, 'written by the reader itself', session_user, now() - interval '1 minute', now() + interval '1 day')",
             "update operator.support_entry set ends_at = ends_at + interval '1 day'",
-            // The web server's way in, and the guard's own functions.
             "select * from guard.enter(sha256('x'))",
             "select guard.team_id()",
             "select * from guard.resolve(sha256('x'))",
@@ -173,10 +155,6 @@ public sealed class SupportReaderAloneTests(TestCluster cluster)
         });
     }
 
-    /// <summary>
-    /// The entered team's invitations it reads, every column but the token's hash: who invited,
-    /// the revocation, the scope and the consent with the rest.
-    /// </summary>
     [Fact]
     public async Task TheReaderReadsTheEnteredTeamsInvitationsWithoutTheirHash()
     {
@@ -203,11 +181,6 @@ public sealed class SupportReaderAloneTests(TestCluster cluster)
         Assert.Equal($"{a.Team} {a.Invitation} owner {a.Person} t t t t f t", seen);
     }
 
-    /// <summary>
-    /// The reader's login itself reaches nothing; it can become the support role and no other
-    /// role of ours, and cannot be another login. Cloud SQL's role for people it can become, as
-    /// any member can: that role holds nothing (the catalog test), so it reaches nothing either.
-    /// </summary>
     [Fact]
     public async Task TheReadersLoginReachesNothingUntilItTakesItsRoleAndCanTakeNoOther()
     {
@@ -242,8 +215,6 @@ public sealed class SupportReaderAloneTests(TestCluster cluster)
             Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
         }
 
-        // The support role it takes is held with no right to give it, and nothing comes to the
-        // login by being its member.
         Assert.Equal(
             "f,f,f",
             await reader.ScalarAsync<string>(
@@ -257,10 +228,8 @@ public sealed class SupportReaderAloneTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// The reader's login has one connection: a second session waits on nothing and is refused,
-    /// so the reader cannot hold an entry's transaction open beside another.
-    /// </summary>
+    // The reader's login has one connection: a second session waits on nothing and is refused, so the reader
+    // cannot hold an entry's transaction open beside another.
     [Fact]
     public async Task TheReadersLoginHasOneConnection()
     {

@@ -4,11 +4,9 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The job runner's sweep of the account tables (#434 B8), run as the job runs it: under the
-/// runner's login and role, a row a transaction. Each kind goes once it is past its age and not a
-/// minute before, every other row of every table is as it was, and the role can do nothing else.
-/// </summary>
+// The job runner's sweep of the account tables (#434 B8), run as the job runs it: under the runner's login and
+// role, a row a transaction. Each kind goes once it is past its age and not a minute before, every other row of
+// every table is as it was, and the role can do nothing else.
 [Collection(DatabaseCollection.Name)]
 public sealed class SweepTests(TestCluster cluster)
 {
@@ -16,14 +14,12 @@ public sealed class SweepTests(TestCluster cluster)
 
     private static readonly Logins Logins = TestCluster.Logins;
 
-    /// <summary>A run of the sweep, as the job runs it, on a way to the database of the runner's own.</summary>
     private async Task<IReadOnlyList<Swept>> SweepAsync()
     {
         await using var database = cluster.Service(Logins.Jobs, pool: ConnectionBudget.Job);
         return await new SystemDatabase(database).SweepAsync(Cancel);
     }
 
-    /// <summary>Every row of the account's, the team's and the operator's tables, a line each, as JSON, but for the migration's own records.</summary>
     private async Task<List<string>> EveryRowAsync()
     {
         await using var source = cluster.AsSuperuser();
@@ -48,11 +44,6 @@ public sealed class SweepTests(TestCluster cluster)
 
     private static string[] Said(IEnumerable<Swept> swept) => [.. swept.Select(kind => kind.ToString())];
 
-    /// <summary>
-    /// Of each kind, rows either side of its age, of one account and planted as the sign-in
-    /// service would leave them: those past it go, those a minute short of it stay, and every
-    /// other row of every table is as it was. The second run finds nothing.
-    /// </summary>
     [Fact]
     public async Task EachKindGoesOnceItIsPastItsAgeAndNotBefore()
     {
@@ -197,10 +188,6 @@ public sealed class SweepTests(TestCluster cluster)
         static string Ago(string? ago, string otherwise) => ago is null ? otherwise : $"now() - interval '{ago}'";
     }
 
-    /// <summary>
-    /// One run stops at each kind's limit. Ceremonies have their own, higher limit. The next run
-    /// takes the rows left behind. Small limits exercise this against PostgreSQL.
-    /// </summary>
     [Fact]
     public async Task ARunStopsAtEachLimitAndTheNextTakesTheRest()
     {
@@ -242,10 +229,6 @@ public sealed class SweepTests(TestCluster cluster)
         Assert.Equal("ceremonies: 1 deleted, none left", next.Single(kind => kind.Kind == "ceremonies").ToString());
     }
 
-    /// <summary>
-    /// A kind that fails is told, with why, and the kinds after it are still swept: here the
-    /// role's delete on passes taken away by hand.
-    /// </summary>
     [Fact]
     public async Task AKindThatFailsIsToldAndTheNextStillRuns()
     {
@@ -277,17 +260,6 @@ public sealed class SweepTests(TestCluster cluster)
         Assert.Single(swept, kind => kind.End != SweepEnd.NoneLeft);
     }
 
-    /// <summary>
-    /// The runner's role reads, of the rows its sweep deletes, only the columns its statements
-    /// test, and deletes them, and reads of a sign-in its id, when it was revoked and when it ends,
-    /// and the id of a team; no pending address, hash or owner of a row, nothing else of any table
-    /// but a closed invitation (ClearAddressTests) and an audit entry past its 180 days
-    /// (AuditAgeTests), no function of the guard's but the deletions of the support reader's entries
-    /// past theirs (SupportAgeTests) and of the operator's records past their ages
-    /// (OperatorAgeTests), and no row written but by a deletion and a closed invitation's address
-    /// cleared. It deletes no sign-in but one ended over 30 days ago (SignInAgeTests). Its login,
-    /// without the role, can do nothing of it.
-    /// </summary>
     [Fact]
     public async Task TheRunnersRoleCanDoNothingElse()
     {
@@ -347,7 +319,6 @@ public sealed class SweepTests(TestCluster cluster)
             "update account.sign_in set expires_at = now() - interval '31 days'",
             "select created_at from account.sign_in",
             "select team_id from account.sign_in",
-            // Held by the trigger on the table to sign-ins ended over 30 days ago (SignInAgeTests).
             "delete from account.sign_in",
             "delete from account.user_account",
             "insert into account.page_pass (user_id, pass_hash, expires_at) values (@user, @hash, now())",
@@ -390,7 +361,6 @@ public sealed class SweepTests(TestCluster cluster)
             Assert.Null(await AsRole(statement));
         }
 
-        // The login itself inherits nothing from its role.
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await AsRole("select from account.page_pass", role: false))?.SqlState);
     }
 }

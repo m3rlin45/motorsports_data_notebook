@@ -2,10 +2,8 @@ using InfernoCloud.Data;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The break-glass (#434 B9). The list's one person's account has, in each team, an ended
-/// break-glass under the same ids; the team's owner is its one owner or admin.
-/// </summary>
+// The break-glass (#434 B9). The list's one person's account has, in each team, an ended break-glass under the
+// same ids; the team's owner is its one owner or admin.
 internal sealed class BreakGlassSamples : SampleFile
 {
     public override IEnumerable<Sample> Of(TwoTeams world)
@@ -21,7 +19,6 @@ internal sealed class BreakGlassSamples : SampleFile
                 new OperatorMembershipRow(world.SupportMembership, true, false)
             ),
             Reads(SignInSql.BreakGlassRecipients, new TeamAt(a.Team), new NoticeRecipientRow(a.Owner, $"owner@{a.Name}.example")),
-            // The former member's person, which has no membership, for the account that is no member.
             Writes(
                 SignInSql.InsertOperatorMembership,
                 new NewSupportMembership(a.Team, Guid.CreateVersion7(), world.FormerPerson, a.Joiner, "Looking into a report of abuse", 24),

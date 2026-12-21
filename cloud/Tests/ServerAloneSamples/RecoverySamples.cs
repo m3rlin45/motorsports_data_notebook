@@ -2,9 +2,6 @@ using InfernoCloud.Data;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// Recovery by email (#434, "The email address, and recovery").
-/// </summary>
 internal sealed class RecoverySamples : SampleFile
 {
     public override IEnumerable<Sample> Of(TwoTeams world)
@@ -15,8 +12,6 @@ internal sealed class RecoverySamples : SampleFile
         [
             Reads(SignInSql.RecoverableAccount, new Address(a.OwnerAddress), new AccountRow(a.Owner)),
             Reads(SignInSql.RecoveriesOfAccount, new RecoveriesOf(a.Owner, new DateTimeOffset(world.DayBefore)), new Counted(1)),
-            // Every account's, by design: the environment's count of the day, which names no team
-            // and shows no row.
             Reads(SignInSql.Recoveries, new Since(new DateTimeOffset(world.DayBefore)), new Counted(2)),
             Writes(SignInSql.EndRecoveries, new AccountId(a.Owner), 1),
             Writes(SignInSql.MakeRecovery, new NewRecovery(Guid.CreateVersion7(), a.Owner, World.MadeUp(), later), 1),

@@ -3,37 +3,9 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The last release's statements (#443 K10.4, K10.5): every statement of a release before this
-/// one, as its snapshot of the statements holds it, still prepares and plans on the schema this
-/// build's migrations make, and still answers a row of the same columns with the same types. The
-/// release before runs on this schema while a deploy rolls out, and after a rollback.
-/// </summary>
-/// <remarks>
-/// <para>The releases are named by <see cref="Variable"/>, as <c>NAME=FOLDER;NAME=FOLDER</c>, each
-/// folder a checkout of that release holding at least <c>cloud/Snapshot</c>. On a pull request
-/// <c>build-cloud.yml</c> names its base, which staging's old server runs while a deploy rolls
-/// out, and the latest published release, which production runs; on master, the release alone. A release
-/// whose folder holds no <c>statements.txt</c> (one made before the snapshot) passes, and the test
-/// says so. Unset at a desk, the build's own file is planned; unset on GitHub Actions, the test
-/// fails, so that a workflow that names nothing does not pass for one that names a release.</para>
-/// <para>Each statement is described as <see cref="Snapshot"/> describes one, under its settings,
-/// with each argument typed as the file says; then prepared, and its generic plan made
-/// (<c>EXPLAIN EXECUTE</c> under <c>plan_cache_mode = force_generic_plan</c>) as the role the data
-/// layer sends it under (<see cref="Released.RoleOfFile"/>, by its file). Planning finds what only
-/// planning reads, such as the key an <c>ON CONFLICT</c> names, and the executor's check of rights,
-/// which planning makes and preparing does not, finds a right on a table or a column that the
-/// release used and this one takes away. Nothing is run. What that does not see: a type narrowed on
-/// a column a statement only writes (<c>text</c> to <c>varchar(80)</c>), a new column that is not
-/// null with no default, a default computed for every row, a check or key that refuses what the
-/// statement writes, and a trigger, function or policy that does. The additive gate
-/// (<c>cloud/deploy/github/additive.sh</c>) refuses the schema changes of these that it sees; the
-/// rest stay with review.</para>
-/// </remarks>
 [Collection(DatabaseCollection.Name)]
 public sealed class LastReleaseStatementsTests(TestCluster cluster)
 {
-    /// <summary>The releases whose statements are planned: <c>NAME=FOLDER</c>, separated by <c>;</c>.</summary>
     public const string Variable = "INFERNO_RELEASED_STATEMENTS";
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
@@ -68,7 +40,6 @@ public sealed class LastReleaseStatementsTests(TestCluster cluster)
         Assert.True(found.Count == 0, $"A statement of a release before this one does not plan on this schema:\n{string.Join('\n', found)}");
     }
 
-    /// <summary>The build's own statements, read back from its own file, each plan with the row it answers: the file is read whole.</summary>
     [Fact]
     public async Task TheBuildsOwnStatementsAreEachPlannedFromItsFile()
     {
@@ -84,10 +55,8 @@ public sealed class LastReleaseStatementsTests(TestCluster cluster)
         Assert.Empty(await Released.PlanAsync(database, statements, "", Cancel));
     }
 
-    /// <summary>
-    /// A change the release before cannot run on is found, in each statement it breaks and in no
-    /// other, each named with what the database said or with the row that changed.
-    /// </summary>
+    // A change the release before cannot run on is found, in each statement it breaks and in no other, each named
+    // with what the database said or with the row that changed.
     [Theory]
     [InlineData(
         "a column renamed",
@@ -149,7 +118,6 @@ public sealed class LastReleaseStatementsTests(TestCluster cluster)
         }
     }
 
-    /// <summary>The releases named, each read from its folder, or none where its folder holds no snapshot of the statements.</summary>
     [Fact]
     public void TheReleasesAreNamedByTheVariable()
     {
@@ -181,7 +149,6 @@ public sealed class LastReleaseStatementsTests(TestCluster cluster)
         }
     }
 
-    /// <summary>A statement of a file whose role is not known is refused, not planned as some other role.</summary>
     [Fact]
     public async Task AStatementOfAFileWithNoKnownRoleIsRefused()
     {
@@ -195,7 +162,6 @@ public sealed class LastReleaseStatementsTests(TestCluster cluster)
         );
     }
 
-    /// <summary>A snapshot of the statements that is not as the snapshot writes it is refused, not read in part.</summary>
     [Theory]
     [InlineData("a line before any statement", "  file Data/SignInSql.cs\n")]
     [InlineData("a part out of order", "A.B\n  arguments X\n  file Data/A.cs\n  row Y\n  text\n    | select 1\n")]
@@ -216,13 +182,8 @@ public sealed class LastReleaseStatementsTests(TestCluster cluster)
     private static void Say(string line) => TestContext.Current.TestOutputHelper?.WriteLine(line);
 }
 
-/// <summary>The releases before this one, and their statements planned on this schema.</summary>
 internal static class Released
 {
-    /// <summary>
-    /// The role each statements file's statements are sent under, by the file the snapshot names: the
-    /// data layer's own. A statement of a file not here is refused, not planned as another role.
-    /// </summary>
     public static readonly IReadOnlyDictionary<string, string> RoleOfFile = new Dictionary<string, string>
     {
         ["Data/SignInSql.cs"] = SignInDatabase.Role,
@@ -232,12 +193,6 @@ internal static class Released
         ["Data/MasterSql.cs"] = MasterDatabase.Role,
     };
 
-    /// <summary>
-    /// The releases <paramref name="named"/> names, each with its statements, or none where its
-    /// folder holds no snapshot of them. Unnamed, the build's own file at a desk, and a mistake on
-    /// GitHub Actions.
-    /// </summary>
-    /// <exception cref="InvalidOperationException">The value is not <c>NAME=FOLDER;…</c> with folders that exist, or names nothing on GitHub Actions.</exception>
     public static IReadOnlyList<(string Name, IReadOnlyList<Snapshot.Held>? Statements)> Named(string? named, bool inActions, string ownFile)
     {
         if (string.IsNullOrEmpty(named))
@@ -269,12 +224,10 @@ internal static class Released
         ];
     }
 
-    /// <summary>
-    /// What stops each statement from planning on the schema <paramref name="database"/> holds,
-    /// after <paramref name="change"/> (a test's, or nothing), in a transaction rolled back: each
-    /// finding starts with the statement's name. A statement is described, then prepared and its
-    /// generic plan made as the role its file's statements are sent under; none is run.
-    /// </summary>
+    // What stops each statement from planning on the schema `database` holds, after `change` (a test's, or
+    // nothing), in a transaction rolled back: each finding starts with the statement's name. A statement is
+    // described, then prepared and its generic plan made as the role its file's statements are sent under; none is
+    // run.
     public static async Task<IReadOnlyList<string>> PlanAsync(
         NpgsqlDataSource database,
         IReadOnlyList<Snapshot.Held> statements,

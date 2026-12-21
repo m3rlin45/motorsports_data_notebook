@@ -2,14 +2,11 @@ using InfernoCloud.Data;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// A team deleted by its owner (#433, rulings 107 to 109; 0010): the registry's row held and
-/// shared, the owner's membership of a marked team, the restore and purge now, their audit rows
-/// and events, an invitation of a marked team, and an account's marked teams. A statement that
-/// needs a team marked is sent after a transaction of the sign-in service's marks it, as the
-/// trigger lets that service mark a team; the teams marked for the run alone are restored after
-/// it, so that what it changed is the statement's.
-/// </summary>
+// A team deleted by its owner (#433, rulings 107 to 109; 0010): the registry's row held and shared, the owner's
+// membership of a marked team, the restore and purge now, their audit rows and events, an invitation of a marked
+// team, and an account's marked teams. A statement that needs a team marked is sent after a transaction of the
+// sign-in service's marks it, as the trigger lets that service mark a team; the teams marked for the run alone are
+// restored after it, so that what it changed is the statement's.
 internal sealed class TeamDeletionSamples : SampleFile
 {
     public override IEnumerable<Sample> Of(TwoTeams world)
@@ -26,8 +23,6 @@ internal sealed class TeamDeletionSamples : SampleFile
             new MarkedWrites(SignInSql.PurgeTeamNow, world, new TeamAt(a.Team)),
             Writes(SignInSql.RecordTeamRestored, new SecurityEvent(Guid.CreateVersion7(), a.Owner, $"team {a.Team}"), 1),
             Writes(SignInSql.RecordTeamPurgeNow, new SecurityEvent(Guid.CreateVersion7(), a.Owner, $"team {a.Team}"), 1),
-            // Yes for A's invitation with A marked; no for it with B marked alone, whose invitation
-            // has the same id and hash.
             new MarkedReads<InvitationAt, Taken>(
                 SignInSql.InvitationOfMarkedTeam,
                 world,
@@ -55,7 +50,6 @@ internal sealed class TeamDeletionSamples : SampleFile
         ];
     }
 
-    /// <summary>The team marked as the sign-in service marks one, by its owner, and when.</summary>
     private static readonly Statement<MarkOf, MarkedAt> Mark = Statement<MarkOf, MarkedAt>.Of(
         """
         update operator.team set status = 'deleted', deleted_at = now(), purge_after = (now() at time zone 'UTC' + interval '14 days') at time zone 'UTC', deleted_by = @User
@@ -67,7 +61,6 @@ internal sealed class TeamDeletionSamples : SampleFile
 
     private sealed record MarkedAt(DateTime At);
 
-    /// <summary>The teams marked, in one transaction of the sign-in service's: when.</summary>
     private static Task<DateTime> MarkAsync(Senders senders, TwoTeams world, Guid[] teams) =>
         senders.AsSignInAsync(async transaction =>
         {
@@ -80,7 +73,6 @@ internal sealed class TeamDeletionSamples : SampleFile
             return at;
         });
 
-    /// <summary>The teams the run marked restored, where they are still marked with their 14 days running.</summary>
     private static async Task UnmarkAsync(Senders senders, Guid[] teams)
     {
         foreach (var team in teams)
@@ -89,10 +81,6 @@ internal sealed class TeamDeletionSamples : SampleFile
         }
     }
 
-    /// <summary>
-    /// A read sent once the teams of its run are marked; its rows, each as <paramref name="settle"/>
-    /// says it given when the mark was made.
-    /// </summary>
     private sealed class MarkedReads<TArguments, TRow>(
         Statement<TArguments, TRow> statement,
         TwoTeams world,
@@ -113,9 +101,6 @@ internal sealed class TeamDeletionSamples : SampleFile
             var at = await MarkAsync(senders, world, marked);
             var rows = await senders.AsSignInAsync(transaction => transaction.ReadAsync(statement, arguments));
             await UnmarkAsync(senders, marked);
-            // The mark and the restore around the read leave their teams' audit rows (the registry's
-            // trigger writes one for each move), which are this setup's and not the read's: taken
-            // away, so that what the run changed is what the read did, which is nothing.
             await senders.AsSuperuserAsync(
                 "delete from team.audit_outbox where team_id = any (@teams) and action in ('team marked for deletion', 'team restored')",
                 ("teams", marked)
@@ -124,7 +109,6 @@ internal sealed class TeamDeletionSamples : SampleFile
         }
     }
 
-    /// <summary>A write of team A's mark, sent once A is marked: one row.</summary>
     private sealed class MarkedWrites(Statement<TeamAt, None> statement, TwoTeams world, TeamAt arguments) : Sample
     {
         public override object Statement => statement;

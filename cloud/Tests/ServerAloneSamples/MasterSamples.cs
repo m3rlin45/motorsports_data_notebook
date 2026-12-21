@@ -2,12 +2,9 @@ using InfernoCloud.Data;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The master tool's statements (#434 B9; slice 8, piece B2), sent as its role for the first
-/// operator: each must touch that operator's rows alone, the second operator's being the other side
-/// (<see cref="TwoTeams.OtherOf"/>). The registry of teams is every team's, by design: the master
-/// tool is the operator's, and no team's.
-/// </summary>
+// The master tool's statements (#434 B9; slice 8, piece B2), sent as its role for the first operator: each must
+// touch that operator's rows alone, the second operator's being the other side (`TwoTeams.OtherOf`). The registry
+// of teams is every team's, by design: the master tool is the operator's, and no team's.
 internal sealed class MasterSamples : SampleFile
 {
     public override IEnumerable<Sample> Of(TwoTeams world)
@@ -71,7 +68,6 @@ internal sealed class MasterSamples : SampleFile
             Reads(MasterSql.SessionOf, new TokenHash(one.SessionHash), new SessionRow(one.Session, one.Account, one.Name)),
             Writes(MasterSql.EndSession, new TokenHash(one.SessionHash), 1),
             Reads(MasterSql.Teams, None.Value, new RegisteredTeam(world.A.Team, "alpha", "active"), new RegisteredTeam(world.B.Team, "bravo", "active")),
-            // The operator's actions (part C): the support list is the tool's to read whole, as the registry is.
             Reads(MasterSql.NameOnList, new SupportPersonOnList(world.SupportPerson), new ListedName("Support of the list")),
             Reads(MasterSql.SupportList, None.Value, new ListedPerson(world.SupportPerson, "Support of the list")),
             Reads(MasterSql.TeamOnRegistry, new TeamAt(world.A.Team), new ListedName("alpha")),
@@ -129,10 +125,6 @@ internal sealed class MasterSamples : SampleFile
         ];
     }
 
-    /// <summary>
-    /// A read whose one run needs the world changed first: <paramref name="change"/>, run by the
-    /// superuser on the row named and committed, then the statement, sent as the master tool sends it.
-    /// </summary>
     private sealed class Prepared<TArguments, TRow>(Statement<TArguments, TRow> statement, string change, Guid id, TArguments arguments, TRow row)
         : Sample
         where TArguments : notnull

@@ -10,14 +10,11 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The break-glass (#434 B9; #433, rulings 72 and 110), as its job runs it: the sign-in service's
-/// login with a command's one connection, mailing through a recording sender and writing the
-/// operator's log through a recording one. What an opening makes, mails and logs; what an end
-/// removes and logs; every refusal and failure, with nothing written; an ended support membership
-/// replaced; and the log's writer against a stand-in for Cloud Storage. What it prints never holds
-/// the reason or an address. The races are <see cref="BreakGlassLockTests"/>.
-/// </summary>
+// The break-glass (#434 B9; #433, rulings 72 and 110), as its job runs it: the sign-in service's login with a
+// command's one connection, mailing through a recording sender and writing the operator's log through a recording
+// one. What an opening makes, mails and logs; what an end removes and logs; every refusal and failure, with
+// nothing written; an ended support membership replaced; and the log's writer against a stand-in for Cloud
+// Storage. What it prints never holds the reason or an address. The races are `BreakGlassLockTests`.
 [Collection(DatabaseCollection.Name)]
 public sealed class BreakGlassTests(TestCluster cluster)
 {
@@ -37,14 +34,12 @@ public sealed class BreakGlassTests(TestCluster cluster)
         await hand.RunAsync(sql, Cancel, parameters);
     }
 
-    /// <summary>A log that keeps what it is given, or fails as told: the stand-in for the operator's log in a test.</summary>
     internal sealed class RecordingLog : IOperatorLog
     {
         public List<(string Name, byte[] Entry)> Written { get; } = [];
 
         public Exception? Fails { get; init; }
 
-        /// <summary>How many entries it takes in all before it fails, as Storage that stops answering would; null for no end.</summary>
         public int? TakesAtMost { get; set; }
 
         public Task WriteAsync(string name, byte[] entry, CancellationToken cancel)
@@ -71,7 +66,6 @@ public sealed class BreakGlassTests(TestCluster cluster)
         }
     }
 
-    /// <summary>A sender that sends <paramref name="sends"/> and then fails, as a mail service that stops answering would.</summary>
     private sealed class FailingAfter(int sends) : IMailSender
     {
         public List<OutgoingMail> Sent { get; } = [];
@@ -88,7 +82,6 @@ public sealed class BreakGlassTests(TestCluster cluster)
         }
     }
 
-    /// <summary>The command, as its job runs it, with what it printed.</summary>
     internal static async Task<(int Code, string Said)> RunAsync(
         TestCluster cluster,
         string[] arguments,
@@ -121,7 +114,6 @@ public sealed class BreakGlassTests(TestCluster cluster)
 
     internal static string[] Ending(Guid team, Guid person) => ["end", team.ToString("D"), person.ToString("D")];
 
-    /// <summary>A team with an admin whose address is verified, and a person on the support list.</summary>
     internal static async Task<(TeamOf Alpha, (Guid Membership, Guid User) Admin, (Guid Id, Guid User, string Address) Sam)> SetUpAsync(
         TestCluster cluster,
         CancellationToken cancel
@@ -140,7 +132,6 @@ public sealed class BreakGlassTests(TestCluster cluster)
 
     private Task<(TeamOf Alpha, (Guid Membership, Guid User) Admin, (Guid Id, Guid User, string Address) Sam)> SetUpAsync() => SetUpAsync(cluster, Cancel);
 
-    /// <summary>How many rows there are of what an opening or an end writes.</summary>
     private Task<string> Rows() =>
         Look<string>(
             """
@@ -151,7 +142,6 @@ public sealed class BreakGlassTests(TestCluster cluster)
             """
         );
 
-    /// <summary>Whether the guard admits a request with the sign-in's token.</summary>
     private async Task<bool> AdmittedAsync(byte[] hash)
     {
         try
@@ -165,16 +155,6 @@ public sealed class BreakGlassTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// The operator opens a team to a person on the support list for 24 hours: a viewer, never
-    /// scoped, by the operator, ending 24 hours after it was made by the database's clock, with the
-    /// team's person for that support person; the trigger's audit row says "by the operator"; the
-    /// support account's event and an event for each of the owner and the admin, each of whom is
-    /// mailed once with the team, the name, the reason and the end and no link; and one entry in
-    /// the operator's log with ids and times alone. The guard admits the support account's
-    /// sign-in. Then the operator ends it: the membership goes with the sign-in, a second entry is
-    /// written, and the guard refuses. What it printed holds neither the reason nor an address.
-    /// </summary>
     [Fact]
     public async Task TheOperatorOpensATeamToSupportMailsItsOwnerAndAdminsLogsItAndEndsIt()
     {
@@ -290,15 +270,6 @@ public sealed class BreakGlassTests(TestCluster cluster)
         Assert.Equal(2, mail.Sent.Count);
     }
 
-    /// <summary>
-    /// What the command refuses before the database and in it, each with nothing written, nobody
-    /// mailed and nothing logged: arguments that are not ids or hours; hours outside 1 to 72; a
-    /// reason too short, or that could be read as a link or an address, or that holds a format
-    /// character; an environment with no name, no mail key or no log; no team or no person on the
-    /// list of that id; a person taken off the list; a team that is not active; a team with no
-    /// owner; an account that is a member already, by the team's grant; a team with nobody to mail;
-    /// and a day whose mail of this kind would pass the ceiling.
-    /// </summary>
     [Fact]
     public async Task WhatIsRefusedWritesNothingMailsNobodyAndLogsNothing()
     {
@@ -356,9 +327,6 @@ public sealed class BreakGlassTests(TestCluster cluster)
         await RefusedAsync("the support account has a membership of the team that is no ended support membership", Opening(alpha.Team, bo.Id));
         await RefusedAsync("none of the team's owner and admins has a verified address to be mailed at", Opening(charlie.Team, sam.Id));
 
-        // Staging's day is 6 invitations and owners and admins told of a break-glass together: with
-        // the day's invitations moved to yesterday, 4 invitations and one told leave no room for
-        // alpha's two.
         await HandAsync("update team.invitation set created_at = created_at - interval '1 day'");
         for (var i = 0; i < MailDay.Staging.Invitations - 2; i++)
         {
@@ -389,11 +357,6 @@ public sealed class BreakGlassTests(TestCluster cluster)
         Assert.Equal(0, (await Run(mail, log, Opening(alpha.Team, sam.Id))).Code);
     }
 
-    /// <summary>
-    /// A log that takes no entry, a send that fails, and a send that fails after another was sent:
-    /// each rolls the opening back whole, and the command says what is left behind: nothing, or an
-    /// entry of the opening rolled back, and how many were mailed.
-    /// </summary>
     [Fact]
     public async Task ALogOrAMailThatFailsRollsTheOpeningBack()
     {
@@ -424,12 +387,6 @@ public sealed class BreakGlassTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// A support membership the team let in, ended by its time, is replaced by a break-glass, which
-    /// is given a person of its own (never the grant's, which the web server could remove while the
-    /// opening is under way) and ends every way in the account still held: the old sign-in stays
-    /// refused.
-    /// </summary>
     [Fact]
     public async Task AnEndedSupportMembershipIsReplacedWithItsPersonAndItsWaysInEnded()
     {
@@ -461,13 +418,6 @@ public sealed class BreakGlassTests(TestCluster cluster)
         Assert.False(await AdmittedAsync(signIn));
     }
 
-    /// <summary>
-    /// Each owner or admin told of a break-glass counts as one of the environment's invitations of the
-    /// day (staging's 6), as no ruling gives the notices a day of their own: an opening that mails
-    /// two fills a day of four invitations. Then an opening on another team is refused with nothing
-    /// written, logged or mailed, and a member's invitation is not made now. With the notices moved
-    /// to the day before, both have room again.
-    /// </summary>
     [Fact]
     public async Task TheOwnersAndAdminsToldShareTheInvitationsDay()
     {
@@ -545,13 +495,6 @@ public sealed class BreakGlassTests(TestCluster cluster)
         Assert.Equal((3, 2), (mail.Sent.Count, log.Written.Count));
     }
 
-    /// <summary>
-    /// The web server may not remove the person a live break-glass names (security-review's
-    /// finding: removed, the break-glass was shut out of the guard and hidden from the members page
-    /// while its membership stayed live). It may still remove an ordinary member's person and the
-    /// person of the team's own grant of support; once the operator has ended the break-glass, it
-    /// may remove that person too.
-    /// </summary>
     [Fact]
     public async Task TheWebServerCannotRemoveTheBreakGlassesPersonUntilItEnds()
     {
@@ -616,7 +559,6 @@ public sealed class BreakGlassTests(TestCluster cluster)
         Assert.Equal("removed 1", await RemoveAsServerAsync("update team.person set removed_at = now() where id = @id", ("id", glass)));
         Assert.False(await AdmittedAsync(samsSignIn));
 
-        // Opened again, the break-glass is given a person not removed, and admits.
         Assert.Equal(0, (await Run(mail, log, Opening(alpha.Team, sam.Id))).Code);
         var again = await Look<Guid>("select person_id from team.membership where team_id = @team and user_id = @user", ("team", alpha.Team), ("user", sam.User));
         Assert.NotEqual(glass, again);
@@ -627,13 +569,6 @@ public sealed class BreakGlassTests(TestCluster cluster)
         Assert.Equal("removed 1", await RemoveAsServerAsync("update team.person set removed_at = now() where id = @id", ("id", await PersonOf(admin.Membership))));
     }
 
-    /// <summary>
-    /// Taking a person off the support list ends their break-glasses, and the operator's log is
-    /// given an entry of each ending before the commit, as `break-glass end` gives one. Without a
-    /// log, or with a log that takes no entry, the removal changes nothing; one rolled back after
-    /// the log took an entry can be run again, as an ending's name is the attempt's; a removal that
-    /// ends no break-glass needs no log.
-    /// </summary>
     [Fact]
     public async Task TakingAPersonOffTheListLogsTheEndOfEachBreakGlass()
     {
@@ -686,7 +621,6 @@ public sealed class BreakGlassTests(TestCluster cluster)
         Assert.Equal(before, await Rows());
         Assert.Equal(3, log.Written.Count);
 
-        // Run again, it is given new names, and the log takes them.
         log.TakesAtMost = null;
         var (code, said) = await RemoveAsync(log);
         Assert.Equal(0, code);
@@ -718,7 +652,6 @@ public sealed class BreakGlassTests(TestCluster cluster)
 
         Assert.Equal(0L, await Look<long>("select count(*) from team.membership where user_id = @user", ("user", sam.User)));
 
-        // One with no break-glass is taken off with no log at all.
         var cy = await SupportGrantTests.ListedAsync(cluster, "Cy", Cancel);
         using var plain = new StringWriter();
         Assert.Equal(
@@ -736,11 +669,6 @@ public sealed class BreakGlassTests(TestCluster cluster)
         Assert.EndsWith("codes there.\n", plain.ToString().ReplaceLineEndings("\n"), StringComparison.Ordinal);
     }
 
-    /// <summary>
-    /// What an end refuses, each with nothing changed and nothing logged: no ids; no log; nobody on
-    /// the list of that id; no team of that id; no membership; the team's own grant, live, which is
-    /// the team's to end; and a break-glass ended by its time.
-    /// </summary>
     [Fact]
     public async Task WhatAnEndRefusesChangesNothing()
     {
@@ -781,10 +709,6 @@ public sealed class BreakGlassTests(TestCluster cluster)
         Assert.Empty(log.Written);
     }
 
-    /// <summary>
-    /// The notice leaves out a team's name that could be read as a link, saying "your team", and
-    /// refuses a reason or a name that could.
-    /// </summary>
     [Fact]
     public void TheNoticeHoldsNoLink()
     {
@@ -797,13 +721,6 @@ public sealed class BreakGlassTests(TestCluster cluster)
         Assert.Throws<ArgumentException>(() => BreakGlassMail.Compose(Deployment.Staging, "owner@alpha.example", "alpha", "sam@example.com", BreakGlassTests.Reason, ends));
     }
 
-    /// <summary>
-    /// The log's writer against a stand-in for the metadata server and Cloud Storage: the token is
-    /// asked for with the metadata header and Storage's scope; the entry is uploaded once, by POST
-    /// to the bucket's upload endpoint, with the token, as JSON, only if no object of that name
-    /// exists, under its name escaped. A 412 (the name taken) and any other answer but 200 fail
-    /// the entry; so does a token that is not one. A bucket name with a dot or a capital is refused.
-    /// </summary>
     [Fact]
     public async Task TheLogWritesEachEntryOnceAndNeverOverAnother()
     {
@@ -860,7 +777,6 @@ public sealed class BreakGlassTests(TestCluster cluster)
         }
     }
 
-    /// <summary>A handler that answers each request as told.</summary>
     private sealed class StandIn(Func<HttpRequestMessage, Task<HttpResponseMessage>> answer) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => answer(request);

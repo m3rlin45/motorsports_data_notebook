@@ -2,12 +2,10 @@ using InfernoCloud.Schema;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The catalog test on a real PostgreSQL 18 (#443 K10.2): a release is not committed onto a
-/// database that holds anything on no list. Each fault is planted by hand, as a superuser, after
-/// a good deploy; the migration that follows must refuse it by name and change nothing. What a
-/// file of the release would make is refused the same way, with the file.
-/// </summary>
+// The catalog test on a real PostgreSQL 18 (#443 K10.2): a release is not committed onto a database that holds
+// anything on no list. Each fault is planted by hand, as a superuser, after a good deploy; the migration that
+// follows must refuse it by name and change nothing. What a file of the release would make is refused the same
+// way, with the file.
 [Collection(DatabaseCollection.Name)]
 public sealed class CatalogTests(TestCluster cluster)
 {
@@ -30,17 +28,12 @@ public sealed class CatalogTests(TestCluster cluster)
         return said;
     }
 
-    /// <summary>The shipped files, and one more of the tests' own after them.</summary>
     private static MigrationFile[] ShippedAnd(string name, string text)
     {
         var shipped = MigrationFile.Shipped();
         return [.. shipped, new MigrationFile(shipped.Count + 1, name, text)];
     }
 
-    /// <summary>
-    /// A release that fails: nothing of it is applied, and the tables its file would have made
-    /// are not there.
-    /// </summary>
     private async Task<MigrationException> NotCommitted(MigrationFile[] release, params string[] notMade)
     {
         var failure = await Assert.ThrowsAsync<MigrationException>(() => Migrate(release));
@@ -60,7 +53,6 @@ public sealed class CatalogTests(TestCluster cluster)
         return failure;
     }
 
-    /// <summary>A release refused by the catalog test on the findings given, and not committed.</summary>
     private async Task Refused(MigrationFile[] release, string[] findings, params string[] notMade)
     {
         var failure = await NotCommitted(release, notMade);
@@ -133,7 +125,6 @@ public sealed class CatalogTests(TestCluster cluster)
             await look.ScalarAsync<string>($"select hash from {Migrator.PolicyTable}", Cancel)
         );
 
-        // And the next deploy finds nothing to write.
         Assert.Equal(
             [
                 "The grants and policies are as the policy script says.",
@@ -144,10 +135,6 @@ public sealed class CatalogTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// A team table that a file makes is given everything by the policy script's second pass,
-    /// with no line written for it: what the web server's rights and every policy rest on.
-    /// </summary>
     [Fact]
     public async Task ANewTeamTableIsGivenEverythingWithNoLineWrittenForIt()
     {
@@ -160,13 +147,11 @@ public sealed class CatalogTests(TestCluster cluster)
         const string Teams =
             "team_p PERMISSIVE ALL {team_role} using (team_id = ( SELECT guard.team_id() AS team_id)) "
             + "check (team_id = ( SELECT guard.team_id() AS team_id))";
-        // The support reader's: it reads the team it has entered, and writes nothing.
         const string Support =
             "support_p PERMISSIVE SELECT {support_role} using (team_id = ( SELECT guard.support_team_id() AS support_team_id)) check";
         foreach (
             var (table, policies) in new[]
             {
-                // The anchor also has the sign-in service's, which make-team writes.
                 (
                     "team",
                     string.Join(
@@ -237,13 +222,7 @@ public sealed class CatalogTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// What a hand might leave between deploys, each with the finding that names it. Planted as
-    /// the server's superuser, so a function planted is the superuser's: one of an owner of ours
-    /// in its own schemas is the policy script's to drop (<see cref="PolicyTests"/>).
-    /// </summary>
     [Theory]
-    // The roles and the logins.
     [InlineData("create role sneaky login", "a role that is not ours, a login of ours or the instance's own: sneaky, which can sign in")]
     [InlineData(
         "create role cloudsqlreplica nologin bypassrls",
@@ -275,7 +254,6 @@ public sealed class CatalogTests(TestCluster cluster)
         "grant pg_read_all_data to cloudsqliamserviceaccount",
         "a role held by cloudsqliamserviceaccount, which every login is in: pg_read_all_data"
     )]
-    // The support reader's login (#434 B9): the one login in Cloud SQL's role for people.
     [InlineData(
         "create role \"owner@example.com\" login; grant cloudsqliamuser to \"owner@example.com\"; "
             + "create role \"second@example.com\" login; grant cloudsqliamuser to \"second@example.com\"",
@@ -308,8 +286,6 @@ public sealed class CatalogTests(TestCluster cluster)
         "create role \"owner@example.com\" login; grant cloudsqliamuser, team_role to \"owner@example.com\"",
         "a role a person's login holds beside cloudsqliamuser and support_role: \"owner@example.com\" holds team_role"
     )]
-    // The rights on the database: connecting, for the logins of ours and Cloud SQL's role for
-    // people, and nothing else.
     [InlineData(
         $"grant connect on database {TestCluster.Database} to team_role",
         "a right on the database that is not on the list: CONNECT to team_role"
@@ -333,7 +309,6 @@ public sealed class CatalogTests(TestCluster cluster)
         "(\"no person's login holds a right on the database by name\" asks for: "
             + $"revoke all on database {TestCluster.Database} from \"owner@example.com\")"
     )]
-    // The schemas.
     [InlineData("create schema extra", "a schema that is not one of ours, or not its role's: extra of ")]
     [InlineData("alter schema account owner to guard_owner", "(\"each schema exists and is its role's\" asks for: alter schema account owner to migrator)")]
     [InlineData(
@@ -356,7 +331,6 @@ public sealed class CatalogTests(TestCluster cluster)
         "grant usage on schema public to public",
         "(\"nobody uses the schema public without being named\" asks for: revoke all on schema public from public)"
     )]
-    // The tables and the views.
     [InlineData("create table public.loose (id integer)", "a table that is neither in team nor on the table list: public.loose")]
     [InlineData("create view team.peek as select 1 as one", "a view, a materialised view or a foreign table: team.peek")]
     [InlineData(
@@ -368,7 +342,6 @@ public sealed class CatalogTests(TestCluster cluster)
         AThingOnNoListKeepsTheReleaseFromBeingCommitted(planted, findings);
 
     [Theory]
-    // The functions.
     [InlineData(
         "create function guard.open() returns integer language sql security definer as 'select 1'",
         "a function that is not on the list, or not as listed: guard.open() of {superuser}, which runs with its owner's rights"
@@ -423,7 +396,6 @@ public sealed class CatalogTests(TestCluster cluster)
         "alter default privileges for role signin_role grant select on tables to team_role",
         "a default right that is not ours: for what signin_role makes, on r: {team_role=r/signin_role,signin_role=arwdDxtm/signin_role}"
     )]
-    // The rights on tables.
     [InlineData("grant select on account.sign_in to team_role", "a right on a table that is not on the list: SELECT on account.sign_in to team_role")]
     [InlineData("grant select on team.person to public", "a right on a table that is not on the list: SELECT on team.person to everyone")]
     [InlineData("grant truncate on team.person to team_role", "a right on a table that is not on the list: TRUNCATE on team.person to team_role")]
@@ -459,7 +431,6 @@ public sealed class CatalogTests(TestCluster cluster)
         "a token's hash in a team table that the web server's or the support reader's role may read: team.invitation (token_hash) to support_role"
     )]
     [InlineData(
-        // Everyone's right is both roles' too.
         "grant select (token_hash) on team.invitation to public",
         "a token's hash in a team table that the web server's or the support reader's role may read: team.invitation (token_hash) to support_role; "
             + "a token's hash in a team table that the web server's or the support reader's role may read: team.invitation (token_hash) to team_role"
@@ -541,7 +512,6 @@ public sealed class CatalogTests(TestCluster cluster)
         "create unique index invitation_token on team.invitation (token_hash)",
         "a unique key, an exclusion constraint or a foreign key of a team table that leaves team_id out: invitation_token on team.invitation"
     )]
-    // The support reader writes nothing, and reads nothing outside the team tables.
     [InlineData("grant insert on team.person to support_role", "a right on a table that is not on the list: INSERT on team.person to support_role")]
     [InlineData(
         "grant update (name) on team.person to support_role",
@@ -555,12 +525,10 @@ public sealed class CatalogTests(TestCluster cluster)
         "grant update on operator.support_entry to guard_owner",
         "a right on a table that is not on the list: UPDATE on operator.support_entry to guard_owner"
     )]
-    // The web server's alone: the reader names its team in its entry.
     [InlineData(
         "grant execute on function guard.team_name() to support_role",
         "a right to run a function that is not on the list: guard.team_name() to support_role"
     )]
-    // The policies, the triggers and the rules.
     [InlineData(
         "create policy signin_p on team.person for all to signin_role using (true) with check (true)",
         "a policy that is not on the list: signin_p on team.person"
@@ -585,7 +553,6 @@ public sealed class CatalogTests(TestCluster cluster)
     private async Task AThingOnNoListKeepsTheReleaseFromBeingCommitted(string planted, string[] findings)
     {
         await World.DeployAsync(cluster, Cancel);
-        // What the superuser plants is its own, under whatever name the server gave it.
         const string superuserName = "{superuser}";
         if (findings.Any(finding => finding.Contains(superuserName, StringComparison.Ordinal)))
         {
@@ -598,15 +565,9 @@ public sealed class CatalogTests(TestCluster cluster)
             await superuser.RunAsync(planted, Cancel);
         }
 
-        // The release's file is not applied, and what was planted is as it was: nothing is put
-        // right silently.
         await Refused(ShippedAnd("extra", TestFiles.TeamTable("extra")), findings, "team.extra");
     }
 
-    /// <summary>
-    /// The team tables' rules (#443 K1, rule 5), and what is on no list, broken by a file of the
-    /// release: <c>{0}</c> is a team table as the rules have it, to build a broken one beside.
-    /// </summary>
     public static readonly TheoryData<string, string> BrokenByAFile = new()
     {
         {
@@ -644,8 +605,6 @@ public sealed class CatalogTests(TestCluster cluster)
             "a unique key, an exclusion constraint or a foreign key of a team table that leaves team_id out: more_extra_id_fkey on team.more"
         },
         {
-            // team_id is in the key, and points at the other table's id: the row it finds is
-            // another team's.
             "{0}\ncreate table team.more (team_id uuid not null references team.team (team_id) on delete cascade, id uuid not null, "
                 + "extra_id uuid, primary key (team_id, id), foreign key (team_id, extra_id) references team.extra (id, team_id));",
             "a unique key, an exclusion constraint or a foreign key of a team table that leaves team_id out: more_team_id_extra_id_fkey on team.more"
@@ -679,8 +638,6 @@ public sealed class CatalogTests(TestCluster cluster)
         { "{0}\ncreate view team.peek as select id from team.extra;", "a view, a materialised view or a foreign table: team.peek" },
         { "create table operator.extra (id uuid primary key);", "a table that is neither in team nor on the table list: operator.extra" },
         {
-            // A new team table with a way in's hash, not withheld: the web server and the support
-            // reader would be given it with the rest of the table.
             "{0}\nalter table team.extra add column credential_hash bytea;",
             "a token's hash in a team table that the web server's or the support reader's role may read: team.extra (credential_hash) to support_role; "
                 + "a token's hash in a team table that the web server's or the support reader's role may read: team.extra (credential_hash) to team_role"
@@ -720,12 +677,9 @@ public sealed class CatalogTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// A team table whose team_id is not a uuid is refused before the catalog test sees it: the
-    /// policy script's second pass cannot write the table's policy, or writes one that does not
-    /// read as written and asks for it again. The catalog test's clause on team_id's type is
-    /// what stands behind that.
-    /// </summary>
+    // A team table whose team_id is not a uuid is refused before the catalog test sees it: the policy script's
+    // second pass cannot write the table's policy, or writes one that does not read as written and asks for it
+    // again. The catalog test's clause on team_id's type is what stands behind that.
     [Theory]
     [InlineData(
         "create table team.extra (id uuid not null primary key);",
@@ -738,7 +692,6 @@ public sealed class CatalogTests(TestCluster cluster)
             + "\"every team table has the policy team_p, as written\": create policy team_p on team.extra "
     )]
     [InlineData(
-        // A team_id that can still be compared with the guard's uuid, and is printed with a cast.
         "create domain team.key as uuid;\n"
             + "create table team.extra (team_id team.key not null references team.team (team_id) on delete cascade, "
             + "id uuid not null, primary key (team_id, id));",
@@ -756,11 +709,6 @@ public sealed class CatalogTests(TestCluster cluster)
         Assert.True(await look.ScalarAsync<bool>("select to_regtype('team.key') is null", Cancel));
     }
 
-    /// <summary>
-    /// Triggers switched off by hand: PostgreSQL's own, which carry a foreign key and the anchor
-    /// row's cascade, are refused by name (the trigger's, which PostgreSQL makes up, and the
-    /// key's); the listed ones are not named, since the policy script has made them again.
-    /// </summary>
     [Theory]
     [InlineData(
         "alter table team.team disable trigger all",
@@ -791,10 +739,6 @@ public sealed class CatalogTests(TestCluster cluster)
         Assert.DoesNotContain("membership_one_owner on", failure.Message);
     }
 
-    /// <summary>
-    /// The listed triggers switched off are the policy script's: the release's first pass makes
-    /// them again, says so, and the catalog test has nothing to say of them.
-    /// </summary>
     [Fact]
     public async Task AListedTriggerSwitchedOffIsMadeAgainAndTheReleaseIsCommitted()
     {

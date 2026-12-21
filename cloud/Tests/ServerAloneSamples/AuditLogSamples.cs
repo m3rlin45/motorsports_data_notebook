@@ -2,13 +2,10 @@ using InfernoCloud.Data;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The team's audit log on the members page (#434 B9): in team A the owner reads the one entry,
-/// the operator's for the team made; team B's entry has the same id and another detail. The names
-/// its details are put with: team A's owner by their person and by their account, whose rows team
-/// B has with the same ids and another name; team B's owner's account, which team A has no
-/// membership of, is named by nothing.
-/// </summary>
+// The team's audit log on the members page (#434 B9): in team A the owner reads the one entry, the operator's for
+// the team made; team B's entry has the same id and another detail. The names its details are put with: team A's
+// owner by their person and by their account, whose rows team B has with the same ids and another name; team B's
+// owner's account, which team A has no membership of, is named by nothing.
 internal sealed class AuditLogSamples : SampleFile
 {
     public override IEnumerable<Sample> Of(TwoTeams world) =>

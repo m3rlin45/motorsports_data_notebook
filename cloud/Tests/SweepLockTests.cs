@@ -4,26 +4,21 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The job runner's sweep (#434 B8) against what runs beside it, with real concurrency. A step of
-/// the sign-in service's that holds the rows the sweep is due to delete (an account's deletion, a
-/// recovery, a member's removal) makes the sweep give up those kinds, which the run says and leaves
-/// to the next run; the step then ends as it would alone, and the next run finishes the work. A
-/// deadlock built on purpose ends with the sweep giving up, never the other transaction. And a
-/// row that went, or stopped being due, while the sweep waited for it is not deleted, and the
-/// kind is not said to be empty until a statement finds nothing due.
-/// </summary>
+// The job runner's sweep (#434 B8) against what runs beside it, with real concurrency. A step of the sign-in
+// service's that holds the rows the sweep is due to delete (an account's deletion, a recovery, a member's removal)
+// makes the sweep give up those kinds, which the run says and leaves to the next run; the step then ends as it
+// would alone, and the next run finishes the work. A deadlock built on purpose ends with the sweep giving up,
+// never the other transaction. And a row that went, or stopped being due, while the sweep waited for it is not
+// deleted, and the kind is not said to be empty until a statement finds nothing due.
 [Collection(DatabaseCollection.Name)]
 public sealed class SweepLockTests(TestCluster cluster)
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    /// <summary>How long a transaction let go may take to end: far beyond the database's wait for a deadlock (a second).</summary>
     private static readonly TimeSpan Ends = TimeSpan.FromSeconds(30);
 
     private static readonly Logins Logins = TestCluster.Logins;
 
-    /// <summary>What a run says of a kind that gave up on a row held: the start of its line.</summary>
     private static string GaveUp(string kind) =>
         $"{kind}: 0 deleted, then gave up on a row another transaction held (the database refused (55P03 ";
 
@@ -39,14 +34,12 @@ public sealed class SweepLockTests(TestCluster cluster)
         await hand.RunAsync(sql, Cancel, parameters);
     }
 
-    /// <summary>A run of the sweep, as the job runs it, on a way to the database of the runner's own: what it said of each kind.</summary>
     private async Task<string[]> SweepAsync()
     {
         await using var database = cluster.Service(Logins.Jobs, pool: ConnectionBudget.Job);
         return [.. (await new SystemDatabase(database).SweepAsync(Cancel)).Select(kind => kind.ToString())];
     }
 
-    /// <summary>A pass of the account, expired two hours ago: past its age.</summary>
     private Task OldPassAsync(Guid id, Guid user, Guid? team) =>
         HandAsync(
             "insert into account.page_pass (id, user_id, team_id, pass_hash, expires_at) values (@id, @user, @team, @hash, now() - interval '2 hours')",
@@ -56,7 +49,6 @@ public sealed class SweepLockTests(TestCluster cluster)
             ("hash", World.MadeUp())
         );
 
-    /// <summary>A code of the account for the team, never redeemed, expired two hours ago: past its age.</summary>
     private Task OldCodeAsync(Guid id, Guid user, Guid team) =>
         HandAsync(
             "insert into account.auth_code (id, user_id, team_id, client, code_hash, pkce_challenge, expires_at) values (@id, @user, @team, 'web', @hash, @hash, now() - interval '2 hours')",
@@ -66,10 +58,8 @@ public sealed class SweepLockTests(TestCluster cluster)
             ("hash", World.MadeUp())
         );
 
-    /// <summary>
-    /// A transaction of the test's own, on a connection of the superuser's, held open until it is
-    /// committed or let go (rolled back).
-    /// </summary>
+    // A transaction of the test's own, on a connection of the superuser's, held open until it is committed or let
+    // go (rolled back).
     private sealed class Holding(NpgsqlDataSource source, NpgsqlConnection connection, NpgsqlTransaction transaction) : IAsyncDisposable
     {
         private bool ended;
@@ -104,14 +94,6 @@ public sealed class SweepLockTests(TestCluster cluster)
         }
     }
 
-    // --- A step that holds the rows ---------------------------------------------------------------
-
-    /// <summary>
-    /// Alpha's owner, with a recovery asked for and opened and a pass for alpha, and Dee, a driver of
-    /// alpha, with a pass for an account's deletion made now. The step's account (the owner's for
-    /// a recovery, Dee's for a removal by the owner or for Dee's own deletion) has a pass for alpha
-    /// and a code for alpha, both past their age, and, for a deletion, a recovery still open.
-    /// </summary>
     private sealed record StepScene(string Step, TeamOf Alpha, Guid Dee, Guid DeesMembership, byte[] OwnersPass, byte[] DeesPass, byte[] Link, Guid Ceremony, Guid OldPass, Guid OldCode, Guid OpenRecovery);
 
     private async Task<StepScene> StepSceneAsync(string step)
@@ -145,7 +127,6 @@ public sealed class SweepLockTests(TestCluster cluster)
         return new StepScene(step, alpha, dee, membership, ownersPass, deesPass, link, opened.Ceremony, oldPass, oldCode, openRecovery);
     }
 
-    /// <summary>The step, by the data layer's own method: the name of what came of it.</summary>
     private async Task<string> StepAsync(StepScene scene)
     {
         await using var database = cluster.Service(Logins.SignIn);
@@ -164,15 +145,6 @@ public sealed class SweepLockTests(TestCluster cluster)
         return done.GetType().Name;
     }
 
-    /// <summary>
-    /// The step comes to hold its account's old pass and old code and is then stopped, by a row
-    /// the test holds, before it commits: a recovery and a removal delete the passes and then wait
-    /// to end the codes (the test holds the code); a deletion deletes both by the account's cascade
-    /// and then waits for its open recovery (the test holds that). The sweep, sent meanwhile, gives
-    /// up the passes and the codes, each after its longest wait, says so, and sweeps the other
-    /// kinds. Let go, the step ends as it would alone, and the next run finds nothing left that
-    /// the step left due.
-    /// </summary>
     [Theory]
     [InlineData("recovery")]
     [InlineData("removal")]
@@ -211,8 +183,6 @@ public sealed class SweepLockTests(TestCluster cluster)
             swept[3..]
         );
 
-        // The step deleted the pass; a recovery and a removal end the code, which is still past its
-        // age, and a deletion deletes it with the account.
         Assert.Equal(
             [
                 "ceremonies: 0 deleted, none left",
@@ -235,16 +205,11 @@ public sealed class SweepLockTests(TestCluster cluster)
         );
     }
 
-    // --- A deadlock built on purpose ------------------------------------------------------------------
-
-    /// <summary>
-    /// A recovery past its age, whose ceremony is not. A transaction of the test's holds the
-    /// ceremony; the sweep deletes the recovery, which holds it, and by the key's cascade comes to
-    /// wait for the ceremony; the test's transaction then asks for the recovery: each waits on the
-    /// other. The sweep gives up after its longest wait, well before the database looks for a
-    /// deadlock, and the test's transaction is let through. The next run deletes the recovery, and
-    /// the ceremony with it.
-    /// </summary>
+    // A recovery past its age, whose ceremony is not. A transaction of the test's holds the ceremony; the sweep
+    // deletes the recovery, which holds it, and by the key's cascade comes to wait for the ceremony; the test's
+    // transaction then asks for the recovery: each waits on the other. The sweep gives up after its longest wait,
+    // well before the database looks for a deadlock, and the test's transaction is let through. The next run
+    // deletes the recovery, and the ceremony with it.
     [Fact]
     public async Task ADeadlockEndsWithTheSweepGivingUp()
     {
@@ -288,13 +253,7 @@ public sealed class SweepLockTests(TestCluster cluster)
         Assert.Equal(0L, await Look<long>("select count(*) from account.webauthn_ceremony where id = @id", ("id", ceremony)));
     }
 
-    // --- A row that changes while the sweep waits ----------------------------------------------------
-
-    /// <summary>
-    /// A transaction makes an expired pass live again or deletes it. The sweep picks that pass
-    /// first and waits for the transaction. When the transaction commits, the sweep skips the
-    /// changed pass and picks the next expired pass.
-    /// </summary>
+    // The sweep must recheck eligibility after a row lock wait and move on if the row changed.
     [Theory]
     [InlineData("update account.page_pass set expires_at = now() + interval '1 hour' where id = @id", 1L)]
     [InlineData("delete from account.page_pass where id = @id", 0L)]

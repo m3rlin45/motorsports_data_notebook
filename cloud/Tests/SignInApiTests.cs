@@ -15,10 +15,6 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The rules of every route of the sign-in host's API (#434 B2; slice 4): where it exists, who may
-/// write, what it reads, and what every answer carries.
-/// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class SignInApiTests(TestCluster cluster)
 {
@@ -56,10 +52,6 @@ public sealed class SignInApiTests(TestCluster cluster)
                 .Order(StringComparer.Ordinal),
         ];
 
-    /// <summary>
-    /// The API exists only where the service was told both its environment and its database:
-    /// told neither, one, or the other, its routes are exactly the pipeline's two.
-    /// </summary>
     [Fact]
     public async Task TheRoutesExistOnlyWithBothTheEnvironmentAndTheDatabase()
     {
@@ -132,7 +124,6 @@ public sealed class SignInApiTests(TestCluster cluster)
         );
     }
 
-    /// <summary>Every route of the sign-in host's pages, which the write check holds.</summary>
     private static readonly string[] PagesRoutes =
     [
         SignInApi.OpenPath,
@@ -183,11 +174,6 @@ public sealed class SignInApiTests(TestCluster cluster)
         { "a site of another", "https://evil.example" },
     };
 
-    /// <summary>
-    /// A write from anywhere but the sign-in host's own pages is forbidden, on every route of the
-    /// pages, before its body is read: the body here is a good one for the invitation's routes,
-    /// and nothing is made, a ceremony of the sign-in page's included.
-    /// </summary>
     [Theory]
     [MemberData(nameof(NotTheSignInHost))]
     public async Task AWriteFromAnywhereButTheSignInHostIsForbidden(string what, string? origin)
@@ -246,13 +232,10 @@ public sealed class SignInApiTests(TestCluster cluster)
         _ = what;
     }
 
-    /// <summary>
-    /// The header holds only because a page of another origin cannot send it without the browser
-    /// asking first, and the service answers no such question: preflights to the page and server
-    /// route groups receive 405, and an unknown path receives 404. No answer carries an
-    /// <c>Access-Control-*</c> header (every answer read through <see cref="SignInSite.PostAsync"/>
-    /// is held to it too).
-    /// </summary>
+    // The header holds only because a page of another origin cannot send it without the browser asking first, and
+    // the service answers no such question: preflights to the page and server route groups receive 405, and an
+    // unknown path receives 404. No answer carries an `Access-Control-*` header (every answer read through
+    // `SignInSite.PostAsync` is held to it too).
     [Theory]
     [InlineData("OPTIONS", SignInApi.OpenPath, HttpStatusCode.MethodNotAllowed)]
     [InlineData("OPTIONS", ApiRoutes.TokenPath, HttpStatusCode.MethodNotAllowed)]
@@ -276,11 +259,6 @@ public sealed class SignInApiTests(TestCluster cluster)
         Assert.Equal(0L, await Ceremonies());
     }
 
-    /// <summary>
-    /// Told its environment and its database but given no mail key, the service does not start,
-    /// and says why: the deploy gives a revision both or neither, and with no sender no recovery's
-    /// link could be mailed.
-    /// </summary>
     [Fact]
     public async Task ToldItsDatabaseButNoMailKeyTheServiceDoesNotStart()
     {
@@ -302,13 +280,6 @@ public sealed class SignInApiTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// The check is the route's: every route of the service but the pipeline's two carries
-    /// exactly one of the two marks the checks read, takes a POST only, and is refused by its own
-    /// check before its body is read: a page's route a request with no Origin and no header (as
-    /// the web app's server sends), a server's route a request from the sign-in host's own page.
-    /// A route mapped outside the two groups, or through both, fails here.
-    /// </summary>
     [Fact]
     public async Task EveryRouteButThePipelinesTwoIsCheckedByExactlyOneMark()
     {
@@ -342,9 +313,6 @@ public sealed class SignInApiTests(TestCluster cluster)
         Assert.Equal(0L, await Ceremonies());
     }
 
-    /// <summary>
-    /// A mixed-case spelling of a page route still requires the expected origin and header.
-    /// </summary>
     [Fact]
     public async Task AWriteIsCheckedWhateverThePathsLetterCase()
     {
@@ -358,7 +326,6 @@ public sealed class SignInApiTests(TestCluster cluster)
         Assert.Equal(0L, await Ceremonies());
     }
 
-    /// <summary>A mixed-case spelling of a server route still refuses a page's request.</summary>
     [Fact]
     public async Task TheServersCheckHoldsWhateverThePathsLetterCase()
     {
@@ -370,12 +337,6 @@ public sealed class SignInApiTests(TestCluster cluster)
         Assert.Equal((HttpStatusCode.Forbidden, Forbidden), (answer.Status, answer.Body));
     }
 
-    /// <summary>
-    /// The write's check comes before anything reads the body: a good body sent from anywhere but
-    /// the sign-in host's own page is not read at all, on either route and whatever the letter case
-    /// of the path, and a forbidden request that is also malformed is forbidden, not refused. The
-    /// same body sent as the page sends it is read.
-    /// </summary>
     [Fact]
     public async Task TheWritesCheckComesBeforeTheBody()
     {
@@ -412,7 +373,6 @@ public sealed class SignInApiTests(TestCluster cluster)
         { "a token padded", "{\"team\":\"{team}\",\"token\":\"{token}=\"}" },
     };
 
-    /// <summary>Anything but exactly the route's JSON is the one plain refusal, and makes nothing.</summary>
     [Theory]
     [MemberData(nameof(NotARequest))]
     public async Task AnythingButTheRoutesJsonIsRefused(string what, string body)
@@ -497,10 +457,6 @@ public sealed class SignInApiTests(TestCluster cluster)
         Assert.Equal(HttpStatusCode.OK, answer.Status);
     }
 
-    /// <summary>
-    /// The body is read up to its cap and no further, whether its length is given or not: a good
-    /// body padded to the cap is taken, one byte more is refused.
-    /// </summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -519,10 +475,6 @@ public sealed class SignInApiTests(TestCluster cluster)
         Assert.Equal(1L, await Ceremonies());
     }
 
-    /// <summary>
-    /// The sign-in host uses no cookie (#433, ruling 67): a browser's cookies, the web app's
-    /// <c>__session</c> among them, change no answer, and no answer sets one.
-    /// </summary>
     [Fact]
     public async Task CookiesChangeNothingAndNoneIsSet()
     {
@@ -544,7 +496,6 @@ public sealed class SignInApiTests(TestCluster cluster)
         Assert.Equal((Answer.RefusedBody, Forbidden), (refused.Body, forbidden.Body));
     }
 
-    /// <summary>A database that cannot be reached is said as such, and not as a refusal.</summary>
     [Fact]
     public async Task ADatabaseThatCannotBeReachedIsUnavailable()
     {
@@ -559,24 +510,14 @@ public sealed class SignInApiTests(TestCluster cluster)
     }
 }
 
-/// <summary>
-/// The sign-in host's pages (#434 B2; slice 4): what Hosting serves, and what a run at a desk
-/// serves in its place.
-/// </summary>
 public sealed class SignInPagesTests
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    /// <summary>The pages and Hosting's configuration, as the test project copies them beside it.</summary>
     private static readonly string Cloud = Path.Combine(AppContext.BaseDirectory, "cloud");
 
     private static readonly string Pages = Path.Combine(Cloud, "signin_web");
 
-    /// <summary>
-    /// The pages' content policy, on both sites. It names <c>worker-src 'none'</c> itself: a worker's
-    /// source falls back to <c>script-src</c>, not to <c>default-src</c>, so without it a page of the
-    /// site could register a service worker of the site's own.
-    /// </summary>
     private const string Policy =
         "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
@@ -588,10 +529,6 @@ public sealed class SignInPagesTests
             .Single(entry => entry.GetProperty("target").GetString() == target)
             .Clone();
 
-    /// <summary>
-    /// Hosting serves both the emailed link's entry page and the sign-in host's invitation page
-    /// at their addresses without the .html extension.
-    /// </summary>
     [Fact]
     public void HostingServesBothInvitationLinkPages()
     {
@@ -601,11 +538,6 @@ public sealed class SignInPagesTests
         Assert.True(Site("signin").GetProperty("cleanUrls").GetBoolean());
     }
 
-    /// <summary>
-    /// Where the web app's page sends an invitation is its own table's (#433, ruling 101): each
-    /// environment's web app and sign-in host as the compiled table names them, the desk's
-    /// included, in that order and no other row. The page asks no server anything.
-    /// </summary>
     [Fact]
     public void TheInvitedPagesTableIsTheCompiledTable()
     {
@@ -619,20 +551,8 @@ public sealed class SignInPagesTests
         Assert.DoesNotMatch(@"\b(?:post|fetch)\(|/api/", script);
     }
 
-    /// <summary>
-    /// The most a service worker's scope may cover, which every rule of both sites gives: a path of
-    /// the site's own that no page of ours is under. A browser refuses a worker whose script comes
-    /// with it and whose scope, given or left to the script's folder, is not under it. A path, never
-    /// another origin's address: Chromium and WebKit refuse a value of another origin, but Firefox
-    /// takes the path of the value whatever its origin, so an address would allow every scope there.
-    /// (firebase.json can hold no comment, so this is said here, beside the test that holds it.)
-    /// </summary>
     private const string NoWorker = "/no-service-worker/";
 
-    /// <summary>
-    /// The five headers Hosting gives a page of either site: its policy, that no browser keeps it,
-    /// and that no service worker's scope covers it.
-    /// </summary>
     private static readonly (string?, string?)[] PageHeaders =
     [
         ("Content-Security-Policy", Policy),
@@ -645,11 +565,6 @@ public sealed class SignInPagesTests
     private static List<(string?, string?)> HeadersOf(JsonElement rule) =>
         [.. rule.GetProperty("headers").EnumerateArray().Select(header => (header.GetProperty("key").GetString(), header.GetProperty("value").GetString()))];
 
-    /// <summary>
-    /// The sign-in site's headers, for every path: its policy, that a browser keeps no page, script
-    /// or stylesheet (Hosting's default lets it keep a file for an hour, so a page could run a script
-    /// older than itself), and the most a service worker's scope may cover.
-    /// </summary>
     [Fact]
     public void HostingGivesTheSignInSiteItsHeadersOnEveryPath()
     {
@@ -706,11 +621,6 @@ public sealed class SignInPagesTests
         );
     }
 
-    /// <summary>
-    /// The most a worker's scope may cover is a path of the site's own, on every rule of both sites,
-    /// and no file of either site is under it. A path and not an address: Firefox takes the path of
-    /// the value whatever its origin, so another origin's address would allow every scope there.
-    /// </summary>
     [Fact]
     public void EveryRuleOfBothSitesBoundsAWorkersScopeToAPathNoPageIsUnder()
     {
@@ -731,12 +641,6 @@ public sealed class SignInPagesTests
         }
     }
 
-    /// <summary>
-    /// Under the policy a page loads nothing from another host and runs nothing written into it:
-    /// every script and stylesheet is a file of the site, and no page holds a script, a style or a
-    /// handler of its own. Each page has a title of its own, which the deploy's hosting step looks
-    /// for in what each address serves.
-    /// </summary>
     [Fact]
     public void NoPageLoadsFromElsewhereOrHoldsItsOwnScriptOrStyle()
     {

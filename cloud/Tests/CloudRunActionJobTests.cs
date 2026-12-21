@@ -3,11 +3,6 @@ using InfernoCloud.Master;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The start of the job operator-action through Cloud Run's API (part C of slice 8): the token
-/// asked of the metadata server, then the job run with an empty body under it, and a start that
-/// fails answered false. No Google is asked: a handler answers in its place.
-/// </summary>
 public sealed class CloudRunActionJobTests
 {
     private const string Job = "projects/inferno-racing-staging/locations/asia-northeast1/jobs/operator-action";
@@ -17,7 +12,6 @@ public sealed class CloudRunActionJobTests
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    /// <summary>Answers the metadata server's token and Cloud Run's start as told, and keeps what it was sent.</summary>
     private sealed class Google(HttpStatusCode token, string tokenBody, HttpStatusCode run) : HttpMessageHandler
     {
         public List<(HttpMethod Method, string Address, string? Flavor, string? Authorization, string? Body)> Sent { get; } = [];
@@ -46,7 +40,6 @@ public sealed class CloudRunActionJobTests
         return (started, google, log.Lines.Select(line => line.Message).ToArray());
     }
 
-    /// <summary>The token from the metadata server, then a POST to the job's run with an empty body and that token: no override.</summary>
     [Fact]
     public async Task TheJobIsRunWithTheAccountsTokenAndNothingOverridden()
     {
@@ -67,7 +60,6 @@ public sealed class CloudRunActionJobTests
         Assert.Equal(sent, google.Sent);
     }
 
-    /// <summary>No token, or Cloud Run's refusal, is a start that did not happen; nothing is run without a token.</summary>
     [Theory]
     [InlineData(HttpStatusCode.NotFound, TokenJson, HttpStatusCode.OK, 1, "metadata server answered 404")]
     [InlineData(HttpStatusCode.OK, """{"token_type":"Bearer"}""", HttpStatusCode.OK, 1, "metadata server answered no token")]
@@ -90,7 +82,6 @@ public sealed class CloudRunActionJobTests
         );
     }
 
-    /// <summary>The job is taken from the deploy's variable only in its one form, naming operator-action.</summary>
     [Theory]
     [InlineData(Job, true)]
     [InlineData(null, false)]

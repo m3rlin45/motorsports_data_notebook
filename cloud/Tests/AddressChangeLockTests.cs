@@ -3,21 +3,16 @@ using InfernoCloud.Data;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// A change of address beside a recovery, an ask, another account's change and a sign-in (#434,
-/// slice 5): each holds the account's row before any other row of the account
-/// (<see cref="SignInDatabase"/>'s remarks), so they run one after the other, in either order, and
-/// end without a deadlock; and what one leaves is whole for the other. Each test holds one of two
-/// at a point by a gate of its own (the step before a confirmation's commit, the stood-in passkey
-/// library) or by a transaction of the test's, starts the other, waits until it waits on a lock,
-/// and lets them go.
-/// </summary>
+// A change of address beside a recovery, an ask, another account's change and a sign-in (#434, slice 5): each
+// holds the account's row before any other row of the account (`SignInDatabase`'s remarks), so they run one after
+// the other, in either order, and end without a deadlock; and what one leaves is whole for the other. Each test
+// holds one of two at a point by a gate of its own (the step before a confirmation's commit, the stood-in passkey
+// library) or by a transaction of the test's, starts the other, waits until it waits on a lock, and lets them go.
 [Collection(DatabaseCollection.Name)]
 public sealed class AddressChangeLockTests(TestCluster cluster)
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    /// <summary>How long a transaction let go may take to end: far beyond the database's wait for a deadlock (a second).</summary>
     private static readonly TimeSpan Ends = TimeSpan.FromSeconds(30);
 
     private const string NewAddress = "new@example.com";
@@ -82,12 +77,6 @@ public sealed class AddressChangeLockTests(TestCluster cluster)
         return await World.MakeTeamAsync(cluster, name, Cancel);
     }
 
-    /// <summary>
-    /// The confirmation first: it holds the account's row while its notice is sent, a recovery's
-    /// finish (its link read before) comes to wait for the row, and once the confirmation commits
-    /// the recovery finds its link ended and is refused, having saved no passkey: the address is
-    /// the new one and the old mailbox's link changed nothing.
-    /// </summary>
     [Fact]
     public async Task AConfirmationFirstEndsTheRecoveryThatWaitedForIt()
     {
@@ -116,12 +105,6 @@ public sealed class AddressChangeLockTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// The recovery first: it holds the account's row while its answer is verified, a
-    /// confirmation (its pass read before) comes to wait for the row, and once the recovery
-    /// commits the confirmation finds its pass deleted and is refused; the recovery ended the
-    /// change, and the address is the one the recovery was mailed to.
-    /// </summary>
     [Fact]
     public async Task ARecoveryFirstRefusesTheConfirmationThatWaitedForIt()
     {
@@ -175,12 +158,6 @@ public sealed class AddressChangeLockTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// An ask and a confirmation of the same account, in either order. The confirmation first: the
-    /// ask waits for the row, then finds nothing pending to end and writes its own change. The ask
-    /// first (held, by a transaction of the test's, as it comes to end the pending change): the
-    /// confirmation waits for the row, then finds its link ended and is refused.
-    /// </summary>
     [Theory]
     [InlineData("the confirmation first")]
     [InlineData("the ask first")]
@@ -227,14 +204,6 @@ public sealed class AddressChangeLockTests(TestCluster cluster)
         Assert.Equal(World.OwnerAddress("alpha"), await Look<string>("select email from account.user_account where id = @user", ("user", team.User)));
     }
 
-    /// <summary>
-    /// Two accounts confirm changes to the same free address at once. The first holds it in its
-    /// step before the commit; the second, which found it free, comes to wait on the key on an
-    /// account's address. Where the first commits, the second is refused and its change ended in a
-    /// transaction of its own, and its notice is never sent; where the first's notice fails, the
-    /// second has the address. Either way each account and each change is whole: one address each,
-    /// one change made, the other ended or made.
-    /// </summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -290,13 +259,6 @@ public sealed class AddressChangeLockTests(TestCluster cluster)
         Assert.Equal(0L, await Look<long>("select count(*) from account.user_security_event where user_id = @bravo and kind = 'address changed'", ("bravo", bravo.User)));
     }
 
-    /// <summary>
-    /// The transaction that ends the change of a confirmation that lost its address to another
-    /// account's does not follow the confirmation's caller. The test makes it wait for a table
-    /// lock. If the caller goes away while it waits, releasing the lock lets it end the change
-    /// and refuse the confirmation. If the test holds the lock past <see cref="SignInDatabase.EndingTakes"/>,
-    /// the transaction is canceled and the change stays pending.
-    /// </summary>
     [Theory]
     [InlineData("the caller goes away")]
     [InlineData("the lock is held past the bound")]
@@ -358,13 +320,6 @@ public sealed class AddressChangeLockTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// A sign-in beside a confirmation, in either order. The confirmation first: the sign-in's
-    /// rows that point at the account (its event, its pass) wait for the confirmation to commit,
-    /// since the address's update takes the row's whole lock, and then are written. The sign-in
-    /// first (a row of the test's that points at the account, held): the confirmation's update
-    /// waits for it. Neither waits on the other in a circle.
-    /// </summary>
     [Theory]
     [InlineData("the confirmation first")]
     [InlineData("the sign-in first")]
@@ -403,13 +358,6 @@ public sealed class AddressChangeLockTests(TestCluster cluster)
         Assert.IsType<SignInStep<AddressChanged>.Done>(await confirmed.WaitAsync(Ends, Cancel));
     }
 
-    /// <summary>
-    /// The confirmation's one lock on the account is taken whole at its start and never raised: a
-    /// row of the test's that points at the account (a security event, which takes the key share
-    /// of the account's row), held open, keeps the confirmation waiting on its hold of the account,
-    /// its first statement that locks, and not on the address's update. A hold that let such a row
-    /// in would get past it and wait at the update, raising its lock part-way through the step.
-    /// </summary>
     [Fact]
     public async Task AConfirmationWaitsForARowThatPointsAtTheAccountAtItsHoldNotAtTheUpdate()
     {
@@ -444,11 +392,6 @@ public sealed class AddressChangeLockTests(TestCluster cluster)
         Assert.Equal(NewAddress, await Look<string>("select email from account.user_account where id = @user", ("user", team.User)));
     }
 
-    /// <summary>
-    /// An ask for a recovery of the old address behind a confirmation: it waits for the account's
-    /// row, and finds no account once the confirmation commits (the row it waited for no longer
-    /// has the address), or finds it where the confirmation's notice failed and it rolled back.
-    /// </summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

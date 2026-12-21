@@ -4,21 +4,17 @@ using InfernoCloud.SignIn;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// An account's deletion against each step that can meet it (#434 B8; slice 6), with real
-/// concurrency, in both orders: the account's recovery, a confirmation of its address, an owner's
-/// removal of it, an owner's change of its role, the acceptance of an invitation with the account,
-/// an invitation the account makes by mail, a sign-in under way, an owner's revocation of an invitation it made, and the
-/// acceptance of one. Each is the data layer's own method; the first is stopped inside it by a row
-/// the test holds, and the second sent to wait on what the first holds. Then the test lets go, and
-/// what the second finds is asserted.
-/// </summary>
+// An account's deletion against each step that can meet it (#434 B8; slice 6), with real concurrency, in both
+// orders: the account's recovery, a confirmation of its address, an owner's removal of it, an owner's change of
+// its role, the acceptance of an invitation with the account, an invitation the account makes by mail, a sign-in
+// under way, an owner's revocation of an invitation it made, and the acceptance of one. Each is the data layer's
+// own method; the first is stopped inside it by a row the test holds, and the second sent to wait on what the
+// first holds. Then the test lets go, and what the second finds is asserted.
 [Collection(DatabaseCollection.Name)]
 public sealed class DeleteAccountLockTests(TestCluster cluster)
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    /// <summary>How long a transaction let go may take to end: far beyond the database's wait for a deadlock (a second).</summary>
     private static readonly TimeSpan Ends = TimeSpan.FromSeconds(30);
 
     private async Task<T> Look<T>(string sql, params (string, object)[] parameters)
@@ -27,10 +23,6 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
         return await look.ScalarAsync<T>(sql, Cancel, parameters);
     }
 
-    /// <summary>
-    /// Two teams, and Dee, a driver of alpha and an admin of bravo, the address confirmed, with a
-    /// passkey (its counter at 3), a pass for the deletion made now, and another pass, which a test can hold.
-    /// </summary>
     private sealed record Scene(TeamOf Alpha, TeamOf Bravo, Guid Dee, string Address, Guid InAlpha, Guid InBravo, Guid BravoPerson, byte[] Credential, byte[] Pass, Guid OtherPass);
 
     private async Task<Scene> SceneAsync()
@@ -75,24 +67,20 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
         );
     }
 
-    /// <summary>The deletion, by the data layer's own method, with Dee's fresh pass and the address the page showed.</summary>
     private async Task<SignInStep<AccountDeletion>> DeleteAsync(Scene scene)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
         return await new SignInDatabase(database).DeleteAccountAsync(scene.Pass, scene.Address, Cancel);
     }
 
-    /// <summary>The test's hold of Dee's memberships: a deletion that holds the account and its passkeys waits there for them.</summary>
     private Task<RecoveryLockTests.Held> HoldMembershipsAsync(Scene scene) =>
         RecoveryLockTests.Held.BeginAsync(cluster, "select from team.membership where user_id = @user for update", ("user", scene.Dee));
 
-    /// <summary>The test's hold of Dee's other pass: a deletion waits there as its account's rows go, every other row of it written.</summary>
     private Task<RecoveryLockTests.Held> HoldOtherPassAsync(Scene scene) =>
         RecoveryLockTests.Held.BeginAsync(cluster, "select from account.page_pass where id = @id for update", ("id", scene.OtherPass));
 
     private Task<bool> GoneAsync(Guid user) => Look<bool>("select not exists (select from account.user_account where id = @id)", ("id", user));
 
-    /// <summary>A team's audit rows of an action about a target: who acted, by kind.</summary>
     private Task<string> AuditedAsync(Guid team, Guid target, string action) =>
         Look<string>(
             "select coalesce(string_agg(actor_kind, ', ' order by id), '') from team.audit_outbox where team_id = @team and target_id = @target and action = @action",
@@ -103,8 +91,6 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
 
     private static T Done<T>(SignInStep<T> step) => Assert.IsType<SignInStep<T>.Done>(step).Made;
 
-    // --- The account's recovery -------------------------------------------------------------------
-
     private async Task<(byte[] Link, Guid Ceremony)> RecoveryAsync(Scene scene)
     {
         var (asking, link) = await World.AskRecoveryAsync(cluster, scene.Address, Cancel);
@@ -112,11 +98,6 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
         return (link, Assert.IsType<RecoveryOpening.Opened>(await World.OpenRecoveryAsync(cluster, link, Cancel)).Ceremony);
     }
 
-    /// <summary>
-    /// The recovery first, stopped while its answer is verified, the account held: the deletion
-    /// waits for the account. The recovery ends the account's passes, the deletion's among them, so
-    /// the deletion is then refused, and the account and its memberships stay.
-    /// </summary>
     [Fact]
     public async Task ARecoveryFirstRefusesTheDeletion()
     {
@@ -149,10 +130,6 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
         Assert.Equal(2L, await Look<long>("select count(*) from team.membership where user_id = @user", ("user", scene.Dee)));
     }
 
-    /// <summary>
-    /// The deletion first, stopped at the account's memberships with the account held: the recovery
-    /// waits for the account, then finds its link gone with the account, and is refused.
-    /// </summary>
     [Fact]
     public async Task ADeletionFirstRefusesTheRecovery()
     {
@@ -174,9 +151,6 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
         Assert.Equal("", await AuditedAsync(scene.Alpha.Team, scene.InAlpha, "account recovered"));
     }
 
-    // --- A confirmation of its address --------------------------------------------------------
-
-    /// <summary>A change of Dee's address asked for, and a pass made after it to confirm it with.</summary>
     private async Task<(byte[] Link, byte[] Confirming)> AddressChangeAsync(Scene scene)
     {
         var asking = World.MadeUp();
@@ -206,13 +180,6 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
         return (link, confirming);
     }
 
-    /// <summary>
-    /// The confirmation first, stopped as it would send its notice, the account held whole: the
-    /// deletion waits for the account, then finds that the address its page showed is no longer the
-    /// account's, and is refused; the account and its memberships stay, and each team keeps the
-    /// confirmation's audit row (#433, ruling 100) and has no deletion's. Were the address not read
-    /// under the account's hold, the deletion would go through on the page's old address.
-    /// </summary>
     [Fact]
     public async Task AConfirmationFirstRefusesTheDeletionByTheOldAddress()
     {
@@ -247,10 +214,6 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
         Assert.Equal(("user", ""), (await AuditedAsync(scene.Alpha.Team, scene.InAlpha, "address changed"), await AuditedAsync(scene.Alpha.Team, scene.InAlpha, "membership removed")));
     }
 
-    /// <summary>
-    /// The deletion first, stopped at the account's memberships: the confirmation waits for the
-    /// account, then finds its pass gone with it, and is refused; no team is told of a change.
-    /// </summary>
     [Fact]
     public async Task ADeletionFirstRefusesTheConfirmation()
     {
@@ -270,8 +233,6 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
         Assert.IsType<SignInStep<AddressChanged>.Refused>(await confirmingTask.WaitAsync(Ends, Cancel));
         Assert.Equal("", await AuditedAsync(scene.Alpha.Team, scene.InAlpha, "address changed"));
     }
-
-    // --- An owner's removal of it -------------------------------------------------------------
 
     private async Task<SignInStep<MemberRemoved>> RemoveAsync(Scene scene, byte[] ownersPass)
     {
@@ -293,11 +254,6 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
         return pass;
     }
 
-    /// <summary>
-    /// Alpha's owner removes Dee first, stopped at alpha's lock (its owner's row, which the test
-    /// holds) with Dee's account held: the deletion waits for the account, then deletes the one
-    /// membership left, bravo's. Alpha's audit row names the owner's person; bravo's, the account.
-    /// </summary>
     [Fact]
     public async Task ARemovalFirstIsWaitedForAndTheRestDeleted()
     {
@@ -327,11 +283,6 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// The deletion first, stopped at the memberships: the removal holds the owner's account and
-    /// waits for Dee's, then finds it gone, and is refused. Alpha's one audit row of the
-    /// membership's removal names the account.
-    /// </summary>
     [Fact]
     public async Task ADeletionFirstRefusesTheRemoval()
     {
@@ -352,19 +303,12 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
         Assert.Equal("user", await AuditedAsync(scene.Alpha.Team, scene.InAlpha, "membership removed"));
     }
 
-    // --- An owner's change of its role -----------------------------------------------------------
-
     private async Task<SignInStep<RoleChanged>> ChangeRoleAsync(Scene scene, byte[] ownersPass)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
         return await new SignInDatabase(database).ChangeRoleAsync(ownersPass, scene.InAlpha, "viewer", Cancel);
     }
 
-    /// <summary>
-    /// Alpha's owner makes Dee a viewer first, stopped at alpha's lock (its owner's row, which the
-    /// test holds) with Dee's account shared: the deletion waits for the account, then deletes both
-    /// memberships, alpha's as a viewer's.
-    /// </summary>
     [Fact]
     public async Task ARoleChangeFirstIsWaitedForAndTheAccountThenDeleted()
     {
@@ -399,10 +343,6 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// The deletion first, stopped at the memberships: the role change shares Dee's account and
-    /// waits for it, then finds it gone, and is refused; alpha has no audit row of its membership changed.
-    /// </summary>
     [Fact]
     public async Task ADeletionFirstRefusesTheRoleChange()
     {
@@ -424,13 +364,6 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
         Assert.Equal("", await AuditedAsync(scene.Alpha.Team, scene.InAlpha, "membership changed"));
     }
 
-    // --- An invitation to Dee's address accepted with Dee's account -----------------------------
-
-    /// <summary>
-    /// A third team, charlie, and its invitation to Dee's address, made by charlie's owner, as a
-    /// driver, opened: the link's key, the invitation, and the ceremony (an assertion's, the address
-    /// having an account).
-    /// </summary>
     private async Task<(TeamOf Charlie, InvitationKey Key, Guid Invitation, Guid Ceremony)> CharlieInvitesDeeAsync(Scene scene)
     {
         var charlie = await World.MakeTeamAsync(cluster, "charlie", Cancel);
@@ -468,7 +401,6 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
         return (charlie, key, invitation, opened.Ceremony);
     }
 
-    /// <summary>The acceptance by Dee's passkey, by the data layer's own method, the passkey library stood in for: the counter one above the one stored.</summary>
     private async Task<InvitationAcceptance> AcceptWithDeesAccountAsync(Scene scene, InvitationKey key, Guid ceremony)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
@@ -487,12 +419,6 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
     private Task<long> MembershipsOfDeeAsync(Scene scene) =>
         Look<long>("select count(*) from team.membership where user_id = @user", ("user", scene.Dee));
 
-    /// <summary>
-    /// The acceptance first, stopped at charlie's lock (its owner's row, which the test holds) with
-    /// Dee's account shared: the deletion waits for the account. Once the acceptance commits, the
-    /// deletion reads all three memberships, charlie's new one among them, and deletes them: none
-    /// is left without its account.
-    /// </summary>
     [Fact]
     public async Task AnAcceptanceWithTheAccountFirstIsWaitedForAndItsMembershipDeleted()
     {
@@ -523,11 +449,6 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// The deletion first, stopped at Dee's memberships with the account and its passkeys held: the
-    /// acceptance, sharing the account before anything else, waits for it, then finds it gone and
-    /// is refused, writing no membership; charlie's invitation stays pending.
-    /// </summary>
     [Fact]
     public async Task ADeletionFirstRefusesTheAcceptanceWithTheAccount()
     {
@@ -552,9 +473,6 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
         );
     }
 
-    // --- An invitation made by Dee, as bravo's admin, by mail ----------------------------------
-
-    /// <summary>Dee's team pass for bravo, planted: its hash.</summary>
     private async Task<byte[]> DeesBravoPassAsync(Scene scene)
     {
         var hash = World.MadeUp();
@@ -569,11 +487,6 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
         return hash;
     }
 
-    /// <summary>
-    /// Dee invites a new person to bravo as a driver, by the data layer's own method, with the
-    /// mail's send stood in for by <paramref name="mailed"/>, which runs before the commit as the
-    /// route's does.
-    /// </summary>
     private async Task<SignInStep<Inviting>> DeeInvitesAsync(byte[] pass, Func<Inviting.Made, Task> mailed)
     {
         var now = DateTimeOffset.UtcNow;
@@ -607,13 +520,6 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
             ("team", scene.Bravo.Team)
         );
 
-    /// <summary>
-    /// Dee's invitation first, stopped at its mail's send, before its commit, with Dee's account
-    /// and Dee's membership of bravo shared: the deletion waits for the account (and, were it not
-    /// held, would wait to delete the membership, before it reads the invitations to revoke). Once
-    /// the invitation commits, mailed, the deletion revokes it with the account's audit row,
-    /// beside bravo's audit row of its making.
-    /// </summary>
     [Fact]
     public async Task AnInvitationTheAccountMadeFirstIsRevokedByTheDeletion()
     {
@@ -644,11 +550,6 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
         Assert.Equal(("person", "user"), (await AuditedAsync(scene.Bravo.Team, made.Invitation, "invitation made"), await AuditedAsync(scene.Bravo.Team, made.Invitation, "invitation revoked")));
     }
 
-    /// <summary>
-    /// The deletion first, stopped at Dee's memberships with the account held: Dee's invitation,
-    /// sharing the account first, waits for it, then finds it gone and is refused. Nothing is made
-    /// and nothing mailed.
-    /// </summary>
     [Fact]
     public async Task ADeletionFirstLeavesNoInvitationMadeAndNoneMailed()
     {
@@ -679,16 +580,6 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
         Assert.Equal(0L, await Look<long>("select count(*) from team.person where team_id = @team and name = 'Nell New'", ("team", scene.Bravo.Team)));
     }
 
-    // --- A sign-in under way -------------------------------------------------------------------
-
-    /// <summary>
-    /// A sign-in first, which has moved its passkey's counter and is stopped before it writes the
-    /// event of the passkey's use, the first row it writes that points at the account (the test
-    /// holds the events' table against writes): the deletion holds the account (which that row's
-    /// key share passes) and waits for the passkey. Once the sign-in commits, the deletion deletes
-    /// the account, the sign-in's pass with it. Were the account held whole first, the two would
-    /// wait on each other.
-    /// </summary>
     [Fact]
     public async Task ASignInUnderWayIsWaitedForAndItsPassDeleted()
     {
@@ -712,10 +603,6 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
         Assert.Equal(0L, await Look<long>("select count(*) from account.page_pass where pass_hash = @hash", ("hash", signInPass)));
     }
 
-    /// <summary>
-    /// The deletion first, stopped at the memberships with the passkeys held: the sign-in waits for
-    /// its passkey, then finds it gone, is refused, and makes no pass.
-    /// </summary>
     [Fact]
     public async Task ADeletionFirstRefusesTheSignIn()
     {
@@ -737,9 +624,6 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
         Assert.Equal(0L, await Look<long>("select count(*) from account.page_pass where pass_hash = @hash", ("hash", signInPass)));
     }
 
-    // --- An invitation Dee made: revoked by bravo's owner, or accepted -------------------------
-
-    /// <summary>A driver's invitation to bravo that Dee made, opened (its registration ceremony begun): its key, id, ceremony and the account it would make.</summary>
     private async Task<(InvitationKey Key, Guid Invitation, Guid Ceremony, Guid Account)> InvitationAsync(Scene scene)
     {
         var (invitation, person, token) = (Guid.CreateVersion7(), Guid.CreateVersion7(), World.MadeUp());
@@ -800,12 +684,10 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// Bravo's owner revokes the invitation first, stopped at its audit row (the test holds
-    /// bravo's anchor row, which the row's key shares; the deletion's audit rows in bravo wait on
-    /// it too). Once let go, the revocation commits and the deletion, finding the invitation
-    /// revoked, leaves it: one revocation, one audit row, the owner's.
-    /// </summary>
+    // Bravo's owner revokes the invitation first, stopped at its audit row (the test holds bravo's anchor row,
+    // which the row's key shares; the deletion's audit rows in bravo wait on it too). Once let go, the revocation
+    // commits and the deletion, finding the invitation revoked, leaves it: one revocation, one audit row, the
+    // owner's.
     [Fact]
     public async Task ARevocationFirstLeavesTheDeletionNothingToRevoke()
     {
@@ -827,11 +709,6 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
         Assert.Equal("person", await AuditedAsync(scene.Bravo.Team, invitation, "invitation revoked"));
     }
 
-    /// <summary>
-    /// The deletion first, stopped as the account's own rows go, the invitation revoked: the
-    /// owner's revocation reads it as pending (the deletion has not committed) and waits on its
-    /// row, then finds it revoked, and is refused. One audit row, the account's.
-    /// </summary>
     [Fact]
     public async Task ADeletionFirstRefusesTheRevocation()
     {
@@ -853,11 +730,6 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
         Assert.Equal("user", await AuditedAsync(scene.Bravo.Team, invitation, "invitation revoked"));
     }
 
-    /// <summary>
-    /// The acceptance first, stopped at the account it makes (the test holds a row of that id,
-    /// uncommitted) with the invitation closed: the deletion waits on the invitation's row, then
-    /// finds it accepted and leaves it. The new member is bravo's.
-    /// </summary>
     [Fact]
     public async Task AnAcceptanceFirstLeavesTheDeletionNothingToRevoke()
     {
@@ -885,11 +757,6 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
         Assert.Equal(1L, await Look<long>("select count(*) from team.membership where team_id = @team and user_id = @user", ("team", scene.Bravo.Team), ("user", account)));
     }
 
-    /// <summary>
-    /// The deletion first, stopped as the account's own rows go, the invitation revoked: the
-    /// acceptance waits on the invitation's row as it closes it, then finds it revoked, and is
-    /// refused, making no account.
-    /// </summary>
     [Fact]
     public async Task ADeletionFirstRefusesTheAcceptance()
     {

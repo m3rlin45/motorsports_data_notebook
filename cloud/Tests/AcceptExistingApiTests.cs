@@ -10,14 +10,11 @@ using InfernoCloud.SignIn;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// An invitation accepted by an account that exists (#434 slice 6; #433, ruling 97), through the
-/// sign-in service's routes, with the passkey library and the data layer, end to end: the
-/// invitation's page asks for the passkey of the account that has the invitation's address, and
-/// tells nothing else of it; the answer makes the membership, and the account goes on signed in to
-/// the new team as after an enrolment. What would let another account, or a stale answer, join is
-/// refused, alike.
-/// </summary>
+// An invitation accepted by an account that exists (#434 slice 6; #433, ruling 97), through the sign-in service's
+// routes, with the passkey library and the data layer, end to end: the invitation's page asks for the passkey of
+// the account that has the invitation's address, and tells nothing else of it; the answer makes the membership,
+// and the account goes on signed in to the new team as after an enrolment. What would let another account, or a
+// stale answer, join is refused, alike.
 [Collection(DatabaseCollection.Name)]
 public sealed class AcceptExistingApiTests(TestCluster cluster)
 {
@@ -39,10 +36,6 @@ public sealed class AcceptExistingApiTests(TestCluster cluster)
         await hand.RunAsync(sql, Cancel, parameters);
     }
 
-    /// <summary>
-    /// A team made for the address, and its owner enrolled through the routes with a passkey of
-    /// the authenticator's: the account's id and the team's.
-    /// </summary>
     private async Task<(Guid Account, Guid Team)> EnrolledAsync(SignInSite site, SoftAuthenticator key, string team, string address)
     {
         var token = InvitationLink.NewToken();
@@ -65,7 +58,6 @@ public sealed class AcceptExistingApiTests(TestCluster cluster)
         return (SoftAuthenticator.UserHandleOf(opened.Options), made.Team);
     }
 
-    /// <summary>An invitation planted in the team, pending for seven days, naming a new person: its link, its id and the person's.</summary>
     private async Task<(InvitationLink Link, Guid Invitation, Guid Person)> InvitedAsync(Guid team, Guid by, string address = Address, string role = "driver")
     {
         var (token, invitation, person) = (InvitationLink.NewToken(), Guid.CreateVersion7(), Guid.CreateVersion7());
@@ -86,7 +78,6 @@ public sealed class AcceptExistingApiTests(TestCluster cluster)
         return (new InvitationLink(team, token), invitation, person);
     }
 
-    /// <summary>The world of most tests, after the deploy: Ada enrolled as alpha's owner, bravo made with its own owner, and Ada invited to bravo as a driver.</summary>
     private async Task<World2> WorldAsync(SignInSite site)
     {
         var key = new SoftAuthenticator();
@@ -98,7 +89,6 @@ public sealed class AcceptExistingApiTests(TestCluster cluster)
 
     internal sealed record World2(SoftAuthenticator Key, Guid Account, Guid Alpha, TeamOf Bravo, InvitationLink Link, Guid Invitation, Guid Person);
 
-    /// <summary>How the account stands in bravo, and the invitation: what a refusal leaves as it was.</summary>
     private Task<string> StandingAsync(World2 world) =>
         Look<string>(
             """
@@ -150,9 +140,6 @@ public sealed class AcceptExistingApiTests(TestCluster cluster)
         Assert.Equal(world.Bravo.Team, accepted.Json.GetProperty("team").GetGuid());
         var pass = accepted.Json.GetProperty("pass").GetString()!;
 
-        // Exactly what it leaves: no account, no passkey; the membership as the invitation names
-        // it, its audit row the account's; the invitation accepted; the passkey's use and the
-        // team joined, on the account; the account's pass; the ceremony used.
         Assert.Equal(accounts, await Look<long>("select count(*) from account.user_account"));
         var passkey = await Look<Guid>("select id from account.credential where user_id = @user", ("user", world.Account));
         var membership = await Look<Guid>(
@@ -212,15 +199,12 @@ public sealed class AcceptExistingApiTests(TestCluster cluster)
             )
         );
 
-        // The page goes on with the pass to the new team, and the account's other team is still its.
         Assert.Equal(HttpStatusCode.OK, (await site.TeamAsync(pass, world.Bravo.Team)).Status);
         Assert.Equal(HttpStatusCode.OK, (await site.TeamAsync(pass, world.Alpha)).Status);
 
-        // Used, the link opens nothing more.
         Assert.Equal(HttpStatusCode.BadRequest, (await site.OpenAsync(world.Link)).Status);
     }
 
-    /// <summary>What is done between the opening and the answer, and the answer given, by name: each refused alike, the ceremony used, nothing else written.</summary>
     private static readonly Dictionary<string, Func<AcceptExistingApiTests, SignInSite, World2, JsonElement, Task<string>>> AnswersRefused = new()
     {
         {
@@ -298,7 +282,6 @@ public sealed class AcceptExistingApiTests(TestCluster cluster)
                 return world.Key.Assert(options, SignInSite.Origin);
             }
         },
-        // The ages, by the account's stored birth date (#433, rulings 16, 94 and 95): it is not asked.
         {
             "the account with no birth date stored",
             async (test, _, world, options) =>
@@ -366,12 +349,9 @@ public sealed class AcceptExistingApiTests(TestCluster cluster)
                 ("person", world.Person)
             )
         );
-        // No account is touched by a refusal: none of these comes as far as a passkey's counter, and
-        // no event is written, of the invitation's account or of the passkey's.
         Assert.Equal(traces, await TracesAsync());
     }
 
-    /// <summary>Every passkey's counter and last use, and every account's events: what a refusal must leave as it was.</summary>
     private Task<string> TracesAsync() =>
         Look<string>(
             """
@@ -381,12 +361,6 @@ public sealed class AcceptExistingApiTests(TestCluster cluster)
             """
         );
 
-    /// <summary>
-    /// A scoped invitation, or one that carries a guardian's consent, accepted by an account that
-    /// exists (#433, rulings 95 and 96): the membership is scoped, or carries the consent, as the
-    /// invitation did, with whoever invited as who confirmed it; the page is told of the consent.
-    /// The account's stored birth date passes on the day it is 13 or 16, as the invitation asks.
-    /// </summary>
     [Theory]
     [InlineData("scoped = true", 16, "scoped; no consent; consent shown false")]
     [InlineData("guardian_consent_at = now()", 13, "not scoped; consent by the inviter; consent shown true")]
@@ -424,10 +398,6 @@ public sealed class AcceptExistingApiTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// An account that exists is not asked (#433, ruling 94): a birth date or a country sent with
-    /// its passkey's answer is refused, and nothing but the ceremony's use is written.
-    /// </summary>
     [Fact]
     public async Task ADeclarationSentWithAnAccountsPasskeyIsRefused()
     {
@@ -445,7 +415,6 @@ public sealed class AcceptExistingApiTests(TestCluster cluster)
         Assert.NotNull(await Look<DateTime?>("select used_at from account.webauthn_ceremony where id = @id", ("id", opened.Ceremony)));
     }
 
-    /// <summary>A good answer, given again: the ceremony is used, and the second joins nothing.</summary>
     [Fact]
     public async Task ASpentCeremonyIsRefused()
     {
@@ -462,10 +431,6 @@ public sealed class AcceptExistingApiTests(TestCluster cluster)
         Assert.Equal("memberships 1, joined 1, invitation accepted", await StandingAsync(world));
     }
 
-    /// <summary>
-    /// The invitation's ceremony is no sign-in's: a sign-in's finish refuses it and leaves it
-    /// unused, and the invitation is then accepted with it.
-    /// </summary>
     [Fact]
     public async Task ASignInsFinishCannotUseAnInvitationsCeremony()
     {
@@ -481,13 +446,6 @@ public sealed class AcceptExistingApiTests(TestCluster cluster)
         Assert.Equal(HttpStatusCode.OK, (await site.AcceptAsync(world.Link, opened.Ceremony, world.Key.Assert(opened.Options, SignInSite.Origin))).Status);
     }
 
-    /// <summary>
-    /// make-team names an address that has an account (#434 slice 6; #433, ruling 97), the whole
-    /// way: the command run as its job runs it, its mail (which says nothing of an account), the
-    /// link opened, the account's passkey, the team's pass, the code and the web app's token. The
-    /// account owns the new team, which has that one owner, and a session in it; its role in its
-    /// first team is unchanged, and so is its session there.
-    /// </summary>
     [Fact]
     public async Task AnAccountNamedByMakeTeamBecomesTheOwnerOfASecondTeam()
     {
@@ -538,7 +496,6 @@ public sealed class AcceptExistingApiTests(TestCluster cluster)
         Assert.Equal(alpha, await TeamOfAsync(alphaSession));
     }
 
-    /// <summary>A session's token for the team, from the account's pass, by the routes: the team's pass, the code, the token.</summary>
     private static async Task<string> TokenAsync(SignInSite site, string pass, Guid team)
     {
         var teamPass = (await site.TeamAsync(pass, team)).Json.GetProperty("pass").GetString()!;
@@ -550,7 +507,6 @@ public sealed class AcceptExistingApiTests(TestCluster cluster)
         return token.Json.GetProperty("token").GetString()!;
     }
 
-    /// <summary>A session's token the whole way from a sign-in by the passkey, with its counter at <paramref name="count"/>.</summary>
     private static async Task<string> SessionAsync(SignInSite site, SoftAuthenticator key, Guid team, uint count)
     {
         var begun = await site.BeginAsync();
@@ -558,7 +514,6 @@ public sealed class AcceptExistingApiTests(TestCluster cluster)
         return await TokenAsync(site, finished.Json.GetProperty("pass").GetString()!, team);
     }
 
-    /// <summary>The team the guard admits a session's token to.</summary>
     private Task<Guid> TeamOfAsync(string token) =>
         World.AsServerAsync(
             cluster,

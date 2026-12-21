@@ -3,17 +3,11 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The test server's own pools: what <see cref="TestCluster.As"/> and <see cref="TestCluster.Service"/>
-/// hand out is signed in already, even while the login's last session is still ending on the
-/// server (#544).
-/// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class TestClusterTests(TestCluster cluster)
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    /// <summary>The setup login, which has one connection.</summary>
     private static readonly string Setup = TestCluster.Logins.Setup;
 
     [Fact]
@@ -82,11 +76,6 @@ public sealed class TestClusterTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// A session of the setup login, closed while the superuser holds a lock on its temporary
-    /// table: on the server it cannot end, since it waits to drop the table, and it still counts
-    /// against the login's one connection until the lock is let go.
-    /// </summary>
     private sealed class HeldInItsEnd(NpgsqlDataSource look, NpgsqlConnection holder, NpgsqlTransaction transaction) : IAsyncDisposable
     {
         public static async Task<HeldInItsEnd> CloseAsync(TestCluster cluster)
@@ -113,7 +102,6 @@ public sealed class TestClusterTests(TestCluster cluster)
                     await holder.RunAsync($"lock table {schema}.left_behind in access share mode", Cancel);
                 }
 
-                // The closed session's process has come to wait on the lock, as it drops its table.
                 var until = DateTime.UtcNow.AddSeconds(30);
                 while (
                     await look.ScalarAsync<long>(
@@ -136,10 +124,6 @@ public sealed class TestClusterTests(TestCluster cluster)
             }
         }
 
-        /// <summary>
-        /// What <paramref name="handOut"/> hands out, asked for while the session is held: it must
-        /// not come before the lock is let go, and must come once the session has ended.
-        /// </summary>
         public async Task<T> HandedOutOnlyOnceLetGoAsync<T>(Func<T> handOut)
             where T : IAsyncDisposable
         {
@@ -173,10 +157,6 @@ public sealed class TestClusterTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// While the login's closed session is held in its end, a sign-in is refused, and
-    /// <see cref="TestCluster.As"/> waits until the session has ended. Neither half rests on timing.
-    /// </summary>
     [Fact]
     public async Task AsIsLetInOnlyOnceTheLoginsClosedSessionHasEnded()
     {
@@ -192,10 +172,6 @@ public sealed class TestClusterTests(TestCluster cluster)
         Assert.Equal(1, await admitted.ScalarAsync<int>("select 1", Cancel));
     }
 
-    /// <summary>
-    /// As for <see cref="AsIsLetInOnlyOnceTheLoginsClosedSessionHasEnded"/>, through a service's
-    /// way in: its sign-in is refused, and <see cref="TestCluster.Service"/> waits.
-    /// </summary>
     [Fact]
     public async Task ServiceIsLetInOnlyOnceTheLoginsClosedSessionHasEnded()
     {
@@ -211,10 +187,6 @@ public sealed class TestClusterTests(TestCluster cluster)
         Assert.Null(await admitted.SignInAsync(Cancel));
     }
 
-    /// <summary>
-    /// A service's pool is handed out with every connection of it signed in, before the test has
-    /// used it.
-    /// </summary>
     [Fact]
     public async Task AServicesPoolIsHandedOutWithEveryConnectionSignedIn()
     {
@@ -233,10 +205,6 @@ public sealed class TestClusterTests(TestCluster cluster)
         Assert.Null(await server.SignInAsync(Cancel));
     }
 
-    /// <summary>
-    /// The pool As returns holds the one session it signed in, and the caller's first statement
-    /// runs on it: there is no second sign-in for the server to refuse.
-    /// </summary>
     [Fact]
     public async Task TheCallersFirstStatementRunsOnTheSessionAsSignedIn()
     {
@@ -254,10 +222,6 @@ public sealed class TestClusterTests(TestCluster cluster)
         Assert.Equal(sessions[0], await setup.ScalarAsync<int>("select pg_backend_pid()", Cancel));
     }
 
-    /// <summary>
-    /// A login whose connection another session of the test still holds is the test's own
-    /// mistake: As says so in its own words, and does not pass it off as the server's refusal.
-    /// </summary>
     [Fact]
     public async Task ALoginWhoseConnectionStaysTakenFailsWithTheHarnessesOwnError()
     {
@@ -274,13 +238,6 @@ public sealed class TestClusterTests(TestCluster cluster)
         Assert.Equal(1, await held.ScalarAsync<int>("select 1", Cancel));
     }
 
-    /// <summary>
-    /// A login the server refuses for another reason is not handed out: the refused sign-in still
-    /// counts against the login until its process ends, so a test's own sign-in right behind it
-    /// could be refused for the wrong reason. As says so in its own words; asked for with
-    /// <c>signedIn: false</c>, the pool's first use meets the server's own refusal. The server's
-    /// login has no limit after a reset, so the second half is not itself behind a refusal at a limit.
-    /// </summary>
     [Fact]
     public async Task ALoginThatMayNotConnectIsTheHarnessesErrorUnlessTheTestMeansItsRefusal()
     {

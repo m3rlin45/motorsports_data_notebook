@@ -29,10 +29,6 @@ public sealed class PasskeysTests
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    /// <summary>
-    /// The lookups, each call written down: answered as for a new account, unless told whose a
-    /// credential is, that the account exists, and the passkey it holds.
-    /// </summary>
     private sealed class Recorded(Guid? owner = null, bool exists = false, StoredPasskey? passkey = null, IReadOnlyList<KeptPasskey>? kept = null)
         : IPasskeyLookups
     {
@@ -63,7 +59,6 @@ public sealed class PasskeysTests
         }
     }
 
-    /// <summary>A request as it would arrive if Hosting were not in front: another host, another origin.</summary>
     private static DefaultHttpContext Request(string host, string origin)
     {
         var http = new DefaultHttpContext();
@@ -90,12 +85,6 @@ public sealed class PasskeysTests
         Assert.Equal("auth.staging.inferno.racing", options.GetProperty("rp").GetProperty("id").GetString());
     }
 
-    /// <summary>
-    /// An answer signed for the origin the request itself came from, when that is not the
-    /// sign-in host, is refused: the library's own check would take it (it holds the answer to
-    /// the request's origin), ours holds it to the deployment's. The same answer for the sign-in
-    /// host is taken, so the refusal is the origin's.
-    /// </summary>
     [Theory]
     [InlineData("signin-abc123-an.a.run.app")]
     [InlineData("staging.inferno.racing")]
@@ -113,11 +102,6 @@ public sealed class PasskeysTests
         Assert.Equal(registrant.Account, passkey?.Account);
     }
 
-    /// <summary>
-    /// What the handler demands of the store, exactly: at the options, whether the new account
-    /// exists (to leave out its passkeys); at the answer, whose the credential is (to refuse one
-    /// already registered). Nothing else is asked.
-    /// </summary>
     [Fact]
     public async Task TheLibraryAsksTheDatabaseOnlyTheTwoLookups()
     {
@@ -134,7 +118,6 @@ public sealed class PasskeysTests
         Assert.Equal([$"account of credential {Convert.ToHexStringLower(key.CredentialId)}"], answering.Calls);
     }
 
-    /// <summary>A credential that is already an account's is refused by the library.</summary>
     [Fact]
     public async Task ACredentialAlreadyAnAccountsIsRefused()
     {
@@ -152,7 +135,6 @@ public sealed class PasskeysTests
         );
     }
 
-    /// <summary>The passkey as the library read it: what the account's first credential row holds.</summary>
     [Fact]
     public async Task ThePasskeyIsTheAuthenticatorsKeyAndItsFacts()
     {
@@ -176,7 +158,6 @@ public sealed class PasskeysTests
         );
     }
 
-    /// <summary>A passkey saved for a new account, as its row then holds it, and the authenticator that holds it.</summary>
     private static async Task<(Guid Account, StoredPasskey Stored, SoftAuthenticator Key)> Saved(
         HttpContext http,
         bool rs256 = false,
@@ -199,13 +180,6 @@ public sealed class PasskeysTests
 
     private static HttpContext SignInHost => Request("auth.staging.inferno.racing", SignInSite.Origin);
 
-    /// <summary>
-    /// What the handler demands of the store at a sign-in, exactly: nothing at the options (no
-    /// account is named, so no credential is listed and the state names no user); at the answer,
-    /// whether the account the user handle names exists (the handle as registered, the account's
-    /// id in its usual form), then that account's passkey by the credential's id. Nothing else is
-    /// asked, and the passkey handed back is the account's with the answer's counter.
-    /// </summary>
     [Fact]
     public async Task AtASignInTheLibraryAsksForTheAccountAndThenItsPasskeyAndNothingElse()
     {
@@ -235,7 +209,6 @@ public sealed class PasskeysTests
         Assert.Equal([$"account exists {account}", $"passkey of {account} {Convert.ToHexStringLower(key.CredentialId)}"], answering.Calls);
     }
 
-    /// <summary>The store passes the saved passkey's backup eligibility to the library.</summary>
     [Theory]
     [InlineData(true, SoftAuthenticator.BackupEligible, true)]
     [InlineData(false, SoftAuthenticator.BackupEligible, false)]
@@ -269,7 +242,6 @@ public sealed class PasskeysTests
         { "no user handle", (key, options) => key.Assert(options, SignInSite.Origin, noUserHandle: true) },
     };
 
-    /// <summary>Each answer the library is to refuse, refused with the stored passkey it would otherwise take.</summary>
     [Theory]
     [MemberData(nameof(WrongAssertions))]
     public async Task AnAssertionTheLibraryRefusesIsRefused(string what, Func<SoftAuthenticator, JsonElement, string> answerWith)
@@ -285,7 +257,6 @@ public sealed class PasskeysTests
         );
     }
 
-    /// <summary>A user handle of no account, and an account that has no such passkey, are refused.</summary>
     [Fact]
     public async Task APasskeyTheAccountDoesNotHoldIsRefused()
     {
@@ -300,10 +271,6 @@ public sealed class PasskeysTests
         Assert.Equal(2, none.Calls.Count);
     }
 
-    /// <summary>
-    /// An RS256 key (what Windows Hello commonly makes) is saved and signs in, as an ES256 one
-    /// does: the library allows every algorithm it supports, RS256 among them.
-    /// </summary>
     [Fact]
     public async Task AnRs256PasskeyIsSavedAndSignsIn()
     {
@@ -318,7 +285,6 @@ public sealed class PasskeysTests
         Assert.Equal(account, asserted?.Account);
     }
 
-    /// <summary>The lookups failing as the database fails, or as a cancelled request does: every call throws <paramref name="failure"/>.</summary>
     private sealed class Failing(Exception failure) : IPasskeyLookups
     {
         public Task<bool> AccountExistsAsync(Guid account) => throw failure;
@@ -330,10 +296,6 @@ public sealed class PasskeysTests
         public Task<IReadOnlyList<KeptPasskey>> PasskeysOfAsync(Guid account) => throw failure;
     }
 
-    /// <summary>
-    /// An answer to a registration and one to a sign-in, each verified over <paramref name="lookups"/>:
-    /// what each call threw (null where it threw nothing).
-    /// </summary>
     private static async Task<(Exception? Registering, Exception? SigningIn)> ThrownOver(Func<IPasskeyLookups> lookups, Func<Guid, StoredPasskey, IPasskeyLookups>? signingIn = null)
     {
         var http = SignInHost;
@@ -351,11 +313,6 @@ public sealed class PasskeysTests
         return (registering, signing);
     }
 
-    /// <summary>
-    /// The library turns any exception inside an answer's verification but a cancellation into a
-    /// refusal; a lookup's failure is thrown again to the caller instead, so that the database's
-    /// failure is the request's (503, rolled back), not a passkey refused (400).
-    /// </summary>
     [Fact]
     public async Task ALookupsFailureIsThrownNotTakenForARefusal()
     {
@@ -367,10 +324,6 @@ public sealed class PasskeysTests
         Assert.Same(failure, signingIn);
     }
 
-    /// <summary>
-    /// A fault of the store's own, not a lookup's, is thrown again too: here a row whose counter
-    /// cannot be one (the store hands the library a counter it holds to 32 bits).
-    /// </summary>
     [Fact]
     public async Task AStoresOwnFaultIsThrownNotTakenForARefusal()
     {
@@ -383,7 +336,6 @@ public sealed class PasskeysTests
         Assert.IsType<OverflowException>(signingIn);
     }
 
-    /// <summary>A cancellation still cancels: the library lets it through, and it is not taken for a refusal or a fault.</summary>
     [Fact]
     public async Task ACancellationStillCancels()
     {
@@ -397,11 +349,6 @@ public sealed class PasskeysTests
         Assert.Same(cancellation, signingIn);
     }
 
-    /// <summary>
-    /// A user manager that, at the library's first question (whether the account the user handle
-    /// names exists), also asks the store for the account's name, which neither ceremony needs: a
-    /// later library's call to a member the store refuses, planted.
-    /// </summary>
     private sealed class AskingTheName(IUserStore<PasskeyAccount> store)
         : UserManager<PasskeyAccount>(store, null!, null!, null!, null!, null!, null!, null!, null!)
     {
@@ -417,11 +364,6 @@ public sealed class PasskeysTests
         }
     }
 
-    /// <summary>
-    /// A call of the library's to a member the store refuses is not taken for a refusal of the
-    /// answer: the library turns the store's exception into a failed result, and the ceremony's
-    /// faults kept it, to be thrown again as they throw a lookup's failure.
-    /// </summary>
     [Fact]
     public async Task ACallToAMemberTheStoreRefusesIsKeptToBeThrown()
     {

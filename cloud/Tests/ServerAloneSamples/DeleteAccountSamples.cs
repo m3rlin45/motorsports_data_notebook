@@ -2,13 +2,10 @@ using InfernoCloud.Data;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// Deleting an account (#434 B8; #443 K8; slice 6): the first account's memberships of both teams,
-/// read and deleted, and nothing of the second account's, which is a member of both teams too; team
-/// A's audit row of an invitation the account revoked, and not B's; A's owner's account deleted,
-/// with what hangs on it, and B's owner's not. The revocation itself is the role change's statement
-/// (ChangeRoleSamples), with no role kept.
-/// </summary>
+// Deleting an account (#434 B8; #443 K8; slice 6): the first account's memberships of both teams, read and
+// deleted, and nothing of the second account's, which is a member of both teams too; team A's audit row of an
+// invitation the account revoked, and not B's; A's owner's account deleted, with what hangs on it, and B's owner's
+// not. The revocation itself is the role change's statement (ChangeRoleSamples), with no role kept.
 internal sealed class DeleteAccountSamples : SampleFile
 {
     public override IEnumerable<Sample> Of(TwoTeams world)

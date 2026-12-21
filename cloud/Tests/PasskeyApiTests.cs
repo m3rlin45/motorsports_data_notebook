@@ -10,19 +10,11 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// Several passkeys for one account (#434 B2) through the sign-in service's routes, with the
-/// passkey library and software authenticators: a passkey added with its name, which signs in; a
-/// passkey named; a passkey removed, which signs in no more and ends every sign-in of the account;
-/// the last passkey kept; ten at most, in the lowest free place; and every refusal, each shown to
-/// write nothing by every row of every table read before and after.
-/// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed partial class PasskeyApiTests(TestCluster cluster)
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    /// <summary>The authenticators' counter, one above the last for every assertion of any of them.</summary>
     private uint count;
 
     private async Task<T> Look<T>(string sql, params (string, object)[] parameters)
@@ -33,7 +25,6 @@ public sealed partial class PasskeyApiTests(TestCluster cluster)
 
     private Task<Dictionary<string, HashSet<string>>> EveryRowAsync() => DeleteAccountApiTests.EveryRowAsync(cluster);
 
-    /// <summary>Every row of every table as it was before: nothing came and nothing went.</summary>
     private static void Unchanged(Dictionary<string, HashSet<string>> before, Dictionary<string, HashSet<string>> after, string what)
     {
         Assert.True(DeleteAccountApiTests.Missing(before, after).Count == 0, $"{what}: rows went");
@@ -42,7 +33,6 @@ public sealed partial class PasskeyApiTests(TestCluster cluster)
 
     private static string Text(JsonObject row, string column) => row[column]?.ToString() ?? "";
 
-    /// <summary>An owner enrolled through the invitation's routes, and the authenticator holding the passkey.</summary>
     private sealed record Owner(Guid Team, Guid Account, string Address, SoftAuthenticator Key);
 
     private async Task<Owner> EnrolAsync(SignInSite site, string team, string name, string address)
@@ -67,7 +57,6 @@ public sealed partial class PasskeyApiTests(TestCluster cluster)
         return new Owner(made.Team, SoftAuthenticator.UserHandleOf(opened.Options), address, key);
     }
 
-    /// <summary>A team made with its owner's invitation not yet accepted: its link.</summary>
     private async Task<InvitationLink> UnacceptedTeamAsync(string team, string name, string address)
     {
         var token = InvitationLink.NewToken();
@@ -82,14 +71,12 @@ public sealed partial class PasskeyApiTests(TestCluster cluster)
         return new InvitationLink(made.Team, token);
     }
 
-    /// <summary>A sign-in by the routes with the passkey: its answer.</summary>
     private async Task<Answer> SignInAsync(SignInSite site, SoftAuthenticator key)
     {
         var begun = await site.BeginAsync();
         return await site.FinishAsync(begun.Ceremony, key.Assert(begun.Options, SignInSite.Origin, ++count));
     }
 
-    /// <summary>The account's pass a sign-in with the passkey made just now: fresh.</summary>
     private async Task<string> PassAsync(SignInSite site, SoftAuthenticator key)
     {
         var signedIn = await SignInAsync(site, key);
@@ -97,7 +84,6 @@ public sealed partial class PasskeyApiTests(TestCluster cluster)
         return signedIn.Json.GetProperty("pass").GetString()!;
     }
 
-    /// <summary>A pass of the account planted, made <paramref name="ago"/> before now, for five minutes: live but not fresh after two.</summary>
     private async Task<string> PlantedPassAsync(Guid user, string ago)
     {
         var pass = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
@@ -112,7 +98,6 @@ public sealed partial class PasskeyApiTests(TestCluster cluster)
         return pass;
     }
 
-    /// <summary>Passkeys planted for the account, in the places given.</summary>
     private async Task PlantPasskeysAsync(Guid user, params int[] places)
     {
         await using var hand = cluster.AsSuperuser();
@@ -140,11 +125,9 @@ public sealed partial class PasskeyApiTests(TestCluster cluster)
 
     private static string RemoveBody(string pass, Guid passkey) => new JsonObject { ["pass"] = pass, ["passkey"] = passkey.ToString("D") }.ToJsonString();
 
-    /// <summary>The account's passkeys, as its page reads them: id and name.</summary>
     private static List<(Guid Id, string? Name)> Listed(JsonElement answer) =>
         [.. answer.GetProperty("passkeys").EnumerateArray().Select(each => (each.GetProperty("id").GetGuid(), each.GetProperty("name").GetString()))];
 
-    /// <summary>A passkey added by the routes with a fresh pass of the passkey given: the new authenticator and the answer.</summary>
     private async Task<(SoftAuthenticator Key, Answer Finished)> AddAsync(SignInSite site, Owner owner, SoftAuthenticator by, string? name = null)
     {
         var pass = await PassAsync(site, by);
@@ -154,12 +137,6 @@ public sealed partial class PasskeyApiTests(TestCluster cluster)
         return (key, await site.PostAsync(SignInApi.FinishPasskeyPath, FinishBody(pass, begun.Ceremony, key.Register(begun.Options, SignInSite.Origin), name)));
     }
 
-    /// <summary>
-    /// A passkey added the whole way: a fresh pass, a ceremony of its own kind bound to the account
-    /// whose options exclude the account's passkey, the new passkey saved in place 2 with the name
-    /// trimmed, and the account's event naming it by its id alone. What came is exactly that; the
-    /// new passkey signs in, and so does the first. The name is in no line of the log.
-    /// </summary>
     [Fact]
     public async Task APasskeyIsAddedWithItsNameAndSignsIn()
     {
@@ -217,19 +194,11 @@ public sealed partial class PasskeyApiTests(TestCluster cluster)
         Assert.Equal(HttpStatusCode.OK, (await SignInAsync(site, key)).Status);
         Assert.Equal(HttpStatusCode.OK, (await SignInAsync(site, ada.Key)).Status);
 
-        // The account's page lists both, the new one by its name.
         var read = await site.PostAsync(SignInApi.ReadAccountPath, new JsonObject { ["pass"] = pass }.ToJsonString());
         Assert.Equal([(listed[0].Id, null), (added, "Spare key")], Listed(read.Json));
         Assert.DoesNotContain(site.Log.Lines, line => line.Contains("Spare key", StringComparison.Ordinal));
     }
 
-    /// <summary>
-    /// A name is trimmed, 1 to 60 characters (a character being what the eye counts, so 60 keys of
-    /// two UTF-16 units each), and has no control or format character; it is kept as text, markup and all. A
-    /// passkey is named with a live pass of the account, not a fresh one. Naming writes the name
-    /// and nothing else: no event. Each name refused, and another account's passkey, write
-    /// nothing; no name is in the log.
-    /// </summary>
     [Fact]
     public async Task APasskeyIsNamedWithALivePassAndTheNameHeldToItsRules()
     {
@@ -290,20 +259,8 @@ public sealed partial class PasskeyApiTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// Characters a name may not hold that the eye does not see, which the page refuses too
-    /// (account.test.mjs): a zero-width space, a mark that turns text round, a byte order mark,
-    /// and a tag.
-    /// </summary>
     private static readonly int[] Unseen = [0x200B, 0x202E, 0xFEFF, 0xE0041];
 
-    /// <summary>
-    /// The characters a name may not hold, as the server holds them (<see cref="PasskeyNames.Kept"/>:
-    /// control and format characters) and as the database does (0009's check, by ranges of code
-    /// points, the whole check read back from the catalog and asked of a name "a", the character,
-    /// "b"): over every code point, the same. Each of <see cref="Unseen"/> is among them, and written
-    /// in a passkey's name by hand is refused by the check itself.
-    /// </summary>
     [Fact]
     public async Task TheServerAndTheDatabaseRefuseTheSameCharactersInAName()
     {
@@ -345,14 +302,6 @@ public sealed partial class PasskeyApiTests(TestCluster cluster)
         Assert.Equal(1L, await Look<long>("select count(*) from account.credential where user_id = @user and label is null", ("user", ada.Account)));
     }
 
-    /// <summary>
-    /// A passkey removed with a fresh pass of another of the account's passkeys. What went is
-    /// exactly the passkey and every pass of the account; what changed is every sign-in of the
-    /// account revoked and every code of it not yet redeemed used; what came is the account's
-    /// event, which names the passkey by its id. The other account's every row is as it was. The
-    /// passkey removed signs in no more, a session made before is refused by the guard at the web
-    /// server's next request, and the passkey that remains signs in.
-    /// </summary>
     [Fact]
     public async Task ARemovalEndsEverySignInOfTheAccountAndThePasskeySignsInNoMore()
     {
@@ -415,7 +364,6 @@ public sealed partial class PasskeyApiTests(TestCluster cluster)
         );
         Assert.DoesNotContain(site.Log.Lines, line => line.Contains("Phone", StringComparison.Ordinal));
 
-        // Eve's every row is as it was.
         bool Eves(string row) => row.Contains(eve.Account.ToString(), StringComparison.Ordinal);
         Assert.Equal(
             before.SelectMany(table => table.Value.Where(Eves).Select(row => $"{table.Key} {row}")).Order(StringComparer.Ordinal),
@@ -429,11 +377,9 @@ public sealed partial class PasskeyApiTests(TestCluster cluster)
         Assert.Equal(eve.Team, await World.AsServerAsync(cluster, evesSession, connection => connection.ScalarAsync<Guid>("select guard.team_id()", Cancel), Cancel));
         Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), ((await SignInAsync(site, ada.Key)).Status, (await SignInAsync(site, ada.Key)).Body));
         Assert.Equal(HttpStatusCode.OK, (await SignInAsync(site, phone)).Status);
-        // The page's pass went with the rest.
         Assert.Equal(HttpStatusCode.BadRequest, (await site.PostAsync(SignInApi.RenamePasskeyPath, RenameBody(pass, second, "Mine"))).Status);
     }
 
-    /// <summary>The account's last passkey is not removed: the answer says so, and every row is as it was.</summary>
     [Fact]
     public async Task TheLastPasskeyIsNotRemoved()
     {
@@ -455,17 +401,6 @@ public sealed partial class PasskeyApiTests(TestCluster cluster)
         Assert.Equal(HttpStatusCode.OK, (await SignInAsync(site, ada.Key)).Status);
     }
 
-    /// <summary>
-    /// What the routes refuse, each with the one answer that says nothing of why, and each writing
-    /// nothing: to begin, a pass that is not fresh, has expired or is a team's, an address that is
-    /// another account's, a name that cannot be one; to finish, a ceremony of another kind (a
-    /// sign-in's, a recovery's), another account's ceremony, the pass of another account, an
-    /// expired pass, a name that cannot be one, a ceremony that does not exist; the ceremony of this
-    /// kind at every other route that takes a ceremony (a sign-in, a recovery, an invitation's
-    /// acceptance); to remove, a pass that is not fresh or is a team's, another account's
-    /// passkey, a passkey that does not exist. Then the ceremony, unspent by all of it, adds the
-    /// passkey.
-    /// </summary>
     [Fact]
     public async Task WhatIsRefusedWritesNothing()
     {
@@ -532,7 +467,6 @@ public sealed partial class PasskeyApiTests(TestCluster cluster)
             Unchanged(before, await EveryRowAsync(), what);
         }
 
-        // The ceremony, unspent, adds the passkey; the others are still open for their own routes.
         var finished = await site.PostAsync(SignInApi.FinishPasskeyPath, FinishBody(fresh, adas.Ceremony, answer));
         Assert.Equal(HttpStatusCode.OK, finished.Status);
         Assert.Equal(3, Listed(finished.Json).Count);
@@ -542,10 +476,6 @@ public sealed partial class PasskeyApiTests(TestCluster cluster)
     [GeneratedRegex(@"/recovery#([A-Za-z0-9_-]{43})\n")]
     private static partial Regex RecoveryLink();
 
-    /// <summary>
-    /// An answer the passkey library refuses (signed for another challenge) spends the ceremony and
-    /// writes nothing else; the ceremony then adds nothing.
-    /// </summary>
     [Fact]
     public async Task AnAnswerTheLibraryRefusesSpendsTheCeremonyAlone()
     {
@@ -574,11 +504,6 @@ public sealed partial class PasskeyApiTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// Ten at most: at nine, two ceremonies begin; the first finished takes place 10, the second
-    /// is refused at finish and writes nothing; a third does not begin. A passkey removed frees its
-    /// place, and the next is saved in the lowest free place.
-    /// </summary>
     [Fact]
     public async Task TenAtMostAndTheLowestFreePlace()
     {
@@ -612,11 +537,6 @@ public sealed partial class PasskeyApiTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// A passkey answered with the user handle of another account than the pass's (which the
-    /// library does not give for a ceremony of this account, so a stand-in for it does) is
-    /// refused: the ceremony is spent, and no passkey is saved.
-    /// </summary>
     [Fact]
     public async Task APasskeyOfAnotherAccountIsNotSaved()
     {

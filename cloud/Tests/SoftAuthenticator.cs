@@ -5,22 +5,12 @@ using System.Text.Json;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// A software authenticator for the tests (after the committee's prototype, #434's review): one
-/// discoverable credential, ES256 or RS256, attestation "none", answering a registration's options
-/// and an assertion's as a browser's <c>PublicKeyCredential.toJSON()</c> writes the answer. Each
-/// part of an answer can be set wrong, to plant what a real authenticator or a page of another
-/// origin could send.
-/// </summary>
-/// <param name="rs256">
-/// Whether the key is RSA (RS256, as Windows Hello commonly makes) rather than P-256 (ES256).
-/// </param>
+// A software authenticator for the tests (after the committee's prototype, #434's review): one discoverable
+// credential, ES256 or RS256, attestation "none", answering a registration's options and an assertion's as a
+// browser's `PublicKeyCredential.toJSON()` writes the answer. Each part of an answer can be set wrong, to plant
+// what a real authenticator or a page of another origin could send.
 public sealed class SoftAuthenticator(bool rs256 = false)
 {
-    /// <summary>
-    /// The flags of the authenticator data: the user was present, was verified, the credential is
-    /// eligible for backup, is backed up, and a credential is attested.
-    /// </summary>
     public const byte Present = 0x01,
         Verified = 0x04,
         BackupEligible = 0x08,
@@ -32,13 +22,10 @@ public sealed class SoftAuthenticator(bool rs256 = false)
 
     public byte[] CredentialId { get; } = RandomNumberGenerator.GetBytes(16);
 
-    /// <summary>The user handle the credential was registered with, which it answers an assertion with.</summary>
     public byte[]? UserHandle { get; private set; }
 
-    /// <summary>The COSE algorithm of the key: ES256 (-7) or RS256 (-257).</summary>
     public int Algorithm => rsa is null ? -7 : -257;
 
-    /// <summary>The credential's public key, as COSE writes it (what the library stores).</summary>
     public byte[] CoseKey
     {
         get
@@ -46,7 +33,6 @@ public sealed class SoftAuthenticator(bool rs256 = false)
             if (rsa is not null)
             {
                 var parameters = rsa.ExportParameters(false);
-                // {1: 3 (RSA), 3: -257 (RS256), -1: n, -2: e}, in CTAP2's canonical order.
                 return
                 [
                     0xA4,
@@ -62,18 +48,6 @@ public sealed class SoftAuthenticator(bool rs256 = false)
         }
     }
 
-    /// <summary>
-    /// The answer to a registration's options (the <c>options</c> the open route answers). The
-    /// credential keeps the options' user handle, which an assertion answers with.
-    /// </summary>
-    /// <param name="origin">The origin the browser says the page was at.</param>
-    /// <param name="relyingParty">The relying-party ID hashed into the authenticator data; the options' own unless given.</param>
-    /// <param name="flags">The authenticator data's flags.</param>
-    /// <param name="challenge">The challenge signed for; the options' own unless given.</param>
-    /// <param name="crossOrigin">Whether the browser says the page was in a frame of another origin.</param>
-    /// <param name="browser">Whether to write what a browser's <c>toJSON()</c> adds beside what the library reads.</param>
-    /// <param name="transports">The transports the browser reports (hybrid and internal unless given).</param>
-    /// <param name="noTransports">Whether to write no transports at all, as a browser without <c>getTransports</c> does.</param>
     public string Register(
         JsonElement options,
         string origin,
@@ -128,19 +102,6 @@ public sealed class SoftAuthenticator(bool rs256 = false)
         return JsonSerializer.Serialize(credential);
     }
 
-    /// <summary>
-    /// The answer to an assertion's options (the <c>options</c> the begin route answers), signed
-    /// by the credential's key, with the user handle it was registered with.
-    /// </summary>
-    /// <param name="origin">The origin the browser says the page was at.</param>
-    /// <param name="count">The authenticator's signature counter.</param>
-    /// <param name="relyingParty">The relying-party ID hashed into the authenticator data; the options' own unless given.</param>
-    /// <param name="flags">The authenticator data's flags.</param>
-    /// <param name="challenge">The challenge signed for; the options' own unless given.</param>
-    /// <param name="crossOrigin">Whether the browser says the page was in a frame of another origin.</param>
-    /// <param name="userHandle">The user handle answered; the one registered with unless given.</param>
-    /// <param name="noUserHandle">Whether to answer no user handle at all.</param>
-    /// <param name="signedBy">Another authenticator whose key signs instead of this one's (a key the passkey is not).</param>
     public string Assert(
         JsonElement options,
         string origin,
@@ -184,7 +145,6 @@ public sealed class SoftAuthenticator(bool rs256 = false)
         );
     }
 
-    /// <summary>The WebAuthn user handle a registration's options carry: the new account's id.</summary>
     public static Guid UserHandleOf(JsonElement options) =>
         Guid.ParseExact(
             Encoding.UTF8.GetString(Base64Url.DecodeFromChars(options.GetProperty("user").GetProperty("id").GetString()!)),
@@ -218,7 +178,6 @@ public sealed class SoftAuthenticator(bool rs256 = false)
         return [.. head, .. new byte[16], 0, (byte)CredentialId.Length, .. CredentialId, .. CoseKey];
     }
 
-    /// <summary>A CBOR byte string: its head (one or two bytes of length), then the bytes.</summary>
     private static byte[] ByteString(byte[] bytes) =>
         bytes.Length < 256 ? [0x58, (byte)bytes.Length, .. bytes] : [0x59, (byte)(bytes.Length >> 8), (byte)bytes.Length, .. bytes];
 

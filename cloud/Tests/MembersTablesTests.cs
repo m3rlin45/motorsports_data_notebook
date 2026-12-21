@@ -5,14 +5,11 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// What slice 6's columns rest on (#434 B1, B4, B7, B8; #443 K3.1, K3.3, K8; 0006): who may read
-/// and write each new column, by name; the checks an invitation, a membership and an account are
-/// held to, an admin never scoped among them (0007); who invited and who confirmed a guardian's
-/// consent, plain ids; that a revoked invitation is not accepted; who a membership's audit entry
-/// says acted, and its consent; and
-/// every statement of the sign-in service as it is, planned under the sign-in service's own role.
-/// </summary>
+// What slice 6's columns rest on (#434 B1, B4, B7, B8; #443 K3.1, K3.3, K8; 0006): who may read and write each new
+// column, by name; the checks an invitation, a membership and an account are held to, an admin never scoped among
+// them (0007); who invited and who confirmed a guardian's consent, plain ids; that a revoked invitation is not
+// accepted; who a membership's audit entry says acted, and its consent; and every statement of the sign-in service
+// as it is, planned under the sign-in service's own role.
 [Collection(DatabaseCollection.Name)]
 public sealed class MembersTablesTests(TestCluster cluster)
 {
@@ -26,12 +23,6 @@ public sealed class MembersTablesTests(TestCluster cluster)
 
     private Task SignIn(Func<NpgsqlConnection, Task> work) => World.AsSignInAsync(cluster, work, Cancel);
 
-    /// <summary>
-    /// Every statement of the sign-in service and of its commands (SignInSql and the file of those
-    /// that cross teams), each planned on the sign-in service's login under its role, with every
-    /// argument null: planning a statement checks every right it needs, as running it would. Each
-    /// one the database refuses, by its name and the refusal.
-    /// </summary>
     internal static async Task<List<string>> RefusedToTheSignInServiceAsync(TestCluster cluster, CancellationToken cancel)
     {
         var (statements, made) = StatementScan.OfTheBuild();
@@ -79,11 +70,6 @@ public sealed class MembersTablesTests(TestCluster cluster)
         return refused;
     }
 
-    /// <summary>
-    /// The statements of the sign-in service as they are, on this release's schema and rights:
-    /// none is refused. Refused the address, the one statement that writes it is named, and no
-    /// other, so that what is planned is what is checked.
-    /// </summary>
     [Fact]
     public async Task EveryStatementOfTheSignInServiceIsPlannedUnderItsRole()
     {
@@ -101,8 +87,6 @@ public sealed class MembersTablesTests(TestCluster cluster)
             await RefusedToTheSignInServiceAsync(cluster, Cancel)
         );
 
-        // Refused every column, the statements that hold an account's row are named too: holding
-        // a row needs the right to change one of its columns, which the four give.
         await using (var hand = cluster.AsSuperuser())
         {
             await hand.RunAsync($"revoke update on account.user_account from {Roles.SignIn}", Cancel);
@@ -122,11 +106,6 @@ public sealed class MembersTablesTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// A right withdrawn is one on a whole table that the list no longer gives whole, or one on a
-    /// column, named by its name alone, that the list gives neither whole nor on that column:
-    /// given and taken back by one script, it would be made and taken back at every run.
-    /// </summary>
     [Fact]
     public void ARightWithdrawnIsOnAWholeTableOrAColumnThatTheListDoesNotGiveThere()
     {
@@ -147,7 +126,6 @@ public sealed class MembersTablesTests(TestCluster cluster)
         }
     }
 
-    /// <summary>Whether a grant's table, which may stand for several team tables, is the team table named.</summary>
     private static bool Covers(string tables, string table) =>
         tables switch
         {
@@ -157,16 +135,6 @@ public sealed class MembersTablesTests(TestCluster cluster)
             _ => false,
         };
 
-    /// <summary>
-    /// Who may read and who may change each column this release adds, and an invitation's token
-    /// hash beside them, by role. An account's birth date and country are the account's: the
-    /// sign-in service's alone to read, and no team's role, the guard's or the support reader's;
-    /// written when the account is made, and changed by no role but the migrator's. The
-    /// invitation's new columns are read as the rest of it is, without its hash; of them the
-    /// sign-in service changes only when it was revoked, and the job runner reads only that, to
-    /// know an invitation is closed before it clears the address. A membership's are read as the
-    /// rest of it.
-    /// </summary>
     [Fact]
     public async Task EachNewColumnIsReadAndWrittenByTheRolesNamedAndNoOther()
     {
@@ -227,13 +195,6 @@ public sealed class MembersTablesTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// The sign-in service writes an account's address and its verified time, and is refused every
-    /// other column of it: the birth date and the country are written when the account is made,
-    /// and no step changes either; of an invitation's new columns it writes
-    /// when it was revoked, and is refused the rest: who invited, the scope and the consent are
-    /// written as the invitation is made.
-    /// </summary>
     [Fact]
     public async Task TheSignInServiceWritesTheColumnsItNeedsAndIsRefusedTheRest()
     {
@@ -315,18 +276,11 @@ public sealed class MembersTablesTests(TestCluster cluster)
         }
     }
 
-    /// <summary>The columns of a table, by name, in order of name.</summary>
     private const string ColumnsOf = """
         select array_agg(attname::text order by attname::text collate "C") from pg_attribute
         where attrelid = @table::regclass and attnum > 0 and not attisdropped
         """;
 
-    /// <summary>
-    /// Each column of a membership and of a sign-in the sign-in service may change is one a
-    /// statement of it writes: taken back by hand, the statements that write it are refused, and
-    /// no other. Taken back all four of a membership's, the statements that hold a membership's
-    /// row are refused too, which holding needs one of them for.
-    /// </summary>
     [Fact]
     public async Task EachColumnOfAMembershipAndASignInTheServiceChangesIsWrittenByAStatement()
     {
@@ -380,15 +334,12 @@ public sealed class MembersTablesTests(TestCluster cluster)
         Assert.Empty(await RefusedToTheSignInServiceAsync(cluster, Cancel));
     }
 
-    /// <summary>
-    /// An invitation, a membership and an account of a shape that means nothing are refused by
-    /// the tables: an owner's invitation or membership scoped or carrying a guardian's consent
-    /// (the owner is 18 at least), a member's invitation that names no inviter (only the
-    /// operator's names none, and the operator invites only an owner), an invitation both accepted
-    /// and revoked, a consent that names who confirmed it and not when, an admin's invitation or
-    /// membership scoped (0007; #433, ruling 103), a birth date before 1900,
-    /// a country that is not two upper-case letters.
-    /// </summary>
+    // An invitation, a membership and an account of a shape that means nothing are refused by the tables: an
+    // owner's invitation or membership scoped or carrying a guardian's consent (the owner is 18 at least), a
+    // member's invitation that names no inviter (only the operator's names none, and the operator invites only an
+    // owner), an invitation both accepted and revoked, a consent that names who confirmed it and not when, an
+    // admin's invitation or membership scoped (0007; #433, ruling 103), a birth date before 1900, a country that
+    // is not two upper-case letters.
     [Theory]
     [InlineData("update team.invitation set scoped = true", "invitation_owner_shape")]
     [InlineData("update team.invitation set guardian_consent_at = now()", "invitation_owner_shape")]
@@ -412,12 +363,6 @@ public sealed class MembersTablesTests(TestCluster cluster)
         Assert.Equal((PostgresErrorCodes.CheckViolation, constraint), (refused.SqlState, refused.ConstraintName));
     }
 
-    /// <summary>
-    /// What those checks leave open: an invitation to a member that is scoped, carries a guardian's
-    /// consent and names who invited, revoked while it is pending; a member's consent, with who
-    /// confirmed it or without; an account's birth date from 1900 on, and its country; and each
-    /// left empty.
-    /// </summary>
     [Fact]
     public async Task AMembersInvitationAndAnAccountsBirthDateAndCountryAreTakenAsWritten()
     {
@@ -471,11 +416,6 @@ public sealed class MembersTablesTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// A driver's invitation of the team, written as the members tool will write it, naming a
-    /// person of its own and the owner as who invited, with the id <paramref name="id"/> if one is
-    /// given; then changed by <paramref name="change"/>, if any.
-    /// </summary>
     private async Task<(Guid Invitation, Guid Person, byte[] Link)> DriverInvitationAsync(
         TeamOf team,
         string address,
@@ -509,7 +449,6 @@ public sealed class MembersTablesTests(TestCluster cluster)
         return (invitation, person, link);
     }
 
-    /// <summary>An invitation changed by hand, as only a later release will change one.</summary>
     private async Task ChangeAsync(Guid invitation, string change)
     {
         await using var hand = cluster.AsSuperuser();
@@ -537,13 +476,6 @@ public sealed class MembersTablesTests(TestCluster cluster)
             Cancel
         );
 
-    /// <summary>
-    /// An acceptance answered with another team's link is refused: the ceremony was opened for one
-    /// team's invitation, and the link names another team's, whether that one has an id of its own
-    /// or the same id (an invitation's id is its team's alone: the table's key is the team and the
-    /// id, so only the team tells the two apart). The ceremony is used and nothing else is written:
-    /// no account, no membership, both invitations still pending.
-    /// </summary>
     [Theory]
     [InlineData("an id of its own")]
     [InlineData("the same id")]
@@ -590,12 +522,6 @@ public sealed class MembersTablesTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// An invitation revoked is not accepted: its link does not open, and one opened before it was
-    /// revoked is refused at the acceptance, the ceremony used and nothing else written. (One that
-    /// is scoped or carries a guardian's consent is accepted, and both arrive on the membership:
-    /// <see cref="DeclareAgeTests"/>.)
-    /// </summary>
     [Theory]
     [InlineData("revoked_at = now()")]
     public async Task ARevokedInvitationIsNotAccepted(string change)
@@ -641,10 +567,6 @@ public sealed class MembersTablesTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// The release before this one knows no revocation: its acceptance of a revoked invitation,
-    /// its own update sent as it was, is refused by the table, and nothing of it is left.
-    /// </summary>
     [Fact]
     public async Task AnInvitationRevokedIsNotAcceptedByTheReleaseThatKnowsNoRevocation()
     {
@@ -679,14 +601,6 @@ public sealed class MembersTablesTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// Who invited and who confirmed a guardian's consent are plain ids: the database holds
-    /// neither to a person of the team (the sign-in service takes it from the acting account's own
-    /// membership), so one of another team's, or one made up, is taken as written. Deleting that
-    /// person, as the web server may, leaves both on their rows, naming nothing, and writes no
-    /// membership: the membership's audit rows are its making and the consent's, by the sign-in
-    /// service, and none in the web server's name, whatever the web server says of itself.
-    /// </summary>
     [Fact]
     public async Task WhoInvitedOrConfirmedIsAPlainIdThatADeletedPersonLeavesOnTheRow()
     {
@@ -718,8 +632,6 @@ public sealed class MembersTablesTests(TestCluster cluster)
             });
         }
 
-        // A person of the team with no membership of their own (an admin who has since left),
-        // who invited someone and confirmed the young driver's consent.
         await SignIn(async connection =>
         {
             await connection.RunAsync("insert into team.person (team_id, id, name) values (@team, @id, 'A former admin')", Cancel, ("team", a.Team), ("id", confirmer));
@@ -745,7 +657,6 @@ public sealed class MembersTablesTests(TestCluster cluster)
         const string Audited = "select count(*) from team.audit_outbox where team_id = @team and target_id = @membership";
         var audited = await look.ScalarAsync<long>(Audited, Cancel, ("team", a.Team), ("membership", membership));
 
-        // As the web server, entered for the team, saying it is the operator: a person is its to delete.
         await using (var server = cluster.As(TestCluster.Logins.Server, errorDetail: true))
         await using (var connection = await server.OpenConnectionAsync(Cancel))
         await using (var transaction = await connection.BeginTransactionAsync(Cancel))
@@ -783,12 +694,6 @@ public sealed class MembersTablesTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// A membership's audit row says who acted as the sign-in service says it for the
-    /// transaction, and nothing any other role says: as the web server's role (given, for this
-    /// transaction only, the right to write a membership, which it has not) or the migrator's, the
-    /// row names that database role and no actor id, whatever the role has set.
-    /// </summary>
     [Theory]
     [InlineData(Roles.SignIn, "user | {actor}")]
     [InlineData(Roles.Team, "database role team_role | -")]
@@ -836,10 +741,6 @@ public sealed class MembersTablesTests(TestCluster cluster)
         Assert.Equal(expected.Replace("{actor}", actor.ToString(), StringComparison.Ordinal), written);
     }
 
-    /// <summary>
-    /// A membership's audit row says its guardian's consent, when it was confirmed and by whom, so
-    /// that a consent given and a consent lost are both in the log.
-    /// </summary>
     [Fact]
     public async Task AMembershipsAuditRowSaysItsGuardiansConsent()
     {
@@ -871,10 +772,6 @@ public sealed class MembersTablesTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// A purge of a team whose invitations and memberships name the people who invited and
-    /// confirmed leaves nothing of the team, and the other team's rows as they were.
-    /// </summary>
     [Fact]
     public async Task APurgeOfATeamWhoseRowsNameWhoInvitedAndConfirmedLeavesNothing()
     {

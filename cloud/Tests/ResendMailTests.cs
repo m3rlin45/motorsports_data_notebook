@@ -5,14 +5,6 @@ using Microsoft.Extensions.Logging;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The Resend sender (#434, slice 5) against <see cref="PlantedResend"/>: the key read once from
-/// Secret Manager with the program's own token and kept; each request as the pages give it; the
-/// token sent to Secret Manager alone and the key to Resend alone; a key refused read once more;
-/// and every refusal, odd answer, silence and broken connection a <see cref="MailFailed"/> that
-/// holds nothing of the mail, its address, its link, the key, a token or what the far end wrote in
-/// words, in its message, as text, or in any log line it reaches.
-/// </summary>
 public sealed class ResendMailTests
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
@@ -35,18 +27,12 @@ public sealed class ResendMailTests
 
     private static readonly string Send = $"POST {ResendMail.Emails}";
 
-    /// <summary>
-    /// A send: the program's token from the metadata server, with the scope Secret Manager's access
-    /// requires; the key's latest version from Secret Manager with that token; Resend's send with
-    /// the key, as JSON of the message's fields. A second send uses the key kept.
-    /// </summary>
     [Fact]
     public async Task ASendReadsTheKeyOnceAndPostsTheFields()
     {
         var (mail, resend) = Sender();
         using var _ = mail;
 
-        // Each send answers Resend's id of its message.
         Assert.Equal("49a3999c-0ce1-4ea6-ab68-afcd6dc2e701", await mail.SendAsync(Invitation(), Cancel));
         Assert.Equal("49a3999c-0ce1-4ea6-ab68-afcd6dc2e702", await mail.SendAsync(Invitation(), Cancel));
 
@@ -73,10 +59,6 @@ public sealed class ResendMailTests
         Assert.Equal(new Dictionary<string, string> { ["Auto-Submitted"] = "auto-generated" }, posted.Headers);
     }
 
-    /// <summary>
-    /// Every request says what it is from, the proof's ask of the domains among them: Resend refuses
-    /// one that does not (403).
-    /// </summary>
     [Fact]
     public async Task EveryRequestCarriesAUserAgent()
     {
@@ -91,10 +73,6 @@ public sealed class ResendMailTests
         Assert.Matches("^[A-Za-z0-9.-]+/[0-9.]+$", ResendMail.UserAgent);
     }
 
-    /// <summary>
-    /// The program's token goes to Secret Manager and nowhere else, the key to Resend and nowhere
-    /// else, and the metadata server is sent no credential at all.
-    /// </summary>
     [Fact]
     public async Task TheTokenGoesToSecretManagerAloneAndTheKeyToResendAlone()
     {
@@ -118,11 +96,6 @@ public sealed class ResendMailTests
         }
     }
 
-    /// <summary>
-    /// A key replaced since it was read: Resend refuses the one kept (401 or 403); the key is read
-    /// once more and the send made again with the new one. A 401 or 403 sent nothing, so the
-    /// message goes once.
-    /// </summary>
     [Theory]
     [InlineData(HttpStatusCode.Unauthorized, "validation_error")]
     [InlineData(HttpStatusCode.Forbidden, "restricted_api_key")]
@@ -138,7 +111,6 @@ public sealed class ResendMailTests
             request.Address == ResendMail.Emails && request.Authorization == $"Bearer {PlantedResend.FirstKey}"
                 ? PlantedResend.Answer(status, $$"""{"statusCode":{{(int)status}},"message":"{{PlantedResend.Words}}","name":"{{name}}"}""")
                 : null;
-        // The send made again with the new key answers its id too.
         Assert.Equal("49a3999c-0ce1-4ea6-ab68-afcd6dc2e702", await mail.SendAsync(Invitation(), Cancel));
         await mail.SendAsync(Invitation(), Cancel);
 
@@ -150,7 +122,6 @@ public sealed class ResendMailTests
         Assert.Equal("Bearer metadata-token-2", resend.Requests[5].Authorization);
     }
 
-    /// <summary>A key refused that Secret Manager still holds is read once more and not used again: the send fails with the refusal.</summary>
     [Fact]
     public async Task AKeyRefusedAndNotReplacedFailsWithTheRefusal()
     {
@@ -172,10 +143,8 @@ public sealed class ResendMailTests
         { HttpStatusCode.BadRequest, """{"statusCode":400,"message":"free text the far end wrote","name":"validation_error"}""", "validation_error" },
         { HttpStatusCode.TooManyRequests, """{"statusCode":429,"message":"free text the far end wrote","name":"daily_quota_exceeded"}""", "daily_quota_exceeded" },
         { HttpStatusCode.InternalServerError, """{"statusCode":500,"message":"free text the far end wrote","name":"application_error"}""", "application_error" },
-        // An added message object, or no message member, leaves the name read.
         { HttpStatusCode.BadRequest, """{"statusCode":400,"message":{"text":"free text the far end wrote"},"name":"validation_error"}""", "validation_error" },
         { HttpStatusCode.BadRequest, """{"name":"validation_error"}""", "validation_error" },
-        // A name not of the form Resend's have is no code.
         { HttpStatusCode.BadRequest, """{"statusCode":400,"message":"free text the far end wrote","name":"free text the far end wrote"}""", null },
         { HttpStatusCode.BadRequest, """{"statusCode":400,"name":""}""", null },
         { HttpStatusCode.BadRequest, """{"statusCode":400,"name":7}""", null },
@@ -183,10 +152,6 @@ public sealed class ResendMailTests
         { HttpStatusCode.BadRequest, """{"statusCode":400,"message":"free text the far end wrote"}""", null },
     };
 
-    /// <summary>
-    /// A send refused is its status and Resend's error name and nothing else, and is not tried
-    /// again: a quota's 429 among them, for nothing is retried or queued.
-    /// </summary>
     [Theory]
     [MemberData(nameof(Refusals))]
     public async Task ARefusalIsTheStatusAndTheNameAndNothingElse(HttpStatusCode status, string body, string? code)
@@ -209,7 +174,6 @@ public sealed class ResendMailTests
         HoldsNoSecret(failed);
     }
 
-    /// <summary>A refusal that is not JSON has no code.</summary>
     [Fact]
     public async Task ARefusalThatIsNotJsonHasNoCode()
     {
@@ -224,11 +188,6 @@ public sealed class ResendMailTests
         HoldsNoSecret(failed);
     }
 
-    /// <summary>
-    /// A key tied to another domain, as staging measured it (403 and Resend's words, no name): a
-    /// failure like any other in an ordinary send, which reads the key once more as for any 403 and,
-    /// the key being the same, sends nothing more. It holds the fact and never the words.
-    /// </summary>
     [Fact]
     public async Task AKeyTiedToAnotherDomainIsAFailureThatHoldsTheFactAndNotTheWords()
     {
@@ -269,10 +228,6 @@ public sealed class ResendMailTests
         { "application/json", $$"""{"id":"a","pad":"{{new string('x', StrictJson.MaxBodyBytes)}}"}""" },
     };
 
-    /// <summary>
-    /// A 2xx that is not the documented answer fails, as a message that may have been sent; fields
-    /// Resend adds are passed over.
-    /// </summary>
     [Theory]
     [MemberData(nameof(OddAnswers))]
     public async Task AnAnswerThatIsNotTheDocumentedOneFails(string? mediaType, string body)
@@ -311,10 +266,6 @@ public sealed class ResendMailTests
         "free text the far end wrote"
     );
 
-    /// <summary>
-    /// What Secret Manager holds must be a key of the form Resend's have and nothing else (no line
-    /// end, no space): anything else fails the key's step and nothing is sent.
-    /// </summary>
     [Theory]
     [MemberData(nameof(NotKeys))]
     public async Task AValueThatIsNotAKeyIsNeverSent(string stored)
@@ -362,7 +313,6 @@ public sealed class ResendMailTests
         Assert.Equal(0, resend.To(ResendMail.Emails));
     }
 
-    /// <summary>Secret Manager's refusal is the key's step, with its status and Google's error status; never its message.</summary>
     [Theory]
     [InlineData(HttpStatusCode.Forbidden, "PERMISSION_DENIED")]
     [InlineData(HttpStatusCode.NotFound, "NOT_FOUND")]
@@ -383,13 +333,11 @@ public sealed class ResendMailTests
         Assert.Equal(0, resend.To(ResendMail.Emails));
         HoldsNoSecret(failed);
 
-        // A key not read is asked for again at the next send.
         resend.Plant = _ => null;
         await mail.SendAsync(Invitation(), Cancel);
         Assert.Equal(1, resend.To(ResendMail.Emails));
     }
 
-    /// <summary>The metadata server's failure is named as its own, and Secret Manager is not asked.</summary>
     [Fact]
     public async Task AMetadataServerFailureIsNamedAsItsOwn()
     {
@@ -409,11 +357,9 @@ public sealed class ResendMailTests
         HoldsNoSecret(failed);
     }
 
-    /// <summary>
-    /// A call has its limit: past it the step fails, saying so, and may have sent; the caller's own
-    /// cancellation still cancels. The limit is timed by the planted clock, which moves only once
-    /// the call that hangs is held, so the calls before it cannot run out of time first.
-    /// </summary>
+    // A call has its limit: past it the step fails, saying so, and may have sent; the caller's own cancellation
+    // still cancels. The limit is timed by the planted clock, which moves only once the call that hangs is held,
+    // so the calls before it cannot run out of time first.
     [Fact]
     public async Task ACallThatDoesNotAnswerInTimeFails()
     {
@@ -447,7 +393,6 @@ public sealed class ResendMailTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => sending);
     }
 
-    /// <summary>A far end that cannot be reached is the kind of failure alone, never the exception's words, which name the address asked.</summary>
     [Fact]
     public async Task AFarEndThatCannotBeReachedIsTheKindOfFailureAlone()
     {
@@ -468,7 +413,6 @@ public sealed class ResendMailTests
         HoldsNoSecret(failed);
     }
 
-    /// <summary>The proof's ask of the domains reads nothing of a 2xx answer and says Resend's refusal as its status and name.</summary>
     [Fact]
     public async Task TheDomainsAreAskedWithTheKeyAndNothingOfTheirListIsRead()
     {
@@ -488,7 +432,6 @@ public sealed class ResendMailTests
         Assert.Equal("https://api.resend.com/domains", ResendMail.Domains);
     }
 
-    /// <summary>The network's handler follows no redirect and keeps and sends no cookie.</summary>
     [Fact]
     public void TheNetworksHandlerFollowsNoRedirectAndHoldsNoCookie()
     {
@@ -499,7 +442,6 @@ public sealed class ResendMailTests
         Assert.Equal(TimeSpan.FromSeconds(10), ResendMail.Timeout);
     }
 
-    /// <summary>Where the key is kept, as a program is told it: a secret's resource name, or nothing.</summary>
     [Theory]
     [InlineData(null, null)]
     [InlineData("", null)]
@@ -546,10 +488,6 @@ public sealed class ResendMailTests
         "restricted to only send",
     ];
 
-    /// <summary>
-    /// The failure holds no secret in its message, as text, or in what a host's log writes of it
-    /// (every line, the exception's text included).
-    /// </summary>
     private static void HoldsNoSecret(MailFailed failed)
     {
         using var log = new EveryLogLine();

@@ -2,9 +2,6 @@ using InfernoCloud.Data;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// Enrolling by invitation (#434 B2, B7).
-/// </summary>
 internal sealed class EnrolmentSamples : SampleFile
 {
     public override IEnumerable<Sample> Of(TwoTeams world)
@@ -14,8 +11,6 @@ internal sealed class EnrolmentSamples : SampleFile
         var made = Guid.CreateVersion7();
         return
         [
-            // B's twin of the invitation has A's id and A's token hash, and B's address, role,
-            // person and team.
             Reads(
                 SignInSql.InvitationToAccept,
                 new InvitationAt(a.Team, world.InvitationHash),
@@ -27,7 +22,6 @@ internal sealed class EnrolmentSamples : SampleFile
                 new CeremonyId(a.Registration),
                 new SpentInvitationCeremony(SignInSql.RegistrationKind, "registration of alpha", a.Team, world.Invitation)
             ),
-            // B's twin is as pending, so a statement that lost its team closes both.
             Reads(
                 SignInSql.CloseInvitation,
                 new InvitationOf(a.Team, world.Invitation),

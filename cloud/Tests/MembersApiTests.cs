@@ -8,12 +8,9 @@ using InfernoCloud.SignIn;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The members page's read through the sign-in service's route (#434 B4, B9; slice 6): what an
-/// owner and an admin are shown, what an engineer is shown (#433, ruling 93), and what is refused,
-/// alike and with the one answer that says nothing of why. The passes are planted in the
-/// database, but on the one way from a key touch to the page.
-/// </summary>
+// The members page's read through the sign-in service's route (#434 B4, B9; slice 6): what an owner and an admin
+// are shown, what an engineer is shown (#433, ruling 93), and what is refused, alike and with the one answer that
+// says nothing of why. The passes are planted in the database, but on the one way from a key touch to the page.
 [Collection(DatabaseCollection.Name)]
 public sealed class MembersApiTests(TestCluster cluster)
 {
@@ -33,7 +30,6 @@ public sealed class MembersApiTests(TestCluster cluster)
         await hand.RunAsync(sql, Cancel, parameters);
     }
 
-    /// <summary>A pass planted in the database, the account's or a team's, ending after <paramref name="lasts"/>: the token the page would hold.</summary>
     private async Task<string> PlantedPassAsync(Guid user, Guid? team, string lasts = "5 minutes")
     {
         var pass = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
@@ -50,7 +46,6 @@ public sealed class MembersApiTests(TestCluster cluster)
     private Task<Guid> PersonOfAsync(Guid membership) =>
         Look<Guid>("select person_id from team.membership where id = @membership", ("membership", membership));
 
-    /// <summary>A person of the team, with no membership.</summary>
     private async Task<Guid> PersonAsync(Guid team, string name)
     {
         var person = Guid.CreateVersion7();
@@ -85,11 +80,9 @@ public sealed class MembersApiTests(TestCluster cluster)
         return address;
     }
 
-    /// <summary>
-    /// A team with one member of every role but a support one, a support membership, a member whose
-    /// person is removed and one whose membership ended; invitations pending, revoked, expired and
-    /// accepted; and a second team, of which the driver is a member too.
-    /// </summary>
+    // A team with one member of every role but a support one, a support membership, a member whose person is
+    // removed and one whose membership ended; invitations pending, revoked, expired and accepted; and a second
+    // team, of which the driver is a member too.
     private sealed record Crew(
         TeamOf Alpha,
         TeamOf Bravo,
@@ -128,8 +121,6 @@ public sealed class MembersApiTests(TestCluster cluster)
         await HandAsync("update team.person set removed_at = now() where id = @person", ("person", await PersonOfAsync(removed.Membership)));
         await HandAsync("update team.membership set ends_at = now() - interval '1 hour' where id = @id", ("id", ended.Membership));
 
-        // The driver: in both teams, signed in to alpha and later to bravo; recovered twice; with a
-        // birth date, a country and a guardian's consent, none of which the page shows.
         await World.JoinAsync(cluster, bravo.Team, driver.User, "Dan Driver", "driver", Cancel);
         await World.SignInAsync(cluster, alpha.Team, driver.User, Cancel);
         await World.SignInAsync(cluster, bravo.Team, driver.User, Cancel);
@@ -174,7 +165,6 @@ public sealed class MembersApiTests(TestCluster cluster)
         await InvitationAsync(alpha.Team, "driver", null, engineerPerson, "accepted");
         var bravos = await InvitationAsync(bravo.Team, "viewer", null, bravo.Person);
 
-        // A person of each team with no membership and no invitation: who may be invited again.
         await PersonAsync(alpha.Team, "Fay Former");
         await PersonAsync(bravo.Team, "Bo Bravo");
         return new Crew(
@@ -201,24 +191,11 @@ public sealed class MembersApiTests(TestCluster cluster)
 
     private static string? Text(JsonElement value) => value.ValueKind == JsonValueKind.Null ? null : value.GetString();
 
-    /// <summary>
-    /// The owner is shown every live member, oldest first: the name, the role, whether scoped, the
-    /// account's address, a support membership's reason and end, the last activity in this team
-    /// (the driver's in alpha, not the later one in bravo) and the last recovery; nobody whose
-    /// person is removed or whose membership ended; one whose account is gone, with no address. And
-    /// every pending invitation, oldest first, with its two marks, its person and who invited,
-    /// where there is one; none revoked, expired or accepted, and none of the other team's. And the
-    /// people who may be invited again: none removed, none with a membership, ended or not, none
-    /// invited, none of the other team's. Nothing of a birth date or a country, nor of a member's
-    /// guardian's consent (of an invitation, the mark alone, never when or by whom). An admin is
-    /// shown the same.
-    /// </summary>
     [Fact]
     public async Task TheOwnerAndAnAdminAreShownEveryLiveMemberAndEveryPendingInvitation()
     {
         var crew = await CrewAsync();
         await using var site = new SignInSite(cluster);
-        // A membership names its account by a bare id: one whose account is gone is still listed.
         await HandAsync("delete from account.user_account where id = @user", ("user", crew.Viewer.User));
 
         var read = await site.PostAsync(SignInApi.ReadMembersPath, PassBody(await PlantedPassAsync(crew.Alpha.User, crew.Alpha.Team)));
@@ -318,11 +295,6 @@ public sealed class MembersApiTests(TestCluster cluster)
         Assert.Equal(page.GetProperty("people").GetRawText(), byTheAdmin.Json.GetProperty("people").GetRawText());
     }
 
-    /// <summary>
-    /// An engineer is shown the pending invitations they made and nothing else (#433, ruling 93),
-    /// with whether they are scoped (so that the page can say why their every invitation is): the
-    /// answer has no members at all, and none of another's invitations or addresses.
-    /// </summary>
     [Fact]
     public async Task AnEngineerIsShownTheInvitationsTheyMadeAndNothingElse()
     {
@@ -345,13 +317,6 @@ public sealed class MembersApiTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// What is refused, alike and with the one answer that says nothing of why, its reason in the
-    /// log: a driver, a viewer, a support membership; an account's pass, an expired pass, a pass
-    /// that is no token or names nothing; a pass of a team where the account is a driver, though it
-    /// owns another; a member whose person was removed, one whose membership ended and one whose
-    /// membership was deleted, after the pass was given; a team no longer active; a body that is not the route's.
-    /// </summary>
     [Fact]
     public async Task EveryoneElseIsRefusedAlike()
     {
@@ -408,11 +373,6 @@ public sealed class MembersApiTests(TestCluster cluster)
         Assert.All(refused, answer => Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody, true), (answer.Status, answer.Body, answer.NoStore)));
     }
 
-    /// <summary>
-    /// The one way from a key touch to the page: enrolled by the invitation's routes, signed in on
-    /// the sign-in host (an account's pass, which the page refuses), the team picked (a team's
-    /// pass), and the page read with it. No line of the service's log holds a pass or an address.
-    /// </summary>
     [Fact]
     public async Task TheWayFromAKeyTouchToThePageIsSignInThenTheTeam()
     {

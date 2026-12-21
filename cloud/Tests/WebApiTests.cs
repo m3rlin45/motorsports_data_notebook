@@ -18,11 +18,6 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// The web server hosted with staging's addresses and the test database as the web server's
-/// login, as a revision of it runs behind the main site; the sign-in service it calls is the one
-/// it is given (the real one, hosted in the same process, or a planted one).
-/// </summary>
 internal sealed class WebSite : IAsyncDisposable
 {
     public const string Origin = "https://staging.inferno.racing";
@@ -46,22 +41,15 @@ internal sealed class WebSite : IAsyncDisposable
         Client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
     }
 
-    /// <summary>The real sign-in service of <paramref name="site"/>, as the web server's client calls it.</summary>
     public static ISignInService Calling(SignInSite site) => new SignInClient(site.Handler(), Deployment.Staging, SignInClient.Timeout);
 
     public HttpClient Client { get; }
 
-    /// <summary>Every line the web server logs.</summary>
     public EveryLogLine Log { get; } = new();
 
-    /// <summary>Every route of the service as hosted.</summary>
     public IEnumerable<RouteEndpoint> Routes =>
         factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>();
 
-    /// <summary>
-    /// A POST as the web app's own page sends one, unless told otherwise. Whatever the answer, it
-    /// carries no <c>Access-Control-*</c> header.
-    /// </summary>
     public async Task<WebAnswer> PostAsync(
         string path,
         string body = "{}",
@@ -107,10 +95,6 @@ internal sealed class WebSite : IAsyncDisposable
         );
     }
 
-    /// <summary>
-    /// The answer's <c>Access-Control-*</c> headers, read without parsing any header (enumerating
-    /// the parsed collection would rewrite the values <see cref="Raw"/> reads).
-    /// </summary>
     public static string[] AccessControl(HttpResponseMessage response) =>
         [
             .. response
@@ -119,7 +103,6 @@ internal sealed class WebSite : IAsyncDisposable
                 .Where(name => name.StartsWith("Access-Control-", StringComparison.OrdinalIgnoreCase)),
         ];
 
-    /// <summary>A header's values as they arrived, unparsed, joined by " | "; null when it did not.</summary>
     private static string? Raw(HttpResponseMessage response, string name) =>
         response.Headers.NonValidated.TryGetValues(name, out var values) ? string.Join(" | ", values) : null;
 
@@ -138,24 +121,18 @@ internal sealed class WebSite : IAsyncDisposable
     }
 }
 
-/// <summary>An answer of the web server's, as the tests read it.</summary>
-/// <param name="CacheControl">The <c>Cache-Control</c> header as it arrived.</param>
-/// <param name="SetCookies">Every <c>Set-Cookie</c> header, as it arrived.</param>
 internal sealed record WebAnswer(HttpStatusCode Status, string Body, string? CacheControl, string[] SetCookies)
 {
     public JsonElement Json => JsonDocument.Parse(Body).RootElement.Clone();
 }
 
-/// <summary>A session as the browser holds it: the cookie's token, and the mark the page keeps.</summary>
 internal sealed record WebSession(string Token, string Mark)
 {
     public string Cookie => $"__session={Token}";
 
-    /// <summary>The hash the database keeps of the token, and the guard is handed.</summary>
     public byte[] Hash => SHA256.HashData(Base64Url.DecodeFromChars(Token));
 }
 
-/// <summary>A sign-in service that answers as planted, and counts what it was asked.</summary>
 internal sealed class PlantedSignIn(SignInCall<string>? redeem = null, SignInCall<Nothing>? end = null, ISignInService? otherwise = null) : ISignInService
 {
     private int calls;
@@ -178,12 +155,9 @@ internal sealed class PlantedSignIn(SignInCall<string>? redeem = null, SignInCal
     }
 }
 
-/// <summary>
-/// The web app's session (#434 B2; #433, ruling 83; stage 4 of slice 4), end to end through the
-/// web server's routes and the real sign-in service behind them: the code redeemed, the cookie and
-/// the mark, the request the guard enters, the sign-out; each rule of the contract with the fault
-/// it refuses.
-/// </summary>
+// The web app's session (#434 B2; #433, ruling 83; stage 4 of slice 4), end to end through the web server's routes
+// and the real sign-in service behind them: the code redeemed, the cookie and the mark, the request the guard
+// enters, the sign-out; each rule of the contract with the fault it refuses.
 [Collection(DatabaseCollection.Name)]
 public sealed class WebApiTests(TestCluster cluster)
 {
@@ -201,7 +175,6 @@ public sealed class WebApiTests(TestCluster cluster)
 
     private const string Private = "private, no-store";
 
-    /// <summary>A person enrolled through the invitation's routes: the team, the team's record of them, and the authenticator holding the passkey.</summary>
     private sealed record Enrolled(Guid Team, Guid Person, SoftAuthenticator Key);
 
     private async Task<Enrolled> EnrolAsync(SignInSite site, string team = "Alpha Racing", string address = "ada@example.com")
@@ -224,7 +197,6 @@ public sealed class WebApiTests(TestCluster cluster)
         return new Enrolled(made.Team, made.Person, key);
     }
 
-    /// <summary>A driver of the owner's team: the team's person and the invitation written by hand, as the members tool will write them.</summary>
     private async Task<Enrolled> EnrolDriverAsync(SignInSite site, Enrolled owner)
     {
         var (person, token) = (Guid.CreateVersion7(), InvitationLink.NewToken());
@@ -252,10 +224,6 @@ public sealed class WebApiTests(TestCluster cluster)
         Assert.Equal(HttpStatusCode.OK, (await site.AcceptAsync(link, opened.Ceremony, key.Register(opened.Options, SignInSite.Origin), World.Adult)).Status);
     }
 
-    /// <summary>
-    /// What the sign-in page hands the web app's page: a code for the team, by the passkey, the
-    /// account's pass and the team's; and the verifier the web app's page kept for it.
-    /// </summary>
     private static async Task<(string Code, string Verifier)> CodeAsync(SignInSite site, Enrolled who)
     {
         var begun = await site.BeginAsync();
@@ -270,7 +238,6 @@ public sealed class WebApiTests(TestCluster cluster)
         return (made.Json.GetProperty("code").GetString()!, verifier);
     }
 
-    /// <summary>The whole way to a session: the code redeemed by the web server, its cookie and its mark.</summary>
     private static async Task<WebSession> SignInAsync(WebSite web, SignInSite site, Enrolled who)
     {
         var (code, verifier) = await CodeAsync(site, who);
@@ -293,21 +260,12 @@ public sealed class WebApiTests(TestCluster cluster)
         await hand.RunAsync(sql, Cancel, parameters);
     }
 
-    /// <summary>Whether the sign-in a token's hash names has been ended (revoked).</summary>
     private Task<bool> Revoked(WebSession session) =>
         Look<bool>("select revoked_at is not null from account.sign_in where credential_hash = @hash", ("hash", session.Hash));
 
-    /// <summary>The team the guard admits a request to with the hash; it refuses with 28000.</summary>
     private Task<Guid> EnteredAsync(byte[] hash) =>
         World.AsServerAsync(cluster, hash, connection => connection.ScalarAsync<Guid>("select guard.team_id()", Cancel), Cancel);
 
-    // --- Where the API exists ----------------------------------------------------------------------
-
-    /// <summary>
-    /// The API exists only where the server was told both its environment and its database: told
-    /// neither (production, until its switch), one, or the other, its routes are exactly the
-    /// pipeline's two and an <c>/api/…</c> is a 404.
-    /// </summary>
     [Fact]
     public async Task TheRoutesExistOnlyWithBothTheEnvironmentAndTheDatabase()
     {
@@ -355,9 +313,6 @@ public sealed class WebApiTests(TestCluster cluster)
         Assert.Equal(HttpStatusCode.BadRequest, create);
     }
 
-    // --- The route checks --------------------------------------------------------------------------
-
-    /// <summary>Every route of the web app's API.</summary>
     private static readonly string[] Paths = [WebApi.SignInHostPath, WebApi.CreatePath, WebApi.ReadPath, WebApi.EndPath];
 
     public static readonly TheoryData<string, string?> NotTheWebApp = new()
@@ -374,11 +329,6 @@ public sealed class WebApiTests(TestCluster cluster)
         { "a site of another", "https://evil.example" },
     };
 
-    /// <summary>
-    /// A request from anywhere but the web app's own pages is forbidden on every route, before
-    /// its body is read; the sign-in service is not asked, nothing is set, and the answer is kept
-    /// by no cache.
-    /// </summary>
     [Theory]
     [MemberData(nameof(NotTheWebApp))]
     public async Task ARequestFromAnywhereButTheWebAppIsForbidden(string what, string? origin)
@@ -437,7 +387,6 @@ public sealed class WebApiTests(TestCluster cluster)
         _ = what;
     }
 
-    /// <summary>A mixed-case spelling of a web API route still requires the expected origin and header.</summary>
     [Fact]
     public async Task TheCheckHoldsWhateverThePathsLetterCase()
     {
@@ -451,11 +400,6 @@ public sealed class WebApiTests(TestCluster cluster)
         Assert.Equal(0, signIn.Calls);
     }
 
-    /// <summary>
-    /// The check comes before anything reads the body: a good body from anywhere but the web app's
-    /// page is not read at all, whatever the letter case of the path; the same body sent as the
-    /// page sends it is read.
-    /// </summary>
     [Fact]
     public async Task TheCheckComesBeforeTheBody()
     {
@@ -482,12 +426,6 @@ public sealed class WebApiTests(TestCluster cluster)
         Assert.Equal(Encoding.UTF8.GetByteCount(body), reads.Bytes);
     }
 
-    /// <summary>
-    /// The check is the route's: every route of the web server but the pipeline's two carries the
-    /// pages' mark and no other, takes a POST only, and is refused by its check with no Origin and
-    /// no header. A route mapped outside the group fails here. (The sign-in service's own walk is
-    /// <see cref="SignInApiTests.EveryRouteButThePipelinesTwoIsCheckedByExactlyOneMark"/>.)
-    /// </summary>
     [Fact]
     public async Task EveryRouteButThePipelinesTwoIsCheckedByThePagesMark()
     {
@@ -513,11 +451,6 @@ public sealed class WebApiTests(TestCluster cluster)
         Assert.Equal(0, signIn.Calls);
     }
 
-    /// <summary>
-    /// No answer allows another origin anything: a preflight reaches no route and is the
-    /// framework's 405, an unknown path under the prefix its 404, and none carries an
-    /// <c>Access-Control-*</c> header.
-    /// </summary>
     [Theory]
     [InlineData("OPTIONS", WebApi.CreatePath, HttpStatusCode.MethodNotAllowed)]
     [InlineData("GET", WebApi.ReadPath, HttpStatusCode.MethodNotAllowed)]
@@ -538,8 +471,6 @@ public sealed class WebApiTests(TestCluster cluster)
         Assert.False(response.Headers.NonValidated.Contains("Set-Cookie"));
     }
 
-    // --- The body ----------------------------------------------------------------------------------
-
     public static readonly TheoryData<string, string, string> NotTheRoutesJson = new()
     {
         { WebApi.SignInHostPath, "a property", """{"team":"x"}""" },
@@ -551,10 +482,6 @@ public sealed class WebApiTests(TestCluster cluster)
         { WebApi.CreatePath, "a verifier with a space", """{"code":"{code}","verifier":"{verifier} "}""" },
     };
 
-    /// <summary>
-    /// Anything but exactly a route's JSON is the one plain refusal: the sign-in service is not
-    /// asked, no cookie is set or cleared, and the request's cookie is not read.
-    /// </summary>
     [Theory]
     [MemberData(nameof(NotTheRoutesJson))]
     public async Task AnythingButTheRoutesJsonIsRefused(string path, string what, string body)
@@ -595,9 +522,6 @@ public sealed class WebApiTests(TestCluster cluster)
         Assert.Equal(HttpStatusCode.BadRequest, (await web.PostAsync(WebApi.SignInHostPath, "{}" + new string(' ', StrictJson.MaxBodyBytes - 1))).Status);
     }
 
-    // --- sign-in-host --------------------------------------------------------------------------------
-
-    /// <summary>The sign-in host's origin, from the compiled table: no cookie read, none set.</summary>
     [Fact]
     public async Task TheSignInHostIsTheEnvironmentsAndNoCookieIsReadOrSet()
     {
@@ -614,13 +538,6 @@ public sealed class WebApiTests(TestCluster cluster)
         Assert.Equal(0, signIn.Calls);
     }
 
-    // --- create ------------------------------------------------------------------------------------
-
-    /// <summary>
-    /// The whole way through both services: a code made on the sign-in host, redeemed by the web
-    /// server with its verifier, the token in the cookie exactly as the contract writes it, the
-    /// mark in the answer; then the session read, as the guard resolved it.
-    /// </summary>
     [Fact]
     public async Task AGoodCodeAndVerifierMakeASessionThatReadsAsTheGuardResolvedIt()
     {
@@ -641,7 +558,6 @@ public sealed class WebApiTests(TestCluster cluster)
         Assert.Equal(Session.MarkOf(Base64Url.DecodeFromChars(token)), mark);
         var session = new WebSession(token, mark);
 
-        // The sign-in the token names is the one the sign-in service made for the team.
         Assert.Equal(who.Team, await Look<Guid>("select team_id from account.sign_in where credential_hash = @hash", ("hash", session.Hash)));
         Assert.Equal(who.Team, await EnteredAsync(session.Hash));
 
@@ -654,10 +570,6 @@ public sealed class WebApiTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// The mark is not the hash the database keeps, nor anything the database or the sign-in
-    /// service holds: it is made from the token with its own prefix.
-    /// </summary>
     [Fact]
     public async Task TheMarkIsNotTheStoredHash()
     {
@@ -674,7 +586,6 @@ public sealed class WebApiTests(TestCluster cluster)
         Assert.Equal(1L, await Look<long>("select count(*) from account.sign_in where credential_hash = @hash", ("hash", session.Hash)));
     }
 
-    /// <summary>A code redeemed once is refused the second time, and nothing is set.</summary>
     [Fact]
     public async Task AUsedCodeIsRefused()
     {
@@ -690,7 +601,6 @@ public sealed class WebApiTests(TestCluster cluster)
         Assert.Equal(1L, await Look<long>("select count(*) from account.sign_in"));
     }
 
-    /// <summary>A verifier that is not the code's is refused (PKCE), and the code is spent.</summary>
     [Fact]
     public async Task AWrongVerifierIsRefused()
     {
@@ -707,10 +617,6 @@ public sealed class WebApiTests(TestCluster cluster)
         Assert.Equal(0L, await Look<long>("select count(*) from account.sign_in"));
     }
 
-    /// <summary>
-    /// A sign-in service that cannot answer is said as such (503), with nothing set: planted down,
-    /// and the real one whose database cannot be reached.
-    /// </summary>
     [Fact]
     public async Task ASignInServiceThatCannotAnswerIsUnavailable()
     {
@@ -735,11 +641,6 @@ public sealed class WebApiTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// A sign-in service that does not answer within the client's limit: <c>create</c> and
-    /// <c>end</c> are unavailable (503) with nothing set or cleared, through the real client over a
-    /// handler that never answers.
-    /// </summary>
     [Fact]
     public async Task ASignInServiceThatTimesOutIsUnavailableAndSetsNothing()
     {
@@ -761,7 +662,6 @@ public sealed class WebApiTests(TestCluster cluster)
         Assert.Contains(web.Log.Lines, line => line.Message.EndsWith("at end: the sign-in service did not answer /server/revoke within 0.2 s.", StringComparison.Ordinal));
     }
 
-    /// <summary>A sign-in service that takes every request and never answers.</summary>
     private sealed class NeverAnswers : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -771,11 +671,8 @@ public sealed class WebApiTests(TestCluster cluster)
         }
     }
 
-    /// <summary>
-    /// <c>create</c> never reads a cookie: somebody else's <c>__session</c> already in the request,
-    /// two of them, or one that is not a token, change nothing, and the answer's cookie is the new
-    /// token's.
-    /// </summary>
+    // `create` never reads a cookie: somebody else's `__session` already in the request, two of them, or one that
+    // is not a token, change nothing, and the answer's cookie is the new token's.
     [Theory]
     [InlineData("__session=SOMEBODY-ELSES")]
     [InlineData("__session=a; __session=b")]
@@ -797,8 +694,6 @@ public sealed class WebApiTests(TestCluster cluster)
         Assert.False(await Revoked(other));
     }
 
-    // --- read --------------------------------------------------------------------------------------
-
     public static readonly TheoryData<string> NotASession = new()
     {
         "no cookie",
@@ -819,12 +714,6 @@ public sealed class WebApiTests(TestCluster cluster)
         "the stored hash for a mark",
     };
 
-    /// <summary>
-    /// Each fault of the cookie or the mark is signed out: 401, and nothing revoked: the session
-    /// reads again as it was. The cookie is cleared where two arrived, one of them written by
-    /// another host; every other fault leaves it as it is, since none shows that its session has
-    /// ended and the cookie may be another tab's live session.
-    /// </summary>
     [Theory]
     [MemberData(nameof(NotASession))]
     public async Task ACookieOrAMarkThatIsNotTheSessionsIsSignedOut(string what)
@@ -867,12 +756,6 @@ public sealed class WebApiTests(TestCluster cluster)
         Assert.Equal(HttpStatusCode.OK, (await web.ReadAsync(session)).Status);
     }
 
-    /// <summary>
-    /// A tab left open on one team after another tab signed out and in as a second team sends its
-    /// old mark with the new session's cookie. It is signed out (401), the cookie is not cleared
-    /// and nothing is ended, so the second team's session reads on as before: the old tab can
-    /// neither write to it nor sign it out.
-    /// </summary>
     [Fact]
     public async Task AnOldMarkWithANewSessionsCookieLeavesTheNewSessionAlone()
     {
@@ -901,7 +784,6 @@ public sealed class WebApiTests(TestCluster cluster)
         Assert.Equal("Bravo Racing", after.Json.GetProperty("team").GetProperty("name").GetString());
     }
 
-    /// <summary>A token the sign-in service has ended is signed out, and the cookie cleared.</summary>
     [Fact]
     public async Task ARevokedTokenIsSignedOut()
     {
@@ -918,10 +800,6 @@ public sealed class WebApiTests(TestCluster cluster)
         Assert.Equal([Cleared], answer.SetCookies);
     }
 
-    /// <summary>
-    /// A membership ended between two requests: the first reads, the second is signed out, and
-    /// the sign-in itself is not revoked by the web server.
-    /// </summary>
     [Fact]
     public async Task AMembershipEndedBetweenTwoRequestsIsSignedOut()
     {
@@ -948,10 +826,6 @@ public sealed class WebApiTests(TestCluster cluster)
         Assert.False(await Revoked(session));
     }
 
-    /// <summary>
-    /// A request whose database cannot be reached is unavailable (503), and its cookie is kept:
-    /// it is not a sign-out.
-    /// </summary>
     [Fact]
     public async Task ADatabaseThatCannotBeReachedIsUnavailableAndKeepsTheCookie()
     {
@@ -971,11 +845,6 @@ public sealed class WebApiTests(TestCluster cluster)
         Assert.Equal((HttpStatusCode.ServiceUnavailable, Unavailable, Private, 0), (answer.Status, answer.Body, answer.CacheControl, answer.SetCookies.Length));
     }
 
-    /// <summary>
-    /// Only the guard's refusal of the hash is a sign-out: its other refusals under the same
-    /// SQLSTATE are faults of the server's own, unavailable (503) with the cookie kept. Planted: a
-    /// guard whose entry always says the transaction is not READ COMMITTED.
-    /// </summary>
     [Fact]
     public async Task AnotherRefusalOfTheGuardsIsNotASignOut()
     {
@@ -1000,12 +869,6 @@ public sealed class WebApiTests(TestCluster cluster)
         Assert.Contains(web.Log.Lines, line => line.Message.Contains("the database refused (28000 guard: the transaction is not READ COMMITTED)", StringComparison.Ordinal));
     }
 
-    // --- end ---------------------------------------------------------------------------------------
-
-    /// <summary>
-    /// Signing out ends the sign-in at the sign-in service and clears the cookie; then the session
-    /// is signed out and the guard refuses the hash. Ending it again is the same answer.
-    /// </summary>
     [Fact]
     public async Task EndThenReadIsSignedOutAndTheGuardRefusesTheHash()
     {
@@ -1024,16 +887,11 @@ public sealed class WebApiTests(TestCluster cluster)
         var refused = await Assert.ThrowsAsync<PostgresException>(() => EnteredAsync(session.Hash));
         Assert.Equal(("28000", "guard: refused"), (refused.SqlState, refused.MessageText));
 
-        // The token no longer names a live sign-in; the sign-in service answers the same.
         var again = await web.EndAsync(session);
         Assert.Equal((HttpStatusCode.OK, "{}"), (again.Status, again.Body));
         Assert.Equal([Cleared], again.SetCookies);
     }
 
-    /// <summary>
-    /// With the sign-in service down, signing out is unavailable (503) and nothing is cleared, so
-    /// that the person can try again: the session still reads.
-    /// </summary>
     [Fact]
     public async Task EndWithTheSignInServiceDownKeepsTheCookie()
     {
@@ -1050,10 +908,6 @@ public sealed class WebApiTests(TestCluster cluster)
         Assert.Equal(HttpStatusCode.OK, (await web.ReadAsync(session)).Status);
     }
 
-    /// <summary>
-    /// A fault of the cookie or the mark at sign-out is signed out: the cookie not cleared, the
-    /// sign-in service not asked, and nothing revoked.
-    /// </summary>
     [Fact]
     public async Task EndWithAWrongMarkIsSignedOutAndEndsNothing()
     {
@@ -1080,16 +934,6 @@ public sealed class WebApiTests(TestCluster cluster)
         Assert.False(await Revoked(other));
     }
 
-    // --- The transaction ---------------------------------------------------------------------------
-
-    /// <summary>
-    /// Every transaction of both services is READ COMMITTED and READ WRITE whatever the database's
-    /// defaults say, and commits: planted, a database whose transactions begin REPEATABLE READ and
-    /// read-only. The guard admits the web server's request (it admits nothing at another
-    /// isolation) and writes the sign-in's last use, which it skips in a read-only transaction and
-    /// writes at most once a day (so the last use is aged first); the sign-in service writes at
-    /// every step of making a team, enrolling and signing in.
-    /// </summary>
     [Fact]
     public async Task EveryTransactionIsReadCommittedAndReadWriteAndCommits()
     {
@@ -1136,13 +980,9 @@ public sealed class WebApiTests(TestCluster cluster)
         Assert.Equal("Bravo Racing", readOther.Json.GetProperty("team").GetProperty("name").GetString());
     }
 
-    // --- What never reaches a log --------------------------------------------------------------------
-
-    /// <summary>
-    /// No token, code, verifier, mark or cookie value reaches any line either service logs, of any
-    /// category and level, across the whole way and its refusals: a session made, read, a wrong
-    /// mark, a used code, a sign-out, a read after it.
-    /// </summary>
+    // No token, code, verifier, mark or cookie value reaches any line either service logs, of any category and
+    // level, across the whole way and its refusals: a session made, read, a wrong mark, a used code, a sign-out, a
+    // read after it.
     [Fact]
     public async Task NoSecretReachesALog()
     {
@@ -1185,16 +1025,11 @@ public sealed class WebApiTests(TestCluster cluster)
     }
 }
 
-/// <summary>
-/// The data layer's way in for a signed-in request (#443 K10.4, "one way in"): what it hands a
-/// request gives every statement its team, and nothing else does.
-/// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class TeamDatabaseTests(TestCluster cluster)
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    /// <summary>A statement of the tests', in the form of <see cref="TeamSql"/>: what the transaction is.</summary>
     private static readonly Statement<None, TransactionState> State = Statement<None, TransactionState>.Of(
         """
         select current_setting('transaction_isolation') as isolation, current_setting('transaction_read_only') as read_only,
@@ -1204,17 +1039,12 @@ public sealed class TeamDatabaseTests(TestCluster cluster)
 
     private sealed record TransactionState(string Isolation, string ReadOnly, Guid Given, Guid Resolved);
 
-    /// <summary>Arguments that name a team: what no statement of the web server's may take.</summary>
     private sealed record Naming(Guid Team);
 
     private static readonly Statement<Naming, TransactionState> Named = Statement<Naming, TransactionState>.Of(
         "select 'read committed' as isolation, 'off' as read_only, @team::uuid as given, @team::uuid as resolved"
     );
 
-    /// <summary>
-    /// The request is READ COMMITTED and READ WRITE, and every statement is given the team the
-    /// guard resolved, under the name <c>@team</c>, whatever the database's defaults.
-    /// </summary>
     [Fact]
     public async Task ARequestIsGivenTheGuardsTeamAtReadCommittedReadWrite()
     {
@@ -1233,7 +1063,6 @@ public sealed class TeamDatabaseTests(TestCluster cluster)
         Assert.Equal(new TransactionState("read committed", "off", team.Team, team.Team), state);
     }
 
-    /// <summary>A hash the guard admits to nothing is signed out, and the work is not run.</summary>
     [Fact]
     public async Task AHashThatAdmitsToNothingIsSignedOut()
     {
@@ -1256,10 +1085,6 @@ public sealed class TeamDatabaseTests(TestCluster cluster)
         Assert.False(ran);
     }
 
-    /// <summary>
-    /// Arguments that name a team are refused before the statement is sent: the team is the
-    /// guard's, never a caller's.
-    /// </summary>
     [Fact]
     public async Task ArgumentsThatNameATeamAreRefused()
     {
@@ -1274,11 +1099,6 @@ public sealed class TeamDatabaseTests(TestCluster cluster)
         Assert.Equal("Naming has a property named team; a team statement is given its team by the guard, never by its arguments.", refused.Message);
     }
 
-    /// <summary>
-    /// The web server's statements (#443 K10.4): every one takes <c>@team</c> and binds
-    /// <c>team_id</c> to it, none calls a function of ours (the guard's are the way in's own, sent
-    /// by <see cref="TeamDatabase"/> alone), and no argument record of theirs names a team.
-    /// </summary>
     [Fact]
     public void TheWebServersStatementsBindTheirTeamAndNameNone()
     {
@@ -1298,10 +1118,6 @@ public sealed class TeamDatabaseTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// The way in answers the team's name from the registry, as the guard gives it: a name changed
-    /// by the operator is read at the next request.
-    /// </summary>
     [Fact]
     public async Task TheTeamsNameIsTheRegistrysAsTheGuardAnswersIt()
     {

@@ -1,9 +1,7 @@
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// A time that moves only when the test moves it, with timers (a delay, a cancellation after a
-/// time) that fire as it passes their time, on the thread that moved it.
-/// </summary>
+// A time that moves only when the test moves it, with timers (a delay, a cancellation after a time) that fire as
+// it passes their time, on the thread that moved it.
 internal sealed class ManualClock(DateTimeOffset start) : TimeProvider
 {
     private readonly object gate = new();
@@ -29,10 +27,8 @@ internal sealed class ManualClock(DateTimeOffset start) : TimeProvider
         return timer;
     }
 
-    /// <summary>Whether a timer waits to fire at <paramref name="at"/>.</summary>
     public bool Waits(DateTimeOffset at) => Waiting(at) > 0;
 
-    /// <summary>How many timers wait to fire at <paramref name="at"/>.</summary>
     public int Waiting(DateTimeOffset at)
     {
         lock (gate)
@@ -41,7 +37,6 @@ internal sealed class ManualClock(DateTimeOffset start) : TimeProvider
         }
     }
 
-    /// <summary>Moves the time on, firing every timer whose time it passes, in the order of their times.</summary>
     public void Advance(TimeSpan by)
     {
         DateTimeOffset until;

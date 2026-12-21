@@ -8,32 +8,20 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>Who sends a statement, as the services send it.</summary>
 internal enum Sender
 {
-    /// <summary>The web server: its login and role, entered through the guard as <see cref="TeamDatabase"/> enters.</summary>
     Server,
 
-    /// <summary>The sign-in service: its login and role, in a transaction of <see cref="MainDatabase.InTransactionAsync{T}"/>.</summary>
     SignIn,
 
     /// <summary>The job runner: its login and role, in a transaction of <see cref="MainDatabase.InTransactionAsync{T}"/>, as <see cref="SystemDatabase"/> takes one.</summary>
     System,
 
-    /// <summary>
-    /// The master tool: its login and role, in a transaction of <see cref="MainDatabase.InTransactionAsync{T}"/>,
-    /// as <see cref="MasterDatabase"/> takes one; held to its operator (<see cref="TwoTeams.OtherOf"/>).
-    /// </summary>
+    // The master tool: its login and role, in a transaction of `MainDatabase.InTransactionAsync{T}`, as
+    // `MasterDatabase` takes one; held to its operator (`TwoTeams.OtherOf`).
     Master,
 }
 
-/// <summary>
-/// One operator of the planted world (#434 B9; slice 8): their account, a key, an enrolment still
-/// open, a live session, and a ceremony of each kind that names them: a key's approval and its
-/// registration in the session, and the enrolment's; and three actions (part C), one asked for in
-/// the session and waiting for its touch, with its address, one approved by the key and waiting for
-/// the command, and one the command has started, with its address.
-/// </summary>
 internal sealed record OperatorSide(
     string Name,
     Guid Account,
@@ -71,22 +59,18 @@ internal sealed record OperatorSide(
             Guid.CreateVersion7()
         );
 
-    /// <summary>What the passkey library's state is planted as in each of the operator's ceremonies.</summary>
     public string State => $"state of {Name}";
 
-    /// <summary>The team the operator's action waiting for its touch would make.</summary>
     public string TeamName => $"Team of {Name}";
 
     /// <summary>The address of that team's owner, and of the account the started action puts on the support list.</summary>
     public string Address => $"{Name.Replace(' ', '-')}@operators.example";
 }
 
-/// <summary>
-/// One side of the planted world (<see cref="TwoTeams"/>): a team, its owner's account with what a
-/// way in rests on, and an account that is no member. Each side's rows in the team tables have the
-/// ids of the other side's (the keys are <c>(team_id, id)</c>, so ids can be shared) and other
-/// contents: a name, an address, a role. Rows outside the team tables have ids of their own.
-/// </summary>
+// One side of the planted world (`TwoTeams`): a team, its owner's account with what a way in rests on, and an
+// account that is no member. Each side's rows in the team tables have the ids of the other side's (the keys are
+// `(team_id, id)`, so ids can be shared) and other contents: a name, an address, a role. Rows outside the team
+// tables have ids of their own.
 internal sealed record Side(
     string Name,
     Guid Team,
@@ -123,7 +107,6 @@ internal sealed record Side(
     /// <summary>The owner's address.</summary>
     public string OwnerAddress => $"owner@{Name}.example";
 
-    /// <summary>The address the team's pending invitation is to.</summary>
     public string InvitedAddress => $"invited@{Name}.example";
 
     public static Side Of(string name, string invitedRole) =>
@@ -157,19 +140,6 @@ internal sealed record Side(
         );
 }
 
-/// <summary>
-/// The world the server-alone proof plants (#443 K10.4): two teams, <see cref="A"/> and
-/// <see cref="B"/>, whose rows in every team table have the same ids, and two accounts that are
-/// members of both (<see cref="First"/> and <see cref="Second"/>). A statement is sent for A, or
-/// for <see cref="First"/> where it crosses teams by design; the other side is B, or
-/// <see cref="Second"/>. Each team has a person beside its members and its invited one,
-/// <see cref="FormerPerson"/>, with no membership and no invitation: one who may be invited.
-/// </summary>
-/// <remarks>
-/// It is planted by hand, as the superuser, and not by the flows <see cref="World"/> runs: those
-/// give each team ids of its own, and a statement that lost its team would then find nothing of
-/// the other team's to show.
-/// </remarks>
 internal sealed record TwoTeams(
     Side A,
     Side B,
@@ -196,10 +166,8 @@ internal sealed record TwoTeams(
     OperatorSide OperatorTwo
 )
 {
-    /// <summary>When what is planted to be open ends: an hour after <see cref="When"/>.</summary>
     public DateTime Later => When.AddHours(1);
 
-    /// <summary>A day before <see cref="When"/>: what counts of the last day count from.</summary>
     public DateTime DayBefore => When.AddDays(-1);
 
     public static TwoTeams New() =>
@@ -230,10 +198,8 @@ internal sealed record TwoTeams(
             OperatorSide.Of("Operator two")
         );
 
-    /// <summary>
-    /// Every row of the tables of <c>account</c>, <c>operator</c> and <c>team</c> taken away, and the
-    /// world written again, in one transaction: what each run of a statement starts from.
-    /// </summary>
+    // Every row of the tables of `account`, `operator` and `team` taken away, and the world written again, in one
+    // transaction: what each run of a statement starts from.
     public async Task PlantAsync(NpgsqlDataSource superuser, Tables tables, CancellationToken cancel)
     {
         await using var connection = await superuser.OpenConnectionAsync(cancel);
@@ -246,9 +212,6 @@ internal sealed record TwoTeams(
             ("second", Second)
         );
 
-        // The support list's one person (#434 B9), whose account is no seed of either side; and,
-        // in each team below, that account's support membership, which has ended: a break-glass, the
-        // operator's.
         await connection.RunAsync(
             """
             insert into account.user_account (id, email, email_verified_at) values (@account, 'support@members.example', @when);
@@ -363,8 +326,6 @@ internal sealed record TwoTeams(
             );
         }
 
-        // The master tool's two operators (#434 B9; slice 8), each with what a step of theirs rests
-        // on: what is open is open from now, as the database holds its ends to its start (0011).
         foreach (var side in new[] { OperatorOne, OperatorTwo })
         {
             await connection.RunAsync(
@@ -432,28 +393,14 @@ internal sealed record TwoTeams(
         await transaction.CommitAsync(cancel);
     }
 
-    /// <summary>
-    /// The other side of a statement's run: for one held to its team, team B (its rows in the team
-    /// tables, and every row elsewhere that names B or an account of B's alone); for one of the file
-    /// that crosses teams, held to its account, the second account and every row that names it; for
-    /// the master tool's, held to its operator, the second operator and every row that names them.
-    /// </summary>
     public OtherSide OtherOf(bool crossesTeams, Sender sender) =>
         sender == Sender.Master ? new OtherSide(null, [OperatorTwo.Account])
         : crossesTeams ? new OtherSide(null, [Second])
         : new OtherSide(B.Team, [B.Team, B.Owner, B.Joiner]);
 }
 
-/// <summary>
-/// What of the planted world is the other side's: in a team table, a row of <paramref name="Team"/>
-/// or one that names a seed; elsewhere, a row that names a seed, or a row that names such a row,
-/// and so on (a sign-in's last use names the sign-in, a ceremony its recovery).
-/// </summary>
-/// <param name="Team">The other team; null where the other side is an account's.</param>
-/// <param name="Seeds">The ids the other side starts from.</param>
 internal sealed record OtherSide(Guid? Team, Guid[] Seeds)
 {
-    /// <summary>The rows of <paramref name="rows"/> that are the other side's.</summary>
     public HashSet<Row> Of(IReadOnlyCollection<Row> rows)
     {
         var ids = Seeds.Select(seed => seed.ToString("D")).ToHashSet(StringComparer.Ordinal);
@@ -471,10 +418,8 @@ internal sealed record OtherSide(Guid? Team, Guid[] Seeds)
     }
 }
 
-/// <summary>A table of <c>account</c>, <c>operator</c> or <c>team</c>, with its primary key's columns.</summary>
 internal sealed record Table(string Name, bool InTeam, string[] Key);
 
-/// <summary>The tables a run is read over, from the catalog: every table of <c>account</c>, <c>operator</c> and <c>team</c>.</summary>
 internal sealed record Tables(IReadOnlyList<Table> All)
 {
     public static async Task<Tables> ReadAsync(NpgsqlDataSource superuser, CancellationToken cancel)
@@ -507,7 +452,6 @@ internal sealed record Tables(IReadOnlyList<Table> All)
 
     public IEnumerable<Table> Team => All.Where(table => table.InTeam);
 
-    /// <summary>Every row of every table, as the superuser reads it.</summary>
     public async Task<IReadOnlyList<Row>> RowsAsync(NpgsqlDataSource superuser, CancellationToken cancel)
     {
         var rows = new List<Row>();
@@ -524,10 +468,6 @@ internal sealed record Tables(IReadOnlyList<Table> All)
     }
 }
 
-/// <summary>
-/// A row as the superuser read it: its table, its key, its whole text, and its values that are
-/// text in JSON (ids, names, addresses, hashes, times), each as PostgreSQL writes it.
-/// </summary>
 internal sealed record Row(string Table, bool InTeam, string Key, string Text, IReadOnlyDictionary<string, string?> Values)
 {
     public static Row Of(Table table, string text)
@@ -539,7 +479,6 @@ internal sealed record Row(string Table, bool InTeam, string Key, string Text, I
         return new Row(table.Name, table.InTeam, key, text, values);
     }
 
-    /// <summary>Whether a value of the row is one of <paramref name="ids"/>.</summary>
     public bool Names(IReadOnlySet<string> ids) => Values.Values.Any(value => value is not null && ids.Contains(value));
 
     public override string ToString() => $"{Table} {Text}";
@@ -549,16 +488,12 @@ internal sealed record Row(string Table, bool InTeam, string Key, string Text, I
     public override int GetHashCode() => HashCode.Combine(Table, Text);
 }
 
-/// <summary>What a statement answered: its rows, each as text, and every value in them; or how many rows it wrote.</summary>
 internal sealed record Answered(IReadOnlyList<string> Rows, IReadOnlyList<string> Values, int? Written)
 {
-    /// <summary>The rows, in no order: a statement's order is not what the proof is about.</summary>
     public string Shown => Written is { } written ? $"{written} row(s) written" : $"[{string.Join("; ", Rows.Order(StringComparer.Ordinal))}]";
 
-    /// <summary>
-    /// Whether it reached a row: wrote one, or answered one that holds something. A row of nothing
-    /// but false, zero or null (an <c>exists</c> that found nothing, a count of none) reaches none.
-    /// </summary>
+    // Whether it reached a row: wrote one, or answered one that holds something. A row of nothing but false, zero
+    // or null (an `exists` that found nothing, a count of none) reaches none.
     public bool Reached => Written > 0 || Rows.Count > 0 && Values.Any(value => value is not ("false" or "0" or "null"));
 
     public static Answered OfRows<TRow>(IEnumerable<TRow> rows)
@@ -569,7 +504,6 @@ internal sealed record Answered(IReadOnlyList<string> Rows, IReadOnlyList<string
 
     public static Answered OfWritten(int written) => new([], [], written);
 
-    /// <summary>A row record's values, by its properties in order, each written as PostgreSQL writes it in JSON where it can be.</summary>
     private static List<(string Name, string Value)> Printed(object row) =>
         [
             .. row.GetType()
@@ -592,10 +526,8 @@ internal sealed record Answered(IReadOnlyList<string> Rows, IReadOnlyList<string
         };
 }
 
-/// <summary>
-/// The services' ways to the database, one pool of one connection each, as a run sends a statement;
-/// and the superuser, for what a sample must find before its statement is sent.
-/// </summary>
+// The services' ways to the database, one pool of one connection each, as a run sends a statement; and the
+// superuser, for what a sample must find before its statement is sent.
 internal sealed class Senders(
     MainDatabase server,
     MainDatabase signIn,
@@ -606,7 +538,6 @@ internal sealed class Senders(
     CancellationToken cancel
 )
 {
-    /// <summary>A request of the web server's: its role, the guard entered with the planted sign-in's hash, as <see cref="TeamDatabase"/> does it.</summary>
     public async Task<T> AsServerAsync<T>(Func<TeamRequest, Task<T>> work) =>
         await new TeamDatabase(server).InRequestAsync(hash, work, cancel) switch
         {
@@ -614,16 +545,12 @@ internal sealed class Senders(
             _ => throw new InvalidOperationException("the guard did not admit the planted sign-in"),
         };
 
-    /// <summary>A transaction of the sign-in service's, as its own methods take one.</summary>
     public Task<T> AsSignInAsync<T>(Func<Transaction, Task<T>> work) => signIn.InTransactionAsync(SignInDatabase.Role, work, cancel);
 
-    /// <summary>A transaction of the job runner's, as <see cref="SystemDatabase"/> takes one.</summary>
     public Task<T> AsSystemAsync<T>(Func<Transaction, Task<T>> work) => system.InTransactionAsync(SystemDatabase.Role, work, cancel);
 
-    /// <summary>A transaction of the master tool's, as <see cref="MasterDatabase"/> takes one.</summary>
     public Task<T> AsMasterAsync<T>(Func<Transaction, Task<T>> work) => master.InTransactionAsync(MasterDatabase.Role, work, cancel);
 
-    /// <summary>A change to the planted world, made and committed by the superuser before a statement is sent.</summary>
     public Task AsSuperuserAsync(string text, params (string Name, object Value)[] arguments) => superuser.RunAsync(text, cancel, arguments);
 }
 
@@ -657,7 +584,6 @@ internal static class ServerAlone
         : statement.File == Path.Combine("Data", "MasterSql.cs") ? Sender.Master
         : null;
 
-    /// <summary>The name of the field of our assemblies that holds a statement, as the scan names it; null where none does.</summary>
     public static string? NameOf(object statement) => Fields.Value.GetValueOrDefault(statement);
 
     private static readonly Lazy<Dictionary<object, string>> Fields = new(() =>
@@ -673,11 +599,8 @@ internal static class ServerAlone
             .ToDictionary(field => field.GetValue(null)!, field => $"{field.DeclaringType!.Name}.{field.Name}", ReferenceEqualityComparer.Instance)
     );
 
-    /// <summary>
-    /// Row-level security switched off and not forced on every table of <c>team</c>, found from the
-    /// catalog: in the tests' throwaway database only, which the next test deploys again.
-    /// </summary>
-    /// <returns>The team tables it was switched off on.</returns>
+    // Row-level security switched off and not forced on every table of `team`, found from the catalog: in the
+    // tests' throwaway database only, which the next test deploys again. The team tables it was switched off on.
     public static async Task<string[]> SwitchOffAsync(NpgsqlDataSource superuser, Tables tables, CancellationToken cancel)
     {
         var team = tables.Team.Select(table => table.Name).ToArray();
@@ -700,16 +623,8 @@ internal static class ServerAlone
             cancel
         );
 
-    /// <summary>A run of a sample: what it answered, and how many rows of each table it added, removed and changed.</summary>
     public sealed record Ran(string Answer, string Changed);
 
-    /// <summary>
-    /// Every run of a sample, each from the world planted again and committed, held to the rules
-    /// above (<see cref="ServerAlone"/>).
-    /// </summary>
-    /// <param name="on">With the policies off: the same sample's runs with them on, which these must match.</param>
-    /// <param name="problems">Where what it breaks is written, each line naming the statement.</param>
-    /// <returns>The runs, to be matched by the runs with the policies off.</returns>
     public static async Task<IReadOnlyList<Ran>> RunAsync(
         Sample sample,
         string name,
@@ -803,7 +718,6 @@ internal static class ServerAlone
         static string Said(string changed) => changed.Length == 0 ? "nothing" : changed;
     }
 
-    /// <summary>How many rows of each table were added, removed and changed, by their keys.</summary>
     private static string Changed(IReadOnlyList<Row> before, IReadOnlyList<Row> after)
     {
         var was = before.ToDictionary(row => (row.Table, row.Key), row => row.Text);

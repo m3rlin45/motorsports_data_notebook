@@ -6,11 +6,6 @@ using InfernoCloud.Schema;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// A door by which text that is not a <see cref="Statement{TArguments, TRow}"/> leaves the data
-/// layer for the database: its kind, the class it is sent from, and the text as written (a hole
-/// the text is completed with at run time is shown as <c>{name}</c>).
-/// </summary>
 internal sealed record Door(string Kind, string Caller, string Text)
 {
     public override string ToString() => $"{Kind} | {Caller} | {Text}";
@@ -47,7 +42,6 @@ internal sealed record Door(string Kind, string Caller, string Text)
 /// </remarks>
 internal static partial class StatementScan
 {
-    /// <summary>The kinds of door.</summary>
     public const string WayIn = "way in",
         RoleTaken = "role",
         Driver = "driver";
@@ -56,7 +50,6 @@ internal static partial class StatementScan
     private static readonly MethodInfo InTransaction = typeof(MainDatabase).GetMethod(nameof(MainDatabase.InTransactionAsync), Declared)!;
     private static readonly MethodInfo Command = typeof(Transaction).GetMethod("Command", Declared)!;
 
-    /// <summary>Every door of the build, each text once, in order; and what the scan refuses.</summary>
     public static (IReadOnlyList<Door> Doors, IReadOnlyList<string> Findings) DoorsOfTheBuild()
     {
         var doors = new List<Door>();
@@ -71,8 +64,6 @@ internal static partial class StatementScan
         return ([.. doors.Distinct().OrderBy(door => door.ToString(), StringComparer.Ordinal)], findings);
     }
 
-    /// <summary>The doors one assembly uses, and what the scan refuses in how it uses them.</summary>
-    /// <param name="wayIn">The classes that may use the way in: <see cref="TeamDatabase"/> and <see cref="SystemDatabase"/>, but for a test.</param>
     public static (IReadOnlyList<Door> Doors, IReadOnlyList<string> Findings) Doors(Assembly assembly, params Type[] wayIn)
     {
         var doors = new List<Door>();
@@ -141,8 +132,6 @@ internal static partial class StatementScan
                 }
                 else if (member.HasSameMetadataDefinitionAs(Command))
                 {
-                    // The funnel every statement and the way in go through: handed a statement's own
-                    // text, or the way in's text, which its callers are held to above.
                     var pusher = Pusher(stacks, index, Depth(member, "text"));
                     var ofAStatement =
                         pusher >= 0
@@ -192,12 +181,6 @@ internal static partial class StatementScan
         return (doors, findings);
     }
 
-    /// <summary>
-    /// The parameter by which a member of the driver, the library or the base classes they build on
-    /// takes a command's text (a string named for a command or SQL, or the setter of
-    /// <c>CommandText</c>, which C# calls through its first declaration, <c>DbCommand</c>'s); null
-    /// for any other.
-    /// </summary>
     private static ParameterInfo? Sink(MethodBase member) =>
         member.DeclaringType?.Assembly.GetName().Name is "Npgsql" or "Dapper" or "System.Data.Common"
             ? member
@@ -213,14 +196,9 @@ internal static partial class StatementScan
                 )
             : null;
 
-    /// <summary>How deep under the top of the stack a call's parameter lies when it is called.</summary>
     private static int Depth(MethodBase member, string parameter) =>
         member.GetParameters().Length - 1 - member.GetParameters().Single(each => each.Name == parameter).Position;
 
-    /// <summary>
-    /// The text an instruction pushes: a literal, or <c>string.Concat</c> of literals and values,
-    /// each value shown as <c>{name}</c> (the hole is true then); null when it is neither.
-    /// </summary>
     private static (string Text, bool Holes)? TextAt(MethodBase method, List<Instruction> code, int?[]?[]? stacks, int pusher)
     {
         if (pusher < 0)
@@ -258,7 +236,6 @@ internal static partial class StatementScan
         return (text, true);
     }
 
-    /// <summary>The parameter an instruction loads, when it loads one of the method's own.</summary>
     private static ParameterInfo? Argument(MethodBase method, List<Instruction> code, int at)
     {
         if (at < 0)
@@ -279,19 +256,9 @@ internal static partial class StatementScan
         return number >= 0 && position >= 0 ? method.GetParameters()[position] : null;
     }
 
-    /// <summary>
-    /// The instruction that pushed the value lying <paramref name="depth"/> under the top of the
-    /// stack when the instruction at <paramref name="index"/> runs; -1 when it cannot be told.
-    /// </summary>
     private static int Pusher(int?[]?[]? stacks, int index, int depth) =>
         stacks?[index] is { } stack && depth < stack.Length ? stack[^(depth + 1)] ?? -1 : -1;
 
-    /// <summary>
-    /// The stack before each instruction of a method, each value named by the instruction that
-    /// pushed it, followed along every branch: where paths join with different values in a place,
-    /// that place is unknown (null). Null for the whole method when an instruction's effect on the
-    /// stack is not plain (an indirect call), or for an instruction no path reaches.
-    /// </summary>
     private static int?[]?[]? Stacks(MethodBase method, List<Instruction> code)
     {
         var indexOf = code.Select((instruction, index) => (instruction.Offset, index)).ToDictionary(pair => pair.Offset, pair => pair.index);
@@ -352,7 +319,6 @@ internal static partial class StatementScan
         return stacks;
     }
 
-    /// <summary>How many values an instruction takes from the stack and puts on it; null when that is not plain.</summary>
     private static (int Pops, int Pushes)? Effect(MethodBase method, Instruction instruction)
     {
         var code = instruction.Code;
@@ -380,10 +346,8 @@ internal static partial class StatementScan
         static int Count(string behaviour, string none) => behaviour == none ? 0 : behaviour.Split('_').Length;
     }
 
-    /// <summary>The type a nested type (a lambda's or an async method's, say) is written inside.</summary>
     private static Type Outermost(Type type) => type.DeclaringType is { } outer ? Outermost(outer) : type;
 
-    /// <summary>Whether a method is <paramref name="name"/> of <paramref name="type"/>, or the code the compiler made of it.</summary>
     private static bool Within(MethodBase method, Type type, string name) =>
         Outermost(method.DeclaringType!) == type
         && (

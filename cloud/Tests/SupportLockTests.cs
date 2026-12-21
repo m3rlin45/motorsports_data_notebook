@@ -2,19 +2,11 @@ using InfernoCloud.Data;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>
-/// Support let in by a team (#434 B9) against the steps that run beside it, with real concurrency:
-/// two grants of one account; a grant and the person's removal from the list, both orders; a grant
-/// and the support account's deletion; a grant and the actor demoted or removed; a grant and the
-/// support account's pick of the team. Each takes the support account first, so each pair runs in
-/// a line and none waits on the other in a circle.
-/// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class SupportLockTests(TestCluster cluster)
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    /// <summary>How long a transaction let go may take to end: far beyond the database's wait for a deadlock (a second).</summary>
     private static readonly TimeSpan Ends = TimeSpan.FromSeconds(30);
 
     private const string TeamsLock = "select from team.membership where team_id = @team and role = 'owner' for update";
@@ -33,7 +25,6 @@ public sealed class SupportLockTests(TestCluster cluster)
         return await new SignInDatabase(database).RemoveSupportPersonAsync(supportPerson, _ => Task.CompletedTask, Cancel);
     }
 
-    /// <summary>The account's support memberships of the team that are live.</summary>
     private Task<long> LiveAsync(Guid user, Guid team) =>
         Look<long>(
             "select count(*) from team.membership where user_id = @user and team_id = @team and ends_at > now()",
@@ -41,7 +32,6 @@ public sealed class SupportLockTests(TestCluster cluster)
             ("team", team)
         );
 
-    /// <summary>A team with an admin, a person on the support list, and the owner's and the admin's team passes.</summary>
     private async Task<(TeamOf Alpha, (Guid Membership, Guid User) Admin, (Guid Id, Guid User, string Address) Sam, byte[] OwnersPass, byte[] AdminsPass)> SetUpAsync()
     {
         await World.DeployAsync(cluster, Cancel);
@@ -57,11 +47,6 @@ public sealed class SupportLockTests(TestCluster cluster)
         );
     }
 
-    /// <summary>
-    /// The owner and an admin let one person in at once: both wait on the support account, which
-    /// the test holds; once it is let go one grants and the other finds the membership live and is
-    /// refused, with no deadlock.
-    /// </summary>
     [Fact]
     public async Task TwoGrantsOfOneAccountOneGrantsAndOneIsRefused()
     {
@@ -82,11 +67,6 @@ public sealed class SupportLockTests(TestCluster cluster)
         Assert.Equal(1L, await LiveAsync(sam.User, alpha.Team));
     }
 
-    /// <summary>
-    /// The grant first: it holds the support account and waits on the team's lock, which the test
-    /// holds; the removal from the list waits on the account. Once let go the grant is made, and
-    /// the removal, after it, ends it: no live membership of a person off the list is left.
-    /// </summary>
     [Fact]
     public async Task AGrantFirstIsEndedByTheRemovalFromTheListThatWaited()
     {
@@ -107,12 +87,6 @@ public sealed class SupportLockTests(TestCluster cluster)
         Assert.Equal(0L, await LiveAsync(sam.User, alpha.Team));
     }
 
-    /// <summary>
-    /// The removal from the list first: it holds the support account and the list's row and waits
-    /// on the lock of a team where the person is let in already, which the test holds; a grant in
-    /// another team waits on the account. Once let go the removal ends the first, and the grant,
-    /// after it, finds the person off the list and is refused.
-    /// </summary>
     [Fact]
     public async Task AGrantAfterTheRemovalFromTheListIsRefused()
     {
@@ -136,11 +110,6 @@ public sealed class SupportLockTests(TestCluster cluster)
         Assert.Equal(0L, await LiveAsync(sam.User, bravo.Team));
     }
 
-    /// <summary>
-    /// The grant first, waiting on the team's lock with the support account held; the account's
-    /// deletion waits on the account. Once let go the grant is made, and the deletion, after it,
-    /// reads that membership with the rest and deletes it with the account.
-    /// </summary>
     [Fact]
     public async Task TheSupportAccountsDeletionThatWaitedDeletesTheGrant()
     {
@@ -169,11 +138,6 @@ public sealed class SupportLockTests(TestCluster cluster)
         return await new SignInDatabase(database).DeleteAccountAsync(pass, address, Cancel);
     }
 
-    /// <summary>
-    /// The owner demotes the admin while the admin lets support in: both wait on the team's lock,
-    /// the demotion first. Once let go the demotion is made, and the grant, after it, reads the
-    /// admin's role as it is now, a viewer's, and is refused.
-    /// </summary>
     [Fact]
     public async Task AnActorDemotedWhileTheGrantWaitsIsRefused()
     {
@@ -200,11 +164,6 @@ public sealed class SupportLockTests(TestCluster cluster)
         return await new SignInDatabase(database).ChangeRoleAsync(pass, membership, role, Cancel);
     }
 
-    /// <summary>
-    /// The owner removes the admin while the admin lets support in: the removal holds the admin's
-    /// account and waits on the team's lock; the grant waits on that account. Once let go the
-    /// removal is made, and the grant, after it, finds the admin's pass gone and is refused.
-    /// </summary>
     [Fact]
     public async Task AnActorRemovedWhileTheGrantWaitsIsRefused()
     {
@@ -231,12 +190,6 @@ public sealed class SupportLockTests(TestCluster cluster)
         return await new SignInDatabase(database).RemoveMemberAsync(pass, membership, Cancel);
     }
 
-    /// <summary>
-    /// The support account picks the team while the grant runs: the grant holds the account and
-    /// waits on the team's lock, which the test holds; the pick shares the account and waits. Once
-    /// let go the grant is made, and the pick, after it, finds the membership. A pick before any
-    /// grant finds none.
-    /// </summary>
     [Fact]
     public async Task ThePickOfTheTeamWaitsForTheGrantAndThenFindsIt()
     {
