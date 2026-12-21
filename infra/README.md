@@ -400,7 +400,10 @@ A direct visit without an app session verifies a passkey, even for an account wi
 **Login history** shows the latest 50 security events. Account changes verify a passkey
 for the same account. **Change email** opens a form whose **Cancel** button discards an
 unsent address. The submission verifies the passkey and gives the same response for every
-accepted request. Adding a passkey verifies an existing key before **Save passkey**.
+accepted request. For a new passkey, enter an optional name and select **Add key** to review it
+in a non-modal popup. **Verify identity** closes the popup before asking for an existing key.
+Select **Add key** again in the form to register the new key.
+**Cancel** returns to the editable name and discards verification for this addition.
 If the attempt returns no credential, **Try another device** opens the browser chooser
 with device hints under the same server ceremony.
 
