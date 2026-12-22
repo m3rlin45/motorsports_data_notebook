@@ -794,7 +794,26 @@ test("the owner is offered a change of role on every member but the owner, a sup
   assert.deepEqual(await offered("admin"), ["Eve Engineer", markup, "Val Viewer"]);
 });
 
-test("Change role offers the other roles; a role pressed asks in the entry, naming the person, the address and what will happen, and sends nothing until the second press", async () => {
+// The role picker a "Change role" press opens: its label, the select, and the buttons beside it.
+const pickerOf = (actions) => {
+  const label = actions.children.find((each) => each.tag === "label");
+  assert.ok(label, "no role picker");
+  return { label, select: label.children.find((each) => each.tag === "select") };
+};
+
+// Choose a role in the picker as a person does (the value, then change), without reviewing it.
+const pickRole = (actions, role) => {
+  const { select } = pickerOf(actions);
+  select.value = role;
+  select.fire("change");
+};
+
+const reviewRole = async (actions, role) => {
+  pickRole(actions, role);
+  await pressIn(actions, "Review change");
+};
+
+test("Change role opens one labelled picker of the other roles; choosing a role sends and asks nothing, and Review change asks in the entry, naming the person, the address and what will happen, until the second press", async () => {
   let reads = 0;
   const after = roleCrew("owner");
   after.members[3] = { ...after.members[3], role: "viewer" };
@@ -806,23 +825,42 @@ test("Change role offers the other roles; a role pressed asks in the entry, nami
   const actions = roleActionsOf(entry);
 
   await pressIn(actions, "Change role");
+  const { label, select } = pickerOf(actions);
+  assert.equal(actions.children.filter((each) => each.textContent.startsWith("Make them")).length, 0);
+  assert.equal(label.children[0], "New role for " + markup);
+  assert.equal(label.children[1], select);
+  assert.equal(focused, select);
   assert.deepEqual(
-    actions.children.map((each) => [each.textContent, each.className]),
-    [
-      ["Make them an admin", ""],
-      ["Make them an engineer", ""],
-      ["Make them a viewer", ""],
-      ["Cancel", "second"],
-    ]
+    select.children.map((each) => [each.value, each.textContent]),
+    [["", "Choose a role"], ["admin", "an admin"], ["engineer", "an engineer"], ["viewer", "a viewer"]]
   );
-  await pressIn(actions, "Make them a viewer");
+  assert.equal(select.value, "");
+  const review = actions.children.find((each) => each.textContent === "Review change");
+  assert.equal(review.disabled, true);
+  assert.deepEqual(
+    actions.children.filter((each) => each.tag === "button").map((each) => [each.textContent, each.className]),
+    [["Review change", ""], ["Cancel", "second"]]
+  );
+
+  pickRole(actions, "viewer");
+  assert.equal(review.disabled, false);
+  assert.equal(question(entry), undefined);
+  assert.equal(select.value, "viewer");
+  assert.equal(focused, select);
+  assert.equal(page.paths().filter((path) => path === "/api/members/role" || path.startsWith("/api/sign-in")).length, 0);
+  assert.equal(page.asked.length, 0);
+  pickRole(actions, "");
+  assert.equal(review.disabled, true);
+  pickRole(actions, "viewer");
+
+  await pressIn(actions, "Review change");
   const [words, yes, no] = question(entry).children;
   assert.equal(
     words.textContent,
     "Change " + markup + " (dan@example.com) from a driver to a viewer? " +
       "They will stay signed in. The new role applies to their next action."
   );
-  assert.deepEqual([yes.textContent, no.textContent], ["Confirm role change", "Cancel"]);
+  assert.deepEqual([yes.textContent, no.textContent], ["Verify identity and change role", "Cancel"]);
   assert.deepEqual(
     actions.children.map((each) => each.textContent),
     ["Change role"]
@@ -844,20 +882,22 @@ test("an admin who would make someone an admin is told first that they cannot ta
   const actions = roleActionsOf(entry);
 
   await pressIn(actions, "Change role");
-  await pressIn(actions, "Make them an admin");
+  await reviewRole(actions, "admin");
   assert.match(question(entry).children[0].textContent, / Only the team owner can change an admin's role\.$/);
 
   await pressIn(actions, "Change role");
-  await pressIn(actions, "Make them a driver");
+  await reviewRole(actions, "driver");
   assert.doesNotMatch(question(entry).children[0].textContent, /cannot take this back/);
   question(entry).children[2].fire("click");
   assert.equal(question(entry), undefined);
   await pressIn(actions, "Change role");
+  pickRole(actions, "driver");
   await pressIn(actions, "Cancel");
   assert.deepEqual(
     actions.children.map((each) => each.textContent),
     ["Change role"]
   );
+  assert.equal(focused, actions.children[0]);
   assert.equal(page.paths().filter((path) => path === "/api/members/role").length, 0);
 });
 
@@ -865,7 +905,7 @@ test("a change of role refused is told as every refused step is, with the way to
   const page = await openedAsRole("owner", { "/api/members/role": answer(400) });
   const entry = roleEntry(page, "Val Viewer");
   await pressIn(roleActionsOf(entry), "Change role");
-  await pressIn(roleActionsOf(entry), "Make them a driver");
+  await reviewRole(roleActionsOf(entry), "driver");
   question(entry).children[1].fire("click");
   await settle();
 
@@ -879,23 +919,23 @@ test("the question says what else a change takes away: the limit of a scoped mem
   const asked = async (name, role) => {
     const entry = roleEntry(page, name);
     await pressIn(roleActionsOf(entry), "Change role");
-    await pressIn(roleActionsOf(entry), "Make them " + role);
+    await reviewRole(roleActionsOf(entry), role);
     const words = question(entry).children[0].textContent;
     const applies = "The new role applies to their next action.";
     return words.slice(words.indexOf(applies) + applies.length);
   };
   const unscoped = " Their access restrictions will be removed and they will be able to see all team data.";
 
-  assert.equal(await asked("Eve Engineer", "an admin"), unscoped);
-  assert.equal(await asked("Eve Engineer", "a driver"), " Any pending invitations they sent will be revoked because drivers can't invite anyone.");
+  assert.equal(await asked("Eve Engineer", "admin"), unscoped);
+  assert.equal(await asked("Eve Engineer", "driver"), " Any pending invitations they sent will be revoked because drivers can't invite anyone.");
   assert.equal(
-    await asked("Abe Admin", "an engineer"),
+    await asked("Abe Admin", "engineer"),
     " Any pending invitations they sent to be an admin or an engineer will be revoked because engineers can invite only drivers and viewers."
   );
-  assert.equal(await asked("Abe Admin", "a viewer"), " Any pending invitations they sent will be revoked because viewers can't invite anyone.");
-  assert.equal(await asked(markup, "an admin"), "");
-  assert.equal(await asked(markup, "a viewer"), "");
-  assert.equal(await asked("Val Viewer", "an engineer"), "");
+  assert.equal(await asked("Abe Admin", "viewer"), " Any pending invitations they sent will be revoked because viewers can't invite anyone.");
+  assert.equal(await asked(markup, "admin"), "");
+  assert.equal(await asked(markup, "viewer"), "");
+  assert.equal(await asked("Val Viewer", "engineer"), "");
 });
 
 
