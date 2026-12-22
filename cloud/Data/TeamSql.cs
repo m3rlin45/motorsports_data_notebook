@@ -16,7 +16,7 @@ public static class TeamSql
 
     public static readonly Statement<RawAccess, None> RetireRawUpload = Statement<RawAccess, None>.Of(
         """
-        delete from team.raw_file where team_id = @team and id = @Id and person_id = @Person
+        update team.raw_file set state = 'closed' where team_id = @team and id = @Id and person_id = @Person
         and state = 'uploading'
         """
     );

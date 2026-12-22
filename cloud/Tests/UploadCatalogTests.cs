@@ -121,6 +121,11 @@ public sealed class UploadCatalogTests(TestCluster cluster)
         var viewerHash = await World.SignInAsync(cluster, team.Team, viewer.User, Cancel);
         var driverHash = await World.SignInAsync(cluster, team.Team, driver.User, Cancel);
         var raw = Assert.IsType<RawUpload>((await Reserve(driverHash, 'a', 80, 100)).Upload);
+        var session = "https://example.test/driver";
+        await InRequest(driverHash, request => UploadCatalog.AttachSessionAsync(request, raw.Id, session));
+        await using var jobs = cluster.Service(TestCluster.Logins.Jobs, pool: 1);
+        var cleaner = new SystemDatabase(jobs);
+        Assert.Empty(await cleaner.DeviceCancellationsAsync(Cancel));
         await using (var hand = cluster.AsSuperuser())
         {
             await hand.RunAsync("update team.membership set scoped = true where team_id = @team and id = @id",
@@ -134,5 +139,16 @@ public sealed class UploadCatalogTests(TestCluster cluster)
             Assert.Null(await InRequest(hash, request => UploadCatalog.AttachSessionAsync(request, raw.Id, "https://example.test/new")));
             Assert.Null(await InRequest(hash, request => UploadCatalog.MarkStoredAsync(request, raw.Id)));
         }
+
+        var cancellation = new DeviceCancellation(team.Team, raw.Id, session);
+        Assert.Equal(cancellation, Assert.Single(await cleaner.DeviceCancellationsAsync(Cancel)));
+        await using (var hand = cluster.AsSuperuser())
+        {
+            await hand.RunAsync("update team.membership set scoped = false, role = 'viewer' where team_id = @team and id = @id",
+                Cancel, ("team", team.Team), ("id", driver.Membership));
+        }
+        Assert.Equal(cancellation, Assert.Single(await cleaner.DeviceCancellationsAsync(Cancel)));
+        Assert.True(await cleaner.FinishDeviceCancellationAsync(cancellation, Cancel));
+        Assert.Empty(await cleaner.DeviceCancellationsAsync(Cancel));
     }
 }

@@ -306,11 +306,11 @@ public sealed record Swept(string Kind, int Rows, SweepEnd End, string? Why, str
         ) + (Teams is null ? "" : $"; {Teams}");
 }
 
-public sealed record DeviceCancellation(Guid TeamId, Guid Id, string SessionUrl);
+public sealed record DeviceCancellation(Guid TeamId, Guid Id, string? SessionUrl);
 
 internal sealed class DeviceCancellationBatch
 {
     public Guid[] TeamIds { get; init; } = [];
     public Guid[] Ids { get; init; } = [];
-    public string[] SessionUrls { get; init; } = [];
+    public string?[] SessionUrls { get; init; } = [];
 }
