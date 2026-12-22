@@ -3,30 +3,35 @@ namespace InfernoCloud.Data;
 internal static class SignInSql
 {
 
-    internal static readonly Statement<Address, Taken> AccountOfAddress = Statement<Address, Taken>.Of(
+    internal static readonly Statement<Address, Taken> AccountOfAddress = Statement<Address, Taken>.Read(
         "select exists (select from account.user_account where email = @Email) as is_taken"
     );
 
-    internal static readonly Statement<RegistryRow, None> MakeRegistryRow = Statement<RegistryRow, None>.Of(
+    internal static readonly Statement<RegistryRow, None> MakeRegistryRow = Statement<RegistryRow, None>.Write(
+        Security.Critical,
         "insert into operator.team (id, name) values (@team, @Name)"
     );
 
-    internal static readonly Statement<Anchor, None> MakeAnchor = Statement<Anchor, None>.Of(
+    internal static readonly Statement<Anchor, None> MakeAnchor = Statement<Anchor, None>.Write(
+        Security.Ordinary,
         "insert into team.team (team_id) values (@team)"
     );
 
-    internal static readonly Statement<NewPerson, None> MakePerson = Statement<NewPerson, None>.Of(
+    internal static readonly Statement<NewPerson, None> MakePerson = Statement<NewPerson, None>.Write(
+        Security.Ordinary,
         "insert into team.person (team_id, id, name) values (@team, @Id, @Name)"
     );
 
-    internal static readonly Statement<NewInvitation, None> InviteOwner = Statement<NewInvitation, None>.Of(
+    internal static readonly Statement<NewInvitation, None> InviteOwner = Statement<NewInvitation, None>.Write(
+        Security.Critical,
         """
         insert into team.invitation (team_id, id, email, role, person_id, token_hash, expires_at)
         values (@team, @Id, @Email, 'owner', @Person, @TokenHash, @ExpiresAt)
         """
     );
 
-    internal static readonly Statement<OperatorAudit, None> AuditOperator = Statement<OperatorAudit, None>.Of(
+    internal static readonly Statement<OperatorAudit, None> AuditOperator = Statement<OperatorAudit, None>.Write(
+        Security.Ordinary,
         $"""
         insert into team.audit_outbox (team_id, id, actor_kind, action, target_id, target_kind, detail)
         values (@team, @Id, '{Actor.OperatorKind}', @Action, @Target, @TargetKind, @Detail)
@@ -36,7 +41,7 @@ internal static class SignInSql
     internal static readonly Statement<InvitationAt, AcceptableInvitation> InvitationToAccept = Statement<
         InvitationAt,
         AcceptableInvitation
-    >.Of(
+    >.Read(
         """
         select i.id, i.email, i.role, i.person_id, p.name as person_name, o.name as team_name,
             i.scoped, i.guardian_consent_at is not null as has_consent
@@ -48,14 +53,16 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<NewInvitationCeremony, None> BeginRegistration = Statement<NewInvitationCeremony, None>.Of(
+    internal static readonly Statement<NewInvitationCeremony, None> BeginRegistration = Statement<NewInvitationCeremony, None>.Write(
+        Security.Ordinary,
         $"""
         insert into account.webauthn_ceremony (id, kind, state, team_id, invitation_id, expires_at)
         values (@Id, '{RegistrationKind}', @State, @team, @Invitation, @ExpiresAt)
         """
     );
 
-    internal static readonly Statement<NewInvitationCeremony, None> BeginInvitationSignIn = Statement<NewInvitationCeremony, None>.Of(
+    internal static readonly Statement<NewInvitationCeremony, None> BeginInvitationSignIn = Statement<NewInvitationCeremony, None>.Write(
+        Security.Ordinary,
         $"""
         insert into account.webauthn_ceremony (id, kind, state, team_id, invitation_id, expires_at)
         values (@Id, '{InvitationSignInKind}', @State, @team, @Invitation, @ExpiresAt)
@@ -65,7 +72,8 @@ internal static class SignInSql
     internal static readonly Statement<CeremonyId, SpentInvitationCeremony> SpendInvitationCeremony = Statement<
         CeremonyId,
         SpentInvitationCeremony
-    >.Of(
+    >.Write(
+        Security.Ordinary,
         $"""
         update account.webauthn_ceremony set used_at = now()
         where id = @Ceremony and kind in ('{RegistrationKind}', '{InvitationSignInKind}') and invitation_id is not null
@@ -81,7 +89,8 @@ internal static class SignInSql
     internal static readonly Statement<InvitationOf, ClosedInvitation> CloseInvitation = Statement<
         InvitationOf,
         ClosedInvitation
-    >.Of(
+    >.Write(
+        Security.Ordinary,
         """
         update team.invitation set accepted_at = now(), email = null
         where team_id = @team and id = @Invitation and accepted_at is null and expires_at > now()
@@ -90,7 +99,8 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<NewAccount, AccountRow> MakeAccount = Statement<NewAccount, AccountRow>.Of(
+    internal static readonly Statement<NewAccount, AccountRow> MakeAccount = Statement<NewAccount, AccountRow>.Write(
+        Security.Critical,
         """
         insert into account.user_account (id, email, email_verified_at, birth_date, country)
         values (@Id, @Email, now(), @BirthDate, @Country)
@@ -98,23 +108,25 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<AccountAddress, Taken> AccountHasAddress = Statement<AccountAddress, Taken>.Of(
+    internal static readonly Statement<AccountAddress, Taken> AccountHasAddress = Statement<AccountAddress, Taken>.Read(
         "select exists (select from account.user_account where id = @Id and email = @Email) as is_taken"
     );
 
-    internal static readonly Statement<AccountBornBy, Taken> AccountWasBornBy = Statement<AccountBornBy, Taken>.Of(
+    internal static readonly Statement<AccountBornBy, Taken> AccountWasBornBy = Statement<AccountBornBy, Taken>.Read(
         "select exists (select from account.user_account where id = @Id and birth_date <= @BornBy) as is_taken"
     );
 
-    internal static readonly Statement<Joining, Taken> MembershipOfAccountOrPerson = Statement<Joining, Taken>.Of(
+    internal static readonly Statement<Joining, Taken> MembershipOfAccountOrPerson = Statement<Joining, Taken>.Read(
         "select exists (select from team.membership where team_id = @team and (user_id = @User or person_id = @Person)) as is_taken"
     );
 
-    internal static readonly Statement<SecurityEvent, None> RecordJoin = Statement<SecurityEvent, None>.Of(
+    internal static readonly Statement<SecurityEvent, None> RecordJoin = Statement<SecurityEvent, None>.Write(
+        Security.Ordinary,
         "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'joined', @Detail)"
     );
 
-    internal static readonly Statement<FirstPasskey, None> AddFirstPasskey = Statement<FirstPasskey, None>.Of(
+    internal static readonly Statement<FirstPasskey, None> AddFirstPasskey = Statement<FirstPasskey, None>.Write(
+        Security.Critical,
         """
         insert into account.credential (id, user_id, place, credential_id, public_key, sign_count, is_backup_eligible, transports)
         values (@Id, @User, 1, @CredentialId, @PublicKey, @SignCount, @IsBackupEligible, @Transports)
@@ -122,7 +134,8 @@ internal static class SignInSql
     );
 
     internal static readonly MembershipWrite<NewMembership> MakeMembership = new(
-        Statement<NewMembership, None>.Of(
+        Statement<NewMembership, None>.Write(
+            Security.Critical,
             """
             insert into team.membership (team_id, id, person_id, user_id, role, scoped, guardian_consent_at, guardian_consent_by)
             values (@team, @Id, @Person, @User, @Role, @Scoped, @GuardianConsentAt, @GuardianConsentBy)
@@ -130,18 +143,21 @@ internal static class SignInSql
         )
     );
 
-    internal static readonly Statement<SecurityEvent, None> RecordEnrolment = Statement<SecurityEvent, None>.Of(
+    internal static readonly Statement<SecurityEvent, None> RecordEnrolment = Statement<SecurityEvent, None>.Write(
+        Security.Ordinary,
         "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'enrolled', @Detail)"
     );
 
-    internal static readonly Statement<NewAssertion, None> BeginAssertion = Statement<NewAssertion, None>.Of(
+    internal static readonly Statement<NewAssertion, None> BeginAssertion = Statement<NewAssertion, None>.Write(
+        Security.Ordinary,
         """
         insert into account.webauthn_ceremony (id, kind, state, expires_at)
         values (@Id, 'authentication', @State, @ExpiresAt)
         """
     );
 
-    internal static readonly Statement<CeremonyId, SpentAssertion> SpendAssertion = Statement<CeremonyId, SpentAssertion>.Of(
+    internal static readonly Statement<CeremonyId, SpentAssertion> SpendAssertion = Statement<CeremonyId, SpentAssertion>.Write(
+        Security.Ordinary,
         """
         update account.webauthn_ceremony set used_at = now()
         where id = @Ceremony and kind = 'authentication' and invitation_id is null
@@ -150,7 +166,8 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<PasskeyUse, PasskeyRow> MovePasskeyCount = Statement<PasskeyUse, PasskeyRow>.Of(
+    internal static readonly Statement<PasskeyUse, PasskeyRow> MovePasskeyCount = Statement<PasskeyUse, PasskeyRow>.Write(
+        Security.Ordinary,
         """
         update account.credential set sign_count = @SignCount, last_used_at = now()
         where user_id = @User and credential_id = @CredentialId
@@ -159,22 +176,24 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<SecurityEvent, None> RecordPasskeyUse = Statement<SecurityEvent, None>.Of(
+    internal static readonly Statement<SecurityEvent, None> RecordPasskeyUse = Statement<SecurityEvent, None>.Write(
+        Security.Ordinary,
         "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'passkey used', @Detail)"
     );
 
-    internal static readonly Statement<NewPass, None> MakePass = Statement<NewPass, None>.Of(
+    internal static readonly Statement<NewPass, None> MakePass = Statement<NewPass, None>.Write(
+        Security.Ordinary,
         """
         insert into account.page_pass (id, user_id, team_id, pass_hash, expires_at)
         values (@Id, @User, @Team, @PassHash, @ExpiresAt)
         """
     );
 
-    internal static readonly Statement<PassAt, PassRow> PassOf = Statement<PassAt, PassRow>.Of(
+    internal static readonly Statement<PassAt, PassRow> PassOf = Statement<PassAt, PassRow>.Read(
         "select user_id, team_id, expires_at > now() as is_open, created_at, expires_at from account.page_pass where pass_hash = @PassHash"
     );
 
-    internal static readonly Statement<MemberAt, Taken> LiveMembership = Statement<MemberAt, Taken>.Of(
+    internal static readonly Statement<MemberAt, Taken> LiveMembership = Statement<MemberAt, Taken>.Read(
         """
         select exists (
             select from team.membership m
@@ -185,14 +204,16 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<NewCode, None> MakeCode = Statement<NewCode, None>.Of(
+    internal static readonly Statement<NewCode, None> MakeCode = Statement<NewCode, None>.Write(
+        Security.Ordinary,
         """
         insert into account.auth_code (id, user_id, team_id, client, code_hash, pkce_challenge, expires_at, view_hash)
         values (@Id, @User, @Team, 'web', @CodeHash, @Challenge, @ExpiresAt, @ViewHash)
         """
     );
 
-    internal static readonly Statement<CodeAt, SpentCode> SpendCode = Statement<CodeAt, SpentCode>.Of(
+    internal static readonly Statement<CodeAt, SpentCode> SpendCode = Statement<CodeAt, SpentCode>.Write(
+        Security.Ordinary,
         """
         update account.auth_code set used_at = now()
         where code_hash = @CodeHash and client = 'web' and used_at is null and expires_at > now()
@@ -200,19 +221,21 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<NewSignIn, None> MakeSignIn = Statement<NewSignIn, None>.Of(
+    internal static readonly Statement<NewSignIn, None> MakeSignIn = Statement<NewSignIn, None>.Write(
+        Security.Ordinary,
         """
         insert into account.sign_in (id, user_id, team_id, kind, credential_hash, expires_at, view_hash, view_binding_hash)
         values (@Id, @User, @Team, 'browser', @CredentialHash, @ExpiresAt, @ViewHash, @ViewBindingHash)
         """
     );
 
-    internal static readonly Statement<SignInId, None> MakeSignInUse = Statement<SignInId, None>.Of(
+    internal static readonly Statement<SignInId, None> MakeSignInUse = Statement<SignInId, None>.Write(
+        Security.Ordinary,
         "insert into account.sign_in_use (sign_in_id, last_seen_at) values (@SignIn, now())"
     );
 
     /// <summary>A redeemed browser view with its browser proof, while the sign-in remains live.</summary>
-    internal static readonly Statement<ViewAt, ViewSessionRow> ViewSession = Statement<ViewAt, ViewSessionRow>.Of(
+    internal static readonly Statement<ViewAt, ViewSessionRow> ViewSession = Statement<ViewAt, ViewSessionRow>.Read(
         """
         select s.user_id, s.team_id, t.name as team_name
         from account.sign_in s
@@ -225,11 +248,13 @@ internal static class SignInSql
     );
 
     /// <summary>The account's security event for a sign-in made.</summary>
-    internal static readonly Statement<SecurityEvent, None> RecordSignIn = Statement<SecurityEvent, None>.Of(
+    internal static readonly Statement<SecurityEvent, None> RecordSignIn = Statement<SecurityEvent, None>.Write(
+        Security.Ordinary,
         "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'signed in', @Detail)"
     );
 
-    internal static readonly Statement<TokenAt, EndedSignIn> EndSignIn = Statement<TokenAt, EndedSignIn>.Of(
+    internal static readonly Statement<TokenAt, EndedSignIn> EndSignIn = Statement<TokenAt, EndedSignIn>.Write(
+        Security.Ordinary,
         """
         update account.sign_in set revoked_at = now()
         where credential_hash = @CredentialHash and revoked_at is null
@@ -237,47 +262,50 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<SecurityEvent, None> RecordSignOut = Statement<SecurityEvent, None>.Of(
+    internal static readonly Statement<SecurityEvent, None> RecordSignOut = Statement<SecurityEvent, None>.Write(
+        Security.Ordinary,
         "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'signed out', @Detail)"
     );
 
-    internal static readonly Statement<AccountId, AccountRow> HoldAccount = Statement<AccountId, AccountRow>.Of(
+    internal static readonly Statement<AccountId, AccountRow> HoldAccount = Statement<AccountId, AccountRow>.Read(
         "select id from account.user_account where id = @Id for no key update"
     );
 
-    internal static readonly Statement<AccountId, AccountRow> HoldAccountWhole = Statement<AccountId, AccountRow>.Of(
+    internal static readonly Statement<AccountId, AccountRow> HoldAccountWhole = Statement<AccountId, AccountRow>.Read(
         "select id from account.user_account where id = @Id for update"
     );
 
-    internal static readonly Statement<AccountId, AccountRow> ShareAccount = Statement<AccountId, AccountRow>.Of(
+    internal static readonly Statement<AccountId, AccountRow> ShareAccount = Statement<AccountId, AccountRow>.Read(
         "select id from account.user_account where id = @Id for share"
     );
 
-    internal static readonly Statement<CodeAt, UserRow> AccountOfCode = Statement<CodeAt, UserRow>.Of(
+    internal static readonly Statement<CodeAt, UserRow> AccountOfCode = Statement<CodeAt, UserRow>.Read(
         "select user_id from account.auth_code where code_hash = @CodeHash"
     );
 
-    internal static readonly Statement<Address, AccountRow> RecoverableAccount = Statement<Address, AccountRow>.Of(
+    internal static readonly Statement<Address, AccountRow> RecoverableAccount = Statement<Address, AccountRow>.Read(
         "select id from account.user_account where email = @Email and email_verified_at is not null for no key update"
     );
 
-    internal static readonly Statement<RecoveriesOf, Counted> RecoveriesOfAccount = Statement<RecoveriesOf, Counted>.Of(
+    internal static readonly Statement<RecoveriesOf, Counted> RecoveriesOfAccount = Statement<RecoveriesOf, Counted>.Read(
         "select count(*) as count from account.recovery where user_id = @User and created_at > @Since"
     );
 
-    internal static readonly Statement<Since, Counted> Recoveries = Statement<Since, Counted>.Of(
+    internal static readonly Statement<Since, Counted> Recoveries = Statement<Since, Counted>.Read(
         "select count(*) as count from account.recovery where created_at >= @From"
     );
 
-    internal static readonly Statement<AccountId, None> EndRecoveries = Statement<AccountId, None>.Of(
+    internal static readonly Statement<AccountId, None> EndRecoveries = Statement<AccountId, None>.Write(
+        Security.Ordinary,
         "update account.recovery set ended_at = now() where user_id = @Id and used_at is null and ended_at is null"
     );
 
-    internal static readonly Statement<NewRecovery, None> MakeRecovery = Statement<NewRecovery, None>.Of(
+    internal static readonly Statement<NewRecovery, None> MakeRecovery = Statement<NewRecovery, None>.Write(
+        Security.Ordinary,
         "insert into account.recovery (id, user_id, token_hash, expires_at) values (@Id, @User, @TokenHash, @ExpiresAt)"
     );
 
-    internal static readonly Statement<RecoveryAt, UsableRecovery> RecoveryToUse = Statement<RecoveryAt, UsableRecovery>.Of(
+    internal static readonly Statement<RecoveryAt, UsableRecovery> RecoveryToUse = Statement<RecoveryAt, UsableRecovery>.Read(
         """
         select r.id, r.user_id, u.email
         from account.recovery r
@@ -286,7 +314,8 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<NewRecoveryCeremony, None> BeginRecovery = Statement<NewRecoveryCeremony, None>.Of(
+    internal static readonly Statement<NewRecoveryCeremony, None> BeginRecovery = Statement<NewRecoveryCeremony, None>.Write(
+        Security.Ordinary,
         """
         insert into account.webauthn_ceremony (id, kind, state, recovery_id, expires_at)
         values (@Id, 'recovery', @State, @Recovery, @ExpiresAt)
@@ -296,7 +325,8 @@ internal static class SignInSql
     internal static readonly Statement<CeremonyId, SpentRecoveryCeremony> SpendRecoveryCeremony = Statement<
         CeremonyId,
         SpentRecoveryCeremony
-    >.Of(
+    >.Write(
+        Security.Ordinary,
         """
         update account.webauthn_ceremony set used_at = now()
         where id = @Ceremony and kind = 'recovery' and recovery_id is not null
@@ -305,7 +335,8 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<RecoveryOf, RowId> UseRecovery = Statement<RecoveryOf, RowId>.Of(
+    internal static readonly Statement<RecoveryOf, RowId> UseRecovery = Statement<RecoveryOf, RowId>.Write(
+        Security.Ordinary,
         """
         update account.recovery set used_at = now()
         where id = @Id and user_id = @User and used_at is null and ended_at is null and expires_at > now()
@@ -313,61 +344,70 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<AccountId, RowId> RemovePasskeys = Statement<AccountId, RowId>.Of(
+    internal static readonly Statement<AccountId, RowId> RemovePasskeys = Statement<AccountId, RowId>.Write(
+        Security.Critical,
         "delete from account.credential where user_id = @Id returning id"
     );
 
-    internal static readonly Statement<AccountId, RowId> RemovePasses = Statement<AccountId, RowId>.Of(
+    internal static readonly Statement<AccountId, RowId> RemovePasses = Statement<AccountId, RowId>.Write(
+        Security.Ordinary,
         "delete from account.page_pass where user_id = @Id returning id"
     );
 
-    internal static readonly Statement<AccountId, RowId> EndCodes = Statement<AccountId, RowId>.Of(
+    internal static readonly Statement<AccountId, RowId> EndCodes = Statement<AccountId, RowId>.Write(
+        Security.Ordinary,
         "update account.auth_code set used_at = now() where user_id = @Id and used_at is null returning id"
     );
 
-    internal static readonly Statement<AccountId, RowId> EndSignIns = Statement<AccountId, RowId>.Of(
+    internal static readonly Statement<AccountId, RowId> EndSignIns = Statement<AccountId, RowId>.Write(
+        Security.Ordinary,
         "update account.sign_in set revoked_at = now() where user_id = @Id and revoked_at is null returning id"
     );
 
-    internal static readonly Statement<SecurityEvent, None> RecordRecovery = Statement<SecurityEvent, None>.Of(
+    internal static readonly Statement<SecurityEvent, None> RecordRecovery = Statement<SecurityEvent, None>.Write(
+        Security.Ordinary,
         "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'recovered', @Detail)"
     );
 
-    internal static readonly Statement<RecoveryAudit, None> AuditRecovery = Statement<RecoveryAudit, None>.Of(
+    internal static readonly Statement<RecoveryAudit, None> AuditRecovery = Statement<RecoveryAudit, None>.Write(
+        Security.Ordinary,
         $"""
         insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail)
         values (@team, @Id, @User, '{Actor.UserKind}', 'account recovered', @Membership, 'membership', 'by email')
         """
     );
 
-    internal static readonly Statement<AccountId, AddressRow> AddressOfAccount = Statement<AccountId, AddressRow>.Of(
+    internal static readonly Statement<AccountId, AddressRow> AddressOfAccount = Statement<AccountId, AddressRow>.Read(
         "select email from account.user_account where id = @Id"
     );
 
-    internal static readonly Statement<EventsOf, EventRow> EventsOfAccount = Statement<EventsOf, EventRow>.Of(
+    internal static readonly Statement<EventsOf, EventRow> EventsOfAccount = Statement<EventsOf, EventRow>.Read(
         "select kind, at, detail from account.user_security_event where user_id = @User order by at desc, id desc limit @Most"
     );
 
-    internal static readonly Statement<AddressChangesOf, Counted> AddressChangesOfAccount = Statement<AddressChangesOf, Counted>.Of(
+    internal static readonly Statement<AddressChangesOf, Counted> AddressChangesOfAccount = Statement<AddressChangesOf, Counted>.Read(
         "select count(*) as count from account.address_change where user_id = @User and created_at > @Since"
     );
 
-    internal static readonly Statement<Since, Counted> AddressChanges = Statement<Since, Counted>.Of(
+    internal static readonly Statement<Since, Counted> AddressChanges = Statement<Since, Counted>.Read(
         "select count(*) as count from account.address_change where created_at >= @From"
     );
 
-    internal static readonly Statement<AccountId, None> EndAddressChanges = Statement<AccountId, None>.Of(
+    internal static readonly Statement<AccountId, None> EndAddressChanges = Statement<AccountId, None>.Write(
+        Security.Ordinary,
         "update account.address_change set ended_at = now() where user_id = @Id and used_at is null and ended_at is null"
     );
 
-    internal static readonly Statement<NewAddressChange, None> MakeAddressChange = Statement<NewAddressChange, None>.Of(
+    internal static readonly Statement<NewAddressChange, None> MakeAddressChange = Statement<NewAddressChange, None>.Write(
+        Security.Ordinary,
         """
         insert into account.address_change (id, user_id, new_email, token_hash, expires_at)
         values (@Id, @User, @NewEmail, @TokenHash, @ExpiresAt)
         """
     );
 
-    internal static readonly Statement<NewEndedAddressChange, None> MakeEndedAddressChange = Statement<NewEndedAddressChange, None>.Of(
+    internal static readonly Statement<NewEndedAddressChange, None> MakeEndedAddressChange = Statement<NewEndedAddressChange, None>.Write(
+        Security.Ordinary,
         """
         insert into account.address_change (id, user_id, token_hash, expires_at, ended_at)
         values (@Id, @User, @TokenHash, @ExpiresAt, now())
@@ -377,7 +417,7 @@ internal static class SignInSql
     internal static readonly Statement<AddressChangeAt, UsableAddressChange> AddressChangeToUse = Statement<
         AddressChangeAt,
         UsableAddressChange
-    >.Of(
+    >.Read(
         """
         select id, user_id, new_email, created_at
         from account.address_change
@@ -385,11 +425,13 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<NewAddress, None> ChangeAddress = Statement<NewAddress, None>.Of(
+    internal static readonly Statement<NewAddress, None> ChangeAddress = Statement<NewAddress, None>.Write(
+        Security.Critical,
         "update account.user_account set email = @Email, email_verified_at = now() where id = @Id"
     );
 
-    internal static readonly Statement<AddressChangeOf, RowId> UseAddressChange = Statement<AddressChangeOf, RowId>.Of(
+    internal static readonly Statement<AddressChangeOf, RowId> UseAddressChange = Statement<AddressChangeOf, RowId>.Write(
+        Security.Ordinary,
         """
         update account.address_change set used_at = now()
         where id = @Id and user_id = @User and used_at is null and ended_at is null and expires_at > now()
@@ -397,22 +439,25 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<RowId, None> EndAddressChange = Statement<RowId, None>.Of(
+    internal static readonly Statement<RowId, None> EndAddressChange = Statement<RowId, None>.Write(
+        Security.Ordinary,
         "update account.address_change set ended_at = now() where id = @Id and used_at is null and ended_at is null"
     );
 
-    internal static readonly Statement<SecurityEvent, None> RecordAddressChange = Statement<SecurityEvent, None>.Of(
+    internal static readonly Statement<SecurityEvent, None> RecordAddressChange = Statement<SecurityEvent, None>.Write(
+        Security.Ordinary,
         "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'address changed', @Detail)"
     );
 
-    internal static readonly Statement<AddressAudit, None> AuditAddressChange = Statement<AddressAudit, None>.Of(
+    internal static readonly Statement<AddressAudit, None> AuditAddressChange = Statement<AddressAudit, None>.Write(
+        Security.Ordinary,
         $"""
         insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail)
         values (@team, @Id, @User, '{Actor.UserKind}', 'address changed', @Membership, 'membership', @Detail)
         """
     );
 
-    internal static readonly Statement<MemberAt, ActingMemberRow> ActingMember = Statement<MemberAt, ActingMemberRow>.Of(
+    internal static readonly Statement<MemberAt, ActingMemberRow> ActingMember = Statement<MemberAt, ActingMemberRow>.Read(
         """
         select m.id, m.person_id, m.role, m.scoped
         from team.membership m
@@ -422,7 +467,7 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<MemberAt, ActingMemberRow> HoldActingMember = Statement<MemberAt, ActingMemberRow>.Of(
+    internal static readonly Statement<MemberAt, ActingMemberRow> HoldActingMember = Statement<MemberAt, ActingMemberRow>.Read(
         """
         select m.id, m.person_id, m.role, m.scoped
         from team.membership m
@@ -433,11 +478,11 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<TeamAt, RowId> HoldTeam = Statement<TeamAt, RowId>.Of(
+    internal static readonly Statement<TeamAt, RowId> HoldTeam = Statement<TeamAt, RowId>.Read(
         "select id from team.membership where team_id = @team and role = 'owner' for no key update"
     );
 
-    internal static readonly Statement<TeamAt, MemberRow> MembersOfTeam = Statement<TeamAt, MemberRow>.Of(
+    internal static readonly Statement<TeamAt, MemberRow> MembersOfTeam = Statement<TeamAt, MemberRow>.Read(
         """
         select m.id, p.name, m.role, m.scoped, u.email, m.support_reason, m.ends_at,
             (
@@ -463,7 +508,7 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<TeamAt, PendingInvitationRow> PendingInvitations = Statement<TeamAt, PendingInvitationRow>.Of(
+    internal static readonly Statement<TeamAt, PendingInvitationRow> PendingInvitations = Statement<TeamAt, PendingInvitationRow>.Read(
         """
         select i.id, i.email, i.role, i.scoped, i.guardian_consent_at is not null as guardian_consent, p.name as person_name, i.invited_by, b.name as invited_by_name, i.expires_at
         from team.invitation i
@@ -478,7 +523,7 @@ internal static class SignInSql
     internal static readonly Statement<InvitationsBy, PendingInvitationRow> PendingInvitationsBy = Statement<
         InvitationsBy,
         PendingInvitationRow
-    >.Of(
+    >.Read(
         """
         select i.id, i.email, i.role, i.scoped, i.guardian_consent_at is not null as guardian_consent, p.name as person_name, i.invited_by, b.name as invited_by_name, i.expires_at
         from team.invitation i
@@ -493,7 +538,7 @@ internal static class SignInSql
     internal static readonly Statement<InvitationOf, InvitationToRevokeRow> InvitationToRevoke = Statement<
         InvitationOf,
         InvitationToRevokeRow
-    >.Of(
+    >.Read(
         """
         select role, invited_by from team.invitation
         where team_id = @team and id = @Invitation and accepted_at is null and revoked_at is null
@@ -501,7 +546,8 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<InvitationOf, RowId> RevokeInvitation = Statement<InvitationOf, RowId>.Of(
+    internal static readonly Statement<InvitationOf, RowId> RevokeInvitation = Statement<InvitationOf, RowId>.Write(
+        Security.Critical,
         """
         update team.invitation set revoked_at = now()
         where team_id = @team and id = @Invitation and role <> 'owner' and accepted_at is null and revoked_at is null
@@ -513,7 +559,8 @@ internal static class SignInSql
     // The team's audit row for an invitation revoked, naming the member who revoked it by their person in the team
     // and the invitation by its id; an invitation has no trigger, so the step writes it, in the transaction that
     // revokes. Its detail is the invitation's role, and never its address.
-    internal static readonly Statement<RevocationAudit, None> AuditRevocation = Statement<RevocationAudit, None>.Of(
+    internal static readonly Statement<RevocationAudit, None> AuditRevocation = Statement<RevocationAudit, None>.Write(
+        Security.Ordinary,
         $"""
         insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail)
         values (@team, @Id, @Person, '{Actor.PersonKind}', 'invitation revoked', @Invitation, 'invitation', @Detail)
@@ -530,7 +577,7 @@ internal static class SignInSql
     // person of the account's membership (`user`), ended or not; the target, by the person of the membership or
     // the invitation it names, where it still has one. Nothing else is looked up: the operator, the support reader
     // and a database role are named by their kind alone, and the reader's login is never read.
-    internal static readonly Statement<AuditPageAt, AuditEntryRow> AuditLog = Statement<AuditPageAt, AuditEntryRow>.Of(
+    internal static readonly Statement<AuditPageAt, AuditEntryRow> AuditLog = Statement<AuditPageAt, AuditEntryRow>.Read(
         $"""
         select a.id, a.at, a.actor_kind,
             case
@@ -576,7 +623,7 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<AuditNamesAt, AuditNameRow> AuditNames = Statement<AuditNamesAt, AuditNameRow>.Of(
+    internal static readonly Statement<AuditNamesAt, AuditNameRow> AuditNames = Statement<AuditNamesAt, AuditNameRow>.Read(
         $"""
         select p.id, '{AuditDetails.PersonId}' as kind, p.name
         from team.person p
@@ -606,7 +653,7 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<MembershipOf, TargetRow> TargetMembership = Statement<MembershipOf, TargetRow>.Of(
+    internal static readonly Statement<MembershipOf, TargetRow> TargetMembership = Statement<MembershipOf, TargetRow>.Read(
         """
         select m.user_id, m.person_id, m.role, m.by_operator, o.name as team_name
         from team.membership m
@@ -616,7 +663,8 @@ internal static class SignInSql
     );
 
     internal static readonly MembershipWrite<MembershipGone> RemoveMembership = new(
-        Statement<MembershipGone, None>.Of(
+        Statement<MembershipGone, None>.Write(
+            Security.Critical,
             """
             delete from team.membership
             where team_id = @team and id = @Membership and user_id = @User and role = @Role and role <> 'owner'
@@ -624,19 +672,23 @@ internal static class SignInSql
         )
     );
 
-    internal static readonly Statement<AccountInTeam, RowId> RemoveTeamPasses = Statement<AccountInTeam, RowId>.Of(
+    internal static readonly Statement<AccountInTeam, RowId> RemoveTeamPasses = Statement<AccountInTeam, RowId>.Write(
+        Security.Ordinary,
         "delete from account.page_pass where team_id = @team and user_id = @User returning id"
     );
 
-    internal static readonly Statement<AccountInTeam, RowId> EndTeamCodes = Statement<AccountInTeam, RowId>.Of(
+    internal static readonly Statement<AccountInTeam, RowId> EndTeamCodes = Statement<AccountInTeam, RowId>.Write(
+        Security.Ordinary,
         "update account.auth_code set used_at = now() where team_id = @team and user_id = @User and used_at is null returning id"
     );
 
-    internal static readonly Statement<AccountInTeam, RowId> EndTeamSignIns = Statement<AccountInTeam, RowId>.Of(
+    internal static readonly Statement<AccountInTeam, RowId> EndTeamSignIns = Statement<AccountInTeam, RowId>.Write(
+        Security.Ordinary,
         "update account.sign_in set revoked_at = now() where team_id = @team and user_id = @User and revoked_at is null returning id"
     );
 
-    internal static readonly Statement<MemberInvitations, RevokedInvitation> RevokeInvitationsOfMember = Statement<MemberInvitations, RevokedInvitation>.Of(
+    internal static readonly Statement<MemberInvitations, RevokedInvitation> RevokeInvitationsOfMember = Statement<MemberInvitations, RevokedInvitation>.Write(
+        Security.Critical,
         """
         update team.invitation set revoked_at = now()
         where team_id = @team
@@ -650,11 +702,12 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<SecurityEvent, None> RecordRemoval = Statement<SecurityEvent, None>.Of(
+    internal static readonly Statement<SecurityEvent, None> RecordRemoval = Statement<SecurityEvent, None>.Write(
+        Security.Ordinary,
         "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'removed from team', @Detail)"
     );
 
-    internal static readonly Statement<MembershipOf, TargetMemberRow> MemberOfTeam = Statement<MembershipOf, TargetMemberRow>.Of(
+    internal static readonly Statement<MembershipOf, TargetMemberRow> MemberOfTeam = Statement<MembershipOf, TargetMemberRow>.Read(
         """
         select m.id, m.user_id, m.person_id, m.role, m.scoped, m.support_reason is not null as is_support, o.name as team_name
         from team.membership m
@@ -665,7 +718,8 @@ internal static class SignInSql
     );
 
     internal static readonly MembershipWrite<RoleChange> ChangeRole = new(
-        Statement<RoleChange, None>.Of(
+        Statement<RoleChange, None>.Write(
+            Security.Critical,
             """
             update team.membership set role = @Role, scoped = case when @Role = 'admin' then false else scoped end
             where team_id = @team and id = @Id and user_id = @User
@@ -685,7 +739,8 @@ internal static class SignInSql
     internal static readonly Statement<InvitationsMadeBy, RevokedInvitation> RevokeInvitationsMadeBy = Statement<
         InvitationsMadeBy,
         RevokedInvitation
-    >.Of(
+    >.Write(
+        Security.Critical,
         """
         update team.invitation set revoked_at = now()
         where team_id = @team and invited_by = @Person and role <> 'owner' and not (role = any(@Kept))
@@ -694,18 +749,19 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<SecurityEvent, None> RecordRoleChange = Statement<SecurityEvent, None>.Of(
+    internal static readonly Statement<SecurityEvent, None> RecordRoleChange = Statement<SecurityEvent, None>.Write(
+        Security.Ordinary,
         "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'role changed', @Detail)"
     );
 
-    internal static readonly Statement<TeamSince, Counted> InvitationsOfTeam = Statement<TeamSince, Counted>.Of(
+    internal static readonly Statement<TeamSince, Counted> InvitationsOfTeam = Statement<TeamSince, Counted>.Read(
         "select count(*) as count from team.invitation where team_id = @team and created_at >= @From"
     );
 
     internal static readonly Statement<AddressInTeam, PendingToAddressRow> PendingInvitationsToAddress = Statement<
         AddressInTeam,
         PendingToAddressRow
-    >.Of(
+    >.Read(
         """
         select id, role, invited_by, person_id from team.invitation
         where team_id = @team and email = @Email and accepted_at is null and revoked_at is null and expires_at > now()
@@ -713,7 +769,7 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<AddressInTeam, Taken> MembershipOfAddress = Statement<AddressInTeam, Taken>.Of(
+    internal static readonly Statement<AddressInTeam, Taken> MembershipOfAddress = Statement<AddressInTeam, Taken>.Read(
         """
         select exists (
             select from team.membership m
@@ -723,7 +779,7 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<PersonOf, PersonNameRow> InvitablePerson = Statement<PersonOf, PersonNameRow>.Of(
+    internal static readonly Statement<PersonOf, PersonNameRow> InvitablePerson = Statement<PersonOf, PersonNameRow>.Read(
         """
         select p.name from team.person p
         where p.team_id = @team and p.id = @Person and p.removed_at is null and p.support_person_id is null
@@ -736,7 +792,7 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<TeamAt, InvitablePersonRow> InvitablePeople = Statement<TeamAt, InvitablePersonRow>.Of(
+    internal static readonly Statement<TeamAt, InvitablePersonRow> InvitablePeople = Statement<TeamAt, InvitablePersonRow>.Read(
         """
         select p.id, p.name from team.person p
         where p.team_id = @team and p.removed_at is null and p.support_person_id is null
@@ -750,7 +806,8 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<MemberInvitation, None> InviteMember = Statement<MemberInvitation, None>.Of(
+    internal static readonly Statement<MemberInvitation, None> InviteMember = Statement<MemberInvitation, None>.Write(
+        Security.Critical,
         """
         insert into team.invitation (team_id, id, email, role, person_id, invited_by, token_hash, expires_at, scoped, guardian_consent_at)
         select @team, @Id, @Email, @Role, @Person, @InvitedBy, @TokenHash, @ExpiresAt, @Scoped, case when @GuardianConsent then now() end
@@ -758,14 +815,15 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<InvitationAudit, None> AuditInvitation = Statement<InvitationAudit, None>.Of(
+    internal static readonly Statement<InvitationAudit, None> AuditInvitation = Statement<InvitationAudit, None>.Write(
+        Security.Ordinary,
         $"""
         insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail)
         values (@team, @Id, @Person, '{Actor.PersonKind}', 'invitation made', @Invitation, 'invitation', @Detail)
         """
     );
 
-    internal static readonly Statement<PersonOf, NamesRow> NamesOf = Statement<PersonOf, NamesRow>.Of(
+    internal static readonly Statement<PersonOf, NamesRow> NamesOf = Statement<PersonOf, NamesRow>.Read(
         """
         select o.name as team_name, p.name as person_name
         from team.person p
@@ -774,11 +832,11 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<PassFreshness, Taken> PassIsFresh = Statement<PassFreshness, Taken>.Of(
+    internal static readonly Statement<PassFreshness, Taken> PassIsFresh = Statement<PassFreshness, Taken>.Read(
         "select exists (select from account.page_pass where pass_hash = @PassHash and expires_at - now() > @LeftSeconds * interval '1 second') as is_taken"
     );
 
-    internal static readonly Statement<TeamAt, UploadDeviceRow> ListUploadDevices = Statement<TeamAt, UploadDeviceRow>.Of(
+    internal static readonly Statement<TeamAt, UploadDeviceRow> ListUploadDevices = Statement<TeamAt, UploadDeviceRow>.Read(
         """
         select id, name, created_at, last_seen_at
         from team.device
@@ -787,7 +845,8 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<NewUploadDevice, None> ApproveUploadDevice = Statement<NewUploadDevice, None>.Of(
+    internal static readonly Statement<NewUploadDevice, None> ApproveUploadDevice = Statement<NewUploadDevice, None>.Write(
+        Security.Ordinary,
         """
         insert into team.device (team_id, id, membership_id, token_hash, name)
         values (@team, @Id, @Membership, @TokenHash, @Name)
@@ -795,64 +854,71 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<UploadDeviceAt, None> RevokeUploadDevice = Statement<UploadDeviceAt, None>.Of(
+    internal static readonly Statement<UploadDeviceAt, None> RevokeUploadDevice = Statement<UploadDeviceAt, None>.Write(
+        Security.Ordinary,
         """
         update team.device set revoked_at = now()
         where team_id = @team and id = @Id and revoked_at is null
         """
     );
 
-    internal static readonly Statement<UploadDeviceAudit, None> AuditUploadDevice = Statement<UploadDeviceAudit, None>.Of(
+    internal static readonly Statement<UploadDeviceAudit, None> AuditUploadDevice = Statement<UploadDeviceAudit, None>.Write(
+        Security.Ordinary,
         $"""
         insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail)
         values (@team, @Id, @Person, '{Actor.PersonKind}', @Action, @Device, 'device', @Detail)
         """
     );
 
-    internal static readonly Statement<AccountId, None> DeleteSignInUsesOfAccount = Statement<AccountId, None>.Of(
+    internal static readonly Statement<AccountId, None> DeleteSignInUsesOfAccount = Statement<AccountId, None>.Write(
+        Security.Ordinary,
         "delete from account.sign_in_use where sign_in_id in (select id from account.sign_in where user_id = @Id)"
     );
 
-    internal static readonly Statement<AccountId, RowId> HoldPasskeysOfAccount = Statement<AccountId, RowId>.Of(
+    internal static readonly Statement<AccountId, RowId> HoldPasskeysOfAccount = Statement<AccountId, RowId>.Read(
         "select id from account.credential where user_id = @Id order by id for update"
     );
 
-    internal static readonly Statement<AccountRevocationAudit, None> AuditRevocationByAccount = Statement<AccountRevocationAudit, None>.Of(
+    internal static readonly Statement<AccountRevocationAudit, None> AuditRevocationByAccount = Statement<AccountRevocationAudit, None>.Write(
+        Security.Ordinary,
         $"""
         insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail)
         values (@team, @Id, @User, '{Actor.UserKind}', 'invitation revoked', @Invitation, 'invitation', @Detail)
         """
     );
 
-    internal static readonly Statement<AccountId, None> DeleteAccount = Statement<AccountId, None>.Of(
+    internal static readonly Statement<AccountId, None> DeleteAccount = Statement<AccountId, None>.Write(
+        Security.Critical,
         "delete from account.user_account where id = @Id"
     );
 
     internal const string NewPasskeyKind = "new passkey";
 
-    internal static readonly Statement<AccountId, PasskeyListed> PasskeysOfAccount = Statement<AccountId, PasskeyListed>.Of(
+    internal static readonly Statement<AccountId, PasskeyListed> PasskeysOfAccount = Statement<AccountId, PasskeyListed>.Read(
         "select id, label, created_at, last_used_at from account.credential where user_id = @Id order by place"
     );
 
-    internal static readonly Statement<AccountId, KeptPasskey> CredentialsOfAccount = Statement<AccountId, KeptPasskey>.Of(
+    internal static readonly Statement<AccountId, KeptPasskey> CredentialsOfAccount = Statement<AccountId, KeptPasskey>.Read(
         """
         select credential_id, public_key, sign_count, is_backup_eligible, created_at
         from account.credential where user_id = @Id order by place
         """
     );
 
-    internal static readonly Statement<AccountId, Counted> PasskeysCount = Statement<AccountId, Counted>.Of(
+    internal static readonly Statement<AccountId, Counted> PasskeysCount = Statement<AccountId, Counted>.Read(
         "select count(*) as count from account.credential where user_id = @Id"
     );
 
-    internal static readonly Statement<NewPasskeyCeremony, None> BeginNewPasskey = Statement<NewPasskeyCeremony, None>.Of(
+    internal static readonly Statement<NewPasskeyCeremony, None> BeginNewPasskey = Statement<NewPasskeyCeremony, None>.Write(
+        Security.Ordinary,
         $"""
         insert into account.webauthn_ceremony (id, kind, state, user_id, expires_at)
         values (@Id, '{NewPasskeyKind}', @State, @User, @ExpiresAt)
         """
     );
 
-    internal static readonly Statement<CeremonyOf, SpentAssertion> SpendNewPasskeyCeremony = Statement<CeremonyOf, SpentAssertion>.Of(
+    internal static readonly Statement<CeremonyOf, SpentAssertion> SpendNewPasskeyCeremony = Statement<CeremonyOf, SpentAssertion>.Write(
+        Security.Ordinary,
         $"""
         update account.webauthn_ceremony set used_at = now()
         where id = @Ceremony and kind = '{NewPasskeyKind}' and user_id = @User
@@ -861,7 +927,8 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<NewPasskey, PlaceRow> AddPasskey = Statement<NewPasskey, PlaceRow>.Of(
+    internal static readonly Statement<NewPasskey, PlaceRow> AddPasskey = Statement<NewPasskey, PlaceRow>.Write(
+        Security.Critical,
         """
         insert into account.credential (id, user_id, place, label, credential_id, public_key, sign_count, is_backup_eligible, transports)
         select @Id, @User, min(free.place), @Label, @CredentialId, @PublicKey, @SignCount, @IsBackupEligible, @Transports
@@ -873,24 +940,29 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<PasskeyName, RowId> RenamePasskey = Statement<PasskeyName, RowId>.Of(
+    internal static readonly Statement<PasskeyName, RowId> RenamePasskey = Statement<PasskeyName, RowId>.Write(
+        Security.Ordinary,
         "update account.credential set label = @Label where id = @Passkey and user_id = @User returning id"
     );
 
-    internal static readonly Statement<PasskeyOf, RowId> RemovePasskey = Statement<PasskeyOf, RowId>.Of(
+    internal static readonly Statement<PasskeyOf, RowId> RemovePasskey = Statement<PasskeyOf, RowId>.Write(
+        Security.Critical,
         "delete from account.credential where id = @Passkey and user_id = @User returning id"
     );
 
-    internal static readonly Statement<SecurityEvent, None> RecordPasskeyAdded = Statement<SecurityEvent, None>.Of(
+    internal static readonly Statement<SecurityEvent, None> RecordPasskeyAdded = Statement<SecurityEvent, None>.Write(
+        Security.Ordinary,
         "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'passkey added', @Detail)"
     );
 
-    internal static readonly Statement<SecurityEvent, None> RecordPasskeyRemoved = Statement<SecurityEvent, None>.Of(
+    internal static readonly Statement<SecurityEvent, None> RecordPasskeyRemoved = Statement<SecurityEvent, None>.Write(
+        Security.Ordinary,
         "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'passkey removed', @Detail)"
     );
 
     internal static readonly MembershipWrite<OwnerChange> DemoteOwner = new(
-        Statement<OwnerChange, None>.Of(
+        Statement<OwnerChange, None>.Write(
+            Security.Critical,
             """
             update team.membership set role = 'admin'
             where team_id = @team and id = @Id and user_id = @User and role = 'owner'
@@ -905,7 +977,8 @@ internal static class SignInSql
     // and carries no guardian's consent (0006), so both are cleared in the same update. The trigger writes the
     // audit row, naming who acts.
     internal static readonly MembershipWrite<HeirOfAge> PromoteToOwner = new(
-        Statement<HeirOfAge, None>.Of(
+        Statement<HeirOfAge, None>.Write(
+            Security.Critical,
             """
             update team.membership m
             set role = 'owner', scoped = false, guardian_consent_at = null, guardian_consent_by = null
@@ -920,11 +993,12 @@ internal static class SignInSql
         )
     );
 
-    internal static readonly Statement<SecurityEvent, None> RecordHandOver = Statement<SecurityEvent, None>.Of(
+    internal static readonly Statement<SecurityEvent, None> RecordHandOver = Statement<SecurityEvent, None>.Write(
+        Security.Ordinary,
         "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'team handed over', @Detail)"
     );
 
-    internal static readonly Statement<None, SupportPersonRow> SupportPeople = Statement<None, SupportPersonRow>.Of(
+    internal static readonly Statement<None, SupportPersonRow> SupportPeople = Statement<None, SupportPersonRow>.Read(
         """
         select s.id, s.name from operator.support_person s
         join account.user_account u on u.id = s.user_id
@@ -933,15 +1007,15 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<SupportPersonId, SupportPersonOfRow> SupportPerson = Statement<SupportPersonId, SupportPersonOfRow>.Of(
+    internal static readonly Statement<SupportPersonId, SupportPersonOfRow> SupportPerson = Statement<SupportPersonId, SupportPersonOfRow>.Read(
         "select user_id, name from operator.support_person where id = @Id and removed_at is null"
     );
 
-    internal static readonly Statement<SupportPersonOf, SupportPersonOfRow> HoldSupportPerson = Statement<SupportPersonOf, SupportPersonOfRow>.Of(
+    internal static readonly Statement<SupportPersonOf, SupportPersonOfRow> HoldSupportPerson = Statement<SupportPersonOf, SupportPersonOfRow>.Read(
         "select user_id, name from operator.support_person where id = @Id and user_id = @User and removed_at is null for share"
     );
 
-    internal static readonly Statement<MemberAt, AccountMembershipRow> MembershipOfAccountInTeam = Statement<MemberAt, AccountMembershipRow>.Of(
+    internal static readonly Statement<MemberAt, AccountMembershipRow> MembershipOfAccountInTeam = Statement<MemberAt, AccountMembershipRow>.Read(
         """
         select m.id, m.support_reason is not null and m.ends_at <= now() as is_ended_support
         from team.membership m
@@ -950,7 +1024,7 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<SupportPersonAt, TeamPersonRow> SupportTeamPerson = Statement<SupportPersonAt, TeamPersonRow>.Of(
+    internal static readonly Statement<SupportPersonAt, TeamPersonRow> SupportTeamPerson = Statement<SupportPersonAt, TeamPersonRow>.Read(
         """
         select p.id from team.person p
         where p.team_id = @team and p.support_person_id = @SupportPerson and p.removed_at is null
@@ -961,12 +1035,14 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<NewSupportTeamPerson, None> MakeSupportTeamPerson = Statement<NewSupportTeamPerson, None>.Of(
+    internal static readonly Statement<NewSupportTeamPerson, None> MakeSupportTeamPerson = Statement<NewSupportTeamPerson, None>.Write(
+        Security.Ordinary,
         "insert into team.person (team_id, id, name, support_person_id) values (@team, @Id, @Name, @SupportPerson)"
     );
 
     internal static readonly MembershipWrite<MembershipGoneOf> DeleteEndedSupportMembership = new(
-        Statement<MembershipGoneOf, None>.Of(
+        Statement<MembershipGoneOf, None>.Write(
+            Security.Critical,
             """
             delete from team.membership
             where team_id = @team and id = @Membership and user_id = @User and support_reason is not null and ends_at <= now()
@@ -980,7 +1056,8 @@ internal static class SignInSql
     // stable, as it reads the session's time zone). The trigger writes its audit row, naming who acts, with the
     // reason and the end.
     internal static readonly MembershipWrite<NewSupportMembership> InsertSupportMembership = new(
-        Statement<NewSupportMembership, None>.Of(
+        Statement<NewSupportMembership, None>.Write(
+            Security.Critical,
             """
             insert into team.membership (team_id, id, person_id, user_id, role, scoped, support_reason, ends_at)
             values (@team, @Id, @Person, @User, 'viewer', false, @Reason, (now() at time zone 'UTC' + make_interval(hours => @Hours)) at time zone 'UTC')
@@ -988,31 +1065,34 @@ internal static class SignInSql
         )
     );
 
-    internal static readonly Statement<MembershipOf, EndsRow> MembershipEnds = Statement<MembershipOf, EndsRow>.Of(
+    internal static readonly Statement<MembershipOf, EndsRow> MembershipEnds = Statement<MembershipOf, EndsRow>.Read(
         "select ends_at from team.membership where team_id = @team and id = @Membership"
     );
 
-    internal static readonly Statement<SecurityEvent, None> RecordSupportGranted = Statement<SecurityEvent, None>.Of(
+    internal static readonly Statement<SecurityEvent, None> RecordSupportGranted = Statement<SecurityEvent, None>.Write(
+        Security.Ordinary,
         "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'let in as support', @Detail)"
     );
 
-    internal static readonly Statement<AccountId, Taken> OnSupportList = Statement<AccountId, Taken>.Of(
+    internal static readonly Statement<AccountId, Taken> OnSupportList = Statement<AccountId, Taken>.Read(
         "select exists (select from operator.support_person where user_id = @Id and removed_at is null) as is_taken"
     );
 
-    internal static readonly Statement<NewSupportPerson, None> AddSupportPerson = Statement<NewSupportPerson, None>.Of(
+    internal static readonly Statement<NewSupportPerson, None> AddSupportPerson = Statement<NewSupportPerson, None>.Write(
+        Security.Critical,
         "insert into operator.support_person (id, user_id, name) values (@Id, @User, @Name)"
     );
 
-    internal static readonly Statement<SupportPersonId, SupportPersonOfRow> HoldSupportPersonWhole = Statement<SupportPersonId, SupportPersonOfRow>.Of(
+    internal static readonly Statement<SupportPersonId, SupportPersonOfRow> HoldSupportPersonWhole = Statement<SupportPersonId, SupportPersonOfRow>.Read(
         "select user_id, name from operator.support_person where id = @Id and removed_at is null for update"
     );
 
-    internal static readonly Statement<SupportPersonId, None> RemoveSupportPerson = Statement<SupportPersonId, None>.Of(
+    internal static readonly Statement<SupportPersonId, None> RemoveSupportPerson = Statement<SupportPersonId, None>.Write(
+        Security.Critical,
         "update operator.support_person set removed_at = now() where id = @Id and removed_at is null"
     );
 
-    internal static readonly Statement<None, SupportListRow> SupportList = Statement<None, SupportListRow>.Of(
+    internal static readonly Statement<None, SupportListRow> SupportList = Statement<None, SupportListRow>.Read(
         """
         select s.id, s.name, s.added_at, s.removed_at, exists (select from account.user_account u where u.id = s.user_id) as has_account
         from operator.support_person s
@@ -1021,7 +1101,8 @@ internal static class SignInSql
     );
 
     internal static readonly MembershipWrite<MembershipGoneOf> EndSupportMembership = new(
-        Statement<MembershipGoneOf, None>.Of(
+        Statement<MembershipGoneOf, None>.Write(
+            Security.Critical,
             """
             delete from team.membership
             where team_id = @team and id = @Membership and user_id = @User and support_reason is not null
@@ -1029,19 +1110,20 @@ internal static class SignInSql
         )
     );
 
-    internal static readonly Statement<SecurityEvent, None> RecordSupportEnded = Statement<SecurityEvent, None>.Of(
+    internal static readonly Statement<SecurityEvent, None> RecordSupportEnded = Statement<SecurityEvent, None>.Write(
+        Security.Ordinary,
         "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'support ended', @Detail)"
     );
 
-    internal static readonly Statement<TeamAt, RegisteredTeamRow> TeamInRegistry = Statement<TeamAt, RegisteredTeamRow>.Of(
+    internal static readonly Statement<TeamAt, RegisteredTeamRow> TeamInRegistry = Statement<TeamAt, RegisteredTeamRow>.Read(
         "select name, status from operator.team where id = @team"
     );
 
-    internal static readonly Statement<TeamAt, RegisteredTeamRow> HoldTeamInRegistry = Statement<TeamAt, RegisteredTeamRow>.Of(
+    internal static readonly Statement<TeamAt, RegisteredTeamRow> HoldTeamInRegistry = Statement<TeamAt, RegisteredTeamRow>.Read(
         "select name, status from operator.team where id = @team for share"
     );
 
-    internal static readonly Statement<MemberAt, OperatorMembershipRow> OperatorMembershipOfAccountInTeam = Statement<MemberAt, OperatorMembershipRow>.Of(
+    internal static readonly Statement<MemberAt, OperatorMembershipRow> OperatorMembershipOfAccountInTeam = Statement<MemberAt, OperatorMembershipRow>.Read(
         """
         select m.id, m.by_operator, m.ends_at is null or m.ends_at > now() as is_live
         from team.membership m
@@ -1050,7 +1132,7 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<TeamAt, NoticeRecipientRow> BreakGlassRecipients = Statement<TeamAt, NoticeRecipientRow>.Of(
+    internal static readonly Statement<TeamAt, NoticeRecipientRow> BreakGlassRecipients = Statement<TeamAt, NoticeRecipientRow>.Read(
         """
         select u.id as user_id, u.email
         from team.membership m
@@ -1066,7 +1148,8 @@ internal static class SignInSql
     // which the table's check holds to 72 hours. The trigger writes its audit row, "by the operator", with the
     // reason and the end.
     internal static readonly MembershipWrite<NewSupportMembership> InsertOperatorMembership = new(
-        Statement<NewSupportMembership, None>.Of(
+        Statement<NewSupportMembership, None>.Write(
+            Security.Critical,
             """
             insert into team.membership (team_id, id, person_id, user_id, role, scoped, support_reason, by_operator, ends_at)
             values (@team, @Id, @Person, @User, 'viewer', false, @Reason, true, (now() at time zone 'UTC' + make_interval(hours => @Hours)) at time zone 'UTC')
@@ -1074,16 +1157,19 @@ internal static class SignInSql
         )
     );
 
-    internal static readonly Statement<SecurityEvent, None> RecordBreakGlassOpened = Statement<SecurityEvent, None>.Of(
+    internal static readonly Statement<SecurityEvent, None> RecordBreakGlassOpened = Statement<SecurityEvent, None>.Write(
+        Security.Ordinary,
         "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'let in by the operator', @Detail)"
     );
 
-    internal static readonly Statement<SecurityEvent, None> RecordBreakGlassTold = Statement<SecurityEvent, None>.Of(
+    internal static readonly Statement<SecurityEvent, None> RecordBreakGlassTold = Statement<SecurityEvent, None>.Write(
+        Security.Ordinary,
         "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'told of a break-glass', @Detail)"
     );
 
     internal static readonly MembershipWrite<MembershipGoneOf> EndOperatorMembership = new(
-        Statement<MembershipGoneOf, None>.Of(
+        Statement<MembershipGoneOf, None>.Write(
+            Security.Critical,
             """
             delete from team.membership
             where team_id = @team and id = @Membership and user_id = @User and by_operator
@@ -1091,16 +1177,16 @@ internal static class SignInSql
         )
     );
 
-    internal static readonly Statement<AccountId, Taken> AccountExists = Statement<AccountId, Taken>.Of(
+    internal static readonly Statement<AccountId, Taken> AccountExists = Statement<AccountId, Taken>.Read(
         "select exists (select from account.user_account where id = @Id) as is_taken"
     );
 
     internal static readonly Statement<CredentialKey, CredentialOwner> AccountOfCredential = Statement<
         CredentialKey,
         CredentialOwner
-    >.Of("select user_id from account.credential where credential_id = @CredentialId");
+    >.Read("select user_id from account.credential where credential_id = @CredentialId");
 
-    internal static readonly Statement<PasskeyKey, StoredPasskey> PasskeyOfAccount = Statement<PasskeyKey, StoredPasskey>.Of(
+    internal static readonly Statement<PasskeyKey, StoredPasskey> PasskeyOfAccount = Statement<PasskeyKey, StoredPasskey>.Read(
         """
         select public_key, sign_count, is_backup_eligible, created_at
         from account.credential where user_id = @Account and credential_id = @CredentialId
@@ -1113,38 +1199,42 @@ internal static class SignInSql
     // allows, and each statement that makes one finds the team as the move needs it or changes
     // nothing.
 
-    internal static readonly Statement<TeamAt, RegistryHold> HoldRegistryRow = Statement<TeamAt, RegistryHold>.Of(
+    internal static readonly Statement<TeamAt, RegistryHold> HoldRegistryRow = Statement<TeamAt, RegistryHold>.Read(
         "select name, status, coalesce(purge_after > now(), false) as is_restorable from operator.team where id = @team for update"
     );
 
-    internal static readonly Statement<TeamAt, Taken> ShareRegistryRow = Statement<TeamAt, Taken>.Of(
+    internal static readonly Statement<TeamAt, Taken> ShareRegistryRow = Statement<TeamAt, Taken>.Read(
         "select status = 'active' as is_taken from operator.team where id = @team for share"
     );
 
-    internal static readonly Statement<MemberAt, RowId> HoldOwnerOfMarkedTeam = Statement<MemberAt, RowId>.Of(
+    internal static readonly Statement<MemberAt, RowId> HoldOwnerOfMarkedTeam = Statement<MemberAt, RowId>.Read(
         "select id from team.membership where team_id = @team and user_id = @User and role = 'owner' for share"
     );
 
-    internal static readonly Statement<TeamAt, None> RestoreTeam = Statement<TeamAt, None>.Of(
+    internal static readonly Statement<TeamAt, None> RestoreTeam = Statement<TeamAt, None>.Write(
+        Security.Critical,
         """
         update operator.team set status = 'active', deleted_at = null, purge_after = null, deleted_by = null
         where id = @team and status = 'deleted' and purge_after > now()
         """
     );
 
-    internal static readonly Statement<TeamAt, None> PurgeTeamNow = Statement<TeamAt, None>.Of(
+    internal static readonly Statement<TeamAt, None> PurgeTeamNow = Statement<TeamAt, None>.Write(
+        Security.Critical,
         "update operator.team set purge_after = now() where id = @team and status = 'deleted' and purge_after > now()"
     );
 
-    internal static readonly Statement<SecurityEvent, None> RecordTeamRestored = Statement<SecurityEvent, None>.Of(
+    internal static readonly Statement<SecurityEvent, None> RecordTeamRestored = Statement<SecurityEvent, None>.Write(
+        Security.Ordinary,
         "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'team restored', @Detail)"
     );
 
-    internal static readonly Statement<SecurityEvent, None> RecordTeamPurgeNow = Statement<SecurityEvent, None>.Of(
+    internal static readonly Statement<SecurityEvent, None> RecordTeamPurgeNow = Statement<SecurityEvent, None>.Write(
+        Security.Ordinary,
         "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'team to be purged', @Detail)"
     );
 
-    internal static readonly Statement<InvitationAt, Taken> InvitationOfMarkedTeam = Statement<InvitationAt, Taken>.Of(
+    internal static readonly Statement<InvitationAt, Taken> InvitationOfMarkedTeam = Statement<InvitationAt, Taken>.Read(
         """
         select exists (
             select from team.invitation i
@@ -1155,7 +1245,7 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<None, ActionWaiting> TakeAction = Statement<None, ActionWaiting>.Of(
+    internal static readonly Statement<None, ActionWaiting> TakeAction = Statement<None, ActionWaiting>.Read(
         """
         select a.id, a.kind, a.name, a.team_id, a.support_person_id, a.reason, a.hours, d.email, d.owner_name,
             clock_timestamp() - coalesce(a.iap_approved_at, a.approved_at) <= interval '1 hour' as is_fresh,
@@ -1174,15 +1264,18 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<ActionStart, None> StartAction = Statement<ActionStart, None>.Of(
+    internal static readonly Statement<ActionStart, None> StartAction = Statement<ActionStart, None>.Write(
+        Security.Ordinary,
         "update operator.operator_action set execution = @Execution, started_at = clock_timestamp() where id = @Action and started_at is null"
     );
 
-    internal static readonly Statement<ActionEnd, None> EndAction = Statement<ActionEnd, None>.Of(
+    internal static readonly Statement<ActionEnd, None> EndAction = Statement<ActionEnd, None>.Write(
+        Security.Critical,
         "update operator.operator_action set ended_at = clock_timestamp(), outcome = @Outcome where id = @Action and started_at is not null and ended_at is null"
     );
 
-    internal static readonly Statement<ActionKey, None> ClearActionAddress = Statement<ActionKey, None>.Of(
+    internal static readonly Statement<ActionKey, None> ClearActionAddress = Statement<ActionKey, None>.Write(
+        Security.Ordinary,
         "delete from operator.operator_action_address where action_id = @Action"
     );
 }

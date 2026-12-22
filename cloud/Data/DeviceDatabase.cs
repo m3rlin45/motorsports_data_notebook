@@ -13,32 +13,32 @@ public sealed class DeviceDatabase(MainDatabase database)
 
     public Task<DeviceGrant?> ContactAsync(byte[] hash, CancellationToken cancel) =>
         database.InTransactionAsync(Role, transaction => AdmitAsync(transaction, () =>
-            transaction.WayInAsync<DeviceGrant>("select * from guard.device_contact(@Hash)", new { Hash = hash })), cancel);
+            transaction.WayInWriteAsync<DeviceGrant>(Security.Ordinary, "select * from guard.device_contact(@Hash)", new { Hash = hash })), cancel);
 
     public Task<DeviceTransfer?> ReserveAsync(byte[] hash, Guid device, string sha256, long size, string name, long modifiedMs, long quota, CancellationToken cancel) =>
         database.InTransactionAsync(Role, transaction => AdmitAsync(transaction, () =>
-            transaction.WayInAsync<DeviceTransfer>(
-                "select * from guard.device_reserve(@Hash, @Device, @Id, @Sha256, @Size, @Name, @ModifiedMs, @Quota)",
+            transaction.WayInWriteAsync<DeviceTransfer>(
+                Security.Ordinary, "select * from guard.device_reserve(@Hash, @Device, @Id, @Sha256, @Size, @Name, @ModifiedMs, @Quota)",
                 new { Hash = hash, Device = device, Id = Guid.CreateVersion7(), Sha256 = sha256, Size = size, Name = name, ModifiedMs = modifiedMs, Quota = quota })), cancel);
 
     public Task<DeviceTransfer?> AttachAsync(byte[] hash, Guid device, Guid id, string url, CancellationToken cancel) =>
         database.InTransactionAsync(Role, transaction => AdmitAsync(transaction, () =>
-            transaction.WayInAsync<DeviceTransfer>("select * from guard.device_attach(@Hash, @Device, @Id, @Url)",
+            transaction.WayInWriteAsync<DeviceTransfer>(Security.Ordinary, "select * from guard.device_attach(@Hash, @Device, @Id, @Url)",
                 new { Hash = hash, Device = device, Id = id, Url = url })), cancel);
 
     public Task<DeviceTransfer?> ReadAsync(byte[] hash, Guid device, Guid id, CancellationToken cancel) =>
         database.InTransactionAsync(Role, transaction => AdmitAsync(transaction, () =>
-            transaction.WayInAsync<DeviceTransfer>("select * from guard.device_lookup(@Hash, @Device, @Id)",
+            transaction.WayInWriteAsync<DeviceTransfer>(Security.Ordinary, "select * from guard.device_lookup(@Hash, @Device, @Id)",
                 new { Hash = hash, Device = device, Id = id })), cancel);
 
     public Task<DeviceTransfer?> StoreAsync(byte[] hash, Guid device, Guid id, CancellationToken cancel) =>
         database.InTransactionAsync(Role, transaction => AdmitAsync(transaction, () =>
-            transaction.WayInAsync<DeviceTransfer>("select * from guard.device_store(@Hash, @Device, @Id)",
+            transaction.WayInWriteAsync<DeviceTransfer>(Security.Ordinary, "select * from guard.device_store(@Hash, @Device, @Id)",
                 new { Hash = hash, Device = device, Id = id })), cancel);
 
     public Task<DeviceTransfer?> CloseAsync(byte[] hash, Guid device, Guid id, CancellationToken cancel) =>
         database.InTransactionAsync(Role, transaction => AdmitAsync(transaction, () =>
-            transaction.WayInAsync<DeviceTransfer>("select * from guard.device_close(@Hash, @Device, @Id)",
+            transaction.WayInWriteAsync<DeviceTransfer>(Security.Ordinary, "select * from guard.device_close(@Hash, @Device, @Id)",
                 new { Hash = hash, Device = device, Id = id })), cancel);
 
     private static async Task<T?> AdmitAsync<T>(Transaction transaction, Func<Task<T>> work) where T : class

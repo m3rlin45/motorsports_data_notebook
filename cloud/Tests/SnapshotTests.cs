@@ -1,3 +1,5 @@
+using InfernoCloud.Data;
+
 namespace InfernoCloud.Tests;
 
 // Compare against a database migrated from empty. `just cloud-snapshot` rewrites the expected files.
@@ -27,8 +29,8 @@ public sealed class SnapshotTests(TestCluster cluster)
 
         var fresh = await Snapshot.StatementsAsync(database, statements, Cancel);
 
-        static string Key(string name, string file, string text, IEnumerable<(string Name, string Type)> arguments) =>
-            $"{name} | {file} | {string.Join(", ", arguments.Select(argument => $"{argument.Name} {argument.Type}").Order(StringComparer.Ordinal))} | {text}";
+        static string Key(string name, string file, string text, Security? classification, IEnumerable<(string Name, string Type)> arguments) =>
+            $"{name} | {file} | {classification} | {string.Join(", ", arguments.Select(argument => $"{argument.Name} {argument.Type}").Order(StringComparer.Ordinal))} | {text}";
         Assert.Equal(
             statements
                 .Select(found =>
@@ -36,11 +38,12 @@ public sealed class SnapshotTests(TestCluster cluster)
                         found.Name,
                         found.File.Replace('\\', '/'),
                         found.Text,
+                        found.Classification,
                         StatementCheck.ArgumentsOf(found).Select(argument => (argument.Name, StatementCheck.SentAs[argument.Type]))
                     )
                 )
                 .Order(StringComparer.Ordinal),
-            Snapshot.ReadStatements(fresh).Select(held => Key(held.Name, held.File, held.Text, held.Arguments)).Order(StringComparer.Ordinal)
+            Snapshot.ReadStatements(fresh).Select(held => Key(held.Name, held.File, held.Text, held.Classification, held.Arguments)).Order(StringComparer.Ordinal)
         );
         Hold(Snapshot.StatementsFile, fresh);
     }

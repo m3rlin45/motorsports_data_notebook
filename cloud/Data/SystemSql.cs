@@ -44,7 +44,8 @@ namespace InfernoCloud.Data;
 internal static class SystemSql
 {
 
-    internal static readonly Statement<None, SweptRow> SweepCeremony = Statement<None, SweptRow>.Of(
+    internal static readonly Statement<None, SweptRow> SweepCeremony = Statement<None, SweptRow>.Write(
+        Security.Ordinary,
         """
         with picked as (
             select id from account.webauthn_ceremony
@@ -61,7 +62,8 @@ internal static class SystemSql
         """
     );
 
-    internal static readonly Statement<None, SweptRow> SweepPass = Statement<None, SweptRow>.Of(
+    internal static readonly Statement<None, SweptRow> SweepPass = Statement<None, SweptRow>.Write(
+        Security.Ordinary,
         """
         with picked as (
             select id from account.page_pass
@@ -78,7 +80,8 @@ internal static class SystemSql
         """
     );
 
-    internal static readonly Statement<None, SweptRow> SweepCode = Statement<None, SweptRow>.Of(
+    internal static readonly Statement<None, SweptRow> SweepCode = Statement<None, SweptRow>.Write(
+        Security.Ordinary,
         """
         with picked as (
             select id from account.auth_code
@@ -95,7 +98,8 @@ internal static class SystemSql
         """
     );
 
-    internal static readonly Statement<None, SweptRow> SweepRecovery = Statement<None, SweptRow>.Of(
+    internal static readonly Statement<None, SweptRow> SweepRecovery = Statement<None, SweptRow>.Write(
+        Security.Ordinary,
         """
         with picked as (
             select id from account.recovery
@@ -114,7 +118,8 @@ internal static class SystemSql
         """
     );
 
-    internal static readonly Statement<None, SweptRow> SweepAddressChange = Statement<None, SweptRow>.Of(
+    internal static readonly Statement<None, SweptRow> SweepAddressChange = Statement<None, SweptRow>.Write(
+        Security.Ordinary,
         """
         with picked as (
             select id from account.address_change
@@ -142,7 +147,8 @@ internal static class SystemSql
     // age. Its last use, which has no key to it, goes by the next kind in the same run: deleted here too, the
     // statement would hold the sign-in and then wait for the use, where an account's deletion holds the uses and
     // then waits for the sign-ins.
-    internal static readonly Statement<None, SweptRow> SweepSignIn = Statement<None, SweptRow>.Of(
+    internal static readonly Statement<None, SweptRow> SweepSignIn = Statement<None, SweptRow>.Write(
+        Security.Ordinary,
         $"""
         with picked as (
             select id from account.sign_in
@@ -164,7 +170,8 @@ internal static class SystemSql
     // cascade. A sign-in and its use are made in one transaction, and an account's deletion deletes its sign-ins'
     // uses before the sign-ins; this finds what anything else leaves, the sweep's own sign-ins ended over 30 days
     // ago among them, in the same run. A sign-in once gone does not come back.
-    internal static readonly Statement<None, SweptRow> SweepSignInUse = Statement<None, SweptRow>.Of(
+    internal static readonly Statement<None, SweptRow> SweepSignInUse = Statement<None, SweptRow>.Write(
+        Security.Ordinary,
         """
         with picked as (
             select u.sign_in_id from account.sign_in_use u
@@ -181,7 +188,7 @@ internal static class SystemSql
         """
     );
 
-    internal static readonly Statement<TeamAfter, RegistryTeam> NextTeam = Statement<TeamAfter, RegistryTeam>.Of(
+    internal static readonly Statement<TeamAfter, RegistryTeam> NextTeam = Statement<TeamAfter, RegistryTeam>.Read(
         "select id from operator.team where id > @After order by id limit 1"
     );
 
@@ -196,7 +203,8 @@ internal static class SystemSql
     // the address itself) by either. It answers how many it cleared. A team makes at most ten invitations a day
     // (Invitations.cs), so what one update holds is at most what that allows since the last run, and at the first
     // run since invitations began.
-    internal static readonly Statement<None, None> ClearInvitationAddresses = Statement<None, None>.Of(
+    internal static readonly Statement<None, None> ClearInvitationAddresses = Statement<None, None>.Write(
+        Security.Ordinary,
         """
         update team.invitation set email = null
         where team_id = @team and accepted_at is null
@@ -204,7 +212,8 @@ internal static class SystemSql
         """
     );
 
-    internal static readonly Statement<AtMost, None> DeleteAgedAuditEntries = Statement<AtMost, None>.Of(
+    internal static readonly Statement<AtMost, None> DeleteAgedAuditEntries = Statement<AtMost, None>.Write(
+        Security.Ordinary,
         """
         delete from team.audit_outbox
         where team_id = @team and now() - at > interval '180 days'
