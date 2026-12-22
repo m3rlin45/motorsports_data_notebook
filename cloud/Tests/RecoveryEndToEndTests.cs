@@ -5,24 +5,27 @@ using System.Text;
 using System.Text.Json;
 using InfernoCloud.Data;
 using InfernoCloud.SignIn;
+using Npgsql;
 
 namespace InfernoCloud.Tests;
 
 [Collection(DatabaseCollection.Name)]
 public sealed class RecoveryEndToEndTests(TestCluster cluster)
 {
+    private const string Restored = "recovery_end_to_end";
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
     private sealed record Member(Guid Team, Guid Account, SoftAuthenticator Key);
 
     [Fact]
-    public async Task ProtectedWritesRequireIndependentIntentAndConfirmation()
+    public async Task SourceLossRecoversTheRealWritersObjectsAndKeepsRevokedAccessClosed()
     {
         await World.DeployAsync(cluster, Cancel);
         await using var storage = await LocalRecoveryStorage.StartAsync(Cancel);
+        using var recovery = new LocalRecoveryCommands(cluster, storage.Reader(), LocalRecoveryStorage.Bucket);
 
-        // Establish the fixture through the sign-in service, with each owner also a
-        // driver of the other's team. Obtain real sessions before enabling protection.
+        // Establish the pre-cutover fixture through the sign-in service, with each owner
+        // also a driver of the other's team. Obtain real sessions before taking the backup.
         var alphaInvite = await MakeTeamAsync("alpha");
         var bravoInvite = await MakeTeamAsync("bravo");
         Member alpha, bravo;
@@ -45,8 +48,8 @@ public sealed class RecoveryEndToEndTests(TestCluster cluster)
             await AssertAccessAsync(web, alphaDriver, bravo.Team, "driver");
         }
 
-        // Backfill through the production writer, including intent and confirmation
-        // for each operation that committed before enabling independent protection.
+        // Backfill through the production writer and seal the original source while all
+        // other database clients are closed. Capture a backup after this verified cutover.
         await using (var database = ProtectedDatabase(storage))
             Assert.True(await database.DrainSecurityLedgerAsync(Cancel, backfill: true));
         var baselineSource = storage.Uploaded(LocalRecoveryStorage.SourceBucket);
@@ -62,36 +65,72 @@ public sealed class RecoveryEndToEndTests(TestCluster cluster)
             Assert.Equal(contents, confirmation.Value);
         }
 
-        await using (var site = new SignInSite(cluster, database: ProtectedDatabase(storage)))
-        await using (var web = new WebSite(cluster, WebSite.Calling(site), database: cluster.Service(TestCluster.Logins.Server, pool: 1)))
+        await recovery.CutoverAsync(Cancel);
+        await SnapshotAsync();
+        var backupAt = DateTimeOffset.UtcNow;
+
+        try
         {
-            var alphaPass = await TeamPassAsync(site, alpha, alpha.Team);
-            storage.RejectIntents = true;
-            var refused = await RemoveAsync(site, alphaPass, bravoInAlpha);
-            Assert.Equal((HttpStatusCode.ServiceUnavailable, """{"error":"protection-not-applied"}"""), (refused.Status, refused.Body));
-            await AssertAccessAsync(web, bravoDriver, alpha.Team, "driver");
-            Assert.Empty(NewUploads(storage, LocalRecoveryStorage.SourceBucket, baselineSource));
-            Assert.Empty(NewUploads(storage, LocalRecoveryStorage.Bucket, baselineVault));
+            await using (var site = new SignInSite(cluster, database: ProtectedDatabase(storage)))
+            await using (var web = new WebSite(cluster, WebSite.Calling(site), database: cluster.Service(TestCluster.Logins.Server, pool: 1)))
+            {
+                var alphaPass = await TeamPassAsync(site, alpha, alpha.Team);
+                storage.RejectIntents = true;
+                var refused = await RemoveAsync(site, alphaPass, bravoInAlpha);
+                Assert.Equal((HttpStatusCode.ServiceUnavailable, """{"error":"protection-not-applied"}"""), (refused.Status, refused.Body));
+                await AssertAccessAsync(web, bravoDriver, alpha.Team, "driver");
+                Assert.Empty(NewUploads(storage, LocalRecoveryStorage.SourceBucket, baselineSource));
+                Assert.Empty(NewUploads(storage, LocalRecoveryStorage.Bucket, baselineVault));
 
-            storage.RejectIntents = false;
-            var confirmed = await RemoveAsync(site, alphaPass, bravoInAlpha);
-            Assert.Equal((HttpStatusCode.OK, """{"removed":true}"""), (confirmed.Status, confirmed.Body));
-            Assert.Equal(HttpStatusCode.Unauthorized, (await web.ReadAsync(bravoDriver)).Status);
-            AssertUploadedRemoval(storage, baselineSource, baselineVault, bravoInAlpha, bravo.Account, alpha.Team, confirmed: true);
+                storage.RejectIntents = false;
+                var confirmed = await RemoveAsync(site, alphaPass, bravoInAlpha);
+                Assert.Equal((HttpStatusCode.OK, """{"removed":true}"""), (confirmed.Status, confirmed.Body));
+                Assert.Equal(HttpStatusCode.Unauthorized, (await web.ReadAsync(bravoDriver)).Status);
+                AssertUploadedRemoval(storage, baselineSource, baselineVault, bravoInAlpha, bravo.Account, alpha.Team, confirmed: true);
 
-            var confirmedSource = storage.Uploaded(LocalRecoveryStorage.SourceBucket);
-            var confirmedVault = storage.Uploaded(LocalRecoveryStorage.Bucket);
-            storage.RejectConfirmations = true;
-            var incomplete = await RemoveAsync(site, await TeamPassAsync(site, bravo, bravo.Team), alphaInBravo);
-            Assert.Equal((HttpStatusCode.ServiceUnavailable, """{"error":"protection-incomplete"}"""), (incomplete.Status, incomplete.Body));
-            // This transaction committed locally, but the independent bucket has only its intent.
-            Assert.Equal(HttpStatusCode.Unauthorized, (await web.ReadAsync(alphaDriver)).Status);
-            AssertUploadedRemoval(storage, confirmedSource, confirmedVault, alphaInBravo, alpha.Account, bravo.Team, confirmed: false);
-            await AssertAccessAsync(web, alphaHome, alpha.Team, "owner");
-            await AssertAccessAsync(web, bravoHome, bravo.Team, "owner");
+                var confirmedSource = storage.Uploaded(LocalRecoveryStorage.SourceBucket);
+                var confirmedVault = storage.Uploaded(LocalRecoveryStorage.Bucket);
+                storage.RejectConfirmations = true;
+                var incomplete = await RemoveAsync(site, await TeamPassAsync(site, bravo, bravo.Team), alphaInBravo);
+                Assert.Equal((HttpStatusCode.ServiceUnavailable, """{"error":"protection-incomplete"}"""), (incomplete.Status, incomplete.Body));
+                // This transaction committed locally, but the independent bucket has only its intent.
+                Assert.Equal(HttpStatusCode.Unauthorized, (await web.ReadAsync(alphaDriver)).Status);
+                AssertUploadedRemoval(storage, confirmedSource, confirmedVault, alphaInBravo, alpha.Account, bravo.Team, confirmed: false);
+                await AssertAccessAsync(web, alphaHome, alpha.Team, "owner");
+                await AssertAccessAsync(web, bravoHome, bravo.Team, "owner");
+                await AssertFreshAccessAsync(site, web, alpha, bravo.Team);
+                await AssertFreshAccessAsync(site, web, bravo, alpha.Team);
+            }
 
-            await AssertFreshAccessAsync(site, web, alpha, bravo.Team);
-            await AssertFreshAccessAsync(site, web, bravo, alpha.Team);
+            // The primary vanishes before its pending confirmation can be reconciled.
+            // The manifest and replay input come entirely from independently uploaded bytes.
+            await cluster.DropDatabaseAsync(TestCluster.Database, Cancel);
+            storage.RejectConfirmations = false;
+            await recovery.InventoryAsync(backupAt, Cancel);
+            Assert.Contains("Replay committed 1 operations (1 events); quarantined 1 unresolved attempts;", await recovery.ReplayLossAsync(Restored, Cancel));
+            Assert.Contains("Replay committed 0 operations (0 events); quarantined 1 unresolved attempts;", await recovery.ReplayLossAsync(Restored, Cancel));
+
+            await using var restoredDatabase = MainDatabase.Over(cluster.As(TestCluster.Logins.SignIn, database: Restored));
+            restoredDatabase.ConfigureSecurityLedger(storage.Writer());
+            Assert.True(await restoredDatabase.DrainSecurityLedgerAsync(Cancel));
+            await using var restored = new SignInSite(cluster, database: restoredDatabase);
+            await using var restoredWeb = new WebSite(
+                cluster,
+                WebSite.Calling(restored),
+                database: MainDatabase.Over(cluster.As(TestCluster.Logins.Server, database: Restored))
+            );
+
+            // Even surviving owners must authenticate afresh. The cross-team grants
+            // remain closed, whether their removal was confirmed or left uncertain.
+            foreach (var session in new[] { alphaHome, bravoHome, alphaDriver, bravoDriver })
+                Assert.Equal(HttpStatusCode.Unauthorized, (await restoredWeb.ReadAsync(session)).Status);
+
+            await AssertFreshAccessAsync(restored, restoredWeb, alpha, bravo.Team);
+            await AssertFreshAccessAsync(restored, restoredWeb, bravo, alpha.Team);
+        }
+        finally
+        {
+            await cluster.DropDatabaseAsync(Restored, Cancel);
         }
     }
 
@@ -219,5 +258,22 @@ public sealed class RecoveryEndToEndTests(TestCluster cluster)
         Assert.Equal("owner", only.GetProperty("role").GetString());
         Assert.Equal(HttpStatusCode.BadRequest, (await site.TeamAsync(finished.Json.GetProperty("pass").GetString()!, removedTeam)).Status);
         await AssertAccessAsync(web, await SignInAsync(site, web, member, member.Team), member.Team, "owner");
+    }
+
+    private async Task SnapshotAsync()
+    {
+        var (host, port) = cluster.Server;
+        var settings = new NpgsqlConnectionStringBuilder
+        {
+            Host = host,
+            Port = port,
+            Database = "postgres",
+            Username = await cluster.SuperuserAsync(Cancel),
+            Pooling = false,
+        };
+        await using var source = NpgsqlDataSource.Create(settings.ConnectionString);
+        await using var connection = await source.OpenConnectionAsync(Cancel);
+        await connection.RunAsync($"drop database if exists {Restored} with (force)", Cancel);
+        await connection.RunAsync($"create database {Restored} template {TestCluster.Database} owner {TestCluster.Admin}", Cancel);
     }
 }
