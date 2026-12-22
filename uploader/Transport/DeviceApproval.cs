@@ -16,10 +16,10 @@ public sealed record DeviceGrant([property: JsonRequired] Guid Id, [property: Js
     public bool Matches(DeviceGrant? contacted) => contacted is not null && Id == contacted.Id && TeamId == contacted.TeamId;
 }
 
-/// <summary>Contacts the staging upload API with a locally generated device secret.</summary>
+/// <summary>Contacts the upload API with a locally generated device secret.</summary>
 public sealed class DeviceApproval : IDisposable
 {
-    private const string Endpoint = "https://staging.inferno.racing/api/upload/device";
+    private const string Endpoint = UploaderEnvironment.AppOrigin + "/api/upload/device";
     private readonly HttpClient http;
 
     public DeviceApproval() : this(CreateHandler()) { }

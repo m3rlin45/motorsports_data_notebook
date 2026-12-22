@@ -5,7 +5,7 @@ namespace Inferno.Uploader;
 
 internal sealed class PairingDialog : Form
 {
-    private const string TeamPage = "https://auth.staging.inferno.racing/team";
+    private const string TeamPage = UploaderEnvironment.TeamPage;
     private readonly DeviceApproval approval = new();
     private readonly CancellationTokenSource lifetime = new();
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 5_000 };
@@ -20,7 +20,7 @@ internal sealed class PairingDialog : Form
         token = DeviceApproval.Bearer(secret);
         code = DeviceApproval.PairingCode(secret);
 
-        Text = "Link to a staging team";
+        Text = $"Link to a {UploaderEnvironment.TeamDescription}";
         AutoScaleMode = AutoScaleMode.Font;
         StartPosition = FormStartPosition.CenterParent;
         ClientSize = new(550, 220);
@@ -32,7 +32,7 @@ internal sealed class PairingDialog : Form
         {
             AutoSize = true,
             MaximumSize = new(512, 0),
-            Text = "Approve this device from the staging Team page in your browser. If needed, paste the pairing code there. " +
+            Text = "Approve this device from the Team page in your browser. If needed, paste the pairing code there. " +
                 "The uploader will ask you to confirm the approved team before sending anything.",
         });
         layout.Controls.Add(new TextBox { Text = code, ReadOnly = true, Dock = DockStyle.Fill, Font = new Font(FontFamily.GenericMonospace, 10) });
@@ -77,7 +77,7 @@ internal sealed class PairingDialog : Form
         try
         {
             Clipboard.SetText(code);
-            status.Text = "Pairing code copied. Paste it in the staging Team page.";
+            status.Text = "Pairing code copied. Paste it in the Team page.";
         }
         catch (ExternalException)
         {

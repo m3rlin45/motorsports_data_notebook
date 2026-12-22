@@ -6,6 +6,22 @@ namespace Inferno.Uploader.Tests;
 public sealed class DeviceStoreTests
 {
     [Fact]
+    public void EnvironmentHasItsOwnLocalIdentityAndTeamPage()
+    {
+#if UPLOADER_PRODUCTION
+        Assert.Equal("Uploader-Production", UploaderEnvironment.DataFolder);
+        Assert.Equal("InfernoUploader-Production", UploaderEnvironment.StartupEntry);
+        Assert.Equal("Inferno Uploader", UploaderEnvironment.Title);
+        Assert.Equal("https://auth.inferno.racing/team", UploaderEnvironment.TeamPage);
+#else
+        Assert.Equal("Uploader", UploaderEnvironment.DataFolder);
+        Assert.Equal("InfernoUploader", UploaderEnvironment.StartupEntry);
+        Assert.Equal("Inferno Uploader (Staging)", UploaderEnvironment.Title);
+        Assert.Equal("https://auth.staging.inferno.racing/team", UploaderEnvironment.TeamPage);
+#endif
+    }
+
+    [Fact]
     public async Task ProtectedGrantSurvivesRestartAndCannotBeRebound()
     {
         var directory = Directory.CreateTempSubdirectory("inferno-device-test-");

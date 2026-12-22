@@ -13,8 +13,16 @@ public sealed class DeviceSenderTests
     private static readonly DeviceGrant Grant = new(Guid.Parse(Device), Guid.Parse(Team), "Track team");
     private const string Id = "d0db6a75-5576-4420-a251-b47dc50a9128";
     private const string Team = "b4b02160-c61b-4414-a9d2-1c97b20d7652";
+#if UPLOADER_PRODUCTION
+    private const string App = "https://inferno.racing/api/upload/";
+    private const string Bucket = "inferno-racing-prod-raw";
+    private const string OtherBucket = "inferno-racing-staging-raw";
+#else
     private const string App = "https://staging.inferno.racing/api/upload/";
-    private const string Storage = "https://storage.googleapis.com/upload/storage/v1/b/inferno-racing-staging-raw/o";
+    private const string Bucket = "inferno-racing-staging-raw";
+    private const string OtherBucket = "inferno-racing-prod-raw";
+#endif
+    private const string Storage = "https://storage.googleapis.com/upload/storage/v1/b/" + Bucket + "/o";
     private const string Session = Storage + "?uploadType=resumable&upload_id=offline-session";
     private const string Name = "race.XRK";
     private const long Modified = 1_700_000_000_000;
@@ -118,6 +126,7 @@ public sealed class DeviceSenderTests
     [InlineData(401, SendResult.Revoked)]
     [InlineData(403, SendResult.Revoked)]
     [InlineData(409, SendResult.Retry)]
+    [InlineData(410, SendResult.Skipped)]
     [InlineData(429, SendResult.Retry)]
     [InlineData(503, SendResult.Retry)]
     [InlineData(400, SendResult.Rejected)]
@@ -169,14 +178,14 @@ public sealed class DeviceSenderTests
     }
 
     [Theory]
-    [InlineData("http://storage.googleapis.com/upload/storage/v1/b/inferno-racing-staging-raw/o?uploadType=resumable&upload_id=x")]
-    [InlineData("https://storage.googleapis.com.evil.example/upload/storage/v1/b/inferno-racing-staging-raw/o?uploadType=resumable&upload_id=x")]
-    [InlineData("https://other.example@storage.googleapis.com/upload/storage/v1/b/inferno-racing-staging-raw/o?uploadType=resumable&upload_id=x")]
-    [InlineData("https://storage.googleapis.com:444/upload/storage/v1/b/inferno-racing-staging-raw/o?uploadType=resumable&upload_id=x")]
-    [InlineData("https://storage.googleapis.com/upload/storage/v1/b/inferno-racing-prod-raw/o?uploadType=resumable&upload_id=x")]
-    [InlineData("https://storage.googleapis.com/storage/v1/b/inferno-racing-staging-raw/o?uploadType=resumable&upload_id=x")]
+    [InlineData("http://storage.googleapis.com/upload/storage/v1/b/" + Bucket + "/o?uploadType=resumable&upload_id=x")]
+    [InlineData("https://storage.googleapis.com.evil.example/upload/storage/v1/b/" + Bucket + "/o?uploadType=resumable&upload_id=x")]
+    [InlineData("https://other.example@storage.googleapis.com/upload/storage/v1/b/" + Bucket + "/o?uploadType=resumable&upload_id=x")]
+    [InlineData("https://storage.googleapis.com:444/upload/storage/v1/b/" + Bucket + "/o?uploadType=resumable&upload_id=x")]
+    [InlineData("https://storage.googleapis.com/upload/storage/v1/b/" + OtherBucket + "/o?uploadType=resumable&upload_id=x")]
+    [InlineData("https://storage.googleapis.com/storage/v1/b/" + Bucket + "/o?uploadType=resumable&upload_id=x")]
     [InlineData(Storage + "?uploadType=resumable&upload_id=x#private")]
-    [InlineData("https://storage.googleapis.com/upload/storage/v1/b/other/../inferno-racing-staging-raw/o?uploadType=resumable&upload_id=x")]
+    [InlineData("https://storage.googleapis.com/upload/storage/v1/b/other/../" + Bucket + "/o?uploadType=resumable&upload_id=x")]
     [InlineData(Storage + "?uploadType=resumable&upload_id=")]
     [InlineData(Storage + "?uploadType=resumable&upload_id=x%20y")]
     [InlineData(Storage + "?uploadType=resumable&upload_id=x&upload_id=y")]
@@ -255,14 +264,16 @@ public sealed class DeviceSenderTests
         handler.Done();
     }
 
-    [Fact]
-    public async Task ChecksumRejectionAtCommitRetainsWorkForRetry()
+    [Theory]
+    [InlineData(422)]
+    [InlineData(410)]
+    public async Task CommitRejectionRetainsWorkForRetry(int status)
     {
         var bytes = new byte[] { 1, 2 };
         using var handler = new Script(
             r => Init(r, bytes),
             r => Probe(r, bytes.Length, Response(200)),
-            r => { AssertApi(r, "commit"); return Response(422); });
+            r => { AssertApi(r, "commit"); return Response(status); });
         using var sender = new DeviceSender(Token, Grant, handler);
         Assert.Equal(SendResult.Retry, await Send(sender, bytes));
         handler.Done();
