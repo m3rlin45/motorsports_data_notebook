@@ -343,6 +343,64 @@ test("a role without Team access is turned away without asking for a passkey", a
   assert.equal(page.asked.length, 0);
 });
 
+test("Restore files links to the app only for unscoped upload-capable owners, admins and engineers", async () => {
+  for (const role of ["owner", "admin", "engineer", "driver", "viewer"]) {
+    for (const scoped of [false, true]) {
+      for (const devicesEnabled of [true, false]) {
+        const page = await opened({
+          "/api/view/team": answer(200, { ...own, role, scoped, devicesEnabled }),
+          "/api/view/devices": answer(200, { devices: [] }),
+        });
+        const allowed = ["owner", "admin", "engineer"].includes(role) && !scoped && devicesEnabled;
+        assert.equal(page.shown("restore-files-link"), allowed);
+        assert.equal(page.found.get("restore-files-link").href, allowed ? "https://staging.inferno.racing/#team/restore-files" : "");
+        assert.equal(page.paths().filter((path) => path === "/api/web-app").length, 1);
+      }
+    }
+  }
+  for (const role of ["owner", "admin"]) {
+    const page = await opened({
+      "/api/view/team": answer(200, { ...whole, role, devicesEnabled: true }),
+      "/api/view/devices": answer(200, { devices: [] }),
+    });
+    assert.equal(page.shown("restore-files-link"), true);
+  }
+  const page = await opened();
+  assert.equal(page.shown("restore-files-link"), false);
+});
+
+test("Restore files waits for a validated app origin and clears the link when authority or the switch changes", async () => {
+  const invalidOrigin = await opened({
+    "/api/web-app": answer(200, { webApp: "https://staging.inferno.racing/unexpected" }),
+    "/api/view/team": answer(200, { ...own, scoped: false, devicesEnabled: true }),
+    "/api/view/devices": answer(200, { devices: [] }),
+  });
+  assert.equal(invalidOrigin.shown("restore-files-link"), false);
+  assert.equal(invalidOrigin.found.get("restore-files-link").href, "");
+
+  let devicesEnabled = true;
+  const page = await opened({
+    "/api/view/team": () => answer(200, { ...own, scoped: false, devicesEnabled }),
+    "/api/view/devices": answer(200, { devices: [] }),
+  });
+  assert.equal(page.shown("restore-files-link"), true);
+  devicesEnabled = false;
+  page.resume();
+  await settle();
+  assert.equal(page.shown("restore-files-link"), false);
+  assert.equal(page.found.get("restore-files-link").href, "");
+  devicesEnabled = true;
+  page.resume();
+  await settle();
+  assert.equal(page.shown("restore-files-link"), true);
+
+  page.setView(null);
+  page.invalidate();
+  await settle();
+  assert.equal(page.shown("restore-files-link"), false);
+  assert.equal(page.found.get("restore-files-link").href, "");
+});
+
 test("a direct visit uses the app's session and an expired view offers ordinary sign-in", async () => {
   const direct = load({ initialView: null, binding: false });
   await settle();

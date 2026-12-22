@@ -23,7 +23,8 @@ public static class TeamSql
 
     public static readonly Statement<RawHashForPerson, RawUpload> RawUploadByHash = Statement<RawHashForPerson, RawUpload>.Of(
         """
-        select id, sha256, size, name, modified_ms, person_id as person, created_at, expires_at, state,
+        select id, sha256, size, name, modified_ms, person_id as person, created_at, expires_at,
+            case when deleted_at is null then state else 'deleted' end as state,
             case when person_id = @Person and expires_at > clock_timestamp() then session_url end as session_url, stored_at
         from team.raw_file where team_id = @team and sha256 = @Sha256
           and (state = 'stored' or (state = 'uploading' and person_id = @Person))
@@ -50,22 +51,58 @@ public static class TeamSql
     public static readonly Statement<RawAccess, RawUpload> ReadRawUpload = Statement<RawAccess, RawUpload>.Of(
         """
         select id, sha256, size, name, modified_ms, person_id as person, created_at, expires_at, state, session_url, stored_at from team.raw_file where team_id = @team and id = @Id
-         and (state = 'stored' or (state = 'uploading' and person_id = @Person and expires_at > clock_timestamp()))
+         and deleted_at is null and (state = 'stored' or (state = 'uploading' and person_id = @Person and expires_at > clock_timestamp()))
         """
     );
 
     // Fetch one extra visible file to determine whether the next page exists.
     public static readonly Statement<RawPageAt, RawFileSummary> ListRawFiles = Statement<RawPageAt, RawFileSummary>.Of(
         """
-        select f.id, f.name, f.size, f.state as status, p.name as uploader, f.created_at, f.stored_at
+        select f.id, f.name, f.size, case when f.deleted_at is null then f.state else 'deleted' end as status, p.name as uploader, f.created_at, f.stored_at, f.deleted_at
         from team.raw_file f
         join team.person p on p.team_id = @team and p.id = f.person_id
         where f.team_id = @team
-          and (f.state = 'stored' or (f.state = 'uploading' and f.person_id = @Person and f.expires_at > clock_timestamp()))
+          and ((not @Deleted and f.deleted_at is null and (f.state = 'stored' or (f.state = 'uploading' and f.person_id = @Person and f.expires_at > clock_timestamp())))
+            or (@Deleted and f.state = 'stored' and clock_timestamp() - f.deleted_at < interval '336 hours'))
           and (@Before is null or f.id < @Before)
         order by f.id desc
         limit 26
         """
+    );
+
+    public static readonly Statement<RawHash, RawPurged> WasPurged = Statement<RawHash, RawPurged>.Of(
+        "select exists (select 1 from team.raw_purge where team_id = @team and sha256 = @Sha256) as purged"
+    );
+
+    public static readonly Statement<RawHash, None> ForgetPurge = Statement<RawHash, None>.Of(
+        "delete from team.raw_purge where team_id = @team and sha256 = @Sha256"
+    );
+
+    public static readonly Statement<RawFileAt, RawDigest> LifecycleFile = Statement<RawFileAt, RawDigest>.Of(
+        "select sha256 from team.raw_file where team_id = @team and id = @Id and state = 'stored'"
+    );
+
+    public static readonly Statement<RawFileAt, None> DeleteRawFile = Statement<RawFileAt, None>.Of(
+        """
+        update team.raw_file set deleted_at = clock_timestamp()
+        where team_id = @team and id = @Id and state = 'stored' and deleted_at is null
+        """
+    );
+
+    public static readonly Statement<RawFileAt, None> RestoreRawFile = Statement<RawFileAt, None>.Of(
+        """
+        update team.raw_file set deleted_at = null
+        where team_id = @team and id = @Id and state = 'stored'
+          and clock_timestamp() - deleted_at < interval '336 hours'
+        """
+    );
+
+    public static readonly Statement<RawPurge, None> RememberPurge = Statement<RawPurge, None>.Of(
+        "insert into team.raw_purge (team_id, id, sha256) values (@team, @Id, @Sha256)"
+    );
+
+    public static readonly Statement<RawFileAt, None> PurgeRawFile = Statement<RawFileAt, None>.Of(
+        "delete from team.raw_file where team_id = @team and id = @Id and state = 'stored'"
     );
 
     public static readonly Statement<RawSession, None> AttachRawSession = Statement<RawSession, None>.Of(
@@ -96,5 +133,9 @@ public sealed record RawQuotaRequest(long Size, long QuotaBytes);
 public sealed record RawQuota(bool Allowed);
 public sealed record RawReservation(Guid Id, string Sha256, long Size, string Name, long? ModifiedMs, Guid Person, DateTime CreatedAt, DateTime ExpiresAt);
 public sealed record RawAccess(Guid Id, Guid Person);
-public sealed record RawPageAt(Guid Person, Guid? Before);
+public sealed record RawPageAt(Guid Person, Guid? Before, bool Deleted = false);
+public sealed record RawPurge(Guid Id, string Sha256);
+public sealed record RawPurged(bool Purged);
+public sealed record RawFileAt(Guid Id);
+public sealed record RawDigest(string Sha256);
 public sealed record RawSession(Guid Id, Guid Person, string SessionUrl);

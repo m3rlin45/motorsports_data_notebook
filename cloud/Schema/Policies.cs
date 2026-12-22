@@ -62,7 +62,7 @@ public static class Policies
         (Roles.GuardSchema, Roles.Migrator),
     ];
 
-    public static readonly string[] Unwritten = ["team", "membership", "audit_outbox", "invitation", "raw_file", "device", "device_upload"];
+    public static readonly string[] Unwritten = ["team", "membership", "audit_outbox", "invitation", "raw_file", "device", "device_upload", "raw_purge"];
 
     public static readonly string[] Withheld = ["invitation", "raw_file", "device", "device_upload"];
 
@@ -106,6 +106,7 @@ public static class Policies
         new("device", "guard_p", "all", Roles.GuardOwner, "true", "true"),
         new("device_upload", "guard_p", "all", Roles.GuardOwner, "true", "true"),
         new("raw_file", "guard_p", "all", Roles.GuardOwner, "true", "true", WithTable: "team.device_upload"),
+        new("raw_purge", "guard_p", "all", Roles.GuardOwner, "true", "true"),
         new("team", "guard_p", "all", Roles.GuardOwner, "true", "true", WithTable: "team.device_upload"),
         new("membership", "guard_p", "select", Roles.GuardOwner, "true", null),
         new("person", "guard_p", "select", Roles.GuardOwner, "true", null),
@@ -168,6 +169,9 @@ public static class Policies
         new(Roles.TeamSchema, "raw_file", Roles.Team, "update", "state"),
         new(Roles.TeamSchema, "raw_file", Roles.Team, "update", "session_url"),
         new(Roles.TeamSchema, "raw_file", Roles.Team, "update", "stored_at"),
+        new(Roles.TeamSchema, "raw_file", Roles.Team, "update", "deleted_at"),
+        new(Roles.TeamSchema, "raw_purge", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "raw_purge", Roles.Team, "delete"),
         // The browser shares quota with the device path, but reads no pending credentials,
         // digest, device ID or name. Its SQL binds the team in the usual way.
         new(Roles.TeamSchema, "device_upload", Roles.Team, "select", "team_id"),
@@ -276,6 +280,11 @@ public static class Policies
         new(Roles.TeamSchema, "raw_file", Roles.GuardOwner, "insert", WithTable: "team.device_upload"),
         new(Roles.TeamSchema, "raw_file", Roles.GuardOwner, "delete", WithTable: "team.device_upload"),
         new(Roles.TeamSchema, "raw_file", Roles.GuardOwner, "update", "state", WithTable: "team.device_upload"),
+        new(Roles.TeamSchema, "raw_purge", Roles.GuardOwner, "select"),
+        new(Roles.TeamSchema, "raw_purge", Roles.GuardOwner, "insert"),
+        new(Roles.OperatorSchema, "raw_scan", Roles.GuardOwner, "select"),
+        new(Roles.OperatorSchema, "raw_scan", Roles.GuardOwner, "insert"),
+        new(Roles.OperatorSchema, "raw_scan", Roles.GuardOwner, "update"),
         new(Roles.TeamSchema, "membership", Roles.GuardOwner, "select"),
         new(Roles.TeamSchema, "person", Roles.GuardOwner, "select"),
         new(Roles.OperatorSchema, "support_entry", Roles.GuardOwner, "select"),

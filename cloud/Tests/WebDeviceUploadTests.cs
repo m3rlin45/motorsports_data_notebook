@@ -93,6 +93,10 @@ public sealed partial class WebApiTests
         Assert.Equal(2, storage.Commits.Count);
         var listed = await web.PostAsync(ListFiles, FirstPage, cookie: browser.Cookie, mark: browser.Mark);
         Assert.Single(listed.Json.GetProperty("files").EnumerateArray());
+        Assert.Equal(HttpStatusCode.OK, (await web.PostAsync("/api/files/delete", commit, cookie: browser.Cookie, mark: browser.Mark)).Status);
+        Assert.Equal(HttpStatusCode.OK, (await web.PostAsync("/api/files/purge", commit, cookie: browser.Cookie, mark: browser.Mark)).Status);
+        Assert.Equal(HttpStatusCode.Gone, (await DevicePostAsync(web, secret, device, Init, file)).Status);
+        Assert.Equal(2, storage.Starts.Count);
         Assert.DoesNotContain(web.Log.Lines, line => line.Message.Contains(secret.Text, StringComparison.Ordinal));
     }
 

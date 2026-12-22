@@ -19,6 +19,9 @@ public static partial class WebApi
         api.MapPost("/upload/commit", (HttpContext http, CancellationToken cancel) => HandleAsync(http, false, cancel))
             .WithMetadata(new ApiRoutes.DeviceUpload());
         api.MapPost("/files/list", ListFilesAsync);
+        api.MapPost("/files/delete", (HttpContext http, CancellationToken cancel) => ChangeFileAsync(http, "delete", cancel));
+        api.MapPost("/files/restore", (HttpContext http, CancellationToken cancel) => ChangeFileAsync(http, "restore", cancel));
+        api.MapPost("/files/purge", (HttpContext http, CancellationToken cancel) => ChangeFileAsync(http, "purge", cancel));
 
         async Task<IResult> ContactAsync(HttpContext http, CancellationToken cancel)
         {
@@ -61,13 +64,50 @@ public static partial class WebApi
             var hash = SHA256.HashData(((Session.Held.Token)session).Bytes);
             try
             {
-                var entry = await teams.InRequestAsync(hash, request => UploadCatalog.ListAsync(request, body.Before), cancel);
+                var entry = await teams.InRequestAsync(hash, request => UploadCatalog.ListAsync(request, body.Before, body.Deleted), cancel);
                 if (entry is not Entry<RawFilePage?>.Admitted admitted)
                 {
                     return SignedOut(http, logger, route, "session ended", clear: true);
                 }
 
                 return admitted.Answer is { } page ? Results.Json(page, WebJson.Strict.RawFilePage) : Error(403);
+            }
+            catch (DatabaseException failed)
+            {
+                return Unavailable(logger, failed);
+            }
+        }
+
+        async Task<IResult> ChangeFileAsync(HttpContext http, string action, CancellationToken cancel)
+        {
+            var route = "files/" + action;
+            var session = Session.Read(http.Request);
+            if (session is Session.Held.None none)
+            {
+                return HoldsNone(http, logger, route, none);
+            }
+
+            var body = await StrictJson.ReadAsync(http.Request, WebJson.Strict.UploadCommit, cancel);
+            if (body is null || body.Id == Guid.Empty)
+            {
+                return Refused;
+            }
+
+            var hash = SHA256.HashData(((Session.Held.Token)session).Bytes);
+            try
+            {
+                var entry = await teams.InRequestAsync(hash, request => UploadCatalog.ChangeFileAsync(request, body.Id, action), cancel);
+                if (entry is not Entry<string>.Admitted admitted)
+                {
+                    return SignedOut(http, logger, route, "session ended", clear: true);
+                }
+
+                return admitted.Answer switch
+                {
+                    "ok" => Results.Json(Nothing.Value, ApiJson.Strict.Nothing),
+                    "forbidden" => Error(403),
+                    _ => Error(404),
+                };
             }
             catch (DatabaseException failed)
             {
@@ -107,7 +147,7 @@ public static partial class WebApi
                 if (start)
                 {
                     var file = await StrictJson.ReadAsync(http.Request, WebJson.Strict.UploadFile, cancel);
-                    if (file is null || !Valid(file))
+                    if (file is null || !Valid(file) || device != Guid.Empty && file.Reimport)
                     {
                         return Refused;
                     }
@@ -143,7 +183,7 @@ public static partial class WebApi
             {
                 var entry = await teams.InRequestAsync(hash, async request =>
                 {
-                    var reservation = await UploadCatalog.ReserveAsync(request, file.Sha256, file.Size, file.Name, file.ModifiedMs, TeamStorageBytes);
+                    var reservation = await UploadCatalog.ReserveAsync(request, file.Sha256, file.Size, file.Name, file.ModifiedMs, TeamStorageBytes, file.Reimport);
                     return (request.Team, reservation);
                 }, cancel);
                 if (entry is not Entry<(Guid Team, UploadReservation Reservation)>.Admitted admitted)
@@ -152,6 +192,11 @@ public static partial class WebApi
                 }
 
                 var (team, reservation) = admitted.Answer;
+                if (reservation.Status is "purged" or "deleted")
+                {
+                    return Results.Json(new UploadCondition(reservation.Status), WebJson.Strict.UploadCondition);
+                }
+
                 if (reservation.Upload is not { } upload || reservation.Status is not ("reserved" or "exists"))
                 {
                     return Error(reservation.Status switch
@@ -242,15 +287,17 @@ public static partial class WebApi
         Results.Json(new UploadAnswer(upload.Id, upload.State, upload.SessionUrl), WebJson.Strict.UploadAnswer);
 }
 
-internal sealed record UploadFile(string Name, long Size, string Sha256, long ModifiedMs);
+internal sealed record UploadFile(string Name, long Size, string Sha256, long ModifiedMs, bool Reimport = false);
 internal sealed record UploadCommit(Guid Id);
 internal sealed record UploadAnswer(Guid Id, string Status, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Url);
-internal sealed record FileListRequest(Guid? Before);
+internal sealed record UploadCondition(string Status);
+internal sealed record FileListRequest(Guid? Before, bool Deleted = false);
 
 [JsonSerializable(typeof(DeviceGrant))]
 [JsonSerializable(typeof(UploadFile))]
 [JsonSerializable(typeof(UploadCommit))]
 [JsonSerializable(typeof(UploadAnswer))]
+[JsonSerializable(typeof(UploadCondition))]
 [JsonSerializable(typeof(FileListRequest))]
 [JsonSerializable(typeof(RawFilePage))]
 internal sealed partial class WebJson { }

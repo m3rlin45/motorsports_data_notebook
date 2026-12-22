@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace InfernoCloud.Data;
 
 /// <summary>A raw file in the request's team, with a session only while its uploader can use it.</summary>
@@ -17,7 +19,8 @@ public sealed record RawUpload(
 
 public sealed record UploadReservation(string Status, RawUpload? Upload = null);
 
-public sealed record RawFileSummary(Guid Id, string Name, long Size, string Status, string Uploader, DateTime CreatedAt, DateTime? StoredAt);
+public sealed record RawFileSummary(Guid Id, string Name, long Size, string Status, string Uploader, DateTime CreatedAt, DateTime? StoredAt,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTime? DeletedAt = null);
 
 public sealed record RawFilePage(IReadOnlyList<RawFileSummary> Files, Guid? Next);
 
@@ -27,11 +30,17 @@ public static class UploadCatalog
 
     public static bool CanReadFiles(TeamRequest request) => !request.Scoped;
 
+    public static bool CanDelete(TeamRequest request) =>
+        !request.Scoped && request.Role is "owner" or "admin" or "engineer";
+
+    public static bool CanPurge(TeamRequest request) =>
+        !request.Scoped && request.Role is "owner" or "admin";
+
     public static bool CanUpload(TeamRequest request) =>
         !request.Scoped && request.Role is "owner" or "admin" or "engineer" or "driver";
 
     public static async Task<UploadReservation> ReserveAsync(
-        TeamRequest request, string sha256, long size, string name, long? modifiedMs, long quotaBytes
+        TeamRequest request, string sha256, long size, string name, long? modifiedMs, long quotaBytes, bool reimport = false
     )
     {
         if (!CanUpload(request))
@@ -49,6 +58,12 @@ public static class UploadCatalog
         // immutable originals and unexpired reservations, examined after acquiring the lock.
         await request.ReadOneAsync(TeamSql.LockUploads, None.Value);
         await request.RunAsync(TeamSql.ExpireRawUpload, new RawHash(sha256));
+        var purged = await request.ReadOneAsync(TeamSql.WasPurged, new RawHash(sha256));
+        if (purged.Purged && !reimport)
+        {
+            return new("purged");
+        }
+
         var found = await request.ReadOptionalAsync(TeamSql.RawUploadByHash, new RawHashForPerson(sha256, request.Person));
         if (found is not null)
         {
@@ -57,7 +72,9 @@ public static class UploadCatalog
                 return new("conflict");
             }
 
-            return new(found.State == "stored" ? "exists" : "reserved", found);
+            return found.State == "deleted"
+                ? new("deleted")
+                : new(found.State == "stored" ? "exists" : "reserved", found);
         }
 
         var available = await request.ReadOneAsync(TeamSql.RawQuota, new RawQuotaRequest(size, quotaBytes));
@@ -77,16 +94,48 @@ public static class UploadCatalog
             ? request.ReadOptionalAsync(TeamSql.ReadRawUpload, new RawAccess(id, request.Person))
             : Task.FromResult<RawUpload?>(null);
 
-    public static async Task<RawFilePage?> ListAsync(TeamRequest request, Guid? before)
+    public static async Task<RawFilePage?> ListAsync(TeamRequest request, Guid? before, bool deleted = false)
     {
-        if (!CanReadFiles(request))
+        if (!CanReadFiles(request) || deleted && !CanDelete(request))
         {
             return null;
         }
 
-        var rows = await request.ReadAsync(TeamSql.ListRawFiles, new RawPageAt(request.Person, before));
+        var rows = await request.ReadAsync(TeamSql.ListRawFiles, new RawPageAt(request.Person, before, deleted));
         var files = rows.Take(FilePageSize).ToList();
         return new RawFilePage(files, rows.Count > FilePageSize ? files[^1].Id : null);
+    }
+
+    public static async Task<string> ChangeFileAsync(TeamRequest request, Guid id, string action)
+    {
+        if (!CanDelete(request) || action == "purge" && !CanPurge(request))
+        {
+            return "forbidden";
+        }
+
+        await request.ReadOneAsync(TeamSql.LockUploads, None.Value);
+        var at = new RawFileAt(id);
+        var changed = action switch
+        {
+            "delete" => await request.RunAsync(TeamSql.DeleteRawFile, at),
+            "restore" => await request.RunAsync(TeamSql.RestoreRawFile, at),
+            "purge" => await PurgeAsync(),
+            _ => 0,
+        };
+        return changed == 1 ? "ok" : "missing";
+
+        async Task<int> PurgeAsync()
+        {
+            var file = await request.ReadOptionalAsync(TeamSql.LifecycleFile, at);
+            if (file is null)
+            {
+                return 0;
+            }
+
+            var removed = await request.RunAsync(TeamSql.PurgeRawFile, at);
+            await request.RunAsync(TeamSql.RememberPurge, new RawPurge(Guid.CreateVersion7(), file.Sha256));
+            return removed;
+        }
     }
 
     public static async Task<RawUpload?> AttachSessionAsync(TeamRequest request, Guid id, string sessionUrl)
@@ -127,6 +176,7 @@ public static class UploadCatalog
         {
             // Release the other uploaders' reservations before dropping the team lock.
             await request.RunAsync(TeamSql.ExpireRawUpload, new RawHash(file.Sha256, Stored: true));
+            await request.RunAsync(TeamSql.ForgetPurge, new RawHash(file.Sha256));
         }
 
         return file;

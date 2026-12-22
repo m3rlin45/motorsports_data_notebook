@@ -232,6 +232,108 @@ public sealed class UploadStorageTests
         Assert.Equal(4, google.StorageCalls);
     }
 
+    [Fact]
+    public async Task OriginalListingIsBoundedAndValidatesEachObjectBeforePassingItToCleanup()
+    {
+        const string cursor = "previous+page=";
+        using var google = new Google(request =>
+        {
+            Assert.Equal(HttpMethod.Get, request.Method);
+            Assert.Equal(Objects.TrimEnd('/'), request.RequestUri!.AbsolutePath);
+            var query = QueryHelpers.ParseQuery(request.RequestUri.Query);
+            Assert.Equal("t/", query["prefix"].ToString());
+            Assert.Equal("t/*/raw/*", query["matchGlob"].ToString());
+            Assert.Equal("20", query["maxResults"].ToString());
+            Assert.Equal(cursor, query["pageToken"].ToString());
+            Assert.Equal("items(bucket,name,generation,timeCreated),nextPageToken", query["fields"].ToString());
+            var good = new { bucket = Bucket, name = Raw, generation = "123", timeCreated = "2026-12-01T00:00:00.123Z" };
+            return Json(JsonSerializer.Serialize(new
+            {
+                items = new[]
+                {
+                    good,
+                    good with { bucket = "another-bucket" },
+                    good with { name = Incoming },
+                    good with { name = Raw.ToUpperInvariant() },
+                    good with { generation = "0" },
+                    good with { timeCreated = "invalid" },
+                },
+                nextPageToken = "next+page=",
+            }));
+        });
+        using var http = new HttpClient(google);
+        var page = await new UploadStorage(http, Bucket, Origin).ListRawAsync(cursor, 20, Cancel);
+        var item = Assert.Single(page.Items);
+        Assert.Equal((Team, Hash, 123UL, DateTimeOffset.Parse("2026-12-01T00:00:00.123Z")), (item.TeamId, item.Sha256, item.Generation, item.CreatedAt));
+        Assert.Equal((5, "next+page="), (page.InvalidCount, page.NextCursor));
+        Assert.Equal(1, google.StorageCalls);
+    }
+
+    [Fact]
+    public async Task EmptyPageCanHaveAContinuation()
+    {
+        using var google = new Google(_ => Json("""{"nextPageToken":"continue"}"""));
+        using var http = new HttpClient(google);
+        var page = await new UploadStorage(http, Bucket, Origin).ListRawAsync(null, 20, Cancel);
+        Assert.Empty(page.Items);
+        Assert.Equal("continue", page.NextCursor);
+    }
+
+    [Theory]
+    [InlineData(204, true)]
+    [InlineData(404, true)]
+    [InlineData(412, false)]
+    public async Task OriginalDeletionIsConditionalOnTheExactCheckedGeneration(int statusCode, bool removed)
+    {
+        using var google = new Google(request =>
+        {
+            Assert.Equal(HttpMethod.Delete, request.Method);
+            Assert.Equal(Objects + Uri.EscapeDataString(Raw), request.RequestUri!.AbsolutePath);
+            Assert.Equal($"Bearer {Token}", request.Headers.Authorization?.ToString());
+            var query = QueryHelpers.ParseQuery(request.RequestUri.Query);
+            Assert.Equal("18446744073709551614", query["generation"].ToString());
+            Assert.Equal("18446744073709551614", query["ifGenerationMatch"].ToString());
+            return new HttpResponseMessage((HttpStatusCode)statusCode);
+        });
+        using var http = new HttpClient(google);
+        var item = new RawObject(Team, Hash, ulong.MaxValue - 1, DateTimeOffset.UtcNow);
+        Assert.Equal(removed, await new UploadStorage(http, Bucket, Origin).DeleteRawAsync(item, Cancel));
+        Assert.Equal(1, google.StorageCalls);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OriginalExistenceCheckListsOnlyTheExactName(bool found)
+    {
+        using var google = new Google(request =>
+        {
+            Assert.Equal(HttpMethod.Get, request.Method);
+            Assert.Equal(Objects.TrimEnd('/'), request.RequestUri!.AbsolutePath);
+            var query = QueryHelpers.ParseQuery(request.RequestUri.Query);
+            Assert.Equal(Raw, query["prefix"].ToString());
+            Assert.Equal(Raw, query["matchGlob"].ToString());
+            Assert.Equal("1", query["maxResults"].ToString());
+            Assert.Equal("items(bucket,name,generation,timeCreated),nextPageToken", query["fields"].ToString());
+            return found ? Json(JsonSerializer.Serialize(new { items = new[] { new { bucket = Bucket, name = Raw, generation = "123", timeCreated = "2026-12-01T00:00:00.123Z" } } })) : Json("{}");
+        });
+        using var http = new HttpClient(google);
+        Assert.Equal(found, await new UploadStorage(http, Bucket, Origin).RawExistsAsync(Team, Hash, Cancel));
+        Assert.Equal(1, google.StorageCalls);
+    }
+
+    [Theory]
+    [InlineData("""{"nextPageToken":"more"}""")]
+    [InlineData("""{"items":null}""")]
+    [InlineData("""{"items":[{"bucket":"another-bucket","name":"other"}]}""")]
+    [InlineData("""{"items":[{},{}]}""")]
+    public async Task IncompleteOrInvalidExistenceChecksAreNotReportedAsMissing(string response)
+    {
+        using var google = new Google(_ => Json(response));
+        using var http = new HttpClient(google);
+        await Assert.ThrowsAsync<UploadStorageFailed>(() => new UploadStorage(http, Bucket, Origin).RawExistsAsync(Team, Hash, Cancel));
+    }
+
     private static HttpResponseMessage Read(HttpRequestMessage request, string name, string generation, byte[] bytes, int? reportedSize = null)
     {
         Assert.Equal(Objects + Uri.EscapeDataString(name), request.RequestUri!.AbsolutePath);

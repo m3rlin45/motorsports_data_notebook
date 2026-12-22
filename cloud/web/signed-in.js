@@ -72,7 +72,7 @@ async function finish() {
   if (answer.status === 200 && isMark(answer.body.mark)) {
     keepMark(answer.body.mark);
     const open = viewDestination(kept.open);
-    window.location.replace(open === null ? "/" : `/#open=${open}`);
+    window.location.replace(open === "restore-files" ? "/#team/restore-files" : open === null ? "/" : `/#open=${open}`);
     return;
   }
   stop(answer.status === 400 ? messages.notFinished : messages.unavailable);

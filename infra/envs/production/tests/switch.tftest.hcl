@@ -158,6 +158,8 @@ run "the_switch_and_the_slot_asked_for_make_one_slot" {
       length(google_storage_bucket.raw) == 0
       && length(google_project_iam_custom_role.raw_upload) == 0
       && length(google_storage_bucket_iam_member.server_uploads_raw) == 0
+      && length(google_project_iam_custom_role.raw_cleanup) == 0
+      && length(google_storage_bucket_iam_member.jobrunner_cleans_raw) == 0
       && !strcontains(output.settings, "INFERNO_RAW_BUCKET=")
     )
     error_message = "Production must have no raw upload storage resources, IAM grants or startup setting yet."

@@ -798,6 +798,7 @@ public sealed record Function(
             """
         ),
         .. DeviceFunctions.All,
+        .. RawFunctions.All,
     ];
 }
 
@@ -805,6 +806,9 @@ public sealed record Trigger(string Schema, string Table, string Name, string Cr
 {
     public static readonly Trigger[] All =
     [
+        new(Roles.TeamSchema, "raw_purge", "raw_forget",
+            "create trigger raw_forget after insert on team.raw_purge for each row execute function guard.raw_forget()",
+            "CREATE TRIGGER raw_forget AFTER INSERT ON team.raw_purge FOR EACH ROW EXECUTE FUNCTION guard.raw_forget()"),
         new(
             Roles.TeamSchema,
             "membership",

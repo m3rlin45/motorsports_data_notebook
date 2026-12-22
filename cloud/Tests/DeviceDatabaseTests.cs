@@ -237,4 +237,60 @@ public sealed class DeviceDatabaseTests(TestCluster cluster)
         Assert.False(await Look<bool>("select has_column_privilege('team_role', 'team.device_upload', 'session_url', 'select')"));
         Assert.False(await Look<bool>("select has_function_privilege('device_role', 'guard.device_cancel_candidates()', 'execute')"));
     }
+
+    [Fact]
+    public async Task DeletedOriginalSurvivesCancellationAndRescansUntilPurge()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var team = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var a = await LinkAsync(team.Team, team.Membership);
+        var b = await LinkAsync(team.Team, team.Membership);
+        await using var main = cluster.Service(TestCluster.Logins.Server);
+        await using var jobs = cluster.Service(TestCluster.Logins.Jobs, pool: 1);
+        var cleanup = new SystemDatabase(jobs);
+        var device = new DeviceDatabase(main);
+        var first = Assert.IsType<DeviceTransfer>(await Reserve(device, a, 'a'));
+        await device.AttachAsync(a.Hash, a.Id, first.Id, Session, Cancel);
+        Assert.Equal("stored", (await device.StoreAsync(a.Hash, a.Id, first.Id, Cancel))?.Status);
+        var racing = Assert.IsType<DeviceTransfer>(await Reserve(device, b, 'a'));
+        await device.AttachAsync(b.Hash, b.Id, racing.Id, Session, Cancel);
+        Task<RawCleanupResult> Sweep(bool aged) =>
+            cleanup.DeleteRawIfOrphanedAsync(team.Team, Digest('a'), aged, _ => Task.FromResult(true), Cancel);
+        Assert.Equal(RawCleanupResult.Retained, await Sweep(true));
+        var file = Assert.Single(await cleanup.RawStoredBatchAsync(1, Cancel));
+        Assert.True(await cleanup.RawStoredStillPresentAsync(file, Cancel));
+        await cleanup.SaveRawStoredCursorAsync(file, Cancel);
+        await cleanup.SaveRawObjectCursorAsync("next", Cancel);
+        Assert.Empty(await cleanup.RawStoredBatchAsync(1, Cancel));
+        await cleanup.SaveRawStoredCursorAsync(null, Cancel);
+        Assert.Equal("next", await cleanup.RawObjectCursorAsync(Cancel));
+        Assert.Equal(file, Assert.Single(await cleanup.RawStoredBatchAsync(1, Cancel)));
+
+        await HandAsync("update team.raw_file set deleted_at=now() - interval '13 days', created_at=now()-interval '15 days', expires_at=now()-interval '14 days', stored_at=now()-interval '15 days'");
+        Assert.False(await cleanup.RawStoredStillPresentAsync(file, Cancel));
+        Assert.Equal("suppressed", (await device.StoreAsync(b.Hash, b.Id, racing.Id, Cancel))?.Status);
+        Assert.Equal("suppressed", (await Reserve(device, a, 'a'))?.Status);
+        Assert.Equal("quota", (await Reserve(device, a, 'c', quota: 20))?.Status);
+        Assert.Empty(await cleanup.DeviceCancellationsAsync(Cancel));
+        Assert.Equal(0, await cleanup.PurgeExpiredFilesAsync(Cancel));
+        Assert.Equal(RawCleanupResult.Retained, await Sweep(true));
+
+        await HandAsync("update team.raw_file set deleted_at=now()-interval '14 days'");
+        Assert.Equal(1, await cleanup.PurgeExpiredFilesAsync(Cancel));
+        Assert.Equal(0, await cleanup.PurgeExpiredFilesAsync(Cancel));
+        Assert.Equal("suppressed", (await Reserve(device, a, 'a'))?.Status);
+        Assert.Equal("uploading", (await Reserve(device, a, 'c', quota: 10))?.Status);
+        var retired = Assert.Single(await cleanup.DeviceCancellationsAsync(Cancel));
+        Assert.True(await cleanup.FinishDeviceCancellationAsync(retired, Cancel));
+        Assert.Equal(0L, await Look<long>("select count(*) from team.device_upload where sha256=@hash", ("hash", Digest('a'))));
+        Assert.Equal(RawCleanupResult.Deleted, await cleanup.DeleteRawIfOrphanedAsync(team.Team, Digest('a'), false, async _ =>
+        {
+            // A second connection must not be able to reserve the same bytes during the provider call.
+            Assert.False(await Look<bool>("select exists (select from team.team where team_id = @team for no key update skip locked)",
+                ("team", team.Team)));
+            return true;
+        }, Cancel));
+        Assert.Equal(RawCleanupResult.Retained, await cleanup.DeleteRawIfOrphanedAsync(team.Team, Digest('c'), true,
+            _ => throw new InvalidOperationException("A live device transfer must be retained."), Cancel));
+    }
 }

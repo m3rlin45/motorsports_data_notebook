@@ -80,6 +80,7 @@ class Server {
   upload = null;
   filesEnabled = undefined;
   fileList = null;
+  fileAction = null;
 
   code(team, challenge) {
     const code = padded(`code${++this.made}`);
@@ -126,6 +127,9 @@ class Server {
     }
     if (path === "/api/files/list") {
       return this.fileList(body, session);
+    }
+    if (path.startsWith("/api/files/")) {
+      return this.fileAction(path, body, session);
     }
     session.live = false;
     browser.cookie = null;
@@ -211,6 +215,7 @@ class Browser {
   digestFails = false;
   storagePut = null;
   holdRetryTimers = false;
+  confirm = () => false;
 
   tab() {
     const tab = new Tab(this);
@@ -343,6 +348,10 @@ function load(tab, name, hash) {
         listener(event);
       }
     },
+    navigateHash(hash) {
+      context.location.hash = hash;
+      page.fireWindow("hashchange", {});
+    },
   };
   const navigate = (then) =>
     setImmediate(() => {
@@ -411,10 +420,13 @@ function load(tab, name, hash) {
       }),
       reload() {
         page.reloads++;
-        navigate(() => tab.go(name));
+        navigate(() => tab.go(name, context.location.hash));
       },
     },
-    history: { replaceState: (state, title, address) => page.replaced.push(address) },
+    history: { replaceState: (state, title, address) => {
+      page.replaced.push(address);
+      context.location.hash = new URL(address, browser.origin).hash;
+    } },
     addEventListener(type, listener) {
       (windowListeners[type] ??= []).push(listener);
     },
@@ -439,6 +451,7 @@ function load(tab, name, hash) {
       return new Promise((resolve) => tab.held.push(() => resolve(response)));
     },
   };
+  context.confirm = (message) => tab.browser.confirm(message);
   context.window = context;
   vm.createContext(context);
   vm.runInContext(read("session.js"), context, { filename: "session.js" });
@@ -984,7 +997,7 @@ const file2 = {
 };
 
 function fileRequests(page) {
-  return page.sent.flatMap((request, i) => request.path === "/api/files/list" ? [{ ...request, before: JSON.parse(page.bodies[i]).before, signal: page.signals[i] }] : []);
+  return page.sent.flatMap((request, i) => request.path === "/api/files/list" ? [{ ...request, before: JSON.parse(page.bodies[i]).before, deleted: JSON.parse(page.bodies[i]).deleted, signal: page.signals[i] }] : []);
 }
 
 function fileRows(page) {
@@ -1495,4 +1508,168 @@ test("sign-out cancels a scheduled upload retry before it can run", async () => 
   assert.equal(page.shown("uploads"), false);
   assert.equal(page.timers.size, 0);
   assert.deepEqual(uploadRequests(page).map(({ path }) => path), ["/api/upload/init"]);
+});
+
+const restoreHash = "#team/restore-files";
+
+function fileActions(page) {
+  const children = page.found.get("file-list").children[0].children;
+  return children.at(-1).className === "file-actions" ? children.at(-1).children : [];
+}
+
+test("restoring and purging deleted files takes place on the Team administration page", async () => {
+  const browser = new Browser();
+  browser.server.filesEnabled = true;
+  browser.server.uploadsEnabled = true;
+  let current = file1;
+  browser.server.fileList = ({ deleted }) => [200, {
+    files: current && (deleted === true) === (current.status === "deleted") ? [current] : [], next: null,
+  }];
+  browser.server.fileAction = (path, body) => {
+    assert.equal(body.id, file1.id);
+    if (path.endsWith("/delete")) current = { ...file1, status: "deleted", deletedAt: "2026-12-21T12:00:00Z" };
+    if (path.endsWith("/restore")) current = file1;
+    if (path.endsWith("/purge")) current = null;
+    return [200, {}];
+  };
+  const tab = await signedInForUploads(browser);
+  const home = tab.page;
+  assert.equal(home.shown("uploads"), true);
+  assert.equal(home.found.has("file-list-toggle"), false);
+  assert.deepEqual(fileActions(home).map(button => button.textContent), ["Delete"]);
+  fileActions(home)[0].fire("click");
+  await settle();
+  assert.deepEqual(fileRows(home), []);
+  assert.match(home.text("file-action-status"), /Team page/);
+
+  const restorePage = tab.go("index", restoreHash);
+  await settle();
+  assert.equal(restorePage.shown("uploads"), false);
+  assert.equal(restorePage.text("team-files-heading"), "Restore files");
+  assert.equal(restorePage.text("members"), "Back to Team");
+  assert.deepEqual(fileActions(restorePage).map(button => button.textContent), ["Restore", "Purge"]);
+  fileActions(restorePage)[0].fire("click");
+  await settle();
+  assert.deepEqual(fileRows(restorePage), []);
+  assert.deepEqual(fileRequests(restorePage).map(({ deleted }) => deleted), [true, true]);
+  restorePage.click("members");
+  await settle();
+  assert.equal(tab.atSignInHost.page, "/team");
+
+  const reopenedHome = tab.go("index");
+  await settle();
+  assert.equal(fileRows(reopenedHome).length, 1);
+  fileActions(reopenedHome)[0].fire("click");
+  await settle();
+  assert.deepEqual(fileRows(reopenedHome), []);
+  const reopenedRestore = tab.go("index", restoreHash);
+  await settle();
+  fileActions(reopenedRestore)[1].fire("click");
+  await settle();
+  assert.equal(fileRows(reopenedRestore).length, 1);
+  browser.confirm = (message) => {
+    assert.match(message, /Permanently remove/);
+    return true;
+  };
+  fileActions(reopenedRestore)[1].fire("click");
+  await settle();
+  assert.deepEqual(fileRows(reopenedRestore), []);
+  assert.match(reopenedRestore.text("file-action-status"), /quota released/);
+  assert.deepEqual(reopenedRestore.sent.filter(request => request.path === "/api/files/purge").length, 1);
+  assert.ok(fileRequests(reopenedRestore).every(({ deleted }) => deleted === true));
+  sentOnlyItsOwnMark(tab);
+});
+
+test("file controls and the restoration route reflect current member permissions", async () => {
+  for (const role of ["owner", "admin", "engineer", "driver", "viewer"]) {
+    const browser = new Browser();
+    browser.server.role = role;
+    browser.server.filesEnabled = true;
+    browser.server.fileList = ({ deleted }) => [200, { files: [deleted ? { ...file1, status: "deleted", deletedAt: file1.storedAt } : file1], next: null }];
+    const tab = await signedInForUploads(browser);
+    const allowed = ["owner", "admin", "engineer"].includes(role);
+    assert.deepEqual(fileActions(tab.page).map(node => node.textContent), allowed ? ["Delete"] : []);
+    const restore = tab.go("index", restoreHash);
+    await settle();
+    assert.equal(restore.shown("uploads"), false);
+    assert.equal(restore.shown("team-files"), allowed);
+    if (!allowed) {
+      assert.equal(fileRequests(restore).length, 0);
+      assert.match(restore.text("problem"), /do not have permission/);
+    } else {
+      assert.deepEqual(fileActions(restore).map(node => node.textContent), role === "engineer" ? ["Restore"] : ["Restore", "Purge"]);
+      assert.deepEqual(fileRequests(restore).map(({ deleted }) => deleted), [true]);
+    }
+  }
+
+  const browser = new Browser();
+  browser.server.role = "engineer";
+  browser.server.filesEnabled = false;
+  const tab = await signedInForUploads(browser);
+  const restore = tab.go("index", restoreHash);
+  await settle();
+  assert.equal(restore.shown("team-files"), false);
+  assert.equal(fileRequests(restore).length, 0);
+});
+
+test("the restoration address survives sign-in, reload and history navigation", async () => {
+  const browser = new Browser();
+  browser.server.filesEnabled = true;
+  browser.server.uploadsEnabled = true;
+  browser.server.fileList = () => [200, { files: [], next: null }];
+  const tab = browser.tab();
+  tab.go("index", restoreHash);
+  await settle();
+  await signIn(tab, "Alpha Racing");
+  const restore = tab.page;
+  assert.equal(restore.text("team-files-heading"), "Restore files");
+  assert.equal(restore.shown("uploads"), false);
+  assert.deepEqual(fileRequests(restore).map(({ deleted }) => deleted), [true]);
+
+  restore.navigateHash("");
+  await settle();
+  const home = tab.page;
+  assert.equal(home.shown("uploads"), true);
+  assert.equal(home.text("team-files-heading"), "Team files");
+  assert.deepEqual(fileRequests(home).map(({ deleted }) => deleted), [undefined]);
+  home.navigateHash(restoreHash);
+  await settle();
+  const returned = tab.page;
+  assert.equal(returned.text("team-files-heading"), "Restore files");
+  assert.equal(returned.shown("uploads"), false);
+  assert.deepEqual(fileRequests(returned).map(({ deleted }) => deleted), [true]);
+
+  const other = browser.tab();
+  other.go("index");
+  await settle();
+  other.page.click("sign-out");
+  await settle();
+  await signIn(other, "Bravo Racing");
+  assert.equal(tab.page.text("team"), "Bravo Racing");
+  assert.equal(tab.page.text("team-files-heading"), "Restore files");
+  assert.deepEqual(fileRequests(tab.page).map(({ deleted }) => deleted), [true]);
+  sentOnlyItsOwnMark(tab);
+});
+
+test("a purged file waits for a member to confirm re-import", async () => {
+  const browser = new Browser();
+  browser.server.uploadsEnabled = true;
+  browser.server.upload = (path, body) => path.endsWith("/commit") ? [200, stored]
+    : body.reimport ? [200, uploading] : [200, { status: "purged" }];
+  browser.storagePut = () => storageResponse(200);
+  const tab = await signedInForUploads(browser);
+  const page = tab.page;
+  chooseFiles(page, [new File(["race"], "race.xrk")]);
+  await settle();
+  const row = uploadRows(page)[0];
+  assert.equal(row.retry.textContent, "Re-import");
+  assert.equal(row.retry.hidden, false);
+  assert.equal(page.storageSent.length, 0);
+  assert.equal(uploadRequests(page).length, 1);
+  assert.equal(uploadRequests(page)[0].body.reimport, undefined);
+  row.retry.fire("click");
+  await settle();
+  assert.equal(uploadRequests(page)[1].body.reimport, true);
+  assert.equal(row.status.textContent, "Stored");
+  sentOnlyItsOwnMark(tab);
 });

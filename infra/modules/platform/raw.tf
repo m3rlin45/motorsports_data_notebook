@@ -67,3 +67,23 @@ resource "google_storage_bucket_iam_member" "server_uploads_raw" {
   role   = google_project_iam_custom_role.raw_upload[0].id
   member = "serviceAccount:${google_service_account.server.email}"
 }
+
+# The hourly job lists originals, deletes only checked generations and checks existence
+# of stored files. The grant covers this bucket alone and includes no write permission.
+resource "google_project_iam_custom_role" "raw_cleanup" {
+  count = local.raw_store_enabled ? 1 : 0
+
+  project     = var.project_id
+  role_id     = "rawCleanup"
+  title       = "Raw cleanup"
+  description = "Reconcile raw Cloud Storage objects with the upload catalog (#942)."
+  permissions = ["storage.objects.delete", "storage.objects.list"]
+}
+
+resource "google_storage_bucket_iam_member" "jobrunner_cleans_raw" {
+  count = local.raw_store_enabled ? 1 : 0
+
+  bucket = google_storage_bucket.raw[0].name
+  role   = google_project_iam_custom_role.raw_cleanup[0].id
+  member = "serviceAccount:${google_service_account.jobrunner[0].email}"
+}

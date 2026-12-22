@@ -6,7 +6,7 @@ namespace InfernoCloud.Jobs;
 
 public static class JobRun
 {
-    public static async Task<int> RunAsync(string[] args, Func<MainDatabase?> open, TextWriter output, TextWriter error, CancellationToken cancel, IUploadStorage? storage = null)
+    public static async Task<int> RunAsync(string[] args, Func<MainDatabase?> open, TextWriter output, TextWriter error, CancellationToken cancel, IUploadStorage? storage = null, IRawCleanupStorage? rawStorage = null)
     {
         if (args is not ["run"])
         {
@@ -45,6 +45,7 @@ public static class JobRun
         var forgotten = await runner.DeleteAgedOperatorRecordsAsync(cancel);
         await output.WriteLineAsync($"operator: {forgotten}");
 
+        var cleaned = rawStorage is null || await RawCleanup.RunAsync(runner, rawStorage, output, cancel);
         var cancelled = true;
         if (storage is not null)
         {
@@ -52,7 +53,7 @@ public static class JobRun
             await output.WriteLineAsync(cancelled ? "upload cancellation: done." : "upload cancellation: retry pending.");
         }
 
-        if (!cancelled || swept.Append(cleared).Append(aged).Append(entries).Append(forgotten).Any(kind => kind.End == SweepEnd.Failed))
+        if (!cleaned || !cancelled || swept.Append(cleared).Append(aged).Append(entries).Append(forgotten).Any(kind => kind.End == SweepEnd.Failed))
         {
             await output.WriteLineAsync("run failed: a kind did not finish; the next run takes what is left.");
             return 1;

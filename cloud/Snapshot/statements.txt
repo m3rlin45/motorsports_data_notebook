@@ -2660,6 +2660,16 @@ TeamSql.AttachRawSession
     | where team_id = @team and id = @Id and person_id = @Person
     | and state = 'uploading' and session_url is null and expires_at > clock_timestamp()
 
+TeamSql.DeleteRawFile
+  file Data/TeamSql.cs
+  arguments RawFileAt
+    @Id uuid
+    @team uuid
+  row None
+  text
+    | update team.raw_file set deleted_at = clock_timestamp()
+    | where team_id = @team and id = @Id and state = 'stored' and deleted_at is null
+
 TeamSql.ExpireRawUpload
   file Data/TeamSql.cs
   arguments RawHash
@@ -2670,10 +2680,31 @@ TeamSql.ExpireRawUpload
   text
     | update team.raw_file set state = 'closed' where team_id = @team and sha256 = @Sha256 and state = 'uploading' and (@Stored or expires_at <= clock_timestamp())
 
+TeamSql.ForgetPurge
+  file Data/TeamSql.cs
+  arguments RawHash
+    @Sha256 text
+    @Stored boolean
+    @team uuid
+  row None
+  text
+    | delete from team.raw_purge where team_id = @team and sha256 = @Sha256
+
+TeamSql.LifecycleFile
+  file Data/TeamSql.cs
+  arguments RawFileAt
+    @Id uuid
+    @team uuid
+  row RawDigest
+    sha256 text
+  text
+    | select sha256 from team.raw_file where team_id = @team and id = @Id and state = 'stored'
+
 TeamSql.ListRawFiles
   file Data/TeamSql.cs
   arguments RawPageAt
     @Before uuid
+    @Deleted boolean
     @Person uuid
     @team uuid
   row RawFileSummary
@@ -2684,12 +2715,14 @@ TeamSql.ListRawFiles
     uploader text
     created_at timestamp with time zone
     stored_at timestamp with time zone
+    deleted_at timestamp with time zone
   text
-    | select f.id, f.name, f.size, f.state as status, p.name as uploader, f.created_at, f.stored_at
+    | select f.id, f.name, f.size, case when f.deleted_at is null then f.state else 'deleted' end as status, p.name as uploader, f.created_at, f.stored_at, f.deleted_at
     | from team.raw_file f
     | join team.person p on p.team_id = @team and p.id = f.person_id
     | where f.team_id = @team
-    |   and (f.state = 'stored' or (f.state = 'uploading' and f.person_id = @Person and f.expires_at > clock_timestamp()))
+    |   and ((not @Deleted and f.deleted_at is null and (f.state = 'stored' or (f.state = 'uploading' and f.person_id = @Person and f.expires_at > clock_timestamp())))
+    |     or (@Deleted and f.state = 'stored' and clock_timestamp() - f.deleted_at < interval '336 hours'))
     |   and (@Before is null or f.id < @Before)
     | order by f.id desc
     | limit 26
@@ -2712,6 +2745,15 @@ TeamSql.PersonName
     name text
   text
     | select p.name from team.person p where p.team_id = @team and p.id = @Person
+
+TeamSql.PurgeRawFile
+  file Data/TeamSql.cs
+  arguments RawFileAt
+    @Id uuid
+    @team uuid
+  row None
+  text
+    | delete from team.raw_file where team_id = @team and id = @Id and state = 'stored'
 
 TeamSql.RawQuota
   file Data/TeamSql.cs
@@ -2747,7 +2789,8 @@ TeamSql.RawUploadByHash
     session_url text
     stored_at timestamp with time zone
   text
-    | select id, sha256, size, name, modified_ms, person_id as person, created_at, expires_at, state,
+    | select id, sha256, size, name, modified_ms, person_id as person, created_at, expires_at,
+    |     case when deleted_at is null then state else 'deleted' end as state,
     |     case when person_id = @Person and expires_at > clock_timestamp() then session_url end as session_url, stored_at
     | from team.raw_file where team_id = @team and sha256 = @Sha256
     |   and (state = 'stored' or (state = 'uploading' and person_id = @Person))
@@ -2772,7 +2815,17 @@ TeamSql.ReadRawUpload
     stored_at timestamp with time zone
   text
     | select id, sha256, size, name, modified_ms, person_id as person, created_at, expires_at, state, session_url, stored_at from team.raw_file where team_id = @team and id = @Id
-    |  and (state = 'stored' or (state = 'uploading' and person_id = @Person and expires_at > clock_timestamp()))
+    |  and deleted_at is null and (state = 'stored' or (state = 'uploading' and person_id = @Person and expires_at > clock_timestamp()))
+
+TeamSql.RememberPurge
+  file Data/TeamSql.cs
+  arguments RawPurge
+    @Id uuid
+    @Sha256 text
+    @team uuid
+  row None
+  text
+    | insert into team.raw_purge (team_id, id, sha256) values (@team, @Id, @Sha256)
 
 TeamSql.ReserveRawUpload
   file Data/TeamSql.cs
@@ -2790,6 +2843,17 @@ TeamSql.ReserveRawUpload
   text
     | insert into team.raw_file (team_id, id, sha256, size, name, modified_ms, person_id, created_at, expires_at, state)
     | values (@team, @Id, @Sha256, @Size, @Name, @ModifiedMs, @Person, @CreatedAt, @ExpiresAt, 'uploading')
+
+TeamSql.RestoreRawFile
+  file Data/TeamSql.cs
+  arguments RawFileAt
+    @Id uuid
+    @team uuid
+  row None
+  text
+    | update team.raw_file set deleted_at = null
+    | where team_id = @team and id = @Id and state = 'stored'
+    |   and clock_timestamp() - deleted_at < interval '336 hours'
 
 TeamSql.RetireRawUpload
   file Data/TeamSql.cs
@@ -2813,3 +2877,14 @@ TeamSql.StoreRawUpload
     | update team.raw_file set state = 'stored', stored_at = clock_timestamp(), session_url = null
     | where team_id = @team and id = @Id and person_id = @Person
     | and state = 'uploading' and expires_at > clock_timestamp()
+
+TeamSql.WasPurged
+  file Data/TeamSql.cs
+  arguments RawHash
+    @Sha256 text
+    @Stored boolean
+    @team uuid
+  row RawPurged
+    purged boolean
+  text
+    | select exists (select 1 from team.raw_purge where team_id = @team and sha256 = @Sha256) as purged
