@@ -282,9 +282,6 @@ class TestTimebaseLayout:
 
     def test_write_read_round_trip_with_row_groups_and_metadata(self, tmp_path: Path) -> None:
         from motorsports_data_notebook.tire_etl.dataset import (
-            channel_series,
-            load_group,
-            read_timeseries,
             timeseries_metadata,
             timeseries_summary,
             write_timeseries,
@@ -301,9 +298,18 @@ class TestTimebaseLayout:
         meta = timeseries_metadata(path)
         assert meta["schema"] == 9 and meta["kinematics"] == {"accel_source": "imu"}
         assert [e["timebase"] for e in meta["timebases"]] == ["gps", "tpms/fl"]
-        tp = read_timeseries(path, columns=["tpms_press_fl_bar"], families=["tpms"])
-        assert len(tp) == 5 and "speed_ms" not in tp.schema.names
-        grp = load_group(tmp_path, "s1", "gps")
+        from motorsports_data_notebook.telemetry import RAW, Telemetry
+        from motorsports_data_notebook.tire_etl.aggregates import channel_series
+        from motorsports_data_notebook.tire_etl.kinematics import KinematicsVerdict
+        from tests._timeseries_fixture import write_telemetry_fixture
+
+        write_telemetry_fixture(
+            tmp_path, "s1", tbl, KinematicsVerdict(accel_source="imu"), "2026-01"
+        )
+        tel = Telemetry(tmp_path).using(RAW)
+        tp = tel.native("s1", "tpms", ["tpms_press_fl_bar"])
+        assert tp is not None and len(tp) == 5 and "speed_ms" not in tp.schema.names
+        grp = tel.native("s1", "gps")
         assert (
             grp is not None
             and len(grp) == 100
@@ -311,15 +317,20 @@ class TestTimebaseLayout:
         )
         t, v = channel_series(grp, "speed_ms", "t_session_s")
         assert len(t) == 100 and v[0] == 30.0
-        assert load_group(tmp_path, "s1", "surface") is None
-        assert load_group(tmp_path, "nope", "gps") is None
+        assert tel.native("s1", "surface") is None
+        with pytest.raises(ValueError, match="selection"):
+            tel.native("nope", "gps")
 
     def test_current_version_requires_a_valid_family_column(self, tmp_path: Path) -> None:
-        from motorsports_data_notebook.tire_etl.dataset import load_group, read_timeseries
+        from motorsports_data_notebook.telemetry import RAW, Telemetry
+        from motorsports_data_notebook.tire_etl.kinematics import KinematicsVerdict
+        from tests._timeseries_fixture import write_telemetry_fixture
 
         path = tmp_path / "timeseries" / "2026-01" / "s1.parquet"
         path.parent.mkdir(parents=True)
         table = self._table()
+        write_telemetry_fixture(tmp_path, "s1", table, KinematicsVerdict(), "2026-01")
+        tel = Telemetry(tmp_path).using(RAW)
         family_index = table.schema.get_field_index("family")
         for malformed in [
             table.drop(["family"]),
@@ -327,9 +338,7 @@ class TestTimebaseLayout:
         ]:
             pq.write_table(malformed.replace_schema_metadata({b"tire_etl.schema": b"9"}), path)
             with pytest.raises(ValueError, match="invalid timeseries layout.*'family'"):
-                read_timeseries(path)
-            with pytest.raises(ValueError, match="invalid timeseries layout.*'family'"):
-                load_group(tmp_path, "s1", "gps")
+                tel.native("s1", "gps")
 
 
 @pytest.mark.parametrize(
@@ -344,7 +353,7 @@ class TestTimebaseLayout:
 def test_timeseries_readers_reject_a_file_without_the_native_layout(
     tmp_path: Path, version: bytes | None, error: str
 ) -> None:
-    from motorsports_data_notebook.tire_etl.dataset import load_group, read_timeseries
+    from motorsports_data_notebook.tire_etl.dataset import validate_timeseries_schema
 
     path = tmp_path / "timeseries" / "2026-01" / "old.parquet"
     path.parent.mkdir(parents=True)
@@ -354,9 +363,7 @@ def test_timeseries_readers_reject_a_file_without_the_native_layout(
     pq.write_table(table, path)
 
     with pytest.raises(ValueError, match=error):
-        read_timeseries(path, families=["gps"])
-    with pytest.raises(ValueError, match=error):
-        load_group(tmp_path, "old", "gps")
+        validate_timeseries_schema(path, pq.read_schema(path))
 
 
 def test_narrowest_float_picks_the_exact_width() -> None:
@@ -391,7 +398,6 @@ def test_write_timeseries_encodings(tmp_path) -> None:
     from motorsports_data_notebook.tire_etl.dataset import (
         build_timeseries_table,
         narrowest_float,
-        read_timeseries,
         write_timeseries,
     )
 
@@ -427,7 +433,7 @@ def test_write_timeseries_encodings(tmp_path) -> None:
     assert "RLE_DICTIONARY" not in enc["lat_g"] and "BYTE_STREAM_SPLIT" not in enc["lat_g"]
     assert "DELTA_BINARY_PACKED" in enc["sample_idx"]
     assert "RLE_DICTIONARY" in enc["timebase"]
-    back = read_timeseries(path, columns=["lat_g", "speed_ms"], families=["accel"])
+    back = pq.read_table(path, columns=["lat_g"], filters=[("family", "=", "accel")])
     assert back.schema.field("lat_g").type == pa.float16()
     lat = back.column("lat_g").to_numpy(zero_copy_only=False).astype(np.float32)
     assert np.array_equal(lat, acc["lat_g"].to_numpy(zero_copy_only=False).astype(np.float32))

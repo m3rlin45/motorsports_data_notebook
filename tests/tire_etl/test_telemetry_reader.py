@@ -44,7 +44,11 @@ def _wide(sid, times, *, gps=False):
             "session_id": [sid] * n,
             "timebase": ["gps" if gps else "controls"] * n,
             "family": ["gps" if gps else "controls"] * n,
-            "t_session_s": times,
+            "t_session_s": np.asarray(times, dtype=np.float64),
+            "lap_num": np.ones(n, np.int16),
+            "stint_id": np.zeros(n, np.int16),
+            "sample_idx": np.arange(n, dtype=np.int32),
+            "t_lap_s": np.asarray(times, dtype=np.float32),
             **cols,
         }
     )
