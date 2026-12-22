@@ -288,7 +288,9 @@ def check_wet(
         path = Path(cars_dir) / f"{car.replace(' ', '_')}.json" if cars_dir is not None else None
         if path is None or not path.exists() or car not in fits:
             continue
-        model = cm.CarModel.load(path)
+        model = cm.load_saved_car(root, path)
+        if model is None:
+            continue
         work = fits[car][1]
         drive = cg.Drive(model, air=air, shifts=cg.day_shifts(work), gears=cg.day_gears(work))
         try:

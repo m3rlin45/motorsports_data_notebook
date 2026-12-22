@@ -10,8 +10,10 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pyarrow.compute as pc
 
-from ...tire_etl.kinematics import G_MS2, load_kinematics
+from ...telemetry import SIM
+from ...tire_etl.kinematics import G_MS2
 from ..heat_input import ShareParams
 from . import geometry as geo
 from . import track as trk
@@ -67,8 +69,10 @@ class Inertial:
 
 
 def load_inertial(root: Path, session_id: str) -> Inertial | None:
-    """The session's :func:`~...tire_etl.kinematics.load_kinematics` rows."""
-    kin = load_kinematics(root, session_id)
+    """The session's corrected native motion within current laps."""
+    kin = geo.session_telemetry(root).only([session_id]).using(SIM).alignment(session_id)
+    if kin is not None:
+        kin = kin.filter(pc.is_valid(kin["lap_num"]))
     if kin is None or "lat_source" not in kin.schema.names or len(kin) == 0:
         return None
 
@@ -302,7 +306,7 @@ def session_replay(
 ) -> tuple[FrameRecord, pd.DataFrame] | None:
     """The record of a dataset session and the replay of ``laps`` (its
     clean laps, from the lap index); None without geometry or kinematics."""
-    from ...tire_etl.dataset import timeseries_metadata, timeseries_path
+    import json
     from ...tire_etl.kinematics import KinematicsVerdict
 
     geom = geo.load_session_geometry(root, session_id, layout_id)
@@ -310,10 +314,11 @@ def session_replay(
     if geom is None or inertial is None:
         return None
     windows: dict[str, int] = {}
-    path = timeseries_path(root, session_id)
-    meta = timeseries_metadata(path) if path is not None else {}
-    if meta.get("kinematics"):
-        windows = KinematicsVerdict.from_json(meta["kinematics"]).window_counts()
+    verdicts = geo.session_telemetry(root).only([session_id]).verdicts
+    if len(verdicts):
+        windows = KinematicsVerdict.from_json(
+            json.loads(verdicts["verdict"][0].as_py())
+        ).window_counts()
     record = session_frame(geom, inertial, laps, windows=windows)
     return record, replay_laps(geom, inertial, record, laps, share)
 

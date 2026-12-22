@@ -9,26 +9,32 @@ import json
 import logging
 import math
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 from typing import Callable, Iterable
 
 import numpy as np
 import pandas as pd
 import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
-from ...tire_etl import dataset
+from ...telemetry import RAW, SIM, Telemetry
 from ...tire_etl.aggregates import channel_series
 from ...tire_etl.kinematics import (
     G_MS2,
+    KinematicsVerdict,
     LONG_SMOOTH_S,
     MOVING_MS,
     _plausible_fixes,
     position_kinematics,
 )
 from ...tire_etl.layouts import VENUES, Gate, GpsTrace, Layout, Venue, gate_crossings
-from ...tire_etl.paths import amedas_dir, laps_dir, sessions_dir, timeseries_dir, weather_dir
+from ...tire_etl.paths import amedas_dir, laps_dir, sessions_dir, weather_dir
 from ..wetness import CONDITION_OVERRIDES_FILE
 from . import _kernel
 
@@ -69,6 +75,37 @@ _CONDITION_SOURCES = ("weather_record.py", "../tire_etl/amedas.py", "wetness.py"
 LAYOUTS: dict[str, tuple[Venue, Layout]] = {
     lay.layout_id: (venue, lay) for venue in VENUES.values() for lay in venue.layouts
 }
+
+
+_TRAINING: ContextVar[tuple[Path, Callable[[], Telemetry]] | None] = ContextVar(
+    "lapsim_training", default=None
+)
+
+
+def session_telemetry(root: Path) -> Telemetry:
+    """Reader for session samples, restricted to the current fold during fitting."""
+    active = _TRAINING.get()
+    if active is not None and active[0] == Path(root).resolve():
+        return active[1]()
+    return Telemetry.open(root)
+
+
+@contextmanager
+def training_without(root: Path, held: Iterable[str]) -> Iterator[None]:
+    path = Path(root).resolve()
+    gone = frozenset(map(str, held))
+    parent = _TRAINING.get()
+
+    @cache
+    def training() -> Telemetry:
+        reader = parent[1]() if parent is not None and parent[0] == path else Telemetry.open(path)
+        return reader.only(set(reader.recordings["session_id"].to_pylist()) - gone)
+
+    token = _TRAINING.set((path, training))
+    try:
+        yield
+    finally:
+        _TRAINING.reset(token)
 
 
 def layout_gate(layout_id: str) -> Gate:
@@ -378,7 +415,7 @@ def edge_crossings(
 
 def session_geometry(gps: pa.Table, session_id: str, layout_id: str) -> SessionGeometry | None:
     """Geometry of one session from its ``gps`` family rows
-    (:func:`~...tire_etl.dataset.load_group`); None when the session has no
+    on the logged position clock; None when the session has no
     usable GPS or too little driving for a lag fit."""
     gate = layout_gate(layout_id)
     names = set(gps.schema.names)
@@ -493,10 +530,12 @@ def load_session_geometry(root: Path, session_id: str, layout_id: str) -> Sessio
     timeseries file, a GPS family or a known layout."""
     if layout_id not in LAYOUTS:
         return None
-    gps = dataset.load_group(root, session_id, "gps", GPS_COLUMNS)
+    gps = (
+        session_telemetry(root).only([session_id]).using(RAW).native(session_id, "gps", GPS_COLUMNS)
+    )
     if gps is None:
         return None
-    return session_geometry(gps, session_id, layout_id)
+    return session_geometry(gps.filter(pc.is_valid(gps["lap_num"])), session_id, layout_id)
 
 
 def match_laps(geom: SessionGeometry) -> dict[int, tuple[float, float, float]]:
@@ -741,13 +780,17 @@ def gyro_scale_of(
     return float(coef[0])
 
 
-def _kept_table(what: tuple, read: Callable[[], pd.DataFrame]) -> pd.DataFrame:
+def _kept_table(what: tuple, directory: Path, read: Callable[[], pd.DataFrame]) -> pd.DataFrame:
     from . import track as trk
 
     memo = trk._TRACES
     if memo is None:
         return read()
-    key = ("table",) + what
+    partitions = tuple(
+        (f.name, f.stat().st_mtime_ns, f.stat().st_size)
+        for f in sorted(directory.glob("*.parquet"))
+    )
+    key = ("table", *what, partitions)
     if key not in memo:
         memo[key] = read()
     kept: pd.DataFrame = memo[key]
@@ -757,7 +800,9 @@ def _kept_table(what: tuple, read: Callable[[], pd.DataFrame]) -> pd.DataFrame:
 def load_sessions(root: Path) -> pd.DataFrame:
     """The dataset's session rows, one frame (read once inside a
     :func:`.track.keeping_traces` block)."""
-    return _kept_table(("sessions", str(Path(root).resolve())), lambda: _load_sessions(root))
+    return _kept_table(
+        ("sessions", Telemetry.open(root)), sessions_dir(root), lambda: _load_sessions(root)
+    )
 
 
 def _load_sessions(root: Path) -> pd.DataFrame:
@@ -766,23 +811,52 @@ def _load_sessions(root: Path) -> pd.DataFrame:
         raise FileNotFoundError(f"no session partitions under {root}")
     tables = [pq.read_table(f) for f in files]
     out: pd.DataFrame = pa.concat_tables(tables, promote_options="default").to_pandas()
-    return out
+    verdicts = pd.DataFrame(
+        [
+            {
+                "session_id": r["session_id"],
+                **KinematicsVerdict.from_json(json.loads(r["verdict"])).to_row(),
+            }
+            for r in Telemetry.open(root).verdicts.to_pylist()
+        ]
+    )
+    if verdicts.empty:
+        return out
+    shared = out.columns.intersection(verdicts.columns.difference(["session_id"]))
+    for c in shared:
+        if out[c].dtype == np.float32:
+            verdicts[c] = verdicts[c].astype(np.float32)
+    return out.drop(columns=shared).merge(verdicts, on="session_id", how="left")
 
 
 def load_laps(root: Path, columns: list[str] | None = None) -> pd.DataFrame:
     """The dataset's lap rows (``columns`` of them), one frame (read once
     inside a :func:`.track.keeping_traces` block)."""
-    what = ("laps", str(Path(root).resolve()), None if columns is None else tuple(columns))
-    return _kept_table(what, lambda: _load_laps(root, columns))
+    what = ("laps", Telemetry.open(root), None if columns is None else tuple(columns))
+    return _kept_table(what, laps_dir(root), lambda: _load_laps(root, columns))
 
 
 def _load_laps(root: Path, columns: list[str] | None = None) -> pd.DataFrame:
     files = sorted(laps_dir(root).glob("*.parquet"))
     if not files:
         raise FileNotFoundError(f"no lap partitions under {root}")
-    tables = [pq.read_table(f, columns=columns) for f in files]
-    out: pd.DataFrame = pa.concat_tables(tables, promote_options="default").to_pandas()
-    return out
+    keys = ["session_id", "lap_num"]
+    current: pd.DataFrame = Telemetry.open(root).laps.to_pandas()
+    current["lap_time_s"] = ((current.pop("end_ms") - current.pop("start_ms")) / 1000).astype(
+        np.float32
+    )
+    # Keep the measured legacy aggregates, taking lap membership, type and duration from the
+    # current intervals. A newly introduced lap may not have a legacy aggregate yet.
+    read = None if columns is None else keys + [c for c in columns if c not in current.columns]
+    old = pa.concat_tables(
+        [pq.read_table(f, columns=read) for f in files], promote_options="default"
+    ).to_pandas()
+    out: pd.DataFrame = current.merge(
+        old.drop(columns=[c for c in current.columns if c not in keys], errors="ignore"),
+        on=keys,
+        how="left",
+    )
+    return out if columns is None else out[columns]
 
 
 def session_conditions(root: Path, sessions: pd.DataFrame, laps: pd.DataFrame) -> pd.Series:
@@ -926,9 +1000,16 @@ def session_lap_rows(root: Path, session_id: str, layout_id: str) -> pd.DataFram
     rows["lag_scatter_deg"] = geom.lag.scatter_deg
     rows["n_crossings"] = int(geom.crossings.size)
     rows["gyro_scale"] = np.nan
-    gyro = dataset.load_group(root, session_id, "gyro", ["yaw_rate_dps"])
+    gyro = (
+        session_telemetry(root)
+        .only([session_id])
+        .using(RAW)
+        .native(session_id, "gyro", ["yaw_rate_dps"])
+    )
     if gyro is not None:
-        tg, wg = channel_series(gyro, "yaw_rate_dps", "t_session_s")
+        tg, wg = channel_series(
+            gyro.filter(pc.is_valid(gyro["lap_num"])), "yaw_rate_dps", "t_session_s"
+        )
         if tg.size >= GYRO_MIN_SAMPLES:
             order = np.argsort(tg, kind="stable")
             series = gyro_series(tg[order], wg[order])  # once; a lap is a slice of it
@@ -943,12 +1024,8 @@ def session_lap_rows(root: Path, session_id: str, layout_id: str) -> pd.DataFram
 
 
 def _index_signature(root: Path) -> str:
-    h = hashlib.sha256(f"v{INDEX_VERSION}".encode())
-    files = (
-        sorted(sessions_dir(root).glob("*.parquet"))
-        + sorted(laps_dir(root).glob("*.parquet"))
-        + sorted(timeseries_dir(root).glob("*/*.parquet"))
-    )
+    h = hashlib.sha256(f"v{INDEX_VERSION}:{Telemetry.open(root).using(SIM).fingerprint()}".encode())
+    files = sorted(sessions_dir(root).glob("*.parquet")) + sorted(laps_dir(root).glob("*.parquet"))
     for f in files:
         st = f.stat()
         h.update(f"{f.name}:{st.st_mtime_ns}:{st.st_size};".encode())

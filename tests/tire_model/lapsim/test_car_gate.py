@@ -839,6 +839,19 @@ class TestGate:
         )
         assert not empty.passed
 
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        verdicts = tmp_path / "telemetry" / "verdicts.parquet"
+        stored = pq.read_table(verdicts)
+        rows = stored["verdict"].to_pylist()
+        rows[0] = json.dumps({**json.loads(rows[0]), "windows": "D"})
+        pq.write_table(
+            stored.set_column(stored.schema.get_field_index("verdict"), "verdict", pa.array(rows)),
+            verdicts,
+        )
+        assert cm.load_saved_car(tmp_path, tmp_path / "cars" / "car.json") is None
+
 
 class TestFedUse:
 

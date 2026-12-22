@@ -68,13 +68,15 @@ def interpolation_error(
     }
 
 
-def load_models(cars_dir: Path) -> dict[str, cm.CarModel]:
+def load_models(root: Path, cars_dir: Path) -> dict[str, cm.CarModel]:
     """The car models gate C2 saved, by car."""
     out = {}
     for name in smp.MODEL_CARS:
         path = Path(cars_dir) / f"{name.replace(' ', '_')}.json"
         if path.exists():
-            out[name] = cm.CarModel.load(path)
+            model = cm.load_saved_car(root, path)
+            if model is not None:
+                out[name] = model
     return out
 
 
@@ -97,7 +99,7 @@ def check_pace_table(
     """Gate D1's pace-table clause, and the tables written to ``out_dir``
     (``<car>__<layout>.json``)."""
     rep = GateReport("D1T", "the pace table (`lapsim check-pace-table`)")
-    models, tracks = load_models(cars_dir), load_tracks(tracks_dir)
+    models, tracks = load_models(root, cars_dir), load_tracks(tracks_dir)
     if not models or not tracks:
         rep.items.append(
             GateItem("Car models and tracks", False, "none saved", "gates B2 and C2 run first")

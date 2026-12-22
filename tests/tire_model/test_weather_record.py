@@ -305,9 +305,11 @@ class TestAirState:
 
 class TestCacheKeys:
     def test_the_lap_index_follows_the_weather_record(self, tmp_path) -> None:
+        from tests._timeseries_fixture import empty_telemetry
         from motorsports_data_notebook.tire_model.lapsim import geometry as geo
         from motorsports_data_notebook.tire_model.lapsim import samples as smp
 
+        empty_telemetry(tmp_path)
         before = geo._index_signature(tmp_path)
         tables = smp._tables_signature(tmp_path, None, [])
         station = amedas_dir(tmp_path) / "50136"
