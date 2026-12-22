@@ -1,0 +1,598 @@
+"""Read the committed native telemetry and apply session-local corrections."""
+
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+from copy import copy
+from dataclasses import dataclass
+from functools import lru_cache
+import dis
+import hashlib
+import inspect
+import json
+import os
+import sys
+from pathlib import Path
+import tempfile
+from types import CodeType
+from typing import Any, Callable, Iterable
+
+import numpy as np
+import pyarrow as pa
+import pyarrow.compute as pc
+import pyarrow.parquet as pq
+import yaml
+
+from .. import profiles
+from ..tire_etl.kinematics import KINEMATICS_COLUMNS, KinematicsVerdict
+from ..tire_etl.paths import default_dataset_root
+from .corrections import (
+    DEFAULT,
+    RAW,
+    MOTION,
+    Corrections,
+    CorrectionContext,
+    array,
+    assign_laps,
+    best_motion,
+    concat,
+    samples_for,
+)
+
+
+@dataclass(frozen=True)
+class Settings:
+    threads: int = min(16, os.cpu_count() or 1)
+    memory_mb: int = 2048
+    temp_dir: Path | None = None
+
+    def __post_init__(self):
+        if self.threads < 1 or self.memory_mb < 1:
+            raise ValueError("Telemetry settings must be positive")
+
+
+def _select(table: pa.Table, name: str, values: Iterable[str]) -> pa.Table:
+    return table.filter(pc.is_in(table[name], value_set=pa.array(list(values), type=pa.string())))
+
+
+def _file_groups(path: Path, channels: set[str], family: str | None = None):
+    """Read only timebases carrying requested channels; retain every native reading."""
+    pf = pq.ParquetFile(path)
+    names = pf.schema_arrow.names
+    meta = pf.schema_arrow.metadata or {}
+    timebases = {row["timebase"]: row for row in json.loads(meta.get(b"tire_etl.timebases", b"[]"))}
+    keys = [
+        c for c in ("session_id", "timebase", "family", "sample_idx", "t_session_s") if c in names
+    ]
+    for i in range(pf.num_row_groups):
+        if not pf.metadata.row_group(i).num_rows:
+            continue
+        tb = None
+        if "timebase" in names:
+            stats = pf.metadata.row_group(i).column(names.index("timebase")).statistics
+            if stats and stats.has_min_max and stats.min == stats.max:
+                tb = timebases.get(stats.min)
+        if tb and family and tb["family"] != family:
+            continue
+        wanted = channels.intersection(tb["channels"] if tb else names)
+        if not wanted:
+            continue
+        table = pf.read_row_group(i, columns=[*keys, *sorted(wanted)], use_threads=False)
+        if not tb:
+            if family and "family" in table.column_names:
+                table = table.filter(pc.equal(table["family"], family))
+            wanted = {c for c in wanted if table[c].null_count < len(table)}
+        if len(table):
+            yield table, wanted
+
+
+def _part(path: Path, sid: str, channels: set[str], motion: bool):
+    parts, kin = [], []
+    requested = channels | (set(KINEMATICS_COLUMNS) if motion else set())
+    for table, wanted in _file_groups(path, requested):
+        for name in sorted(channels.intersection(wanted)):
+            series = table.select(["t_session_s", name]).filter(pc.is_valid(table[name]))
+            t_ms = np.round(array(series, "t_session_s") * 1000, 9)
+            parts.append(samples_for(sid, name, t_ms, series[name]))
+        if motion and wanted.intersection(KINEMATICS_COLUMNS):
+            cols = [c for c in KINEMATICS_COLUMNS if c in wanted]
+            # Legacy kinematics works on native timebases with sparse channel columns.
+            kin.append(table.select(["t_session_s", *cols]))
+    return concat(parts), pa.concat_tables(kin, promote_options="permissive") if kin else None
+
+
+@lru_cache(maxsize=32768)
+def _digest(path: Path, stat: tuple[int, ...]) -> str:
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def _file_digest(path: Path) -> str:
+    if not path.exists():
+        return "missing"
+    st = path.stat()
+    return _digest(path, (st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino))
+
+
+def _stable(value):
+    if isinstance(value, dict):
+        return tuple((_stable(k), _stable(v)) for k, v in value.items())
+    if isinstance(value, (set, frozenset)):
+        return tuple(sorted(map(_stable, value), key=repr))
+    if isinstance(value, (tuple, list)):
+        return tuple(map(_stable, value))
+    return value
+
+
+@lru_cache(maxsize=512)
+def _code_refs(code):
+    path: tuple[str, ...] = ()
+    refs = []
+    for op in dis.get_instructions(code):
+        if op.opname in ("LOAD_GLOBAL", "LOAD_DEREF"):
+            path = (op.argval,)
+        elif op.opname in ("LOAD_ATTR", "LOAD_METHOD") and path:
+            path += (op.argval,)
+        else:
+            path = ()
+        if path:
+            refs.append(path)
+    for const in code.co_consts:
+        if isinstance(const, CodeType):
+            refs.extend(_code_refs(const))
+    return tuple(dict.fromkeys(refs))
+
+
+_source: Callable[[Any], str] = lru_cache(maxsize=512)(inspect.getsource)
+
+
+def _fix_code(fn, seen: set) -> list[str]:
+    """Include project functions called by the fix, along with its own definition."""
+    if fn in seen:
+        return []
+    seen.add(fn)
+    code = getattr(fn, "__code__", None)
+    if code is None:
+        return [repr(fn)]
+    try:
+        source = _source(code)
+    except (OSError, TypeError):
+        source = repr((code.co_code, code.co_consts, code.co_names))
+    out = [source, repr(fn.__defaults__), repr(fn.__kwdefaults__)]
+    out.append(repr(_stable(getattr(fn, "channels", ()))))
+    closure = dict(zip(code.co_freevars, (c.cell_contents for c in fn.__closure__ or ())))
+    for root, *attrs in _code_refs(code):
+        value = closure.get(root, fn.__globals__.get(root))
+        for attr in attrs:
+            value = getattr(value, attr, None) if inspect.ismodule(value) else None
+        if inspect.isfunction(value) and (
+            value.__module__.startswith("motorsports_data_notebook")
+            or value.__module__ == fn.__module__
+            or not any(
+                Path(value.__code__.co_filename).is_relative_to(p)
+                for p in (sys.prefix, sys.base_prefix)
+            )
+        ):
+            out.extend(_fix_code(value, seen))
+        elif isinstance(value, (int, str, float, tuple, dict, list, set, frozenset)):
+            out.append(repr(_stable(value)))
+        elif inspect.isclass(value) and value.__module__.startswith("motorsports_data_notebook"):
+            out.append(_source(value))
+    return out
+
+
+class Telemetry:
+    """A metadata snapshot with an immutable session selection."""
+
+    def __init__(
+        self,
+        root: Path | str | None = None,
+        *,
+        corrections: Corrections = DEFAULT,
+        settings: Settings | None = None,
+        telemetry_root: Path | None = None,
+    ):
+        root = Path(root) if root is not None else default_dataset_root()
+        self.tire_root, self.root = _roots(root, telemetry_root)
+        self.settings = settings or Settings()
+        self.corrections = corrections
+        self._temp = tempfile.TemporaryDirectory(
+            prefix=f"telemetry-{os.getpid()}-", dir=self.settings.temp_dir
+        )
+        self.temp_dir = Path(self._temp.name)
+        self._recordings = pq.read_table(self.root / "recordings.parquet")
+        self._laps = pq.read_table(self.root / "laps.parquet")
+        self._verdicts = pq.read_table(self.root / "verdicts.parquet")
+        self._catalog = pq.read_table(self.root / "catalog.parquet")
+        self._sessions = frozenset(self._recordings["session_id"].to_pylist())
+        self._rows_cache: dict[tuple[int, str], pa.Table] = {}
+        self.registry = yaml.safe_load(_metadata_paths(self.root)[4].read_text())
+        prof = profiles.load_profile_definitions()
+        self._profiles = {**prof, **{p.name: p for p in prof.values()}}
+        self._validate_laps()
+        self._session_corrections = {
+            sid: corrections.with_vehicle(self._vehicle_settings(sid)) for sid in self._sessions
+        }
+
+    def _validate_laps(self):
+        for sid in self._sessions:
+            laps = self._rows(self._laps, sid).sort_by("start_ms")
+            start, end = array(laps, "start_ms"), array(laps, "end_ms")
+            if np.any(end <= start) or np.any(start[1:] < end[:-1]):
+                raise ValueError(f"Invalid or overlapping laps in {sid}")
+
+    def _rows(self, table: pa.Table, sid: str) -> pa.Table:
+        self._require(sid)
+        if any(table is t for t in (self._recordings, self._laps, self._verdicts, self._catalog)):
+            key = (id(table), sid)
+            if key not in self._rows_cache:
+                self._rows_cache[key] = table.filter(pc.equal(table["session_id"], sid))
+            return self._rows_cache[key]
+        return table.filter(pc.equal(table["session_id"], sid))
+
+    def _require(self, sid: str):
+        if sid not in self._sessions:
+            raise ValueError(f"Session {sid} is outside this Telemetry selection")
+
+    def _profile(self, sid: str):
+        vehicles = set(self._rows(self._recordings, sid)["vehicle"].to_pylist())
+        if len(vehicles) != 1:
+            raise ValueError(f"Multiple vehicles for {sid}: {vehicles}")
+        return self._profiles.get(next(iter(vehicles)))
+
+    def _vehicle_settings(self, sid: str) -> dict:
+        profile = self._profile(sid) if self.corrections.use_vehicle_profile else None
+        return profile.corrections if profile else {}
+
+    def _catalog_matches(self, sid, name, rows):
+        key = self.registry[name]["key"]
+        profile = self._profile(sid)
+        native = profile.channel_names.get(key, key) if profile else key
+        return [row for row in rows if row["key"] == key or row["channel"] in (key, native, name)]
+
+    @classmethod
+    def open(cls, root: Path | str | None = None) -> Telemetry:
+        """Reuse the metadata snapshot while its inputs stay unchanged."""
+        root = Path(root or default_dataset_root()).resolve()
+        _, archive = _roots(root)
+        return _open(root, tuple(_file_digest(p) for p in _metadata_paths(archive)))
+
+    @property
+    def recordings(self) -> pa.Table:
+        return _select(self._recordings, "session_id", self._sessions)
+
+    @property
+    def laps(self) -> pa.Table:
+        return _select(self._laps, "session_id", self._sessions)
+
+    @property
+    def verdicts(self) -> pa.Table:
+        return _select(self._verdicts, "session_id", self._sessions)
+
+    @property
+    def catalog(self) -> pa.Table:
+        return _select(self._catalog, "session_id", self._sessions)
+
+    def only(self, sessions: Iterable[str]) -> Telemetry:
+        ids = frozenset(sessions)
+        for sid in ids:
+            self._require(sid)
+        other = copy(self)
+        other._sessions = ids
+        return other
+
+    def using(self, corrections: Corrections) -> Telemetry:
+        other = copy(self)
+        other.corrections = corrections
+        other._session_corrections = {
+            sid: corrections.with_vehicle(other._vehicle_settings(sid)) for sid in self._sessions
+        }
+        return other
+
+    def _paths(self, sid: str) -> tuple[Path | None, Path]:
+        rows = self._rows(self._verdicts, sid).to_pylist()
+        if len(rows) != 1:
+            raise ValueError(f"Missing or duplicate verdict for {sid}")
+        partition = rows[0]["partition"]
+        path = self.tire_root / "timeseries" / partition / f"{sid}.parquet" if partition else None
+        if path is not None and not path.is_file():
+            raise FileNotFoundError(f"Missing base timeseries for {sid}: {path}")
+        supplement = self.root / "supplements" / f"{sid}.parquet"
+        if not supplement.is_file():
+            raise FileNotFoundError(f"Missing supplement for {sid}: {supplement}")
+        return path, supplement
+
+    def _verdict(self, sid: str) -> tuple[dict, dict]:
+        row = self._rows(self._verdicts, sid).to_pylist()[0]
+        return json.loads(row["verdict"] or "{}"), json.loads(row["outside_windows"] or "{}")
+
+    def _channels(self, channels: Iterable[str]) -> tuple[str, ...]:
+        names = tuple(dict.fromkeys(channels))
+        for name in names:
+            entry = self.registry.get(name)
+            if entry is None:
+                raise ValueError(
+                    f"Unregistered channel {name}; add it to channels.yaml and run just telemetry-add {name}"
+                )
+            if not entry.get("family") and not (self.root / "channels" / name).is_dir():
+                raise FileNotFoundError(
+                    f"Channel {name} is not stored; run just telemetry-add {name}"
+                )
+        return names
+
+    def _samples(self, sid: str, names: tuple[str, ...], include_supplements: bool) -> pa.Table:
+        corrections = self._session_corrections[sid]
+        wanted = set(names)
+        for fix in corrections.fixes:
+            wanted.update(self._channels(getattr(fix, "channels", ())))
+        motion = best_motion in corrections.fixes and bool(wanted.intersection(MOTION))
+        base, supplement = self._paths(sid)
+        raw, base_kin = _part(base, sid, wanted, motion) if base is not None else (concat([]), None)
+        outside, outside_kin = (
+            _part(supplement, sid, wanted, motion) if include_supplements else (concat([]), None)
+        )
+        parts = [raw, outside]
+        recordings = self._rows(self._recordings, sid)
+        added = {name for name in wanted if not self.registry[name].get("family")}
+        cat = self._rows(self._catalog, sid).to_pylist() if added else []
+        for name in sorted(added):
+            available = {r["recording_id"] for r in self._catalog_matches(sid, name, cat)}
+            for rec in recordings.to_pylist():
+                path = self.root / "channels" / name / f"{rec['recording_id']}.parquet"
+                if not path.exists():
+                    if rec["recording_id"] not in available:
+                        continue
+                    raise FileNotFoundError(
+                        f"Channel {name} is not stored for {sid}; run just telemetry-add {name}"
+                    )
+                tbl = pq.read_table(path)
+                parts.append(
+                    samples_for(sid, name, array(tbl, "t_ms") + rec["offset_ms"], tbl["value"])
+                )
+        samples = concat(parts)
+        verdict, outside_verdict = self._verdict(sid)
+        context = CorrectionContext(
+            sid,
+            self._rows(self._laps, sid),
+            recordings,
+            verdict,
+            outside_verdict,
+            raw,
+            (base_kin, outside_kin),
+        )
+        for fix in corrections.fixes:
+            if fix is best_motion and not motion:
+                continue
+            samples = fix(samples, context)
+        return _select(samples, "channel", names)
+
+    def _map(self, fn, sessions):
+        if len(sessions) <= 1:
+            return [fn(sid) for sid in sessions]
+        workers = max(1, min(self.settings.threads, self.settings.memory_mb // 128, len(sessions)))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            return list(pool.map(fn, sessions))
+
+    def samples(self, channels: Iterable[str], *, include_supplements: bool = True) -> pa.Table:
+        names = self._channels(channels)
+        sessions = sorted(self._sessions)
+        return concat(
+            self._map(lambda sid: self._samples(sid, names, include_supplements), sessions)
+        )
+
+    def in_laps(self, samples: pa.Table) -> pa.Table:
+        parts = []
+        for sid in samples["session_id"].unique().to_pylist():
+            rows = self._rows(samples, sid)
+            parts.append(assign_laps(rows, self._rows(self._laps, sid), inside=True))
+        return pa.concat_tables(parts) if parts else assign_laps(samples, self._laps.slice(0, 0))
+
+    def native(
+        self,
+        session_id: str,
+        family: str,
+        channels: Iterable[str] | None = None,
+        *,
+        include_supplements: bool = True,
+    ) -> pa.Table | None:
+        """RAW-only sparse native timebases, with current lap labels and discard status."""
+        if self.corrections != RAW:
+            raise ValueError("native timebases require RAW corrections")
+        sid = session_id
+        if channels is None:
+            channels = [k for k, v in self.registry.items() if v.get("family") == family]
+        names = set(self._channels(channels))
+        paths = self._paths(sid)
+        verdicts = self._verdict(sid)
+        parts = []
+        for path, verdict in zip(paths[: 2 if include_supplements else 1], verdicts):
+            if path is None:
+                continue
+            for table, _ in _file_groups(path, names, family):
+                t = array(table, "t_session_s")
+                table = assign_laps(
+                    table.append_column("t_ms", pa.array(np.round(t * 1000, 9))),
+                    self._rows(self._laps, sid),
+                )
+                discard = KinematicsVerdict.from_json(verdict).window_codes(t) == b"D"
+                parts.append(table.append_column("discard", pa.array(discard)))
+        return pa.concat_tables(parts, promote_options="permissive") if parts else None
+
+    def alignment(self, session_id: str, *, include_supplements: bool = True) -> pa.Table | None:
+        """Corrected motion on its selected native sensor clock."""
+        if best_motion not in self._session_corrections.get(session_id, RAW).fixes:
+            self._require(session_id)
+            raise ValueError("alignment requires best_motion")
+        samples = self._samples(session_id, MOTION, include_supplements)
+        cols: dict[str, Any] = {}
+        for name in MOTION:
+            channel = _select(samples, "channel", [name])
+            t = array(channel, "t_ms")
+            if not len(t):
+                return None
+            if "t_ms" in cols and not np.array_equal(cols["t_ms"], t):
+                raise ValueError("Motion corrections changed the aligned clock")
+            cols.update(t_ms=t, t_session_s=t / 1000)
+            cols[name] = channel["value"].cast(pa.float32())
+            if name != "speed_ms":
+                cols[
+                    {"lat_g": "lat_source", "long_g": "long_source", "yaw_rate_dps": "yaw_source"}[
+                        name
+                    ]
+                ] = channel["fix"]
+        return assign_laps(pa.table(cols).sort_by("t_ms"), self._rows(self._laps, session_id))
+
+    def aligned(
+        self,
+        session_id: str,
+        channels: Iterable[str],
+        t_session_s: np.ndarray,
+        *,
+        in_laps: bool = False,
+        min_samples: int = 0,
+        finite_only: bool = False,
+    ) -> pa.Table:
+        """Fill named channels on the supplied session clock using this reader's correction policy."""
+        if self.corrections == RAW:
+            raise ValueError("RAW never interpolates; use samples()")
+        self._require(session_id)
+        names = self._channels(channels)
+        samples = self._samples(session_id, names, True)
+        if in_laps:
+            samples = self.in_laps(samples)
+        return pa.table(
+            {
+                "t_session_s": t_session_s,
+                **self._fill_channels(
+                    session_id, names, t_session_s, samples, min_samples, finite_only
+                ),
+            }
+        )
+
+    def _fill_channels(self, sid, names, t, samples, min_samples=0, finite_only=False):
+        cat = self._rows(self._catalog, sid).to_pylist()
+        cols = {}
+        for name in names:
+            series = _select(samples, "channel", [name]).sort_by("t_ms")
+            matches = self._catalog_matches(sid, name, cat)
+            policy = next(
+                (r["interpolate"] for r in matches if r["interpolate"] is not None),
+                self.registry[name].get("interpolate", True),
+            )
+            hold = self._session_corrections[sid].hold_seconds(name)
+            clock, value = array(series, "t_ms") / 1000, array(series, "value")
+            if finite_only:
+                keep = np.isfinite(value)
+                clock, value = clock[keep], value[keep]
+            if len(clock) < min_samples:
+                clock = clock[:0]
+            cols[name] = _fill(t, clock, value, hold, policy)
+        return cols
+
+    def frame(self, channels: Iterable[str], laps, hz: float = 20) -> pa.Table:
+        """Sample the selected laps onto an evenly spaced clock within each lap."""
+        if self.corrections == RAW:
+            raise ValueError("RAW never interpolates; use samples()")
+        if not np.isfinite(hz) or hz <= 0:
+            raise ValueError("hz must be positive")
+        names = self._channels(channels)
+        if not isinstance(laps, pa.Table):
+            laps = pa.Table.from_pandas(laps)
+        ids: dict[str, set[int]] = {}
+        for row in laps.select(["session_id", "lap_num"]).to_pylist():
+            self._require(row["session_id"])
+            ids.setdefault(row["session_id"], set()).add(row["lap_num"])
+
+        def build(sid):
+            available = self._rows(self._laps, sid)
+            selected = [r for r in available.to_pylist() if r["lap_num"] in ids[sid]]
+            if len(selected) != len(ids[sid]):
+                raise ValueError(f"Unknown lap for {sid}")
+            pieces = [np.arange(row["start_ms"], row["end_ms"], 1000 / hz) for row in selected]
+            t = np.concatenate(pieces)
+            cols = {"session_id": pa.repeat(pa.scalar(sid), len(t)), "t_ms": t}
+            samples = self._samples(sid, names, True)
+            cols.update(self._fill_channels(sid, names, t / 1000, samples))
+            if "speed_ms" in names and best_motion in self._session_corrections[sid].fixes:
+                native = self.only([sid]).using(RAW).samples(["speed_ms"]).sort_by("t_ms")
+                clock = array(native, "t_ms") / 1000
+                hold = self._session_corrections[sid].hold_seconds("speed_ms")
+                support = _fill(t / 1000, clock, array(native, "value"), hold, True)
+                cols["speed_ms"][~np.isfinite(support)] = np.nan
+            return assign_laps(pa.table(cols), available)
+
+        parts = self._map(build, sorted(ids))
+        if not parts:
+            cols = {
+                "session_id": pa.array([], type=pa.string()),
+                "t_ms": pa.array([], type=pa.float64()),
+            }
+            cols.update({name: pa.array([], type=pa.float64()) for name in names})
+            return assign_laps(pa.table(cols), self._laps.slice(0, 0))
+        return pa.concat_tables(parts)
+
+    def fingerprint(self) -> str:
+        files = _metadata_paths(self.root)
+        for sid in sorted(self._sessions):
+            files.extend(p for p in self._paths(sid) if p is not None)
+        recording_ids = set(self.recordings["recording_id"].to_pylist())
+        files += [p for p in self.root.glob("channels/*/*.parquet") if p.stem in recording_ids]
+        digest = hashlib.sha256()
+        entries = {(f"{p.parent.name}/{p.name}", _file_digest(p)) for p in files}
+        for name, token in sorted(entries):
+            digest.update(f"{name}:{token}\n".encode())
+        seen: set = set()
+        for sid in sorted(self._sessions):
+            corrections = self._session_corrections[sid]
+            names = tuple(fn.__name__ for fn in corrections.fixes)
+            digest.update(repr((sid, corrections.hold, names)).encode())
+            for fix in corrections.fixes:
+                for source in _fix_code(fix, seen):
+                    digest.update(source.encode())
+        return digest.hexdigest()
+
+
+def _roots(root: Path, archive: Path | None = None) -> tuple[Path, Path]:
+    if (root / "recordings.parquet").exists():
+        sibling = root.parent / "tire_dataset"
+        return (sibling if sibling.is_dir() else root.parent), root
+    return root, archive or (
+        root.parent / "telemetry" if root.name == "tire_dataset" else root / "telemetry"
+    )
+
+
+def _metadata_paths(root: Path) -> list[Path]:
+    registry = root / "channels.yaml"
+    if not registry.exists():
+        registry = default_dataset_root().parent / "telemetry" / "channels.yaml"
+    return [root / f"{n}.parquet" for n in ("recordings", "laps", "verdicts", "catalog")] + [
+        registry,
+        *profiles._builtin_profiles_candidates(),
+        profiles._get_user_profiles_path(),
+    ]
+
+
+@lru_cache(maxsize=8)
+def _open(root: Path, signature: tuple[str, ...]) -> Telemetry:
+    return Telemetry(root)
+
+
+def _fill(
+    t: np.ndarray, clock: np.ndarray, values: np.ndarray, hold: float | None, interpolate: bool
+) -> np.ndarray:
+    if not len(clock):
+        return np.full(t.shape, np.nan)
+    # Include invalid readings in the clock so an interpolation cannot bridge them.
+    values = np.where(np.isfinite(values), values, np.nan)
+    left = np.searchsorted(clock, t, side="right") - 1
+    a = np.clip(left, 0, len(clock) - 1)
+    age = t - clock[a]
+    if hold is not None:
+        return np.where((left >= 0) & (age <= hold), values[a], np.nan)
+    b = np.minimum(a + 1, len(clock) - 1)
+    width = clock[b] - clock[a]
+    exact = age == 0
+    good = (left >= 0) & (width > 0) & (width < 1) & (t <= clock[b]) & interpolate
+    with np.errstate(invalid="ignore", divide="ignore"):
+        val = values[a] + (values[b] - values[a]) * age / width
+    return np.where(exact, values[a], np.where(good, val, np.nan))

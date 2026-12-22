@@ -84,6 +84,7 @@ class VehicleProfile:
     motion_ratios: MotionRatios = field(default_factory=lambda: _default_motion_ratios())
     shock_calibration: ShockCalibration | None = None
     track_widths: TrackWidths | None = None
+    corrections: dict[str, Any] = field(default_factory=dict)
 
     def get_channel_subset(self, keys: list[str]) -> dict[str, str]:
         return {k: self.channel_names[k] for k in keys if k in self.channel_names}
@@ -148,6 +149,8 @@ def _profile_to_dict(profile: VehicleProfile) -> dict:
             "rear_right": profile.motion_ratios.rear_right,
         },
     }
+    if profile.corrections:
+        data["corrections"] = profile.corrections
     if profile.shock_calibration is not None:
         data["shock_calibration"] = {
             "front": _axle_calibration_to_dict(profile.shock_calibration.front),
@@ -208,6 +211,7 @@ def _profile_from_dict(data: dict) -> VehicleProfile:
         motion_ratios=motion_ratios,
         shock_calibration=shock_calibration,
         track_widths=track_widths,
+        corrections=data.get("corrections", {}),
     )
 
 

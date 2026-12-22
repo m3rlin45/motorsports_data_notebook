@@ -249,6 +249,7 @@ def write_timeseries(
     *,
     summary: list[dict] | None = None,
     kinematics: dict | None = None,
+    compression_level: int = 9,
 ) -> None:
     """Write one Parquet row group per native timebase. Store schema, timebase, and kinematics
     metadata alongside the samples.
@@ -272,7 +273,7 @@ def write_timeseries(
     encoding = {"sample_idx": "DELTA_BINARY_PACKED"} if "sample_idx" in table.schema.names else {}
     writer_opts: dict = dict(
         compression="zstd",
-        compression_level=9,
+        compression_level=compression_level,
         use_dictionary=strings,
         use_byte_stream_split=wide_floats,
         column_encoding=encoding,
@@ -446,6 +447,7 @@ def upsert_session(
     *,
     all_xrk_paths: list[Path] | None = None,
     car_overrides: dict[str, str] | None = None,
+    preserve_samples: bool = False,
 ) -> None:
     """Write one session's tables into the dataset, replacing prior rows."""
     if len(result.session_row) != 1:
@@ -456,7 +458,11 @@ def upsert_session(
     partition = _partition_for_date(date_str)
     extracted_at = datetime.now(tz=timezone.utc).isoformat(timespec="seconds")
 
-    if len(result.timeseries) > 0:
+    n_samples = len(result.timeseries)
+    if preserve_samples:
+        ts_path = timeseries_dir(dataset_root) / partition / f"{session_id}.parquet"
+        n_samples = pq.ParquetFile(ts_path).metadata.num_rows if ts_path.exists() else 0
+    elif n_samples > 0:
         ts_path = timeseries_dir(dataset_root) / partition / f"{session_id}.parquet"
         write_timeseries(
             result.timeseries,
@@ -505,7 +511,7 @@ def upsert_session(
             "extractor_version": extractor_version,
             "status": result.status,
             "n_laps": n_laps,
-            "n_samples": len(result.timeseries),
+            "n_samples": n_samples,
             "date": date_str,
             "extracted_at": extracted_at,
         }
