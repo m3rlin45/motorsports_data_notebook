@@ -283,6 +283,17 @@ infra/bootstrap/prove_mail.sh staging ADDRESS
 ```
 
 `mail_key.sh` prompts without echoing the key, adds a version, and disables the earlier versions.
+It adds nothing if it cannot read the list of versions first. Afterwards it looks at the list for
+up to half a minute, until the version added is the latest and the only one enabled. If it cannot
+confirm that, the key is still in: do not upload it again. Check at any time, in either environment:
+
+```bash
+infra/bootstrap/mail_key.sh production --check
+```
+
+The check reads version numbers and states only, and fails unless the latest version is the only
+one enabled.
+
 The proof first checks that reads are refused, then that production's sender is refused, then
 that staging can send. It proves the current key restrictions. Production's secret slot can
 exist before the switch, but its grant and any live proof depend on that switch.
