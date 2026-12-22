@@ -1007,3 +1007,10 @@ although a storage URL can still accept incoming bytes until cancellation or pro
 The optional [uploader test](../uploader/README.md#storage-testbench) uses a local PostgreSQL cluster
 and Google Storage Testbench. Only the test build with `UploaderTestbench=true` references
 the desktop client. Service binaries and ordinary test runs have no dependency on the emulator.
+
+## Independent production recovery vault
+
+The [vault configuration](envs/vault/README.md) defines the independent,
+owner-administered Osaka project, twice-daily managed database backups, and copies of the
+ledger and operator log (#435). Its OpenTofu root is applied manually under the dormant
+account and has no pipeline identity.
