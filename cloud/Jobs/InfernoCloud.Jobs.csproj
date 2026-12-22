@@ -6,7 +6,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\Data\InfernoCloud.Data.csproj" />
+    <ProjectReference Include="..\Service\InfernoCloud.Service.csproj" />
   </ItemGroup>
 
 </Project>

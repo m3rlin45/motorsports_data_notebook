@@ -4,6 +4,23 @@ public sealed class SystemDatabase(MainDatabase database)
 {
     internal const string Role = "system_role";
 
+    public Task<IReadOnlyList<DeviceCancellation>> DeviceCancellationsAsync(CancellationToken cancel) =>
+        database.InTransactionAsync<IReadOnlyList<DeviceCancellation>>(Role, async transaction =>
+        {
+            var batch = await transaction.WayInAsync<DeviceCancellationBatch>(
+                """
+                select coalesce(array_agg(team_id order by team_id, id), array[]::uuid[]) as team_ids,
+                    coalesce(array_agg(id order by team_id, id), array[]::uuid[]) as ids,
+                    coalesce(array_agg(session_url order by team_id, id), array[]::text[]) as session_urls
+                from guard.device_cancel_candidates()
+                """, null);
+            return batch.Ids.Select((id, index) => new DeviceCancellation(batch.TeamIds[index], id, batch.SessionUrls[index])).ToArray();
+        }, cancel);
+
+    public Task<bool> FinishDeviceCancellationAsync(DeviceCancellation item, CancellationToken cancel) =>
+        database.InTransactionAsync(Role, transaction => transaction.WayInAsync<bool>(
+            "select guard.device_cancel_done(@TeamId, @Id, @SessionUrl)", item), cancel);
+
     public const int MostOfAKind = 5000;
 
     // The most statements of ceremonies a run sends, where every other kind's is `MostOfAKind`: anyone may make a
@@ -287,4 +304,13 @@ public sealed record Swept(string Kind, int Rows, SweepEnd End, string? Why, str
                 _ => $"{Kind}: {Rows} {Done}, then failed: {Why}",
             }
         ) + (Teams is null ? "" : $"; {Teams}");
+}
+
+public sealed record DeviceCancellation(Guid TeamId, Guid Id, string SessionUrl);
+
+internal sealed class DeviceCancellationBatch
+{
+    public Guid[] TeamIds { get; init; } = [];
+    public Guid[] Ids { get; init; } = [];
+    public string[] SessionUrls { get; init; } = [];
 }

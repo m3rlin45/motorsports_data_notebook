@@ -59,6 +59,15 @@ public sealed class SupportReaderAloneTests(TestCluster cluster)
                 Assert.True(ofA > 0 && others > 0, $"team.{table} needs rows of both teams for this test.");
             }
 
+            if (table is "device" or "device_upload")
+            {
+                var denied = await Assert.ThrowsAsync<PostgresException>(() =>
+                    World.AsReaderAsync(reader, connection => Rows(connection, table, a.Team), Cancel)
+                );
+                Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, denied.SqlState);
+                continue;
+            }
+
             var seen = await World.AsReaderAsync(reader, connection => Rows(connection, table, a.Team), Cancel);
             Assert.True(seen.Own > 0, $"team.{table}: the reader sees none of the entered team's rows.");
             Assert.Equal(0, seen.Others);
@@ -124,6 +133,9 @@ public sealed class SupportReaderAloneTests(TestCluster cluster)
             "select count(*) from account.address_change",
             "select count(*) from operator.team",
             // A way in's token hash, which only the sign-in service reads (#434 B4).
+            "select token_hash from team.device",
+            "select session_url from team.device_upload",
+            "select sha256 from team.device_upload",
             "select token_hash from team.invitation",
             "select * from team.invitation",
             "select count(*) from team.invitation where token_hash = sha256('x')",

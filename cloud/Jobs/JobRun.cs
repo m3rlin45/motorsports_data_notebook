@@ -1,11 +1,12 @@
 using System.Reflection;
 using InfernoCloud.Data;
+using InfernoCloud.Service;
 
 namespace InfernoCloud.Jobs;
 
 public static class JobRun
 {
-    public static async Task<int> RunAsync(string[] args, Func<MainDatabase?> open, TextWriter output, TextWriter error, CancellationToken cancel)
+    public static async Task<int> RunAsync(string[] args, Func<MainDatabase?> open, TextWriter output, TextWriter error, CancellationToken cancel, IUploadStorage? storage = null)
     {
         if (args is not ["run"])
         {
@@ -44,7 +45,14 @@ public static class JobRun
         var forgotten = await runner.DeleteAgedOperatorRecordsAsync(cancel);
         await output.WriteLineAsync($"operator: {forgotten}");
 
-        if (swept.Append(cleared).Append(aged).Append(entries).Append(forgotten).Any(kind => kind.End == SweepEnd.Failed))
+        var cancelled = true;
+        if (storage is not null)
+        {
+            cancelled = await DeviceCleanup.RunAsync(runner, storage, cancel);
+            await output.WriteLineAsync(cancelled ? "device cancellation: done." : "device cancellation: retry pending.");
+        }
+
+        if (!cancelled || swept.Append(cleared).Append(aged).Append(entries).Append(forgotten).Any(kind => kind.End == SweepEnd.Failed))
         {
             await output.WriteLineAsync("run failed: a kind did not finish; the next run takes what is left.");
             return 1;

@@ -146,6 +146,27 @@ unexpired reservations by descending UUIDv7, 25 at a time. The list returns name
 upload status, uploader names and reservation and storage times. The support reader cannot
 read the session URL.
 
+### Device upload catalog
+
+The sign-in service owns `team.device`. Its rows bind a credential hash to one membership.
+Deleting the membership cascades to its devices, and losing an upload-approval role or
+acquiring a scope revokes them in the membership transaction. Recovery of the account leaves
+the team's devices linked. The device guard admits only unrevoked grants in active teams
+whose qualifying membership remains live, within 180 days of contact. Contact requires an unambiguous pairing hash. Later requests also name the grant ID.
+
+The server login takes `device_role` for a device request, with rights only on its guarded
+entry functions. Every call checks the hash and grant ID and locks the grant for the duration
+of its database transaction. A new per-device reservation in `team.device_upload` uploads
+and verifies the bytes independently of other uploads. Commit records the helper ID on a
+new original, deduplicates the team's stored digest and retains that helper's own stored
+acknowledgement. Browser and device reservations share the anchor lock and quota.
+The browser role can sum only the pending table's team, size, state and expiry columns.
+
+Expiration reserves a new incoming object ID, leaving an expired session URI for cancellation.
+The system role lists at most 100 cancellation candidates and releases a reservation after the
+provider confirms cancellation. An outstanding session stays available to that cleanup after
+its grant has been revoked or deleted. An expired reservation stops counting toward quota.
+
 ### The additive gate
 
 `cloud/deploy/github/additive.sh` compares the schema snapshot against the PR base and latest
@@ -333,6 +354,23 @@ passes and sign-ins. A later invitation creates a new membership, without revivi
 Ownership handover changes both roles in one transaction and writes audit rows. A scoped
 membership and the scope of an invitation constrain access independently of its role.
 
+When staging uploads are enabled, unscoped owners, admins and engineers can also manage **Upload helpers**.
+The Windows uploader generates its credential locally. The Team page accepts the corresponding
+43-character base64url SHA-256 approval digest in `/team#uploader=…` or as a pasted code.
+The page clears the fragment on entry. It carries a pending approval through sign-in for at
+most five minutes in the sign-in origin's tab storage, removes it on return and asks for a
+device name and explicit confirmation.
+
+Approval and revocation (`/api/members/device/approve` and `/api/members/device/revoke`)
+require a team pass less than two minutes old and check current unscoped authority under the
+members-page locks. The approval writes only the digest, a new device id, its team and the
+approver's membership. Repeating a digest within a team cannot revive the grant. The read-only
+`/api/view/devices` route returns active upload helpers of the current view's team by id, name,
+created time and last contact time. It returns no digests. Explicit approval and revocation
+write the team's audit outbox in the same transaction. Removing the approving membership ends
+its upload helper access. The operator's recovery and deployment acceptance, provider-session
+cancellation, and Windows release checks remain required before distribution.
+
 Under **Inferno Racing support**, an owner or admin selects a staff member, a reason and
 a duration (24 hours by default) and confirms the person, team and end time. The grant gives
 read-only access. **End access** ends a team grant. Only Inferno Racing can end emergency
@@ -389,11 +427,12 @@ marks must not clear a newer session. The server calls the configured sign-in ho
 
 ### Browser uploads (#436, milestone 1)
 
-The first transfer path ends at verified storage. The deployment pipeline does not set
-`INFERNO_RAW_BUCKET` yet. Only the staging server with a database and this setting maps the
-three routes. The home page shows the transfer controls only when `/api/session/read` returns
+The first transfer path ends at verified storage. The deployment pipeline currently gives
+both the web and sign-in services an empty `INFERNO_RAW_BUCKET` setting. Only the staging
+services with a database and a nonempty value enable their upload and device routes.
+The home page shows the transfer controls only when `/api/session/read` returns
 `uploadsEnabled: true` for an unscoped owner, admin, engineer or driver. The session checks
-above apply to all three routes. The browser never supplies a team or an object name.
+above apply to all three browser paths. The browser never supplies a team or an object name.
 
 1. POST `/api/upload/init` with the base name (`name`), byte count (`size`), lowercase hex
    `sha256` and modification time in Unix milliseconds (`modifiedMs`). The staging limits
@@ -418,8 +457,8 @@ Before enabling real uploads, apply the [raw upload storage](#raw-upload-storage
 the staging pipeline and verify the runtime identity can create incoming objects, read the
 incoming generation and create and verify originals without list, overwrite or delete rights.
 Check the browser's cross-origin PUT, Range visibility and server-requested length against
-Cloud Storage. Retain incoming bytes through the retry window, then clean them up and
-reconcile orphaned promotions. Wire provider
+Cloud Storage. The bucket retains incoming bytes through the retry window under its
+incoming-only lifecycle rule. Reconcile orphaned promotions. Wire provider
 cancellation on revocation and expiry, usage limits and recovery before rollout. Database
 expiry alone does not revoke a storage session.
 
@@ -894,3 +933,31 @@ just cloud-test          # The services' tests
 just cloud-snapshot      # Regenerate schema and statements under cloud/Snapshot/
 just cloud-infra-check   # OpenTofu plans, shell checks and deploy tests
 ```
+
+## Windows uploader (#436, milestone 2)
+
+Start in staging. The [Windows app](../uploader/README.md) uses the same upload endpoints,
+storage verifier and original namespace as the browser. For a device, the staging server
+also maps `POST /api/upload/device` with an empty JSON object. Its bearer token is the
+base64url encoding of a random 32-byte secret. Contact returns only the grant ID and the
+team's ID and display name. Both upload calls require the same token and the approved
+grant ID in `X-Inferno-Device`. Only these three endpoints accept the device credentials.
+A device must omit browser session headers, cookies and Origin. A browser request with
+mixed credentials is refused. File history remains browser-only.
+
+A device can retry its own reservation. A matching original uploaded by anyone else still
+requires the device to send its bytes. The server checks the device at reservation, when
+attaching storage, before verification and at catalog publication. A dead storage session is committed for
+verification just as in the browser. A retired device reservation retains its session URL
+for cancellation and stops counting toward quota. A 401 pauses the helper.
+The hourly staging job asks the guard for up to 100 inactive device sessions, issues a
+bounded DELETE to each validated storage URL and acknowledges successful cancellations.
+The session URL itself authorizes cancellation. The job needs no bucket grant. A provider
+failure leaves that entry for another attempt. Revocation prevents commits immediately,
+although a storage URL can still accept incoming bytes until cancellation or provider expiry.
+
+## Desktop upload integration test
+
+The optional [uploader test](../uploader/README.md#storage-testbench) uses a local PostgreSQL cluster
+and Google Storage Testbench. Only the test build with `UploaderTestbench=true` references
+the desktop client. Service binaries and ordinary test runs have no dependency on the emulator.

@@ -47,6 +47,22 @@
           </div>
         </section>
 
+        <section id="devices-part" hidden>
+          <h3>Upload helpers</h3>
+          <p>Link a Windows uploader to this team. It can upload recordings to this team only. Approve a code shown by an uploader you control.</p>
+          <div id="device-entry">
+            <form id="device-form" class="adding">
+              <label for="device-name">Uploader name</label>
+              <input id="device-name" maxlength="60" required>
+              <label for="device-code">Pairing code from the Windows uploader</label>
+              <input id="device-code" maxlength="43" autocomplete="off" spellcheck="false" required>
+              <button type="submit">Review uploader</button>
+            </form>
+          </div>
+          <p id="devices-status" role="status" hidden></p>
+          <ul id="devices" class="people"></ul>
+        </section>
+
         <section id="audit-part" hidden>
           <h3>Team activity log</h3>
           <p>

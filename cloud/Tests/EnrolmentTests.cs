@@ -30,13 +30,14 @@ internal sealed class SignInSite : IAsyncDisposable
         Action<IServiceCollection>? more = null,
         MainDatabase? database = null,
         IMailSender? mail = null,
-        TimeProvider? clock = null
+        TimeProvider? clock = null,
+        bool uploadsEnabled = false
     )
     {
         this.database = database ?? cluster.Service(TestCluster.Logins.SignIn);
         Mail = mail ?? new RecordingMail();
         factory = new WebApplicationFactory<SignInService>().WithWebHostBuilder(host =>
-            host.ConfigureTestServices(services =>
+            host.UseSetting(UploadStorage.Variable, uploadsEnabled ? "example-raw" : "").ConfigureTestServices(services =>
             {
                 services.AddSingleton(deployment ?? Deployment.Staging);
                 services.AddSingleton(this.database);
