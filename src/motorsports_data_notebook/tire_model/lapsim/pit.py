@@ -100,13 +100,20 @@ OutLap = tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
 
 
 def _outlaps(root: Path, sid: str, layout: str, lap_nums: list[int]) -> list[OutLap]:
-    key = ("outlaps", str(Path(root).resolve()), sid, layout, tuple(lap_nums))
+    key = (
+        "outlaps",
+        str(Path(root).resolve()),
+        sid,
+        layout,
+        trk.session_signature(root, sid),
+        tuple(lap_nums),
+    )
     memo = trk._TRACES
     if memo is not None and key in memo:
         return memo[key]  # type: ignore[no-any-return]
     out: list[OutLap] | None = None
     if trk._STORE is not None:
-        every = trk.stored(key[:4], lambda: every_outlap(root, sid, layout))
+        every = trk.stored(key[:5], lambda: every_outlap(root, sid, layout))
         if all(int(n) in every for n in lap_nums):
             out = [lap for lap in (every[int(n)] for n in lap_nums) if lap is not None]
     if out is None:

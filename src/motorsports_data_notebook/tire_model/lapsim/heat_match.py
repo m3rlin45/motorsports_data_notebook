@@ -14,6 +14,7 @@ from ..heat_input import ShareParams
 from . import car as cm
 from . import car_gate as cg
 from . import car_holdout as ch
+from . import geometry as geo
 from . import heat_gate as hg
 from . import holdout as ho
 from . import samples as smp
@@ -922,8 +923,12 @@ def report_items(
                 if not path.exists():
                     missing_track = True
                     continue
-                others[layout_id] = trk.TrackModel.load(path)
-                built = others[layout_id].meta.get("built_from") or {}
+                donor = trk.TrackModel.load(path)
+                if donor.meta.get("dataset_signature") != geo._index_signature(root):
+                    missing_track = True
+                    continue
+                others[layout_id] = donor
+                built = donor.meta.get("built_from") or {}
                 donor_rows.append(
                     {
                         "car": car,

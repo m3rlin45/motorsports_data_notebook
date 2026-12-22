@@ -11,8 +11,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from ...tire_etl import dataset
-from ...tire_etl.aggregates import channel_series
+from ...telemetry import SIM
 from ...tire_etl.kinematics import G_MS2
 from . import bank as bankmod
 from . import frame as frm
@@ -39,7 +38,6 @@ COAST_HELD_S = 0.3
 SHIFT_CLEAR_S = 0.3
 STRAIGHT_LAT_G = 0.15
 MIN_SPEED_MS = 8.0
-HOLD_MAX_S = 2.5
 BRAKE_ON_SHARE = 0.05
 #: Under this (in the channel's own unit) at its hardest, a brake channel is dead.
 BRAKE_MIN_RANGE = 3.0
@@ -55,23 +53,6 @@ MIN_VOTE_DAYS = 3
 APEX_COVER_MIN = 0.99
 APEX_ROAD_M = 10.0
 HELD_MIN_FIXES = 3
-
-
-def hold_last(
-    t_query: np.ndarray, t: np.ndarray, x: np.ndarray, max_age_s: float = HOLD_MAX_S
-) -> np.ndarray:
-    """The last sample of ``x`` (on the sorted clock ``t``) at or before
-    each query time; NaN before the first sample and where the last one is
-    older than ``max_age_s``."""
-    out = np.full(np.shape(t_query), np.nan)
-    if len(t) == 0:
-        return out
-    i = np.searchsorted(t, t_query, side="right") - 1
-    ok = i >= 0
-    j = np.clip(i, 0, len(t) - 1)
-    ok &= (t_query - t[j]) <= max_age_s
-    out[ok] = x[j][ok]
-    return out
 
 
 def held_for(t: np.ndarray, cond: np.ndarray) -> np.ndarray:
@@ -104,25 +85,6 @@ def runs(cond: np.ndarray) -> list[tuple[int, int]]:
         return []
     edges = np.flatnonzero(np.diff(np.concatenate([[False], cond, [False]]).astype(np.int8)))
     return [(int(a), int(b) - 1) for a, b in zip(edges[::2], edges[1::2])]
-
-
-def _channel(
-    root: Path, session_id: str, family: str, names: list[str]
-) -> dict[str, tuple[np.ndarray, np.ndarray]]:
-    """``name -> (t, values)`` of the channels of ``family`` the session has,
-    each on its own clock, sorted, non-finite samples dropped."""
-    tbl = dataset.load_group(root, session_id, family, names)
-    out: dict[str, tuple[np.ndarray, np.ndarray]] = {}
-    if tbl is None:
-        return out
-    for name in names:
-        t, x = channel_series(tbl, name, "t_session_s")
-        ok = np.isfinite(t) & np.isfinite(x)
-        if ok.sum() < 10:
-            continue
-        order = np.argsort(t[ok], kind="stable")
-        out[name] = (t[ok][order], x[ok][order])
-    return out
 
 
 @dataclass
@@ -161,15 +123,24 @@ def session_signals(
     moving = np.isfinite(geom.speed) & (geom.speed >= MIN_SPEED_MS)
     info: dict = {"session_id": session_id, "lag_s": geom.lag.tau_s}
 
-    controls = _channel(root, session_id, "controls", ["throttle_deg", "throttle_pct", "brake_bar"])
-    drive = _channel(root, session_id, "drivetrain", ["gear", "engine_rpm"])
+    controls = (
+        geo.session_telemetry(root)
+        .only([session_id])
+        .using(SIM)
+        .aligned(
+            session_id,
+            ["throttle_deg", "throttle_pct", "brake_bar", "gear", "engine_rpm"],
+            t,
+            min_samples=10,
+            in_laps=True,
+            finite_only=True,
+        )
+    )
 
     throttle = np.full(n, np.nan)
     info.update(throttle_channel="", throttle_closed=np.nan, throttle_open=np.nan)
     for name in ("throttle_deg", "throttle_pct"):  # the angle is on every KK-F session
-        if name not in controls:
-            continue
-        raw = hold_last(t, *controls[name])
+        raw = controls[name].to_numpy(zero_copy_only=False)
         use = moving & np.isfinite(raw)
         if use.sum() < 100:
             continue
@@ -182,23 +153,22 @@ def session_signals(
 
     brake = np.full(n, np.nan)
     info.update(brake_channel="", brake_max=np.nan, brake_on_at=np.nan)
-    if "brake_bar" in controls:
-        raw = hold_last(t, *controls["brake_bar"])
-        use = moving & np.isfinite(raw)
-        hardest = float(np.percentile(raw[use], 99.5)) if use.sum() >= 100 else float("nan")
-        if np.isfinite(hardest) and hardest >= BRAKE_MIN_RANGE:
-            brake = raw
-            info.update(
-                brake_channel="brake_bar", brake_max=hardest, brake_on_at=BRAKE_ON_SHARE * hardest
-            )
+    raw = controls["brake_bar"].to_numpy(zero_copy_only=False)
+    use = moving & np.isfinite(raw)
+    hardest = float(np.percentile(raw[use], 99.5)) if use.sum() >= 100 else float("nan")
+    if np.isfinite(hardest) and hardest >= BRAKE_MIN_RANGE:
+        brake = raw
+        info.update(
+            brake_channel="brake_bar", brake_max=hardest, brake_on_at=BRAKE_ON_SHARE * hardest
+        )
     if info["brake_channel"]:
         brake_on = np.nan_to_num(brake, nan=0.0) >= info["brake_on_at"]
     else:
         with np.errstate(invalid="ignore"):
             brake_on = np.nan_to_num(long_g, nan=0.0) <= -DECEL_ON_G
 
-    gear = hold_last(t, *drive["gear"]) if "gear" in drive else np.full(n, np.nan)
-    rpm = hold_last(t, *drive["engine_rpm"]) if "engine_rpm" in drive else np.full(n, np.nan)
+    gear = controls["gear"].to_numpy(zero_copy_only=False)
+    rpm = controls["engine_rpm"].to_numpy(zero_copy_only=False)
     info.update(has_gear=bool(np.isfinite(gear).any()), has_rpm=bool(np.isfinite(rpm).any()))
 
     lat_acc = np.full(n, np.nan)
@@ -716,11 +686,15 @@ def load_track(
     when there is one, else built now (and saved there)."""
     path = Path(tracks_dir) / f"{layout_key}.json" if tracks_dir is not None else None
     if path is not None and path.exists():
-        return trk.TrackModel.load(path)
+        model = trk.TrackModel.load(path)
+        signature = model.meta.get("dataset_signature")
+        if signature is None or signature == geo._index_signature(root):
+            return model
     model = trk.build_track_model(
         root, layout_key, cache_dir=cache_dir, inertial=False, n_boot=0
     ).model
     if path is not None:
+        model.meta["dataset_signature"] = geo._index_signature(root)
         model.save(path)
     return model
 
@@ -1154,7 +1128,6 @@ __all__ = [
     "coast_samples",
     "held_after",
     "held_for",
-    "hold_last",
     "in_tyres_frame",
     "lateral_level",
     "load_track",

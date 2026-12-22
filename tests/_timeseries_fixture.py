@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 from pathlib import Path
+from datetime import date
+import json
 
 import numpy as np
 import pandas as pd
 import pyarrow as pa
 
+from motorsports_data_notebook.tire_etl.archive import telemetry_root, write_indexes
 from motorsports_data_notebook.tire_etl.dataset import (
     FAMILIES,
     build_timeseries_table,
@@ -13,7 +16,7 @@ from motorsports_data_notebook.tire_etl.dataset import (
     timeseries_summary,
     write_timeseries,
 )
-from motorsports_data_notebook.tire_etl.kinematics import KinematicsVerdict
+from motorsports_data_notebook.tire_etl.kinematics import AxisCheck, KinematicsVerdict
 
 
 def write_session_timeseries(
@@ -80,7 +83,58 @@ def write_session_timeseries(
     out.mkdir(parents=True, exist_ok=True)
     path = out / f"{session_id}.parquet"
     verdict = KinematicsVerdict(
-        accel_source=accel_source, gyro_source=gyro_source, ref_lap=None, windows=windows
+        accel_source=accel_source,
+        gyro_source=gyro_source,
+        ref_lap=None,
+        windows=windows,
+        checks={"imu_lat": AxisCheck(candidate="imu", axis="lat", slope=1.0)},
     )
     write_timeseries(table, path, summary=timeseries_summary(table), kinematics=verdict.to_json())
+    archive = telemetry_root(root)
+    arcs = []
+    for num in sorted(set(lap.tolist())):
+        m = lap == num
+        arcs.append(
+            dict(
+                session_id=session_id,
+                lap_num=int(num),
+                stint_id=int(stint[m][0]),
+                lap_type="out" if num == 0 else "full",
+                start_ms=int(round((t_sess[m] - t_lap_s[m]).min() * 1000)),
+                end_ms=int(round(t_sess[m].max() * 1000)) + 1,
+            )
+        )
+    write_indexes(
+        archive,
+        [
+            dict(
+                recordings=[
+                    dict(
+                        recording_id=session_id,
+                        session_id=session_id,
+                        offset_ms=0,
+                        car="test",
+                        vehicle="test",
+                        layout_id=None,
+                        date=date.fromisoformat(partition + "-01"),
+                    )
+                ],
+                laps=arcs,
+                verdicts=[
+                    dict(
+                        session_id=session_id,
+                        partition=partition,
+                        verdict=json.dumps(verdict.to_json()),
+                        outside_windows="{}",
+                    )
+                ],
+                catalog=[],
+            )
+        ],
+    )
+    write_timeseries(table.slice(0, 0), archive / "supplements" / f"{session_id}.parquet")
     return path
+
+
+def empty_telemetry(root: Path) -> None:
+    write_indexes(telemetry_root(root), [], replace_all=True)

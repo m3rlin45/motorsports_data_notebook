@@ -106,6 +106,9 @@ class TestFolds:
     def test_the_fit_signature_follows_the_amedas_cache(self, tmp_path):
         import os
 
+        from tests._timeseries_fixture import empty_telemetry
+
+        empty_telemetry(tmp_path)
         station = tmp_path / "weather_amedas_10min" / "50136"
         before = pg._fit_signature(tmp_path)
         assert pg._fit_signature(tmp_path) == before
@@ -962,6 +965,7 @@ def test_workers_read_the_simulation_one_process_loaded(
     monkeypatch.setattr(pg, "load_sim", fake_sim)
     monkeypatch.setattr(pg, "load_production", lambda root: "prod")
     monkeypatch.setattr(pg, "_WORKER", {})
+    monkeypatch.setattr(pg.geo, "_index_signature", lambda root: "sig")
     path = str(pg._sim_job((tmp_path, None, None, None, (), "tyres", str(tmp_path / "sim.pickle"))))
     assert loads == [str(tmp_path)] and list(tmp_path.iterdir()) == [tmp_path / "sim.pickle"]
     state = pg._worker(tmp_path, None, None, None, (), "tyres", True, path)
@@ -1612,6 +1616,18 @@ _FIT_KEY_EXEMPT = {
 }
 
 _FIT_FILES_EXEMPT = {
+    **dict.fromkeys(
+        (
+            "recordings.parquet",
+            "laps.parquet",
+            "verdicts.parquet",
+            "catalog.parquet",
+            "channels.yaml",
+            "profiles.yaml",
+            "builtin_profiles.yaml",
+        ),
+        "covered by the telemetry fingerprint in _index_signature",
+    ),
     "lap_index.parquet": "a cache of numbers made from the keyed dataset files",
     "tire_model.json": "the committed model, written by a full build or read by gates",
     "warmup_table.parquet": "written by a full build",
@@ -1674,6 +1690,9 @@ def test_every_file_a_fold_s_fit_names_is_in_its_cache_key() -> None:
 
 
 def test_a_sidecar_the_fit_reads_is_in_its_signature(tmp_path: Path) -> None:
+    from tests._timeseries_fixture import empty_telemetry
+
+    empty_telemetry(tmp_path)
     before = pg._fit_signature(tmp_path)
     for name in pg._FIT_SIDECARS:
         (tmp_path / name).write_text(name)
