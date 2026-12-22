@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace Inferno.Uploader;
 
-internal enum FilePhase { Pending, Excluded, Stored, Rejected }
+internal enum FilePhase { Pending, Excluded, Stored, Rejected, Skipped }
 
 internal readonly record struct FileStamp(
     [property: JsonRequired] long Length,
@@ -43,6 +43,8 @@ internal sealed class QueueState
     public HashSet<string> StoredHashes { get; set; } = new(StringComparer.Ordinal);
     [JsonRequired]
     public HashSet<string> ExcludedHashes { get; set; } = new(StringComparer.Ordinal);
+    // Optional in existing version 2 queue files.
+    public HashSet<string> SkippedHashes { get; set; } = new(StringComparer.Ordinal);
 }
 
 [JsonSerializable(typeof(QueueState))]

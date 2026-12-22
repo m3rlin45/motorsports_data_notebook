@@ -78,6 +78,21 @@ public sealed class UploadQueue
         return Status(state);
     }
 
+    /// <summary>Forget server acknowledgments after a staging wipe, preserving the binding and local exclusions.</summary>
+    public QueueStatus ResetUploadHistory()
+    {
+        var state = ReadBoundState();
+        state.StoredHashes.Clear();
+        state.SkippedHashes.Clear();
+        foreach (var (relative, entry) in state.Files)
+        {
+            if (entry.Phase is FilePhase.Stored or FilePhase.Skipped)
+                state.Files.Remove(relative);
+        }
+        Save(state);
+        return Status(state);
+    }
+
     public QueueStatus MarkRevoked()
     {
         var state = ReadBoundState();
@@ -254,6 +269,12 @@ public sealed class UploadQueue
                 return;
             }
 
+            if (state.SkippedHashes.Contains(hash))
+            {
+                entry.Phase = FilePhase.Skipped;
+                return;
+            }
+
             SendResult result;
             try
             {
@@ -271,6 +292,10 @@ public sealed class UploadQueue
                 case SendResult.Stored:
                     state.StoredHashes.Add(hash);
                     entry.Phase = FilePhase.Stored;
+                    break;
+                case SendResult.Skipped:
+                    state.SkippedHashes.Add(hash);
+                    entry.Phase = FilePhase.Skipped;
                     break;
                 case SendResult.Retry:
                     Backoff(entry);
@@ -381,7 +406,7 @@ public sealed class UploadQueue
             else if (entry.Phase == FilePhase.Pending)
                 pending++;
         }
-        return new QueueStatus(pending, state.StoredHashes.Count, failed, state.Revoked, quotaBlocked);
+        return new QueueStatus(pending, state.StoredHashes.Count, failed, state.Revoked, quotaBlocked, state.SkippedHashes.Count);
     }
 
     private static long NowMs() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -442,7 +467,8 @@ public sealed class UploadQueue
                 !paths.TryAdd(relative, entry))
                 throw new InvalidDataException("Invalid relative path in the upload queue.");
         }
-        if (state.ExcludedHashes is null || state.StoredHashes.Concat(state.ExcludedHashes).Any(hash =>
+        if (state.ExcludedHashes is null || state.SkippedHashes is null ||
+            state.StoredHashes.Concat(state.ExcludedHashes).Concat(state.SkippedHashes).Any(hash =>
             hash is null || hash.Length != 64 || !hash.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f')))
             throw new InvalidDataException("Invalid content digest in the upload queue.");
         state.Files = paths;

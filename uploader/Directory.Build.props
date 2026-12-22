@@ -1,0 +1,9 @@
+<Project>
+  <PropertyGroup>
+    <UploaderEnvironment Condition="'$(UploaderEnvironment)' == ''">Staging</UploaderEnvironment>
+    <DefineConstants Condition="'$(UploaderEnvironment)' == 'Production'">$(DefineConstants);UPLOADER_PRODUCTION</DefineConstants>
+  </PropertyGroup>
+  <Target Name="ValidateUploaderEnvironment" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(UploaderEnvironment)' != 'Staging' and '$(UploaderEnvironment)' != 'Production'" Text="UploaderEnvironment must be Staging or Production." />
+  </Target>
+</Project>

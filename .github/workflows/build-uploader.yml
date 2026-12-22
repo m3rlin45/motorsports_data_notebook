@@ -12,6 +12,8 @@ on:
       - 'uploader/**'
       - 'global.json'
       - '.github/workflows/build-uploader.yml'
+  release:
+    types: [published]
 
 permissions:
   contents: read
@@ -19,6 +21,20 @@ permissions:
 jobs:
   test-and-publish:
     runs-on: windows-latest
+    strategy:
+      matrix:
+        include:
+          - environment: Staging
+            executable: InfernoUploader-Staging
+            title: Inferno Uploader (Staging)
+          - environment: Production
+            executable: InfernoUploader
+            title: Inferno Uploader
+    env:
+      UPLOADER_BUILD: ${{ matrix.environment }}
+      UPLOADER_EXE: ${{ matrix.executable }}.exe
+      UPLOADER_TITLE: ${{ matrix.title }}
+      RELEASE_TAG: ${{ github.event.release.tag_name }}
     steps:
       - uses: actions/checkout@v4
 
@@ -28,19 +44,94 @@ jobs:
           dotnet-version: '11.0.x'
 
       - name: Run local queue tests
-        run: dotnet test uploader/Queue.Tests/Queue.Tests.csproj -c Release
+        run: dotnet test uploader/Queue.Tests/Queue.Tests.csproj -c Release -p:UploaderEnvironment=$env:UPLOADER_BUILD
 
       - name: Run offline device protocol tests
-        run: dotnet test uploader/Transport.Tests/Transport.Tests.csproj -c Release
+        run: dotnet test uploader/Transport.Tests/Transport.Tests.csproj -c Release -p:UploaderEnvironment=$env:UPLOADER_BUILD
 
       - name: Run protected credential storage tests
-        run: dotnet test uploader/Windows.Tests/Windows.Tests.csproj -c Release
+        run: dotnet test uploader/Windows.Tests/Windows.Tests.csproj -c Release -p:UploaderEnvironment=$env:UPLOADER_BUILD
 
       - name: Publish standalone Windows uploader
-        run: dotnet publish uploader/Windows/Windows.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true
-
-      - name: Verify executable
         run: |
-          if (-not (Test-Path uploader/Windows/bin/Release/net11.0-windows/win-x64/publish/InfernoUploader.exe -PathType Leaf)) {
-            throw 'Standalone uploader executable is missing.'
+          $version = @()
+          if ($env:RELEASE_TAG) { $version = @("-p:Version=$($env:RELEASE_TAG -replace '^v', '')") }
+          dotnet publish uploader/Windows/Windows.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:UploaderEnvironment=$env:UPLOADER_BUILD @version
+
+      - name: Verify executable only includes its own environment addresses
+        run: |
+          $exe = Join-Path 'uploader/Windows/bin/Release/net11.0-windows/win-x64/publish' $env:UPLOADER_EXE
+          if (-not (Test-Path $exe -PathType Leaf)) { throw 'Standalone uploader executable is missing.' }
+          $staging = @('https://staging.inferno.racing', 'https://auth.staging.inferno.racing/team', 'inferno-racing-staging-raw')
+          $production = @('https://inferno.racing', 'https://auth.inferno.racing/team', 'inferno-racing-prod-raw')
+          if ($env:UPLOADER_BUILD -eq 'Staging') { $expected = $staging; $other = $production }
+          else { $expected = $production; $other = $staging }
+          $bytes = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes((Resolve-Path $exe).Path))
+          foreach ($address in $expected) {
+            $unicode = [Text.Encoding]::Latin1.GetString([Text.Encoding]::Unicode.GetBytes($address))
+            if (-not ($bytes.Contains($address) -or $bytes.Contains($unicode))) {
+              throw "Expected address missing from the executable: $address"
+            }
           }
+          foreach ($address in $other) {
+            $unicode = [Text.Encoding]::Latin1.GetString([Text.Encoding]::Unicode.GetBytes($address))
+            if ($bytes.Contains($address) -or $bytes.Contains($unicode)) {
+              throw "Unexpected environment address in the executable: $address"
+            }
+          }
+
+      - name: Start the published app
+        run: |
+          $exe = Join-Path 'uploader/Windows/bin/Release/net11.0-windows/win-x64/publish' $env:UPLOADER_EXE
+          # Exercise exactly the executable users download, without other publish output alongside it.
+          $standalone = Join-Path $env:RUNNER_TEMP $env:UPLOADER_EXE
+          Copy-Item $exe $standalone
+          $version = (Get-Item $standalone).VersionInfo.ProductVersion
+          if ([string]::IsNullOrEmpty($version)) { throw 'Published version is missing.' }
+          if ($env:RELEASE_TAG -and $version -ne ($env:RELEASE_TAG -replace '^v', '')) {
+            throw 'Published version does not match the release tag.'
+          }
+          $app = Start-Process -FilePath $standalone -PassThru
+          try {
+            for ($i = 0; $i -lt 30; $i++) {
+              Start-Sleep -Seconds 1
+              $app.Refresh()
+              if ($app.HasExited -or $app.MainWindowTitle) { break }
+            }
+            if ($app.HasExited) { throw "Uploader exited unexpectedly with code $($app.ExitCode)." }
+            if ($app.MainWindowTitle -ne "$env:UPLOADER_TITLE v$version") {
+              throw "Unexpected window title: '$($app.MainWindowTitle)'"
+            }
+          }
+          finally {
+            if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force }
+          }
+
+      - name: Upload artifact
+        if: (github.event_name != 'release' && matrix.environment == 'Staging') || (github.event_name == 'release' && matrix.environment == 'Production')
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.executable }}
+          path: uploader/Windows/bin/Release/net11.0-windows/win-x64/publish/${{ matrix.executable }}.exe
+          retention-days: 30
+          if-no-files-found: error
+
+  attach-to-release:
+    needs: test-and-publish
+    # Enable once production accepts uploads and the executable is signed.
+    if: ${{ false && github.event_name == 'release' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download production uploader
+        uses: actions/download-artifact@v4
+        with:
+          name: InfernoUploader
+          path: windows/
+
+      - name: Attach to release
+        uses: softprops/action-gh-release@v2
+        with:
+          fail_on_unmatched_files: true
+          files: windows/InfernoUploader.exe

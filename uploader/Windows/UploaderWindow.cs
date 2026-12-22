@@ -19,6 +19,9 @@ internal sealed class UploaderWindow : Form
     private readonly TextBox folder = new() { ReadOnly = true, Dock = DockStyle.Fill };
     private readonly Button choose = new() { Text = "Choose folder…", AutoSize = true };
     private readonly Button retry = new() { Text = "Retry now", AutoSize = true };
+#if !UPLOADER_PRODUCTION
+    private readonly Button resetHistory = new() { Text = "Reset upload history…", AutoSize = true };
+#endif
     private readonly CheckBox startup = new() { Text = "Start at Windows login", AutoSize = true };
     private UploadQueue? queue;
     private QueueStatus? lastStatus;
@@ -35,11 +38,15 @@ internal sealed class UploaderWindow : Form
         store = new DeviceStore(dataPath);
         this.background = background;
 
-        Text = "Inferno Uploader";
+        Text = $"{UploaderEnvironment.Title} v{Application.ProductVersion}";
         Icon = SystemIcons.Application;
         AutoScaleMode = AutoScaleMode.Font;
         StartPosition = FormStartPosition.CenterScreen;
+#if UPLOADER_PRODUCTION
         ClientSize = new(630, 365);
+#else
+        ClientSize = new(630, 425);
+#endif
         MinimumSize = new(600, 340);
 
         var layout = new TableLayoutPanel
@@ -52,6 +59,14 @@ internal sealed class UploaderWindow : Form
         layout.ColumnStyles.Add(new(SizeType.Percent, 100));
         Controls.Add(layout);
 
+#if !UPLOADER_PRODUCTION
+        AddRow(layout, new Label
+        {
+            AutoSize = true,
+            MaximumSize = new(570, 0),
+            Text = "Staging is for testing. Uploaded files can be wiped at any time.",
+        });
+#endif
         AddRow(layout, team);
         var deviceRow = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
         deviceRow.Controls.Add(pair);
@@ -71,16 +86,20 @@ internal sealed class UploaderWindow : Form
         AddRow(layout, counts);
         AddRow(layout, status);
         AddRow(layout, retry);
+#if !UPLOADER_PRODUCTION
+        AddRow(layout, resetHistory);
+        resetHistory.Click += async (_, _) => await ResetHistoryAsync();
+#endif
         AddRow(layout, startup);
 
         var menu = new ContextMenuStrip();
-        menu.Items.Add("Open Inferno Uploader", null, (_, _) => RestoreWindow());
+        menu.Items.Add($"Open {UploaderEnvironment.Title}", null, (_, _) => RestoreWindow());
         menu.Items.Add("Exit", null, (_, _) => Close());
         tray = new NotifyIcon
         {
             Icon = SystemIcons.Application,
             ContextMenuStrip = menu,
-            Text = "Inferno Uploader",
+            Text = UploaderEnvironment.Title,
             Visible = true,
         };
         tray.DoubleClick += (_, _) => RestoreWindow();
@@ -125,8 +144,8 @@ internal sealed class UploaderWindow : Form
         teamName = value?.Grant.TeamName;
         statePath = value is null ? null : store.QueuePath(value.Grant);
         hasSavedQueue = statePath is not null && File.Exists(statePath);
-        team.Text = value is null ? "No staging team linked" : $"Linked staging team: {teamName}";
-        tray.Text = "Inferno Uploader";
+        team.Text = value is null ? $"No {UploaderEnvironment.TeamDescription} linked" : $"Linked {UploaderEnvironment.TeamDescription}: {teamName}";
+        tray.Text = UploaderEnvironment.Title;
         counts.Text = value is null ? "Local preview only" : "No upload status yet";
         status.Text = value is null
             ? "Link the uploader to a team or preview a local folder. No data will be sent until a team and folder are confirmed."
@@ -178,7 +197,7 @@ internal sealed class UploaderWindow : Form
         timer.Stop();
         string device = link is null ? "" : $"\n\nDevice ID {link.Grant.Id:D}";
         if (MessageBox.Show(this, "Forget the protected device credential on this PC?" + device +
-                "\n\nTo revoke its server approval, remove the device from the staging Team page. " +
+                "\n\nTo revoke its server approval, remove the device from the Team page. " +
                 "Link again with a fresh approval. You can resume the previous folder and queue if the new approval is for the same team.", "Forget device", MessageBoxButtons.YesNo,
                 MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
         {
@@ -408,7 +427,7 @@ internal sealed class UploaderWindow : Form
                 return;
             }
             teamName = contacted.TeamName;
-            team.Text = $"Linked staging team: {teamName}";
+            team.Text = $"Linked {UploaderEnvironment.TeamDescription}: {teamName}";
             if (!hasSavedQueue)
             {
                 status.Text = "Choose a dedicated folder used only for this team to enable automatic uploads.";
@@ -438,6 +457,37 @@ internal sealed class UploaderWindow : Form
         });
     }
 
+#if !UPLOADER_PRODUCTION
+    private async Task ResetHistoryAsync()
+    {
+        var activeLink = link;
+        if (activeLink is null || !hasSavedQueue || busy || closing || revoked)
+            return;
+        timer.Stop();
+        try
+        {
+            await RunOperationAsync("Checking upload history…", async () =>
+            {
+                var activeQueue = await OpenQueueAsync(activeLink);
+                if (closing || MessageBox.Show(this,
+                    $"Recheck previously uploaded or skipped files for {teamName} after a staging wipe?\n\n{activeQueue.Folder}\n\n" +
+                    "Files still in this dedicated folder will be checked again. Files excluded when you chose the folder will stay excluded.",
+                    "Reset upload history", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                    return;
+                lastStatus = await Task.Run(activeQueue.ResetUploadHistory);
+                ShowCounts();
+                status.Text = "Upload history reset. The next scan will check the files again.";
+            });
+        }
+        finally
+        {
+            if (!closing && !revoked)
+                timer.Start();
+        }
+    }
+#endif
+
     private async Task<UploadQueue> OpenQueueAsync(DeviceLink activeLink)
     {
         var activeQueue = queue ??= await Task.Run(() => UploadQueue.Open(statePath!, activeLink.Grant.TeamId));
@@ -448,14 +498,14 @@ internal sealed class UploaderWindow : Form
     private void ShowCounts()
     {
         if (lastStatus is not null)
-            counts.Text = $"{lastStatus.Pending} pending    {lastStatus.Stored} stored    {lastStatus.Failed} failed";
+            counts.Text = $"{lastStatus.Pending} pending    {lastStatus.Stored} stored    {lastStatus.Skipped} skipped    {lastStatus.Failed} failed";
     }
 
     private void Pause(string message)
     {
         revoked = true;
         timer.Stop();
-        tray.Text = "Inferno Uploader — uploads paused";
+        tray.Text = $"{UploaderEnvironment.Title} — uploads paused";
         status.Text = message;
     }
 
@@ -526,6 +576,9 @@ internal sealed class UploaderWindow : Form
         pair.Enabled = !busy && !closing && link is null && !store.Exists;
         forget.Enabled = !busy && !closing && (link is not null || store.Exists);
         choose.Enabled = !busy && !closing && !revoked && !hasSavedQueue;
+#if !UPLOADER_PRODUCTION
+        resetHistory.Enabled = !busy && !closing && !revoked && link is not null && hasSavedQueue;
+#endif
         retry.Text = link is null ? "Refresh preview" : "Retry now";
         retry.Enabled = !busy && !closing && (link is null
             ? previewFolder is not null

@@ -5,7 +5,7 @@ namespace Inferno.Uploader;
 internal static class LoginStartup
 {
     private const string RunPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private const string ValueName = "InfernoUploader";
+    private const string ValueName = UploaderEnvironment.StartupEntry;
     private static string Command => $"\"{Application.ExecutablePath}\" --background";
 
     public static bool Enabled()

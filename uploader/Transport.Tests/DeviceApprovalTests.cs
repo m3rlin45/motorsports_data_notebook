@@ -26,7 +26,7 @@ public sealed class DeviceApprovalTests
     }
 
     [Fact]
-    public async Task ApprovalContactOnlySendsTheSecretToTheStagingEndpoint()
+    public async Task ApprovalContactOnlySendsTheSecretToTheBuiltEndpoint()
     {
         using var handler = new Reply(HttpStatusCode.OK, Answer);
         using var approval = new DeviceApproval(handler);
@@ -104,7 +104,11 @@ public sealed class DeviceApprovalTests
         {
             Calls++;
             Assert.Equal(HttpMethod.Post, request.Method);
+#if UPLOADER_PRODUCTION
+            Assert.Equal("https://inferno.racing/api/upload/device", request.RequestUri!.AbsoluteUri);
+#else
             Assert.Equal("https://staging.inferno.racing/api/upload/device", request.RequestUri!.AbsoluteUri);
+#endif
             Assert.Equal("Bearer " + Token, request.Headers.Authorization?.ToString());
             Assert.False(request.Headers.Contains("Cookie"));
             Assert.False(request.Headers.Contains("Origin"));
