@@ -1,12 +1,11 @@
 # The first upload store (#436 D1). Storage's API is already on for the state bucket.
-# Provision it in staging ahead of enabling real uploads in the server's settings.
+# Enable uploads and upload helpers in staging only.
 locals {
   raw_store_enabled = var.identity && var.environment == "staging"
-  # Once staging's live storage checks pass, set this to google_storage_bucket.raw[0].name.
   # The deploy sets it for both the server and sign-in service. An empty value also disables
   # features on a later deployment, since deploy updates the existing environment variables.
   raw_upload_settings = local.raw_store_enabled ? {
-    INFERNO_RAW_BUCKET = ""
+    INFERNO_RAW_BUCKET = google_storage_bucket.raw[0].name
   } : {}
 }
 
