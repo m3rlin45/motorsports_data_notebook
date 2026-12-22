@@ -62,3 +62,4 @@ wheel_speed_fl_kmh: {key: wheel_speed_fl, units: "km/h", family: drivetrain, int
 wheel_speed_fr_kmh: {key: wheel_speed_fr, units: "km/h", family: drivetrain, interpolate: true}
 wheel_speed_rl_kmh: {key: wheel_speed_rl, units: "km/h", family: drivetrain, interpolate: true}
 wheel_speed_rr_kmh: {key: wheel_speed_rr, units: "km/h", family: drivetrain, interpolate: true}
+rear_brake_bar: {key: brake_rear, units: bar}
