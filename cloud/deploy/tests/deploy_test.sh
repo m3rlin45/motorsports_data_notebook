@@ -42,7 +42,8 @@ expect_not() {
   fi
 }
 
-mkdir -p "$work/src/cloud/deploy" "$work/src/infra/envs/staging" "$work/bin"
+mkdir -p "$work/src/cloud/deploy" "$work/src/infra/envs/staging" \
+  "$work/src/infra/envs/staging-vault" "$work/src/infra/envs/production" "$work/bin"
 cp -R "$ROOT/cloud/deploy/steps" "$work/src/cloud/deploy/steps"
 cp "$ROOT/cloud/deploy/staging.yaml" "$ROOT/cloud/deploy/production.yaml" "$work/src/cloud/deploy/"
 cp -R "$ROOT/cloud/firebase.json" "$ROOT/cloud/web" "$ROOT/cloud/signin_web" "$work/src/cloud/"
@@ -51,6 +52,13 @@ sed --in-place "s#/workspace#$work/workspace#g" "$work/src/cloud/deploy/steps/li
 cat > "$work/bin/gcloud" <<'STUB'
 #!/usr/bin/env bash
 echo "gcloud $*" >> "$CALLS"
+if [[ "$1 $2 $3" == "projects describe inferno-racing-staging-vault" ]]; then
+  echo 456
+fi
+if [[ "$1 $2 $3 $4" == "beta monitoring channels list" ]]; then
+  [[ -z "${VAULT_CHANNELS_FAIL:-}" ]] || exit 1
+  printf '%s\n' "$VAULT_CHANNELS"
+fi
 if [[ "$1 $2 $3" == "run services describe" ]]; then
   printf 'candidate\t%s-00007\thttps://candidate.%s.example\thttps://%s.example\n' "$4" "$4" "$4"
 fi
@@ -169,6 +177,11 @@ STUB
 cat > "$work/bin/tofu" <<'STUB'
 #!/usr/bin/env bash
 echo "tofu $*" >> "$CALLS"
+echo "tofu root=${PWD##*/} channel=${TF_VAR_notification_channel:-} monitoring=${TF_VAR_enable_monitoring:-} $*" >> "$CALLS"
+if [[ "${PWD##*/}" == staging-vault ]]; then
+  if [[ "$1" == apply && -n "${VAULT_APPLY_FAIL:-}" ]]; then exit 1; fi
+  if [[ "$1" == plan ]]; then exit "${VAULT_PLAN_RESULT:-0}"; fi
+fi
 case "$*" in
   "output -raw services") echo -n "server signin" ;;
   "output -raw sites") echo -n "server=site-a signin=site-b" ;;
@@ -203,11 +216,15 @@ chmod +x "$work/bin/"*
 export CALLS="$work/calls" CLOCK="$work/clock" DATABASES="$work/databases"
 
 step() {
+  local interpreter=bash
+  case "$1" in infra|settled|vault-channel) interpreter='sh' ;; esac
   (cd "$work/src" && PATH="$work/bin:$PATH" COMMIT="$COMMIT_A" \
-    bash "cloud/deploy/steps/$1.sh") > "$work/out" 2>&1
+    "$interpreter" "cloud/deploy/steps/$1.sh") > "$work/out" 2>&1
 }
 called() { grep --quiet --fixed-strings -- "$1" "$CALLS" 2>/dev/null; }
 said() { grep --quiet --fixed-strings -- "$1" "$work/out"; }
+
+readonly VAULT_CHANNEL="projects/inferno-racing-staging-vault/notificationChannels/123"
 
 readonly SETTINGS_SERVER="DATABASE_INSTANCE=inferno-racing-staging:asia-northeast1:main,DATABASE_NAME=inferno,DATABASE_USER=server@inferno-racing-staging.iam,INFERNO_ENVIRONMENT=staging,INFERNO_RAW_BUCKET="
 readonly SETTINGS_SIGNIN="DATABASE_INSTANCE=inferno-racing-staging:asia-northeast1:main,DATABASE_NAME=inferno,DATABASE_USER=signin@inferno-racing-staging.iam,INFERNO_ENVIRONMENT=staging,INFERNO_RAW_BUCKET=,MAIL_KEY_SECRET=projects/inferno-racing-staging/secrets/resend-api-key"
@@ -217,6 +234,9 @@ fresh() {
   mkdir -p "$work/workspace/run"
   export ENVIRONMENT="$1"
   unset STALE_AT STALE DISABLED WRONG_AT JOB_FAILS SIGNED_IN PASSED_ON DELETE_REFUSALS UNASKED UNASKED_TO UNASKED_IAP SIGN_FAILS ACCOUNT LIST_FAILS_FROM BUILD_ID
+  unset VAULT_CHANNELS_FAIL VAULT_APPLY_FAIL VAULT_PLAN_RESULT
+  unset TF_VAR_notification_channel TF_VAR_enable_monitoring
+  export VAULT_CHANNELS="$VAULT_CHANNEL|email|Vault owner|True|"
   echo inferno > "$DATABASES"
   rm -f "$DATABASES.refused" "$DATABASES.lists"
   case "$1" in
@@ -362,7 +382,12 @@ expect_not "  and asks nothing of any service's address" said "answers"
 
 fresh staging
 rm "$work/workspace/run/services" "$work/workspace/run/sites" "$work/workspace/run/database" "$work/workspace/run/settings" "$work/workspace/run/commands" "$work/workspace/run/scheduled" "$work/workspace/run/iap"
-expect "infra applies the environment's infrastructure" step infra
+expect "vault-channel finds the staging owner's email channel" step vault-channel
+expect "  querying only staging's vault" called "beta monitoring channels list --project=inferno-racing-staging-vault"
+expect "  keeping only the opaque channel ID" test "$(cat "$work/workspace/run/vault-channel")" = "$VAULT_CHANNEL"
+expect "infra applies the vault and environment infrastructure" step infra
+expect "  the vault in its own root, with monitoring on and the discovered channel" called "tofu root=staging-vault channel=$VAULT_CHANNEL monitoring=true apply -input=false -no-color -auto-approve -lock-timeout=120s"
+expect "  the ordinary environment separately" called "tofu root=staging channel= monitoring= apply -input=false -no-color -auto-approve -lock-timeout=120s"
 expect "  with no approval" called "tofu apply -input=false -no-color -auto-approve -lock-timeout=120s"
 expect "  and leaves the later steps its services, as OpenTofu gives them" test "$(cat "$work/workspace/run/services")" = "server signin"
 expect "  and its sites" test "$(cat "$work/workspace/run/sites")" = "server=site-a signin=site-b"
@@ -372,6 +397,88 @@ expect "  and its operator's commands" test "$(cat "$work/workspace/run/commands
 expect "  and its scheduled jobs" test "$(cat "$work/workspace/run/scheduled")" = "jobs"
 expect "  and its services behind IAP" test "$(cat "$work/workspace/run/iap")" = "master"
 
+
+fresh staging
+export VAULT_CHANNELS="$VAULT_CHANNEL|email|Vault owner|true|VERIFIED"
+expect "vault-channel accepts an explicitly verified email" step vault-channel
+
+fresh staging
+export VAULT_CHANNELS="$VAULT_CHANNEL|email|Vault owner|true|VERIFICATION_STATUS_UNSPECIFIED"
+expect "vault-channel accepts an email for which verification is unnecessary" step vault-channel
+
+fresh staging
+export VAULT_CHANNELS="projects/456/notificationChannels/123|email|Vault owner|True|VERIFIED"
+expect "vault-channel accepts the API's equivalent project-number resource name" step vault-channel
+expect "  normalizing it to the named staging project" test "$(cat "$work/workspace/run/vault-channel")" = "$VAULT_CHANNEL"
+
+for bad_channel in "" \
+  "$VAULT_CHANNEL|email|Other|True|" \
+  "$VAULT_CHANNEL|email|Vault owner|False|" \
+  "$VAULT_CHANNEL|email|Vault owner|True|VERIFIED|False|UNVERIFIED" \
+  "$VAULT_CHANNEL|email|Vault owner|True|UNVERIFIED" \
+  "$VAULT_CHANNEL|sms|Vault owner|True|VERIFIED" \
+  "projects/inferno-racing-vault/notificationChannels/123|email|Vault owner|True|VERIFIED" \
+  "projects/789/notificationChannels/123|email|Vault owner|True|VERIFIED" \
+  "$VAULT_CHANNEL|email|Vault owner|True|"$'\n'"${VAULT_CHANNEL}2|email|Vault owner|True|"; do
+  fresh staging
+  export VAULT_CHANNELS="$bad_channel"
+  # A stale channel file from a failed retry must disappear.
+  printf '%s\n' "$VAULT_CHANNEL" > "$work/workspace/run/vault-channel"
+  expect_not "vault-channel rejects a missing, disabled, ambiguous or invalid owner's channel" step vault-channel
+  expect_not "  leaving no channel for apply" test -e "$work/workspace/run/vault-channel"
+  expect_not "  and infra refuses without touching OpenTofu" step infra
+  expect_not "  no backend initialized" called "tofu init"
+done
+
+fresh staging
+export VAULT_CHANNELS_FAIL=1
+expect_not "vault-channel fails when monitoring channels cannot be listed" step vault-channel
+expect_not "  leaving no channel" test -e "$work/workspace/run/vault-channel"
+
+fresh staging
+printf '%s\n' "projects/inferno-racing-vault/notificationChannels/123" > "$work/workspace/run/vault-channel"
+expect_not "infra refuses a channel in production's vault" step infra
+expect_not "  without initializing any backend" called "tofu init"
+expect_not "settled refuses a channel in production's vault" step settled
+
+fresh staging
+expect "vault-channel finds the channel before a vault apply" step vault-channel
+export VAULT_APPLY_FAIL=1
+expect_not "infra fails when the staging vault cannot be applied" step infra
+expect_not "  without applying the main staging project" called "tofu root=staging channel= monitoring= apply"
+
+fresh staging
+expect "vault-channel finds the channel before the second plan" step vault-channel
+expect "settled checks both staging roots" step settled
+expect "  the vault plan uses the same notification channel" called "tofu root=staging-vault channel=$VAULT_CHANNEL monitoring=true plan -input=false -no-color -lock-timeout=120s -detailed-exitcode"
+expect "  and the ordinary staging plan" called "tofu root=staging channel= monitoring= plan -input=false -no-color -lock-timeout=120s -detailed-exitcode"
+
+for result in 1 2; do
+  fresh staging
+  expect "vault-channel finds the channel before a failed second plan" step vault-channel
+  export VAULT_PLAN_RESULT="$result"
+  expect_not "settled refuses errors or drift in the staging vault plan" step settled
+done
+
+fresh production
+expect_not "vault-channel cannot run in production" step vault-channel
+expect_not "  asking Google for nothing" called "gcloud"
+expect "infra applies production independently" step infra
+expect "settled checks production independently" step settled
+expect_not "  without touching staging's vault" called "tofu root=staging-vault"
+expect_not "  without touching production's vault" called "tofu root=vault"
+
+fresh staging
+touch "$work/workspace/run/superseded"
+expect "vault-channel exits successfully for a superseded staging run" step vault-channel
+expect_not "  without reading the channel" called "gcloud"
+expect "infra exits successfully for a superseded staging run" step infra
+expect_not "  without applying the vault" called "tofu apply"
+
+steps="$(sed -n 's/^  - id: //p' "$ROOT/cloud/deploy/staging.yaml" | tr '\n' ' ')"
+expect "staging's run reads the channel after ordering and before infrastructure" grep --quiet " order vault-channel infra " <<< " $steps "
+steps="$(sed -n 's/^  - id: //p' "$ROOT/cloud/deploy/production.yaml" | tr '\n' ' ')"
+expect_not "production's run never reads a vault channel" grep --quiet " vault-channel " <<< " $steps "
 
 readonly IMAGE_REF="asia-northeast1-docker.pkg.dev/inferno-racing-staging/images/server@sha256:1234"
 
