@@ -97,6 +97,8 @@ public sealed class SignInApiTests(TestCluster cluster)
                 SignInApi.AcceptPath,
                 SignInApi.OpenPath,
                 SignInApi.ReadAuditLogPath,
+                SignInApi.ApproveDevicePath,
+                SignInApi.RevokeDevicePath,
                 SignInApi.HandOverPath,
                 SignInApi.RevokeInvitationPath,
                 SignInApi.InviteMemberPath,
@@ -113,6 +115,7 @@ public sealed class SignInApiTests(TestCluster cluster)
                 SignInApi.TeamPath,
                 SignInApi.AccountViewPath,
                 SignInApi.AuditViewPath,
+                SignInApi.DeviceViewPath,
                 SignInApi.TeamViewPath,
                 SignInApi.WebAppPath,
                 "/health",
@@ -122,6 +125,10 @@ public sealed class SignInApiTests(TestCluster cluster)
             ],
             Told(Deployment.Staging, database)
         );
+        var production = Told(Deployment.Production, database);
+        Assert.DoesNotContain(SignInApi.ApproveDevicePath, production);
+        Assert.DoesNotContain(SignInApi.RevokeDevicePath, production);
+        Assert.DoesNotContain(SignInApi.DeviceViewPath, production);
     }
 
     private static readonly string[] PagesRoutes =
@@ -140,6 +147,9 @@ public sealed class SignInApiTests(TestCluster cluster)
         SignInApi.AskAddressPath,
         SignInApi.ConfirmAddressPath,
         SignInApi.ReadMembersPath,
+        SignInApi.ApproveDevicePath,
+        SignInApi.RevokeDevicePath,
+        SignInApi.DeviceViewPath,
         SignInApi.RevokeInvitationPath,
         SignInApi.RemoveMemberPath,
         SignInApi.ChangeRolePath,
@@ -671,11 +681,12 @@ public sealed class SignInPagesTests
     }
 
     /// <summary>
-    /// A team's words go into a page as text. Only the read-only view secret may go into storage,
-    /// and the browser omits credentials from the sign-in pages' API requests.
+    /// A team's words go into a page as text. Storage holds only the read-only view secret or the
+    /// non-bearer uploader approval digest (with its expiry, in one tab). The browser omits
+    /// credentials from the sign-in pages' API requests.
     /// </summary>
     [Fact]
-    public void TheScriptsPutTextInAsTextAndKeepOnlyTheReadOnlyView()
+    public void TheScriptsPutTextInAsTextAndKeepOnlyTheReadOnlyViewAndUploaderDigest()
     {
         var scripts = Directory.GetFiles(Pages, "*.js");
         Assert.NotEmpty(scripts);
@@ -687,6 +698,20 @@ public sealed class SignInPagesTests
             {
                 Assert.Contains("const viewKey = \"inferno.session.view\";", script);
                 script = Regex.Replace(script, @"\blocalStorage\.(?:getItem|removeItem)\(viewKey\)|\blocalStorage\.setItem\(viewKey, view\)", "");
+            }
+
+            if (Path.GetFileName(file) == "members.js")
+            {
+                // This digest cannot authenticate a device. Only its canonical code and original
+                // expiry are carried between sign-in pages, with no pass or credential in storage.
+                Assert.Contains("const pairingKey = \"inferno.uploader.approval\";", script);
+                const string get = "sessionStorage.getItem(pairingKey)";
+                const string remove = "sessionStorage.removeItem(pairingKey)";
+                const string set = "sessionStorage.setItem(pairingKey, JSON.stringify({ code: pairing.code, until: pairing.until }))";
+                Assert.Single(Regex.Matches(script, Regex.Escape(get)));
+                Assert.Equal(2, Regex.Matches(script, Regex.Escape(remove)).Count);
+                Assert.Single(Regex.Matches(script, Regex.Escape(set)));
+                script = script.Replace(get, "", StringComparison.Ordinal).Replace(remove, "", StringComparison.Ordinal).Replace(set, "", StringComparison.Ordinal);
             }
 
             Assert.DoesNotMatch(@"localStorage|sessionStorage|indexedDB|document\.cookie|caches\.", script);

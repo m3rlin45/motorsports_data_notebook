@@ -1,11 +1,11 @@
 namespace InfernoCloud.Schema;
 
 /// <summary>A policy of row-level security on a team table, as the policy script writes it.</summary>
-public sealed record TablePolicy(string Table, string Name, string Command, string Role, string? Using, string? Check, LaterColumns? Later = null);
+public sealed record TablePolicy(string Table, string Name, string Command, string Role, string? Using, string? Check, LaterColumns? Later = null, string? WithTable = null);
 
 public sealed record LaterColumns(int File, params string[] Names);
 
-public sealed record TableGrant(string Schema, string Table, string Role, string Privilege, string? Columns = null);
+public sealed record TableGrant(string Schema, string Table, string Role, string Privilege, string? Columns = null, string? WithTable = null);
 
 /// <summary>
 /// The policy script (#443 K10.2): every grant, policy, function and trigger, in one place. A
@@ -54,6 +54,7 @@ public static class Policies
         (Roles.OperatorSchema, Roles.System),
         (Roles.OperatorSchema, Roles.Master),
         (Roles.GuardSchema, Roles.Team),
+        (Roles.GuardSchema, Roles.Device),
         (Roles.GuardSchema, Roles.Support),
         (Roles.GuardSchema, Roles.System),
         // The tables' owner writes the policies, which name the guard's function; it is given
@@ -61,9 +62,9 @@ public static class Policies
         (Roles.GuardSchema, Roles.Migrator),
     ];
 
-    public static readonly string[] Unwritten = ["team", "membership", "audit_outbox", "invitation", "raw_file"];
+    public static readonly string[] Unwritten = ["team", "membership", "audit_outbox", "invitation", "raw_file", "device", "device_upload"];
 
-    public static readonly string[] Withheld = ["invitation", "raw_file"];
+    public static readonly string[] Withheld = ["invitation", "raw_file", "device", "device_upload"];
 
     private const string OwnTeam = "team_id = (select guard.team_id())";
 
@@ -101,6 +102,11 @@ public static class Policies
         // by being the owner; its policy sees every row, for a file that alters a table.
         new(Every, "migrator_p", "all", Roles.Migrator, "true", "true"),
         new("membership", "signin_p", "all", Roles.SignIn, "true", "true"),
+        new("device", "signin_p", "all", Roles.SignIn, "true", "true"),
+        new("device", "guard_p", "all", Roles.GuardOwner, "true", "true"),
+        new("device_upload", "guard_p", "all", Roles.GuardOwner, "true", "true"),
+        new("raw_file", "guard_p", "all", Roles.GuardOwner, "true", "true", WithTable: "team.device_upload"),
+        new("team", "guard_p", "all", Roles.GuardOwner, "true", "true", WithTable: "team.device_upload"),
         new("membership", "guard_p", "select", Roles.GuardOwner, "true", null),
         new("person", "guard_p", "select", Roles.GuardOwner, "true", null),
         // An invitation is the sign-in service's alone to write too, in every team (but for the
@@ -162,6 +168,12 @@ public static class Policies
         new(Roles.TeamSchema, "raw_file", Roles.Team, "update", "state"),
         new(Roles.TeamSchema, "raw_file", Roles.Team, "update", "session_url"),
         new(Roles.TeamSchema, "raw_file", Roles.Team, "update", "stored_at"),
+        // The browser shares quota with the device path, but reads no pending credentials,
+        // digest, device ID or name. Its SQL binds the team in the usual way.
+        new(Roles.TeamSchema, "device_upload", Roles.Team, "select", "team_id"),
+        new(Roles.TeamSchema, "device_upload", Roles.Team, "select", "size"),
+        new(Roles.TeamSchema, "device_upload", Roles.Team, "select", "state"),
+        new(Roles.TeamSchema, "device_upload", Roles.Team, "select", "expires_at"),
         new(Roles.TeamSchema, Written, Roles.Team, "insert"),
         new(Roles.TeamSchema, Written, Roles.Team, "delete"),
         new(Roles.TeamSchema, Written, Roles.Team, "update", NotTeam),
@@ -218,6 +230,9 @@ public static class Policies
         new(Roles.TeamSchema, "team", Roles.SignIn, "insert"),
         new(Roles.TeamSchema, "person", Roles.SignIn, "select"),
         new(Roles.TeamSchema, "person", Roles.SignIn, "insert"),
+        new(Roles.TeamSchema, "device", Roles.SignIn, "select"),
+        new(Roles.TeamSchema, "device", Roles.SignIn, "insert"),
+        new(Roles.TeamSchema, "device", Roles.SignIn, "update", "revoked_at"),
         new(Roles.TeamSchema, "membership", Roles.SignIn, "select"),
         new(Roles.TeamSchema, "membership", Roles.SignIn, "insert"),
         new(Roles.TeamSchema, "membership", Roles.SignIn, "update", "role"),
@@ -248,6 +263,25 @@ public static class Policies
         new(Roles.AccountSchema, "sign_in_use", Roles.GuardOwner, "select"),
         new(Roles.AccountSchema, "sign_in_use", Roles.GuardOwner, "update"),
         new(Roles.OperatorSchema, "team", Roles.GuardOwner, "select"),
+        new(Roles.TeamSchema, "device", Roles.GuardOwner, "select"),
+        new(Roles.TeamSchema, "device", Roles.GuardOwner, "update", "last_seen_at"),
+        new(Roles.TeamSchema, "device_upload", Roles.GuardOwner, "select"),
+        new(Roles.TeamSchema, "device_upload", Roles.GuardOwner, "insert"),
+        new(Roles.TeamSchema, "device_upload", Roles.GuardOwner, "delete"),
+        new(Roles.TeamSchema, "device_upload", Roles.GuardOwner, "update", "state"),
+        new(Roles.TeamSchema, "device_upload", Roles.GuardOwner, "update", "session_url"),
+        new(Roles.TeamSchema, "team", Roles.GuardOwner, "select", "team_id", WithTable: "team.device_upload"),
+        new(Roles.TeamSchema, "team", Roles.GuardOwner, "update", "raw_upload_lock", WithTable: "team.device_upload"),
+        new(Roles.TeamSchema, "raw_file", Roles.GuardOwner, "select", WithTable: "team.device_upload"),
+        new(Roles.TeamSchema, "raw_file", Roles.GuardOwner, "insert", WithTable: "team.device_upload"),
+        new(Roles.TeamSchema, "raw_file", Roles.GuardOwner, "delete", WithTable: "team.device_upload"),
+        new(Roles.TeamSchema, "raw_file", Roles.GuardOwner, "update", "state", WithTable: "team.device_upload"),
+        new(Roles.TeamSchema, "raw_file", Roles.GuardOwner, "update", "stored_at", WithTable: "team.device_upload"),
+        new(Roles.TeamSchema, "raw_file", Roles.GuardOwner, "update", "session_url", WithTable: "team.device_upload"),
+        new(Roles.TeamSchema, "raw_file", Roles.GuardOwner, "update", "person_id", WithTable: "team.device_upload"),
+        new(Roles.TeamSchema, "raw_file", Roles.GuardOwner, "update", "name", WithTable: "team.device_upload"),
+        new(Roles.TeamSchema, "raw_file", Roles.GuardOwner, "update", "modified_ms", WithTable: "team.device_upload"),
+        new(Roles.TeamSchema, "raw_file", Roles.GuardOwner, "update", "device_id", WithTable: "team.device_upload"),
         new(Roles.TeamSchema, "membership", Roles.GuardOwner, "select"),
         new(Roles.TeamSchema, "person", Roles.GuardOwner, "select"),
         new(Roles.OperatorSchema, "support_entry", Roles.GuardOwner, "select"),
@@ -589,6 +623,7 @@ public static class Policies
                 from pg_class c
                 join pg_namespace n on n.oid = c.relnamespace
                 where n.nspname = @team and c.relkind in ('r', 'p') and (@table = '*' or c.relname = @table)
+                    and (@with_table = '' or exists (select from pg_class required join pg_namespace ns on ns.oid = required.relnamespace where ns.nspname || '.' || required.relname = @with_table))
                     and not exists (
                         select from unnest(@columns) as need (name)
                         where not exists (
@@ -630,7 +665,8 @@ public static class Policies
             ("check", (object?)policy.Check ?? DBNull.Value),
             ("using_printed", (object?)Printed(policy.Using) ?? DBNull.Value),
             ("check_printed", (object?)Printed(policy.Check) ?? DBNull.Value),
-            ("columns", policy.Later?.Names ?? [])
+            ("columns", policy.Later?.Names ?? []),
+            ("with_table", policy.WithTable ?? "")
         )
         {
             As = Roles.Migrator,
@@ -692,8 +728,9 @@ public static class Policies
             ("team", Roles.TeamSchema),
             ("unwritten", Unwritten),
             ("withheld", Withheld),
+            ("with_table", grant.WithTable ?? ""),
         ];
-        const string Where = $"where n.nspname = @schema and c.relkind in ('r', 'p') and {GrantIsOn}";
+        const string Where = $"where n.nspname = @schema and c.relkind in ('r', 'p') and {GrantIsOn} and (@with_table = '' or exists (select from pg_class required join pg_namespace ns on ns.oid = required.relnamespace where ns.nspname || '.' || required.relname = @with_table))";
         return grant.Columns is null
             ? new Rule(
                 $"{grant.Role} may {grant.Privilege} on {where}",

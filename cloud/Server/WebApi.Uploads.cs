@@ -11,11 +11,37 @@ public static partial class WebApi
     private const long MaxUploadBytes = 256L << 20;
     private const long TeamStorageBytes = 50L << 30;
 
-    private static void MapUploads(RouteGroupBuilder api, TeamDatabase teams, IUploadStorage storage, ILogger logger)
+    private static void MapUploads(RouteGroupBuilder api, TeamDatabase teams, DeviceDatabase devices, IUploadStorage storage, ILogger logger)
     {
-        api.MapPost("/upload/init", (HttpContext http, CancellationToken cancel) => HandleAsync(http, true, cancel));
-        api.MapPost("/upload/commit", (HttpContext http, CancellationToken cancel) => HandleAsync(http, false, cancel));
+        api.MapPost("/upload/device", ContactAsync).WithMetadata(new ApiRoutes.DeviceUpload());
+        api.MapPost("/upload/init", (HttpContext http, CancellationToken cancel) => HandleAsync(http, true, cancel))
+            .WithMetadata(new ApiRoutes.DeviceUpload());
+        api.MapPost("/upload/commit", (HttpContext http, CancellationToken cancel) => HandleAsync(http, false, cancel))
+            .WithMetadata(new ApiRoutes.DeviceUpload());
         api.MapPost("/files/list", ListFilesAsync);
+
+        async Task<IResult> ContactAsync(HttpContext http, CancellationToken cancel)
+        {
+            if (DeviceHash(http.Request) is not { } hash || http.Request.Headers.ContainsKey(ApiRoutes.DeviceUpload.IdHeader))
+            {
+                return Error(401);
+            }
+
+            if (await StrictJson.ReadAsync(http.Request, ApiJson.Strict.Nothing, cancel) is null)
+            {
+                return Refused;
+            }
+
+            try
+            {
+                var grant = await devices.ContactAsync(hash, cancel);
+                return grant is null ? Error(401) : Results.Json(grant, WebJson.Strict.DeviceGrant);
+            }
+            catch (DatabaseException failed)
+            {
+                return Unavailable(logger, failed);
+            }
+        }
 
         async Task<IResult> ListFilesAsync(HttpContext http, CancellationToken cancel)
         {
@@ -52,13 +78,30 @@ public static partial class WebApi
         async Task<IResult> HandleAsync(HttpContext http, bool start, CancellationToken cancel)
         {
             var route = start ? "upload/init" : "upload/commit";
-            var session = Session.Read(http.Request);
-            if (session is Session.Held.None none)
+            byte[] hash;
+            Guid device = Guid.Empty;
+            if (http.Request.Headers.ContainsKey("Authorization"))
             {
-                return HoldsNone(http, logger, route, none);
+                if (DeviceHash(http.Request) is not { } credential ||
+                    http.Request.Headers[ApiRoutes.DeviceUpload.IdHeader] is not [{ } id] ||
+                    !Guid.TryParseExact(id, "D", out device) || device == Guid.Empty)
+                {
+                    return Error(401);
+                }
+
+                hash = credential;
+            }
+            else
+            {
+                var session = Session.Read(http.Request);
+                if (session is Session.Held.None none)
+                {
+                    return HoldsNone(http, logger, route, none);
+                }
+
+                hash = SHA256.HashData(((Session.Held.Token)session).Bytes);
             }
 
-            var hash = SHA256.HashData(((Session.Held.Token)session).Bytes);
             try
             {
                 if (start)
@@ -69,11 +112,20 @@ public static partial class WebApi
                         return Refused;
                     }
 
-                    return await StartAsync(file);
+                    return device == Guid.Empty
+                        ? await StartAsync(file)
+                        : await DeviceStartAsync(devices, storage, hash, device, file, cancel);
                 }
 
                 var commit = await StrictJson.ReadAsync(http.Request, WebJson.Strict.UploadCommit, cancel);
-                return commit is null || commit.Id == Guid.Empty ? Refused : await CommitAsync(commit.Id);
+                if (commit is null || commit.Id == Guid.Empty)
+                {
+                    return Refused;
+                }
+
+                return device == Guid.Empty
+                    ? await CommitAsync(commit.Id)
+                    : await DeviceCommitAsync(devices, storage, hash, device, commit.Id, cancel);
             }
             catch (DatabaseException failed)
             {
@@ -185,6 +237,7 @@ internal sealed record UploadCommit(Guid Id);
 internal sealed record UploadAnswer(Guid Id, string Status, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Url);
 internal sealed record FileListRequest(Guid? Before);
 
+[JsonSerializable(typeof(DeviceGrant))]
 [JsonSerializable(typeof(UploadFile))]
 [JsonSerializable(typeof(UploadCommit))]
 [JsonSerializable(typeof(UploadAnswer))]

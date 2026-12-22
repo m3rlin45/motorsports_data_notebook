@@ -96,10 +96,23 @@ public sealed class StatementCheckTests(TestCluster cluster)
                 "driver | MainDatabase | set transaction read write; set local role {role}",
                 "driver | Transaction | select set_config('audit.actor_kind', @kind, true), set_config('audit.actor_id', @id, true)",
                 "driver | Transaction | select set_config('lock_timeout', @most, true)",
+                "role | DeviceDatabase | device_role",
                 "role | MasterDatabase | master_role",
                 "role | SignInDatabase | signin_role",
                 "role | SystemDatabase | system_role",
                 "role | TeamDatabase | team_role",
+                "way in | DeviceDatabase | select * from guard.device_attach(@Hash, @Device, @Id, @Url)",
+                "way in | DeviceDatabase | select * from guard.device_contact(@Hash)",
+                "way in | DeviceDatabase | select * from guard.device_lookup(@Hash, @Device, @Id)",
+                "way in | DeviceDatabase | select * from guard.device_reserve(@Hash, @Device, @Id, @Sha256, @Size, @Name, @ModifiedMs, @Quota)",
+                "way in | DeviceDatabase | select * from guard.device_store(@Hash, @Device, @Id)",
+                """
+                way in | SystemDatabase | select coalesce(array_agg(team_id order by team_id, id), array[]::uuid[]) as team_ids,
+                    coalesce(array_agg(id order by team_id, id), array[]::uuid[]) as ids,
+                    coalesce(array_agg(session_url order by team_id, id), array[]::text[]) as session_urls
+                from guard.device_cancel_candidates()
+                """,
+                "way in | SystemDatabase | select guard.device_cancel_done(@TeamId, @Id, @SessionUrl)",
                 "way in | SystemDatabase | select guard.operator_forget() as deleted",
                 "way in | SystemDatabase | select guard.support_forget() as deleted",
                 "way in | TeamDatabase | select guard.team_id() as team_id, guard.team_name() as team_name",

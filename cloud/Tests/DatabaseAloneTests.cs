@@ -59,6 +59,15 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
                 Assert.True(ofA > 0 && others > 0, $"team.{table} needs rows of both teams for this test.");
             }
 
+            if (table == "device")
+            {
+                var denied = await Assert.ThrowsAsync<PostgresException>(() =>
+                    World.AsServerAsync(cluster, a.Hash, connection => Rows(connection, table, a.Team), Cancel)
+                );
+                Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, denied.SqlState);
+                continue;
+            }
+
             var seen = await World.AsServerAsync(cluster, a.Hash, connection => Rows(connection, table, a.Team), Cancel);
             Assert.True(seen.Own > 0, $"team.{table}: an entered request sees none of its own team's rows.");
             Assert.Equal(0, seen.Others);
@@ -153,6 +162,15 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
 
         foreach (var table in await World.TeamTablesAsync(look, Cancel))
         {
+            if (table == "device")
+            {
+                var denied = await Assert.ThrowsAsync<PostgresException>(() =>
+                    World.AsServerAsync(cluster, null, connection => Rows(connection, table, a.Team), Cancel)
+                );
+                Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, denied.SqlState);
+                continue;
+            }
+
             var seen = await World.AsServerAsync(cluster, null, connection => Rows(connection, table, a.Team), Cancel);
             Assert.Equal((0, 0), seen);
         }
@@ -213,6 +231,9 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
             "select birth_date from account.user_account",
             "select country from account.user_account",
             // An invitation it reads without its token's hash, and writes none (#434 B4).
+            "select token_hash from team.device",
+            "select session_url from team.device_upload",
+            "select sha256 from team.device_upload",
             "select token_hash from team.invitation",
             "select * from team.invitation",
             "select count(*) from team.invitation where token_hash = sha256('x')",

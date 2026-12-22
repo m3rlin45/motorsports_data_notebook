@@ -1323,7 +1323,11 @@ public static partial class SignInApi
             }
         );
         MapTeamDeletion(api, signIn, logger);
-        MapViews(api, signIn, logger);
+        MapViews(api, signIn, logger, deployment == Deployment.Staging);
+        if (deployment == Deployment.Staging)
+        {
+            MapDevices(api, signIn, logger);
+        }
 
         // The team handed over by its owner (#434 B4; #433, rulings 92 and 94; slice 6), given a
         // team's pass the owner's passkey made just before: the owner alone, as their role, read

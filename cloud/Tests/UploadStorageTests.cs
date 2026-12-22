@@ -1,7 +1,7 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
-using InfernoCloud.Server;
+using InfernoCloud.Service;
 using Microsoft.AspNetCore.WebUtilities;
 
 namespace InfernoCloud.Tests;

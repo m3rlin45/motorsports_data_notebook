@@ -222,7 +222,7 @@ public sealed class SupportAgeTests(TestCluster cluster)
                 + ")"
             )
             .ToArray();
-        Assert.Equal(8, others.Length);
+        Assert.Equal(14, others.Length);
         string[] refused =
         [
             "select login from operator.support_entry",
@@ -263,7 +263,7 @@ public sealed class SupportAgeTests(TestCluster cluster)
         await World.DeployAsync(cluster, Cancel);
         await using var look = cluster.AsSuperuser();
         Assert.Equal(
-            "operator_forget, support_forget",
+            "device_cancel_done, device_reserve, device_store, operator_forget, support_forget",
             await look.ScalarAsync<string>(
                 $"""
                 select coalesce(string_agg(p.proname, ', ' order by p.proname), 'none')

@@ -337,7 +337,7 @@ public sealed class GuardTests(TestCluster cluster)
 
         await using var look = cluster.AsSuperuser();
         Assert.Equal(
-            "guard_owner:f,f,f,f,f,f,f,-1;master_role:f,f,f,f,f,f,f,-1;migrator:f,f,f,f,f,f,f,-1;signin_role:f,f,f,f,f,f,f,-1;support_role:f,f,f,f,f,f,f,-1;"
+            "device_role:f,f,f,f,f,f,f,-1;guard_owner:f,f,f,f,f,f,f,-1;master_role:f,f,f,f,f,f,f,-1;migrator:f,f,f,f,f,f,f,-1;signin_role:f,f,f,f,f,f,f,-1;support_role:f,f,f,f,f,f,f,-1;"
                 + "system_role:f,f,f,f,f,f,f,-1;team_role:f,f,f,f,f,f,f,-1",
             await look.ScalarAsync<string>(
                 """
@@ -364,6 +364,8 @@ public sealed class GuardTests(TestCluster cluster)
         Assert.Equal(
             string.Join(
                 ';',
+                $"device_role<{TestCluster.Admin}",
+                $"device_role<{Logins.Server} set",
                 $"guard_owner<{TestCluster.Admin} set",
                 $"guard_owner<{Logins.Migrator} set",
                 $"master_role<{TestCluster.Admin}",

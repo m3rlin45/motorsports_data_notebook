@@ -6,7 +6,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
 
-namespace InfernoCloud.Server;
+namespace InfernoCloud.Service;
 
 public interface IUploadStorage
 {

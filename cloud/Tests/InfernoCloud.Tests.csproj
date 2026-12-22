@@ -39,4 +39,9 @@
     <Using Include="Xunit" />
   </ItemGroup>
 
+  <ItemGroup Condition="'$(UploaderTestbench)' == 'true'">
+    <ProjectReference Include="../../uploader/Transport/Transport.csproj" />
+    <Compile Include="../../uploader/Testbench/DesktopUploadTests.cs" />
+  </ItemGroup>
+
 </Project>
