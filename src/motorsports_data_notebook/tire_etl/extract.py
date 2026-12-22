@@ -19,7 +19,7 @@ import numpy as np
 import pyarrow as pa
 
 from .aggregates import compute_corner_aggregates, compute_lap_dynamics
-from .dataset import build_timeseries_table, narrowest_float, timeseries_summary
+from .dataset import build_timeseries_table, legacy_registry, narrowest_float, timeseries_summary
 from .discovery import SessionCandidate, parse_filename, scan_aim_tree
 from .kinematics import (
     KIN_ROW_COLUMNS,
@@ -40,56 +40,10 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 CORNERS = ("fl", "fr", "rl", "rr")
-CORNER_AIM_CODES = {"fl": "LF", "fr": "RF", "rl": "LR", "rr": "RR"}
-
-# Channel families stored at their native rate: profile key -> canonical
-# column, per family. The AIM names come from the profile's channel_names.
-FAMILY_KEYS: dict[str, dict[str, str]] = {
-    "gps": {
-        "gps_latitude": "gps_lat",
-        "gps_longitude": "gps_lon",
-        "gps_altitude": "gps_alt_m",
-        "gps_speed": "speed_ms",
-        "gps_lateral_g": "gps_lat_g",
-        "gps_inline_g": "gps_long_g",
-        "gps_yaw_rate": "gps_yaw_rate_dps",
-    },
-    "accel": {"imu_lateral_g": "lat_g", "imu_inline_g": "long_g", "vertical_g": "vert_g"},
-    "gyro": {
-        "yaw_rate": "yaw_rate_dps",
-        "pitch_rate": "pitch_rate_dps",
-        "roll_rate": "roll_rate_dps",
-    },
-    "tpms": {
-        **{f"tpms_press_{c}": f"tpms_press_{c}_bar" for c in CORNERS},
-        **{f"tpms_temp_{c}": f"tpms_temp_{c}_c" for c in CORNERS},
-    },
-    "surface": {
-        f"tire_temp_{c}_{i}": f"surf_temp_{c}_ch{i}_c" for c in CORNERS for i in range(1, 9)
-    },
-    # ``throttle_deg`` is the ECU's throttle angle where a car logs one (the
-    # KK-F's ``TA``, on every one of its files; its percentage channel exists
-    # on some only and is a different signal).
-    "controls": {
-        "throttle": "throttle_pct",
-        "throttle_angle": "throttle_deg",
-        "brake": "brake_bar",
-        "steering": "steer_deg",
-    },
-    # Wheel speeds stay in the logger's km/h (GPS speed is m/s).
-    "drivetrain": {
-        "rpm": "engine_rpm",
-        "gear": "gear",
-        **{f"wheel_speed_{c}": f"wheel_speed_{c}_kmh" for c in CORNERS},
-    },
-}
 # Position must keep the file's double precision: float32 quantises latitude
 # to ~0.5 m and longitude to ~1.5 m at 36°N / 139°E, which destroys the
 # curvature the IMU validation is referenced to.
 FLOAT64_CHANNELS = {"gps_lat", "gps_lon"}
-TIRE_PRESS_KEYS = [f"tpms_press_{c}" for c in CORNERS]
-TIRE_TEMP_KEYS = [f"tpms_temp_{c}" for c in CORNERS]
-SURF_TEMP_KEYS = {c: [f"tire_temp_{c}_{i}" for i in range(1, 9)] for c in CORNERS}
 
 
 @dataclass(frozen=True)
@@ -405,11 +359,10 @@ def _log_parts(log: Any) -> list[tuple[Any, int]]:
 def _wanted_channels(channel_names: dict[str, str]) -> dict[str, tuple[str, str]]:
     """``{aim_channel_name: (family, canonical_column)}`` for the profile."""
     out: dict[str, tuple[str, str]] = {}
-    for family, keys in FAMILY_KEYS.items():
-        for key, canonical in keys.items():
-            aim = channel_names.get(key)
-            if aim and aim not in out:
-                out[aim] = (family, canonical)
+    for canonical, spec in legacy_registry().items():
+        aim = channel_names.get(spec["key"])
+        if aim and aim not in out:
+            out[aim] = (spec["family"], canonical)
     return out
 
 

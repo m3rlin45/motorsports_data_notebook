@@ -215,29 +215,25 @@ class _pandas_width:
 def _cmd_query(args: argparse.Namespace) -> int:
     import duckdb
 
-    from .dataset import FAMILIES, TIMESERIES_KEY_COLUMNS, family_columns
+    from ..telemetry import RAW, Telemetry
 
-    # Register session/laps/timeseries as DuckDB views; the native-rate
-    # timeseries (one row per raw sample, a channel null outside its own
-    # timebase) also gets one view per sensor family with that family's
-    # columns only: gps, accel, gyro, tpms, surface, controls, drivetrain.
+    tel = Telemetry.open(args.dataset_root)
+    if args.session:
+        tel = tel.only(args.session)
+    if args.raw:
+        tel = tel.using(RAW)
     con = duckdb.connect(":memory:")
-    root = args.dataset_root
-    con.execute(f"CREATE VIEW sessions AS SELECT * FROM read_parquet('{root}/sessions/*.parquet')")
-    con.execute(f"CREATE VIEW laps AS SELECT * FROM read_parquet('{root}/laps/*.parquet')")
-    ts_glob = f"{root}/timeseries/*/*.parquet"
-    con.execute(
-        f"CREATE VIEW timeseries AS SELECT * FROM read_parquet('{ts_glob}', union_by_name=true)"
-    )
-    names = [r[0] for r in con.execute("DESCRIBE timeseries").fetchall()]
-    if "family" in names:
-        keys = [c for c in TIMESERIES_KEY_COLUMNS if c in names]
-        for fam in FAMILIES:
-            cols = family_columns(names, fam)
-            if not cols:
-                continue
-            sel = ", ".join(f'"{c}"' for c in keys + cols)
-            con.execute(f"CREATE VIEW {fam} AS SELECT {sel} FROM timeseries WHERE family = '{fam}'")
+    for name in ("recordings", "laps", "verdicts", "catalog"):
+        con.register(name, getattr(tel, name))
+    for name, folder in (("sessions", "sessions"), ("lap_summaries", "laps")):
+        path = args.dataset_root / folder
+        if any(path.glob("*.parquet")):
+            con.read_parquet(str(path / "*.parquet"), union_by_name=True).create_view(name)
+    if args.channels:
+        channels = tel.registry if args.channels == "all" else args.channels.split(",")
+        samples = tel.samples(channels)
+        con.register("samples", samples)
+        con.register("lap_samples", tel.in_laps(samples))
     result = con.execute(args.sql).fetch_arrow_table()
     print(result.to_pandas().to_string(index=False))
     return 0
@@ -312,7 +308,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("query", help="Run a DuckDB SQL query over the dataset")
     _common_args(p)
-    p.add_argument("sql", help="SQL query")
+    p.add_argument("sql", help="SQL query over archive metadata and optional samples")
+    p.add_argument(
+        "--channels", help="Comma-separated channels (or all) for samples and lap_samples"
+    )
+    p.add_argument("--session", action="append", help="Read this session (repeat for others)")
+    p.add_argument("--raw", action="store_true", help="Read uncorrected native samples")
     p.set_defaults(func=_cmd_query)
 
     return parser

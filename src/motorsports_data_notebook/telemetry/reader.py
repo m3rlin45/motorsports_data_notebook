@@ -24,6 +24,7 @@ import pyarrow.parquet as pq
 import yaml
 
 from .. import profiles
+from ..tire_etl.dataset import validate_timeseries_schema
 from ..tire_etl.kinematics import KINEMATICS_COLUMNS, KinematicsVerdict
 from ..tire_etl.paths import default_dataset_root
 from .corrections import (
@@ -58,6 +59,7 @@ def _select(table: pa.Table, name: str, values: Iterable[str]) -> pa.Table:
 def _file_groups(path: Path, channels: set[str], family: str | None = None):
     """Read only timebases carrying requested channels; retain every native reading."""
     pf = pq.ParquetFile(path)
+    validate_timeseries_schema(path, pf.schema_arrow, supplement=path.parent.name == "supplements")
     names = pf.schema_arrow.names
     meta = pf.schema_arrow.metadata or {}
     timebases = {row["timebase"]: row for row in json.loads(meta.get(b"tire_etl.timebases", b"[]"))}
@@ -68,10 +70,9 @@ def _file_groups(path: Path, channels: set[str], family: str | None = None):
         if not pf.metadata.row_group(i).num_rows:
             continue
         tb = None
-        if "timebase" in names:
-            stats = pf.metadata.row_group(i).column(names.index("timebase")).statistics
-            if stats and stats.has_min_max and stats.min == stats.max:
-                tb = timebases.get(stats.min)
+        stats = pf.metadata.row_group(i).column(names.index("timebase")).statistics
+        if stats and stats.has_min_max and stats.min == stats.max:
+            tb = timebases.get(stats.min)
         if tb and family and tb["family"] != family:
             continue
         wanted = channels.intersection(tb["channels"] if tb else names)
@@ -79,7 +80,7 @@ def _file_groups(path: Path, channels: set[str], family: str | None = None):
             continue
         table = pf.read_row_group(i, columns=[*keys, *sorted(wanted)], use_threads=False)
         if not tb:
-            if family and "family" in table.column_names:
+            if family:
                 table = table.filter(pc.equal(table["family"], family))
             wanted = {c for c in wanted if table[c].null_count < len(table)}
         if len(table):
@@ -96,7 +97,6 @@ def _part(path: Path, sid: str, channels: set[str], motion: bool):
             parts.append(samples_for(sid, name, t_ms, series[name]))
         if motion and wanted.intersection(KINEMATICS_COLUMNS):
             cols = [c for c in KINEMATICS_COLUMNS if c in wanted]
-            # Legacy kinematics works on native timebases with sparse channel columns.
             kin.append(table.select(["t_session_s", *cols]))
     return concat(parts), pa.concat_tables(kin, promote_options="permissive") if kin else None
 
