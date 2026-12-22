@@ -139,7 +139,7 @@ function randomBase64Url(length) {
 }
 
 function viewDestination(name) {
-  return name === "account" || name === "team" ? name : null;
+  return name === "account" || name === "team" || name === "restore-files" ? name : null;
 }
 
 async function viewBrowserBinding(mark) {

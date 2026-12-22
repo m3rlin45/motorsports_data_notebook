@@ -148,6 +148,13 @@ internal sealed record TwoTeams(
 
     public Guid Upload { get; } = Guid.CreateVersion7();
     public Guid ExpiredUpload { get; } = Guid.CreateVersion7();
+    public Guid StoredUpload { get; } = Guid.CreateVersion7();
+    public Guid DeletedUpload { get; } = Guid.CreateVersion7();
+    public static string StoredHash => new('e', 64);
+    public static string DeletedHash => new('f', 64);
+    public Guid PurgedUpload { get; } = Guid.CreateVersion7();
+    public static string PurgedHash => new('d', 64);
+    public static string OtherPurgedHash => new('9', 64);
     public Guid Device { get; } = Guid.CreateVersion7();
     public Guid DeviceUpload { get; } = Guid.CreateVersion7();
     public static string DeviceUploadHash => new('c', 64);
@@ -224,6 +231,10 @@ internal sealed record TwoTeams(
                 insert into team.raw_file (team_id, id, sha256, size, name, person_id, created_at, expires_at, state)
                 values (@team, @upload, @rawHash, 100, @name || '.xrk', @ownerPerson, @when, @when + interval '24 hours', 'uploading'),
                        (@team, @expiredUpload, @expiredHash, 200, @name || '.xrz', @ownerPerson, @when - interval '25 hours', @when - interval '1 hour', 'uploading');
+                insert into team.raw_file (team_id, id, sha256, size, name, person_id, created_at, expires_at, state, stored_at, deleted_at)
+                values (@team, @storedUpload, @storedHash, 10, @name || '-stored.xrk', @ownerPerson, @when, @when + interval '24 hours', 'stored', @when, null),
+                       (@team, @deletedUpload, @deletedHash, 10, @name || '-deleted.xrk', @ownerPerson, @when, @when + interval '24 hours', 'stored', @when, @when);
+                insert into team.raw_purge (team_id, id, sha256) values (@team, @purgedUpload, @purgedHash);
                 insert into account.user_account (id, email, email_verified_at, birth_date, country) values
                     (@owner, 'owner@' || @name || '.example', @when, date '1985-07-21', 'JP'),
                     (@joiner, 'joiner@' || @name || '.example', @when, null, null);
@@ -269,6 +280,12 @@ internal sealed record TwoTeams(
                 ("team", side.Team),
                 ("upload", Upload),
                 ("expiredUpload", ExpiredUpload),
+                ("storedUpload", StoredUpload),
+                ("deletedUpload", DeletedUpload),
+                ("storedHash", StoredHash),
+                ("deletedHash", DeletedHash),
+                ("purgedHash", PurgedHash),
+                ("purgedUpload", PurgedUpload),
                 ("device", Device),
                 ("deviceHash", side.SignInHash),
                 ("deviceUpload", DeviceUpload),
@@ -324,6 +341,9 @@ internal sealed record TwoTeams(
                 ("later", Later)
             );
         }
+
+        await connection.RunAsync("insert into team.raw_purge (team_id, sha256) values (@team, @digest)", cancel,
+            ("team", B.Team), ("digest", OtherPurgedHash));
 
         foreach (var side in new[] { OperatorOne, OperatorTwo })
         {

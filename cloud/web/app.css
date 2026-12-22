@@ -73,3 +73,6 @@ button:disabled { background: #999; cursor: default; }
   border-top: 1px solid #ddd;
 }
 .team-files:not([hidden]) + .signed-in-actions button { flex: 1 1 auto; width: auto; margin: 0; padding: 0.65rem 0.75rem; }
+
+.file-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.file-actions button { width: auto; padding: 0.4rem 0.85rem; margin-top: 0.5rem; }

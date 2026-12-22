@@ -9,7 +9,7 @@ Console.CancelKeyPress += (_, pressed) =>
     stop.Cancel();
 };
 
-// Only staging has upload storage. Session cancellation is authorized by the URL itself.
+// Only staging has upload storage. Session cancellation and raw-object cleanup share the client.
 using var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, ActivityHeadersPropagator = null })
 {
     Timeout = TimeSpan.FromSeconds(3),
@@ -17,4 +17,4 @@ using var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = fal
 var storage = Deployment.FromEnvironment() == Deployment.Staging
     ? new UploadStorage(http, "inferno-racing-staging-raw", Deployment.Staging.WebOrigin)
     : null;
-return await JobRun.RunAsync(args, () => MainDatabase.FromEnvironment(ConnectionBudget.Job), Console.Out, Console.Error, stop.Token, storage);
+return await JobRun.RunAsync(args, () => MainDatabase.FromEnvironment(ConnectionBudget.Job), Console.Out, Console.Error, stop.Token, storage, storage);

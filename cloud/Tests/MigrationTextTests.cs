@@ -187,6 +187,11 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
                 '00000000-0000-7000-8000-0000000000fb', repeat('b', 64), 512, 'device.xrk', 123,
                 '2026-01-12 00:00+00', '2026-01-13 00:00+00', 'uploading');
             """,
+        [17] = """
+            insert into team.raw_purge (team_id, sha256)
+            values ('00000000-0000-7000-8000-0000000000e1', repeat('d', 64));
+            insert into operator.raw_scan (one) values (true);
+            """,
     };
 
     // What the gate makes, as the server's superuser, before a file runs, and takes away after: a record of what

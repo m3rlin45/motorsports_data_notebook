@@ -58,6 +58,7 @@ let closeQuestion = null;
 function closeTeam() {
   closeQuestion?.();
   opened = null;
+  showRestoreFiles();
   closeAudit();
   document.getElementById("device-code").value = "";
   document.getElementById("device-name").value = "";
@@ -149,11 +150,15 @@ async function reread(preserveDrafts = false) {
     returnHome();
     return false;
   }
+  const mayRestoreFiles = answered.body.devicesEnabled === true && answered.body.scoped !== true &&
+    ["owner", "admin", "engineer"].includes(team.role);
   if (preserveDrafts && team.role === shown.team.role && answered.body.scoped === shown.scoped) {
+    opened.mayRestoreFiles = mayRestoreFiles;
+    showRestoreFiles();
     return true;
   }
   closeQuestion?.();
-  opened = { account, team, scoped: answered.body.scoped };
+  opened = { account, team, scoped: answered.body.scoped, mayRestoreFiles };
   show("no-team", false);
   showTeam(team.name, answered.body);
   return true;
@@ -1124,6 +1129,15 @@ document.getElementById("device-form").addEventListener("submit", (event) => {
     { sections: [form], focus: () => nameField.focus() });
 });
 
+// Use the app origin already obtained for Back to app. The restore route carries
+// no session binding, upload approval or team identifier across origins.
+function showRestoreFiles() {
+  const app = document.getElementById("back-to-app");
+  const link = document.getElementById("restore-files-link");
+  link.hidden = opened?.mayRestoreFiles !== true || app.hidden;
+  link.href = link.hidden ? "" : new URL("/#team/restore-files", app.href).href;
+}
+
 function showTeam(name, page) {
   document.getElementById("team-name").textContent = name;
   document.getElementById("role").textContent = roles[page.role] ?? page.role;
@@ -1136,6 +1150,7 @@ function showTeam(name, page) {
   showInvite(page);
   showSupport(page);
   showDevices(page);
+  showRestoreFiles();
   show("audit-part", hasMembers);
   if (hasMembers && audit !== null) {
     readAudit(false);
@@ -1171,7 +1186,7 @@ async function openOnApp(signIn = false) {
   }
 }
 
-showAppLink("back-to-app");
+showAppLink("back-to-app").then(showRestoreFiles);
 document.getElementById("retry").addEventListener("click", () => {
   if (view === null) {
     openOnApp();

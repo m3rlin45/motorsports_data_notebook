@@ -300,6 +300,14 @@ operator.policy_script
   constraint policy_script_one_check CHECK (one)
   constraint policy_script_pkey PRIMARY KEY (one)
 
+operator.raw_scan
+  column one boolean not null
+  column page text
+  column last_team uuid
+  column last_file uuid
+  constraint raw_scan_one_check CHECK (one)
+  constraint raw_scan_pkey PRIMARY KEY (one)
+
 operator.schema_version
   column version integer not null
   column name text not null
@@ -477,6 +485,7 @@ team.raw_file
   column session_url text
   column stored_at timestamp with time zone
   column device_id uuid
+  column deleted_at timestamp with time zone
   constraint raw_file_expiry CHECK ((expires_at = (created_at + '24:00:00'::interval)))
   constraint raw_file_hash_shape CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text))
   constraint raw_file_name_shape CHECK (((length(name) >= 1) AND (length(name) <= 255)))
@@ -487,6 +496,15 @@ team.raw_file
   constraint raw_file_team_id_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
   CREATE UNIQUE INDEX raw_file_hash_key ON team.raw_file USING btree (team_id, sha256) WHERE (state = 'stored'::text)
   CREATE UNIQUE INDEX raw_file_pending_key ON team.raw_file USING btree (team_id, sha256, person_id) WHERE (state = 'uploading'::text)
+
+team.raw_purge
+  column team_id uuid not null
+  column id uuid not null default uuidv7()
+  column sha256 text not null
+  constraint raw_purge_hash_key UNIQUE (team_id, sha256)
+  constraint raw_purge_hash_shape CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text))
+  constraint raw_purge_pkey PRIMARY KEY (team_id, id)
+  constraint raw_purge_team_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
 
 team.team
   column team_id uuid not null

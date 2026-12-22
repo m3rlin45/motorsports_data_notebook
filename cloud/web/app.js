@@ -31,6 +31,7 @@ const views = ["signed-out", "signed-in", "retry"];
 
 let mark = keptMark();
 let teamFiles = null;
+const restoreFiles = window.location.hash === "#team/restore-files";
 
 let signInHost = null;
 
@@ -105,11 +106,20 @@ async function read() {
   document.getElementById("sign-out").disabled = false;
   show("members", opensMembers.includes(role));
   only("signed-in");
-  if (answer.body.uploadsEnabled === true) {
-    openUploads(mark, team.name);
-  }
-  if (answer.body.filesEnabled === true) {
-    openTeamFiles(mark);
+  document.getElementById("members").textContent = restoreFiles ? "Back to Team" : "Team";
+  if (restoreFiles) {
+    if (answer.body.filesEnabled === true && opensMembers.includes(role)) {
+      openTeamFiles(mark, role, true);
+    } else {
+      problem("You do not have permission to restore files in this team.");
+    }
+  } else {
+    if (answer.body.uploadsEnabled === true) {
+      openUploads(mark, team.name);
+    }
+    if (answer.body.filesEnabled === true) {
+      openTeamFiles(mark, role);
+    }
   }
   const open = destination;
   destination = null;
@@ -125,15 +135,17 @@ function clearTeamFiles() {
   fileListStatus(null);
   show("file-list-more", false);
   show("file-list-retry", false);
+  show("file-action-status", false);
   show("team-files", false);
 }
 
-function openTeamFiles(mark) {
+function openTeamFiles(mark, role, deleted = false) {
   clearTeamFiles();
   if (markMoved(mark)) {
     reload();
   } else if (mark !== null) {
-    teamFiles = { mark, next: null, request: null };
+    teamFiles = { mark, role, deleted, next: null, request: null };
+    document.getElementById("team-files-heading").textContent = deleted ? "Restore files" : "Team files";
     show("team-files", true);
     refreshTeamFiles(mark);
   }
@@ -176,11 +188,12 @@ async function loadTeamFiles(session, before) {
     list.replaceChildren();
     session.next = null;
   }
-  fileListStatus(before === null ? "Loading team files…" : "Loading more files…");
+  fileListStatus(before === null ? (session.deleted ? "Loading deleted files…" : "Loading team files…") : "Loading more files…");
   show("file-list-more", false);
   show("file-list-retry", false);
   try {
-    const answer = await post("/api/files/list", { before }, session.mark, request.signal);
+    const body = session.deleted ? { before, deleted: true } : { before };
+    const answer = await post("/api/files/list", body, session.mark, request.signal);
     if (session.request !== request || !teamFilesCurrent(session)) {
       return;
     }
@@ -192,17 +205,17 @@ async function loadTeamFiles(session, before) {
     if (answer.status === 403) {
       list.replaceChildren();
       session.next = null;
-      fileListStatus("You no longer have permission to view team files.");
+      fileListStatus(session.deleted ? "You no longer have permission to restore files." : "You no longer have permission to view team files.");
       show("file-list-retry", true);
       return;
     }
-    if (answer.status !== 200 || !validFilePage(answer.body)) {
+    if (answer.status !== 200 || !validFilePage(answer.body, session.deleted)) {
       throw new Error("Invalid file list response");
     }
     const { files, next } = answer.body;
-    list.append(...files.map(fileListRow));
+    list.append(...files.map((file) => fileListRow(file, session)));
     session.next = next;
-    fileListStatus(before === null && files.length === 0 ? "No files have been uploaded yet." : null);
+    fileListStatus(before === null && files.length === 0 ? (session.deleted ? "No files to restore." : "No files have been uploaded yet.") : null);
     show("file-list-more", next !== null);
   } catch {
     if (session.request === request && teamFilesCurrent(session)) {
@@ -216,12 +229,12 @@ async function loadTeamFiles(session, before) {
   }
 }
 
-function validFilePage(page) {
+function validFilePage(page, deleted) {
   const date = (text) => typeof text === "string" && Number.isFinite(Date.parse(text));
   return Array.isArray(page?.files) && (page.next === null || validUploadId(page.next)) &&
     page.files.every((file) => validUploadId(file?.id) && typeof file.name === "string" &&
       Number.isSafeInteger(file.size) && file.size >= 0 && typeof file.uploader === "string" &&
-      (file.status === "stored" || file.status === "uploading") && date(file.createdAt) &&
+      (deleted ? file.status === "deleted" && date(file.deletedAt) : file.status === "stored" || file.status === "uploading") && date(file.createdAt) &&
       (file.storedAt === null || date(file.storedAt)));
 }
 
@@ -247,7 +260,7 @@ function fileTimestamp(label, date) {
   return line;
 }
 
-function fileListRow(file) {
+function fileListRow(file, session) {
   const item = document.createElement("li");
   const title = document.createElement("div");
   title.className = "file-list-title";
@@ -255,7 +268,7 @@ function fileListRow(file) {
   name.textContent = file.name;
   const status = document.createElement("span");
   status.className = file.status === "stored" ? "file-status stored" : "file-status";
-  status.textContent = file.status === "stored" ? "Stored" : "Uploading";
+  status.textContent = { stored: "Stored", uploading: "Uploading", deleted: "Deleted" }[file.status];
   title.append(name, status);
   const details = document.createElement("p");
   details.textContent = `${fileSize(file.size)} · Uploader: ${file.uploader}`;
@@ -263,7 +276,55 @@ function fileListRow(file) {
   if (file.storedAt !== null) {
     item.append(fileTimestamp("Stored", file.storedAt));
   }
+  if (file.status === "deleted") {
+    item.append(fileTimestamp("Restore before", new Date(Date.parse(file.deletedAt) + 14 * 86400000).toISOString()));
+  }
+  if (opensMembers.includes(session.role) && file.status !== "uploading") {
+    const actions = document.createElement("div");
+    actions.className = "file-actions";
+    actions.append(fileAction(file.status === "deleted" ? "restore" : "delete", file, session));
+    if (file.status === "deleted" && (session.role === "owner" || session.role === "admin")) {
+      actions.append(fileAction("purge", file, session));
+    }
+    item.append(actions);
+  }
   return item;
+}
+
+function fileAction(action, file, session) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = { delete: "Delete", restore: "Restore", purge: "Purge" }[action];
+  button.setAttribute("aria-label", `${button.textContent} ${file.name}`);
+  button.addEventListener("click", async () => {
+    if (!teamFilesCurrent(session) || button.disabled) return;
+    if (action === "purge" && !window.confirm(`Permanently remove ${file.name}? This ends the 14-day restore period.`)) return;
+    button.disabled = true;
+    const status = document.getElementById("file-action-status");
+    show("file-action-status", true);
+    status.textContent = "Updating file…";
+    try {
+      const answer = await post(`/api/files/${action}`, { id: file.id }, session.mark);
+      if (!teamFilesCurrent(session)) return;
+      if (answer.status === 401) {
+        clearTeamFiles();
+        reload();
+        return;
+      }
+      status.textContent = answer.status === 200
+        ? { delete: "File deleted. Restore it within 14 days from the Team page.", restore: "File restored.", purge: "File purged. Storage quota released." }[action]
+        : answer.status === 403 ? "You no longer have permission to change this file." : "Couldn't change this file. Refresh and try again.";
+      refreshTeamFiles(session.mark);
+    } catch {
+      if (teamFilesCurrent(session)) {
+        status.textContent = "Couldn't change this file. Refresh and try again.";
+        refreshTeamFiles(session.mark);
+      }
+    } finally {
+      button.disabled = false;
+    }
+  });
+  return button;
 }
 
 // The signed-out view: "Sign in" where the service names a sign-in host and this browser can sign
@@ -298,7 +359,7 @@ async function signedOut() {
 
 async function signIn() {
   problem(null);
-  const started = await startSignIn(destination);
+  const started = await startSignIn(restoreFiles ? "restore-files" : destination);
   if (started === null) {
     return problem(messages.noStorage);
   }
@@ -385,6 +446,13 @@ document.getElementById("file-list-retry").addEventListener("click", () => {
 watchMark(() => mark, () => {
   clearUploadSession();
   clearTeamFiles();
+});
+window.addEventListener("hashchange", () => {
+  if ((window.location.hash === "#team/restore-files") !== restoreFiles) {
+    clearUploadSession();
+    clearTeamFiles();
+    reload();
+  }
 });
 window.addEventListener("pageshow", (event) => {
   if (event.persisted) {

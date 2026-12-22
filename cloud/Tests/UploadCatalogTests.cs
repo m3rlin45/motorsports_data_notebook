@@ -112,6 +112,61 @@ public sealed class UploadCatalogTests(TestCluster cluster)
     }
 
     [Fact]
+    public async Task DeletedFilesRetainQuotaAndRestorationEndsAfterFourteenDays()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var team = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var engineer = await World.AddMemberAsync(cluster, team, "Engineer", "engineer", Cancel);
+        var engineerHash = await World.SignInAsync(cluster, team.Team, engineer.User, Cancel);
+        var raw = Assert.IsType<RawUpload>((await Reserve(team.Hash, 'a', 80, 100)).Upload);
+        await InRequest(team.Hash, request => UploadCatalog.MarkStoredAsync(request, raw.Id));
+
+        Assert.Equal("ok", await InRequest(engineerHash, request => UploadCatalog.ChangeFileAsync(request, raw.Id, "delete")));
+        Assert.Empty((await InRequest(team.Hash, request => UploadCatalog.ListAsync(request, null)))!.Files);
+        var trash = Assert.Single((await InRequest(engineerHash, request => UploadCatalog.ListAsync(request, null, true)))!.Files);
+        Assert.Equal(raw.Id, trash.Id);
+        Assert.NotNull(trash.DeletedAt);
+        Assert.Equal("deleted", (await Reserve(team.Hash, 'a', 80, 100)).Status);
+        Assert.Equal("quota", (await Reserve(team.Hash, 'b', 21, 100)).Status);
+        Assert.Equal("forbidden", await InRequest(engineerHash, request => UploadCatalog.ChangeFileAsync(request, raw.Id, "purge")));
+        Assert.Equal("ok", await InRequest(engineerHash, request => UploadCatalog.ChangeFileAsync(request, raw.Id, "restore")));
+        Assert.Equal(raw.Id, Assert.Single((await InRequest(team.Hash, request => UploadCatalog.ListAsync(request, null)))!.Files).Id);
+
+        Assert.Equal("ok", await InRequest(engineerHash, request => UploadCatalog.ChangeFileAsync(request, raw.Id, "delete")));
+        await using var hand = cluster.AsSuperuser();
+        await hand.RunAsync("update team.raw_file set deleted_at = now() - interval '14 days' where team_id = @team and id = @id",
+            Cancel, ("team", team.Team), ("id", raw.Id));
+        Assert.Empty((await InRequest(team.Hash, request => UploadCatalog.ListAsync(request, null, true)))!.Files);
+        Assert.Equal("missing", await InRequest(engineerHash, request => UploadCatalog.ChangeFileAsync(request, raw.Id, "restore")));
+    }
+
+    [Fact]
+    public async Task PurgeDropsTheOriginalAndOnlyAnExplicitImportCanRemoveTheHash()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var team = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var other = await World.MakeTeamAsync(cluster, "bravo", Cancel);
+        var raw = Assert.IsType<RawUpload>((await Reserve(team.Hash, 'a', 80, 100)).Upload);
+        await InRequest(team.Hash, request => UploadCatalog.MarkStoredAsync(request, raw.Id));
+        Assert.Equal("missing", await InRequest(other.Hash, request => UploadCatalog.ChangeFileAsync(request, raw.Id, "delete")));
+        Assert.Equal("missing", await InRequest(other.Hash, request => UploadCatalog.ChangeFileAsync(request, raw.Id, "purge")));
+        Assert.Equal("ok", await InRequest(team.Hash, request => UploadCatalog.ChangeFileAsync(request, raw.Id, "purge")));
+        Assert.Equal("purged", (await Reserve(team.Hash, 'a', 80, 100)).Status);
+        Assert.Equal("reserved", (await Reserve(other.Hash, 'a', 80, 100)).Status);
+        Assert.Equal("reserved", (await Reserve(team.Hash, 'b', 20, 100)).Status);
+
+        var reimport = await InRequest(team.Hash, request => UploadCatalog.ReserveAsync(request, Hash('a'), 80, "again.xrk", null, 100, true));
+        var fresh = Assert.IsType<RawUpload>(reimport.Upload);
+        Assert.NotEqual(raw.Id, fresh.Id);
+        Assert.Equal("purged", (await Reserve(team.Hash, 'a', 80, 100)).Status);
+        Assert.Null(await InRequest(team.Hash, request => UploadCatalog.MarkStoredAsync(request, raw.Id)));
+        Assert.Equal("stored", (await InRequest(team.Hash, request => UploadCatalog.MarkStoredAsync(request, fresh.Id)))?.State);
+        Assert.Equal("exists", (await Reserve(team.Hash, 'a', 80, 100)).Status);
+        await using var hand = cluster.AsSuperuser();
+        Assert.Equal(0L, await hand.ScalarAsync<long>("select count(*) from team.raw_purge where team_id = @team", Cancel, ("team", team.Team)));
+    }
+
+    [Fact]
     public async Task ViewersAndScopedMembersCannotReserveOrRead()
     {
         await World.DeployAsync(cluster, Cancel);
