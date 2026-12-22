@@ -235,7 +235,7 @@ public sealed class DeviceSender : IFileSender, IDisposable
 
         // A lost final response can also leave a dead session. Proceed to commit
         // so the API verifies the completed object or retires the reservation.
-        if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
+        if ((int)response.StatusCode is 404 or 410 or 499)
             return null;
         throw new TransferFailure(SendResult.Retry);
     }

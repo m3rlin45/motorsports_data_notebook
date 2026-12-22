@@ -128,6 +128,7 @@ public sealed class DeviceSenderTests
     [InlineData(409, SendResult.Retry)]
     [InlineData(410, SendResult.Skipped)]
     [InlineData(429, SendResult.Retry)]
+    [InlineData(499, SendResult.Retry)]
     [InlineData(503, SendResult.Retry)]
     [InlineData(400, SendResult.Rejected)]
     [InlineData(413, SendResult.QuotaExceeded)]
@@ -234,6 +235,7 @@ public sealed class DeviceSenderTests
     [Theory]
     [InlineData(404)]
     [InlineData(410)]
+    [InlineData(499)]
     public async Task ExpiredProbeRequestsRecoveryBeforeRetrying(int status)
     {
         var bytes = new byte[] { 1, 2 };
@@ -250,14 +252,17 @@ public sealed class DeviceSenderTests
         handler.Done();
     }
 
-    [Fact]
-    public async Task ExpiredChunkCanRecoverAnAlreadyStoredObject()
+    [Theory]
+    [InlineData(404)]
+    [InlineData(410)]
+    [InlineData(499)]
+    public async Task ExpiredChunkCanRecoverAnAlreadyStoredObject(int status)
     {
         var bytes = new byte[] { 1, 2 };
         using var handler = new Script(
             r => Init(r, bytes),
             r => Probe(r, bytes.Length, Incomplete(0)),
-            r => { AssertChunk(r, bytes, 0, bytes.Length); return Response(410); },
+            r => { AssertChunk(r, bytes, 0, bytes.Length); return Response(status); },
             Commit);
         using var sender = new DeviceSender(Token, Grant, handler);
         Assert.Equal(SendResult.Stored, await Send(sender, bytes));
@@ -267,6 +272,7 @@ public sealed class DeviceSenderTests
     [Theory]
     [InlineData(422)]
     [InlineData(410)]
+    [InlineData(499)]
     public async Task CommitRejectionRetainsWorkForRetry(int status)
     {
         var bytes = new byte[] { 1, 2 };
