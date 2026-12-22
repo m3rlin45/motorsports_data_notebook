@@ -331,6 +331,7 @@ class SessionLay:
 
 def session_lay(root: str, session_id: str, inputs: Callable[[], Any]) -> SessionLay:
     from ..statespace import of_run
+    from ..cleaning import session_fingerprint
 
     def make() -> SessionLay:
         heat = inputs()
@@ -345,7 +346,9 @@ def session_lay(root: str, session_id: str, inputs: Callable[[], Any]) -> Sessio
             heat.kin.select(cols).combine_chunks(),
         )
 
-    got: SessionLay = of_run(("session_lay", str(root), str(session_id)), make)
+    got: SessionLay = of_run(
+        ("session_lay", str(root), str(session_id), session_fingerprint(root, session_id)), make
+    )
     return got
 
 

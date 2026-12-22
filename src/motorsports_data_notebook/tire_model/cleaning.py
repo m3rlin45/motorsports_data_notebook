@@ -7,6 +7,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -16,9 +17,10 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
+import pyarrow.compute as pc
 
-from ..tire_etl.aggregates import compute_corner_aggregates
-from ..tire_etl.dataset import load_group
+from ..telemetry import DEFAULT, RAW, CorrectionContext, Telemetry
+from ..telemetry.corrections import assign_laps
 from ..tire_etl.paths import laps_dir, timeseries_dir
 
 logger = logging.getLogger(__name__)
@@ -68,166 +70,215 @@ def _stale_prefix_len(arr: np.ndarray) -> int:
     return arr.size  # flat from first_idx to end → all-stale
 
 
-def mask_stale_session_prefix(ts: pa.Table) -> pa.Table:
-    """Mask the leading stale-sensor samples in each TPMS channel as NaN."""
-    new_table = ts
+def _mark_held(samples: pa.Table, held: np.ndarray, fix: str) -> pa.Table:
+    return samples.set_column(
+        3, "value", pc.if_else(pa.array(held), float("nan"), samples["value"])
+    ).set_column(4, "fix", pc.if_else(pa.array(held), fix, samples["fix"]))
+
+
+def held_at_wakeup(samples: pa.Table, context: CorrectionContext) -> pa.Table:
+    """Use the base recording's first live paired pressure/temperature packet."""
+    values = samples["value"].to_numpy(zero_copy_only=False)
+    channels = samples["channel"].to_numpy(zero_copy_only=False)
+    base = context.base_samples["channel"].to_numpy(zero_copy_only=False)
+    held = np.zeros(len(samples), dtype=bool)
     for c in CORNERS:
-        names = [
-            n for n in (f"tpms_press_{c}_bar", f"tpms_temp_{c}_c") if n in new_table.schema.names
+        members = [
+            np.flatnonzero(channels == name)[: np.count_nonzero(base == name)]
+            for name in (f"tpms_press_{c}_bar", f"tpms_temp_{c}_c")
         ]
-        if not names:
+        members = [idx for idx in members if len(idx)]
+        if not members:
             continue
-        arrays = {
-            n: new_table.column(new_table.schema.get_field_index(n))
-            .to_numpy(zero_copy_only=False)
-            .astype(np.float64)
-            for n in names
-        }
-        stale = {n: _stale_prefix_len(a) for n, a in arrays.items()}
-        proven = [v for n, v in stale.items() if v < arrays[n].size]
-        corner_stale = min(proven) if proven else max(stale.values())
-        if corner_stale == 0:
-            continue
-        for n in names:
-            arr = arrays[n]
-            idx = new_table.schema.get_field_index(n)
-            field = new_table.schema.field(idx)
-            arr[:corner_stale] = np.nan
-            new_col = pa.array(arr.astype(field.type.to_pandas_dtype()), type=field.type)
-            new_table = new_table.set_column(idx, n, new_col)
-    return new_table
+        stale = [_stale_prefix_len(values[idx]) for idx in members]
+        proven = [n for idx, n in zip(members, stale) if n < len(idx)]
+        cut = min(proven) if proven else max(stale)
+        for idx in members:
+            held[idx[:cut]] = True
+    return _mark_held(samples, held & ~np.isnan(values), "held_at_wakeup")
 
 
-def mask_stale_stint_starts(
-    ts: pa.Table,
-    *,
-    min_steps: int = STALE_RESTART_MIN_STEPS,
-    window_s: float = STALE_RESTART_WINDOW_S,
-) -> pa.Table:
-    """Mask the held packet a stint starts with after a stop (#371, rule A)."""
-    missing = [c for c in ("stint_id", "lap_num", "t_session_s") if c not in ts.schema.names]
-    if missing:
-        raise ValueError(f"the TPMS table lacks {missing}")
-    stint = ts.column("stint_id").to_numpy(zero_copy_only=False)
-    lap = ts.column("lap_num").to_numpy(zero_copy_only=False)
-    t = ts.column("t_session_s").to_numpy(zero_copy_only=False).astype(np.float64)
-    keyed = pd.DataFrame({"stint": stint, "lap": lap}).dropna()
+def held_at_stint_start(samples: pa.Table, context: CorrectionContext) -> pa.Table:
+    """On the first sampled lap of each stint, apply pressure-step rule A."""
+    labelled = assign_laps(samples, context.laps)
+    channel = samples["channel"].to_numpy(zero_copy_only=False)
+    t = samples["t_ms"].to_numpy(zero_copy_only=False) / 1000
+    lap, stint = (labelled[c].to_numpy(zero_copy_only=False) for c in ("lap_num", "stint_id"))
+    p = samples["value"].to_numpy(zero_copy_only=False)
+    tpms = np.isin(channel, TPMS_TS_COLUMNS)
+    keyed = pd.DataFrame({"stint": stint[tpms], "lap": lap[tpms]}).dropna()
     first_laps = keyed.groupby("stint")["lap"].min().to_numpy()
-    in_lap = {ln: lap == ln for ln in first_laps}
-    threshold = (min_steps - 0.5) * TPMS_PRESSURE_STEP_BAR
-    new_table = ts
+    threshold = (STALE_RESTART_MIN_STEPS - 0.5) * TPMS_PRESSURE_STEP_BAR
+    held = np.zeros(len(samples), dtype=bool)
     for c in CORNERS:
-        p_name, t_name = f"tpms_press_{c}_bar", f"tpms_temp_{c}_c"
-        if p_name not in new_table.schema.names:
-            continue
-        p = new_table.column(p_name).to_numpy(zero_copy_only=False).astype(np.float64)
-        stale = np.zeros(p.size, dtype=bool)
-        for ln, rows in in_lap.items():
-            idx = np.flatnonzero(rows & np.isfinite(p))
-            if idx.size < 2:
-                continue
+        press = channel == f"tpms_press_{c}_bar"
+        temp = channel == f"tpms_temp_{c}_c"
+        for ln in first_laps:
+            idx = np.flatnonzero((lap == ln) & press & np.isfinite(p))
             idx = idx[np.argsort(t[idx], kind="stable")]
-            changed = np.flatnonzero(p[idx] != p[idx[0]])
-            if not changed.size:
+            if len(idx) < 2:
                 continue
-            first, fresh = idx[0], idx[changed[0]]
-            if abs(p[fresh] - p[first]) >= threshold and t[fresh] - t[first] <= window_s:
-                stale |= rows & (t < t[fresh])
-        if not stale.any():
+            changed = idx[p[idx] != p[idx[0]]]
+            if (
+                len(changed)
+                and abs(p[changed[0]] - p[idx[0]]) >= threshold
+                and t[changed[0]] - t[idx[0]] <= STALE_RESTART_WINDOW_S
+            ):
+                held |= (lap == ln) & (press | temp) & (t < t[changed[0]])
+    return _mark_held(samples, held & ~np.isnan(p), "held_at_stint_start")
+
+
+TIRE = DEFAULT.extend(fixes=[held_at_wakeup, held_at_stint_start])
+# Both streams of the module are needed even when the caller asks for just one.
+setattr(held_at_wakeup, "channels", TPMS_TS_COLUMNS)
+setattr(held_at_stint_start, "channels", TPMS_TS_COLUMNS)
+
+_TRAINING: ContextVar[Telemetry | None] = ContextVar("tire_training", default=None)
+
+
+@lru_cache(maxsize=8)
+def _tire_reader(reader: Telemetry) -> Telemetry:
+    return reader.using(TIRE)
+
+
+def tire_telemetry(root: Path | str) -> Telemetry:
+    active = _TRAINING.get()
+    if active is not None and active.tire_root.resolve() == Path(root).resolve():
+        return active
+    return _tire_reader(Telemetry.open(root))
+
+
+def session_fingerprint(root: Path | str, sid: str) -> str:
+    """Check session membership even when its fitted inputs are already cached."""
+    if not Path(root).exists() and _TRAINING.get() is None:
+        return "missing"
+    return tire_telemetry(root).only([sid]).fingerprint()
+
+
+@contextmanager
+def training_without(root: Path, held_out: Iterable[str]) -> Iterator[None]:
+    ids = set(held_out)
+    if not ids:
+        yield
+        return
+    reader = tire_telemetry(root)
+    left = set(reader.recordings["session_id"].to_pylist()) - ids
+    token = _TRAINING.set(reader.only(left))
+    try:
+        yield
+    finally:
+        _TRAINING.reset(token)
+
+
+def corrected_group(root: Path, sid: str, family: str, channels: list[str]) -> pa.Table | None:
+    """Rebuild the sparse native timebase layout for the rolling-clock model, using corrected values."""
+    tel = tire_telemetry(root).only([sid])
+    table = tel.using(RAW).native(sid, family, channels)
+    if table is None:
+        return None
+    samples = _tpms_samples(tel) if family == "tpms" else tel.using(DEFAULT).samples(channels)
+    for name in channels:
+        if name not in table.column_names:
             continue
-        for n in (p_name, t_name):
-            if n not in new_table.schema.names:
-                continue
-            idx_col = new_table.schema.get_field_index(n)
-            field = new_table.schema.field(idx_col)
-            arr = new_table.column(idx_col).to_numpy(zero_copy_only=False).astype(np.float64)
-            arr[stale] = np.nan
-            new_col = pa.array(arr.astype(field.type.to_pandas_dtype()), type=field.type)
-            new_table = new_table.set_column(idx_col, n, new_col)
-    return new_table
+        raw = table[name].to_numpy(zero_copy_only=False)
+        present = pc.is_valid(table[name]).to_numpy(zero_copy_only=False)
+        corrected = samples.filter(pc.equal(samples["channel"], name))["value"].to_numpy(
+            zero_copy_only=False
+        )
+        values = raw.astype(float)
+        values[present] = corrected
+        table = table.set_column(
+            table.schema.get_field_index(name), name, pa.array(values, mask=~present)
+        )
+    return table.filter(pc.is_valid(table["lap_num"]))
 
 
-def mask_stale_tpms(ts: pa.Table) -> pa.Table:
-    """Every stale-TPMS rule, in order: the recording's wake-up prefix
-    (:func:`mask_stale_session_prefix`), then the held packet at the start
-    of each stint (:func:`mask_stale_stint_starts`). The one entry point for
-    every consumer of the masked streams; ``ts`` as the latter needs it."""
-    return mask_stale_stint_starts(mask_stale_session_prefix(ts))
+@lru_cache(maxsize=512)
+def _cached_tpms(root: str, sid: str, signature: str) -> pa.Table:
+    tel = tire_telemetry(root).only([sid])
+    return tel.samples(TPMS_TS_COLUMNS)
+
+
+def _tpms_samples(tel: Telemetry) -> pa.Table:
+    sid = tel.recordings["session_id"][0].as_py()
+    return _cached_tpms(str(tel.tire_root), sid, session_fingerprint(tel.tire_root, sid))
 
 
 def load_tpms_timeseries(root: Path, session_id: str) -> pa.Table | None:
-    """The session's TPMS streams (plus ``lap_num`` / ``t_lap_s``), masked."""
-    ts = load_group(root, session_id, "tpms", columns=TPMS_TS_COLUMNS)
-    if ts is None:
-        return None
-    tpms = [c for c in TPMS_TS_COLUMNS if c in ts.schema.names]
-    if not tpms or "lap_num" not in ts.schema.names:
-        return None
-    cols = ["lap_num"] + (["t_lap_s"] if "t_lap_s" in ts.schema.names else []) + tpms
-    return mask_stale_tpms(ts.select(["stint_id", "t_session_s"] + cols)).select(cols)
+    return corrected_group(root, session_id, "tpms", TPMS_TS_COLUMNS)
 
 
-def recompute_tpms_lap_aggregates(laps: pd.DataFrame, ts: pa.Table) -> pd.DataFrame:
-    """Rebuild one session's per-lap TPMS summary columns from ``ts``."""
-    out = laps.copy()
-    lap_col = ts.column("lap_num").to_numpy()
-    values: dict[str, list[float]] = {col: [] for col in tpms_lap_columns()}
-    for ln in out["lap_num"].to_numpy():
-        lap_ts = ts.filter(pa.array(lap_col == ln))
-        for c in CORNERS:
-            agg = compute_corner_aggregates(lap_ts, c)
-            values[f"tpms_press_{c}_start"].append(agg.press_start)
-            values[f"tpms_press_{c}_end"].append(agg.press_end)
-            values[f"tpms_press_{c}_min"].append(agg.press_min)
-            values[f"tpms_press_{c}_max"].append(agg.press_max)
-            values[f"tpms_press_{c}_mean"].append(agg.press_mean)
-            values[f"tpms_press_{c}_rise_bar_per_min"].append(agg.press_rise_bar_per_min)
-            values[f"tpms_temp_{c}_start"].append(agg.temp_start)
-            values[f"tpms_temp_{c}_end"].append(agg.temp_end)
-            values[f"tpms_temp_{c}_min"].append(agg.temp_min)
-            values[f"tpms_temp_{c}_max"].append(agg.temp_max)
-            values[f"tpms_temp_{c}_mean"].append(agg.temp_mean)
-            values[f"tpms_temp_{c}_first_valid_s"].append(agg.temp_first_valid_s)
-            values[f"tpms_press_{c}_first_valid_s"].append(agg.press_first_valid_s)
-    for col, vals in values.items():
-        out[col] = np.asarray(vals, dtype=np.float64)
-    return out
-
-
-def _dataset_signature(root: Path) -> tuple[tuple[str, int, int], ...]:
-    files = sorted(laps_dir(root).glob("*.parquet")) + sorted(
-        timeseries_dir(root).glob("*/*.parquet")
+def _dataset_signature(root: Path) -> tuple:
+    files = sorted(laps_dir(root).glob("*.parquet"))
+    return tire_telemetry(root).fingerprint(), tuple(
+        (str(f), f.stat().st_mtime_ns, f.stat().st_size) for f in files
     )
-    sig = []
-    for f in files:
-        st = f.stat()
-        sig.append((str(f), st.st_mtime_ns, st.st_size))
-    return tuple(sig)
+
+
+@lru_cache(maxsize=512)
+def _session_tpms_aggregates(root: str, sid: str, signature: str) -> pd.DataFrame:
+    tel = tire_telemetry(root).only([sid])
+    keys: pd.DataFrame = tel.laps.select(["session_id", "lap_num"]).to_pandas()
+    raw = _tpms_samples(tel)
+    if not len(raw):
+        return keys.reindex(columns=["session_id", "lap_num", *tpms_lap_columns()])
+    samples = tel.in_laps(raw)
+    # Compute the native lap figures with a grouped Arrow expression. A NaN
+    # observation (including a stale packet) never contributes to the moments.
+    samples = samples.filter(pc.invert(pc.is_nan(samples["value"]))).sort_by("t_ms")
+    x = samples["t_lap_s"].cast(pa.float32()).cast(pa.float64())
+    y = samples["value"]
+    samples = samples.set_column(samples.schema.get_field_index("t_lap_s"), "t_lap_s", x)
+    samples = samples.append_column("xx", pc.multiply(x, x)).append_column("xy", pc.multiply(x, y))
+    aggregates = [
+        ("value", stat) for stat in ("first", "last", "min", "max", "mean", "sum", "count")
+    ]
+    aggregates += [("t_lap_s", stat) for stat in ("first", "min", "max", "sum")]
+    grouped = (
+        samples.group_by(["session_id", "lap_num", "channel"], use_threads=False)
+        .aggregate(aggregates + [("xx", "sum"), ("xy", "sum")])
+        .to_pandas()
+    )
+    p = grouped["value_count"]
+    sx = grouped["t_lap_s_sum"]
+    with np.errstate(invalid="ignore", divide="ignore"):
+        rate = (
+            60
+            * (p * grouped["xy_sum"] - sx * grouped["value_sum"])
+            / (p * grouped["xx_sum"] - sx**2)
+        )
+    grouped["rise_bar_per_min"] = rate.where(
+        (p >= 2) & ((grouped["t_lap_s_max"] - grouped["t_lap_s_min"]) >= 1)
+    )
+    grouped["channel"] = grouped["channel"].str.rsplit("_", n=1).str[0]
+    stats = {
+        "value_first": "start",
+        "value_last": "end",
+        "value_min": "min",
+        "value_max": "max",
+        "value_mean": "mean",
+        "t_lap_s_first": "first_valid_s",
+        "rise_bar_per_min": "rise_bar_per_min",
+    }
+    result = grouped.pivot(index=["session_id", "lap_num"], columns="channel", values=list(stats))
+    result.columns = [f"{channel}_{stats[stat]}" for stat, channel in result.columns]
+    result = result.reindex(columns=tpms_lap_columns())
+    merged: pd.DataFrame = keys.merge(
+        result.reset_index(), on=["session_id", "lap_num"], how="left"
+    )
+    return merged
 
 
 @lru_cache(maxsize=4)
-def _cleaned_tpms_aggregates(
-    root_str: str, signature: tuple[tuple[str, int, int], ...]
-) -> pd.DataFrame:
-    root = Path(root_str)
-    files = sorted(laps_dir(root).glob("*.parquet"))
-    key_cols = ["session_id", "lap_num"]
-    if not files:
-        return pd.DataFrame(columns=key_cols + tpms_lap_columns())
-    laps = pa.concat_tables(
-        [pq.read_table(f) for f in files], promote_options="default"
-    ).to_pandas()
-    parts: list[pd.DataFrame] = []
-    for sid, grp in laps.groupby("session_id", sort=False):
-        ts = load_tpms_timeseries(root, str(sid))
-        if ts is None:
-            continue
-        parts.append(recompute_tpms_lap_aggregates(grp[key_cols], ts))
-    if not parts:
-        return pd.DataFrame(columns=key_cols + tpms_lap_columns())
-    out = pd.concat(parts, ignore_index=True)
-    logger.info("cleaned TPMS aggregates: %d laps in %d sessions", len(out), len(parts))
-    return out
+def _cleaned_tpms_aggregates(root_str: str, signature: tuple) -> pd.DataFrame:
+    tel = tire_telemetry(root_str)
+    parts = [
+        _session_tpms_aggregates(root_str, sid, session_fingerprint(root_str, sid))
+        for sid in sorted(set(tel.laps["session_id"].to_pylist()))
+    ]
+    if not any(not p.empty for p in parts):
+        return pd.DataFrame(columns=["session_id", "lap_num", *tpms_lap_columns()])
+    return pd.concat(parts, ignore_index=True)
 
 
 @dataclass(frozen=True)
@@ -434,7 +485,7 @@ def drifting_tpms(
 
 
 @lru_cache(maxsize=4)
-def _drift_screen(root_str: str, signature: tuple[tuple[str, int, int], ...]) -> pd.DataFrame:
+def _drift_screen(root_str: str, signature: tuple) -> pd.DataFrame:
     root = Path(root_str)
     files = sorted(laps_dir(root).glob("*.parquet"))
     if not files:
@@ -448,26 +499,29 @@ def _drift_screen(root_str: str, signature: tuple[tuple[str, int, int], ...]) ->
 #: The sessions :func:`clean_laps` reads the drift threshold without
 #: (:func:`holding_out`).
 _HELD_OUT: dict[str, frozenset[str]] = {"ids": frozenset()}
+_DRIFT_LEAK: ContextVar[bool] = ContextVar("drift_leak", default=False)
 
 
 @contextmanager
-def holding_out(session_ids: Iterable[str]) -> Iterator[None]:
+def holding_out(session_ids: Iterable[str], *, leak: bool = False) -> Iterator[None]:
     """Inside the block :func:`clean_laps` flags drifting tyres on the
     threshold read without ``session_ids`` (a holdout fold's held-out
     sessions; :func:`drifting_tpms`' ``without``): the sessions left
     decide which tyres are masked, the held-out ones' among them."""
     before = _HELD_OUT["ids"]
+    token = _DRIFT_LEAK.set(leak)
     _HELD_OUT["ids"] = frozenset(str(s) for s in session_ids)
     try:
         yield
     finally:
         _HELD_OUT["ids"] = before
+        _DRIFT_LEAK.reset(token)
 
 
 @lru_cache(maxsize=8)
 def _drifting_tpms_flags(
     root_str: str,
-    signature: tuple[tuple[str, int, int], ...],
+    signature: tuple,
     without: frozenset[str] = frozenset(),
 ) -> frozenset[tuple[str, str]]:
     """The ``(session_id, corner)`` pairs :func:`drifting_tpms` flags over
@@ -512,25 +566,71 @@ def mask_corner_sessions(
     return out
 
 
+def _current_laps(laps: pd.DataFrame, tel: Telemetry) -> pd.DataFrame:
+    """Current lap and stint membership with the legacy measured aggregates."""
+    keys = ["session_id", "lap_num"]
+    current: pd.DataFrame = tel.laps.to_pandas()
+    current = current[current["session_id"].isin(laps["session_id"])]
+    old_keys = pd.MultiIndex.from_frame(laps[keys])
+    current_keys = pd.MultiIndex.from_frame(current[keys])
+    if current_keys.isin(old_keys).all():
+        current = (
+            current.set_index(keys).reindex(old_keys[old_keys.isin(current_keys)]).reset_index()
+        )
+    duration = (current.pop("end_ms") - current.pop("start_ms")) / 1000
+    current["lap_time_s"] = duration.astype(laps["lap_time_s"].dtype)
+    for col in ("lap_num", "stint_id"):
+        current[col] = current[col].astype(laps[col].dtype)
+    old = laps
+    if "lap_type" not in old.columns:
+        old = old.assign(
+            lap_type=np.select([old["is_outlap"], old["is_inlap"]], ["out", "in"], default="full")
+        )
+    # Preserve the measured in-lap verdict for identical stints. On edited
+    # stints, the extractor's last-lap heuristic uses the new membership.
+    fields = [*keys, "stint_id", "lap_type", "lap_time_s"]
+    changed = pd.concat([current[fields], old[fields]], ignore_index=True).drop_duplicates(
+        keep=False
+    )
+    stint_keys = ["session_id", "stint_id"]
+    df = current.merge(
+        laps.drop(columns=[c for c in current.columns if c not in keys], errors="ignore"),
+        on=keys,
+        how="left",
+    )
+    rebuild = pd.MultiIndex.from_frame(df[stint_keys]).isin(
+        pd.MultiIndex.from_frame(changed[stint_keys])
+    )
+    stint = df.groupby(stint_keys)
+    is_outlap = df["lap_type"] == "out"
+    is_inlap = (df["lap_type"] == "in") | (
+        (df["lap_num"] == stint["lap_num"].transform("max"))
+        & (df["lap_time_s"] > 1.2 * stint["lap_time_s"].transform("median"))
+    )
+    df["is_inlap"] = df["is_inlap"].where(~rebuild, is_inlap).astype(bool)
+    if "outlap_from_pit" in df.columns:
+        was_outlap = df["is_outlap"].fillna(False)
+        from_pit = df["outlap_from_pit"].fillna(False)
+        if "speed_kmh_first" in df.columns:
+            from_pit = from_pit.where(was_outlap, df["speed_kmh_first"] < 30.0)
+        df["outlap_from_pit"] = is_outlap & from_pit
+    df["is_outlap"] = is_outlap
+    return df[[*laps.columns, *[col for col in df.columns if col not in laps.columns]]]
+
+
 def _clean_steps_1_to_3(root: Path, laps: pd.DataFrame, cfg: FilterConfig | None) -> pd.DataFrame:
     df = laps.copy()
     if not df.empty and laps_dir(root).exists() and timeseries_dir(root).exists():
+        tel = tire_telemetry(root)
+        df = _current_laps(df, tel)
         agg = _cleaned_tpms_aggregates(str(root), _dataset_signature(root))
         if not agg.empty:
             cols = [c for c in tpms_lap_columns() if c in agg.columns]
-            flagged = agg[["session_id", "lap_num"] + cols].assign(_has_clean=True)
             merged = df[["session_id", "lap_num"]].merge(
-                flagged, on=["session_id", "lap_num"], how="left"
+                agg[["session_id", "lap_num"] + cols], on=["session_id", "lap_num"], how="left"
             )
-            has_clean = merged["_has_clean"].fillna(False).to_numpy(dtype=bool)
             for col in cols:
-                cleaned = merged[col].to_numpy(dtype=np.float64)
-                current = (
-                    df[col].to_numpy(dtype=np.float64)
-                    if col in df.columns
-                    else np.full(len(df), np.nan)
-                )
-                df[col] = np.where(has_clean, cleaned, current)
+                df[col] = merged[col].to_numpy(dtype=np.float64)
     out = apply_filters(df, cfg)
     assert isinstance(out, pd.DataFrame)
     return out
@@ -561,4 +661,10 @@ def clean_laps_but_drift(
 
 
 def drifting_flags(root: Path) -> frozenset[tuple[str, str]]:
-    return _drifting_tpms_flags(str(root), _dataset_signature(root), _HELD_OUT["ids"])
+    if not _DRIFT_LEAK.get():
+        return _drifting_tpms_flags(str(root), _dataset_signature(root), _HELD_OUT["ids"])
+    token = _TRAINING.set(None)
+    try:
+        return _drifting_tpms_flags(str(root), _dataset_signature(root), _HELD_OUT["ids"])
+    finally:
+        _TRAINING.reset(token)

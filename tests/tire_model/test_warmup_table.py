@@ -488,6 +488,9 @@ def _two_raw_car_laps() -> pd.DataFrame:
 
 
 def test_raw_car_entries_are_each_raw_cars_own_and_leave_the_pooled_tables(monkeypatch, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from tests._timeseries_fixture import empty_telemetry
+
+    empty_telemetry(tmp_path)
     # the builders, with the guard off (A has one session and neither car a curve)
     monkeypatch.setattr(wt, "RAW_CAR_MIN_SESSIONS", 1)
     monkeypatch.setattr(wt, "RAW_CAR_NEEDS_CURVE", False)

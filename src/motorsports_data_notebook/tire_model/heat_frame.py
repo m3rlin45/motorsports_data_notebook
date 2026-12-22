@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 _STATE: dict[str, Any] = {"frame": TYRES, "tracks_dir": None}
 # per (dataset root, tracks dir): session -> layout, and layout -> track (or None)
 _LAYOUTS: dict[str, dict[str, str]] = {}
-_TRACKS: dict[tuple[str, str], "TrackModel | None"] = {}
+_TRACKS: dict[tuple, "TrackModel | None"] = {}
 # what fell back, this process: layout -> sessions in the ground frame; session -> why left out
 _GROUND: dict[str, set[str]] = {}
 _LEFT_OUT: dict[str, str] = {}
@@ -143,7 +143,13 @@ def _tracks_dir() -> Path:
 
 def session_layout(root: Path, session_id: str) -> str | None:
     """The layout a session was driven on (the ``sessions`` table)."""
-    key = str(Path(root).resolve())
+    files = sorted((Path(root) / "sessions").glob("*.parquet"))
+    key = repr(
+        (
+            str(Path(root).resolve()),
+            tuple((p.name, p.stat().st_mtime_ns, p.stat().st_size) for p in files),
+        )
+    )
     if key not in _LAYOUTS:
         from .lapsim import geometry as geo
 
@@ -172,9 +178,10 @@ def layout_track(layout_id: str, tracks_dir: Path | None = None) -> "TrackModel 
     from .lapsim.track import TrackModel
 
     base = Path(tracks_dir) if tracks_dir is not None else _tracks_dir()
-    key = (str(base.resolve()), str(layout_id))
+    path = base / f"{layout_id}.json"
+    stamp = (path.stat().st_mtime_ns, path.stat().st_size) if path.exists() else None
+    key = (str(base.resolve()), str(layout_id), stamp)
     if key not in _TRACKS:
-        path = base / f"{layout_id}.json"
         _TRACKS[key] = TrackModel.load(path) if path.exists() else None
         if _TRACKS[key] is None:
             logger.warning(
@@ -205,12 +212,22 @@ class HeatInputs:
 def heat_inputs(root: Path, session_id: str, frame: str | None = None) -> HeatInputs:
     """The session's :class:`HeatInputs` for heat in ``frame`` (the one in
     force when None): what is of its own files alone."""
-    from ..tire_etl.kinematics import load_kinematics
+    from .cleaning import tire_telemetry
+    from ..telemetry import DEFAULT
+    import pyarrow.compute as pc
 
     frame = resolve(frame)
     sid = str(session_id)
-    kin = load_kinematics(Path(root), sid)
     where = str(Path(root).resolve())
+    if not Path(root).exists():
+        return HeatInputs(sid, frame, None, root=where)
+    kin = tire_telemetry(root).only([sid]).using(DEFAULT).alignment(sid)
+    if kin is not None:
+        kin = kin.filter(pc.is_valid(kin["lap_num"]))
+        if "t_lap_s" in kin.column_names:
+            kin = kin.set_column(
+                kin.schema.get_field_index("t_lap_s"), "t_lap_s", kin["t_lap_s"].cast("float")
+            )
     if kin is None or frame == SENSOR:
         return HeatInputs(sid, frame, kin, root=where)
     from .lapsim.geometry import LAYOUTS, load_session_geometry
@@ -262,8 +279,9 @@ def lay_heat(inputs: HeatInputs, track: "TrackModel | None") -> "pa.Table | None
     if laid is not None and track is not None and over.get(layout) is track:
         from .lapsim.session_lay import laid_columns_of, session_lay
         from .lapsim.tyres_frame import with_laid
+        from .cleaning import session_fingerprint
 
-        key = (inputs.root, sid, inputs.frame)
+        key = (inputs.root, sid, inputs.frame, session_fingerprint(inputs.root, sid))
         if key not in laid:
             assert track is not None
             mine = session_lay(inputs.root, sid, lambda: inputs)
@@ -289,7 +307,9 @@ def laid_rows(
     laid = _STATE.get("laid")
     if laid is None:
         raise RuntimeError("laid_rows is for a track of laid_on's, inside its block")
-    key = (str(Path(root).resolve()), str(session_id), TYRES)
+    from .cleaning import session_fingerprint
+
+    key = (str(Path(root).resolve()), str(session_id), TYRES, session_fingerprint(root, session_id))
     if key in laid:
         return laid[key]  # type: ignore[no-any-return]
     from .lapsim.geometry import LAYOUTS
