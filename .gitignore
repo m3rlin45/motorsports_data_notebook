@@ -49,6 +49,7 @@ workspace/
 *.csv
 *.parquet
 !data/tire_dataset/**/*.parquet
+!data/telemetry/**/*.parquet
 !data/lapsim/survey/*.csv
 
 dist/
