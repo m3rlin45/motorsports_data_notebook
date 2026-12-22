@@ -1120,6 +1120,7 @@ the desktop client. Service binaries and ordinary test runs have no dependency o
 a separate temporary PostgreSQL cluster on loopback, using port 54528 by default.
 Set `INFERNO_TEST_POSTGRES_PORT` to choose a free port. The recipe overrides an
 inherited test database connection and removes the temporary cluster on exit.
+
 It checks the classification of application writes against the security policy
 and the actual database grants. It also verifies that PostgreSQL triggers capture
 each declared security event and ignore ordinary writes and unchanged values.
@@ -1129,8 +1130,11 @@ when the vault refuses the intent, accepts both writes or loses the confirmation
 The [recovery rehearsal](../cloud/Recovery/README.md#local-rehearsal) drops
 the private primary, replays the independent inventory twice against a copy
 and verifies access through both restored APIs.
-The same checks run in Build Cloud Server on
-PRs and on master. No cloud credentials or staging resources are needed.
+
+Run `just cloud-infra-check` to verify the vault and monitoring configuration
+with mocked providers. Both suites run in Build Cloud Server on PRs and on
+master. Staging waits for this workflow to pass. Neither local command requires
+cloud credentials or staging resources.
 
 ## Independent production recovery vault
 
@@ -1144,3 +1148,8 @@ production vault. It has its own state, billing and independently reachable mail
 The production vault root is applied manually under the dormant
 account and has no pipeline identity.
 For the security coverage checks and replay, see [offline recovery](../cloud/Recovery/README.md).
+
+Production alerts on failed and missing executions of the `security-ledger` job.
+Run `infra/bootstrap/owner_alerts.sh make production` after applying the policies
+and `infra/bootstrap/owner_alerts.sh check production` after the first completed drain.
+These alerts supplement the independent backup alerts.
