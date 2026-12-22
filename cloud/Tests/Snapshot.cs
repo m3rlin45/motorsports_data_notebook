@@ -124,7 +124,7 @@ internal static class Snapshot
 
         var text = new StringBuilder(
             $"""
-            # Every statement of the build (#443 K10.4), by name: its file; its arguments as the data layer
+            # Every statement of the build (#443 K10.4), by name: its file; its security classification; its arguments as the data layer
             # sends them, with the type each is sent as; its row's columns in order, with the type the
             # database describes; its text, each line after "| ". Written by `{Recipe}` and held by
             # SnapshotTests; never edited by hand.
@@ -165,6 +165,7 @@ internal static class Snapshot
 
             text.Append('\n').Append(statement.Name).Append('\n');
             text.Append("  file ").Append(statement.File.Replace('\\', '/')).Append('\n');
+            text.Append("  security ").Append(statement.Classification?.ToString() ?? "Read").Append('\n');
             text.Append("  arguments ").Append(statement.Arguments.Name).Append('\n');
             var byName = arguments.OrderBy(argument => argument.Name, StringComparer.OrdinalIgnoreCase).ThenBy(argument => argument.Name, StringComparer.Ordinal);
             foreach (var (name, type) in byName)
@@ -212,7 +213,8 @@ internal static class Snapshot
         string Text,
         IReadOnlyList<(string Name, string Type)> Arguments,
         string RowName,
-        IReadOnlyList<(string Name, string Type)> Row
+        IReadOnlyList<(string Name, string Type)> Row,
+        Security? Classification = null
     );
 
     public static IReadOnlyList<Held> ReadStatements(string snapshot)
@@ -239,7 +241,7 @@ internal static class Snapshot
                 throw Wrong($"follows {name}, which is not whole: a statement has its {string.Join(", ", parts)}, each once and in that order");
             }
 
-            held.Add(new Held(name, said["file"], string.Join('\n', lines), arguments, said["row"], row));
+            held.Add(new Held(name, said["file"], string.Join('\n', lines), arguments, said["row"], row, ParseSecurity(said.GetValueOrDefault("security"))));
         }
 
         foreach (var line in snapshot.ReplaceLineEndings("\n").Split('\n'))
@@ -291,6 +293,18 @@ internal static class Snapshot
             else if (line.StartsWith("  ", StringComparison.Ordinal) && !line.StartsWith("   ", StringComparison.Ordinal))
             {
                 var words = line[2..].Split(' ', 2);
+                // The line is optional for release snapshots from before the declaration rule.
+                if (words[0] == "security")
+                {
+                    if (part != 0 || words.Length != 2 || said.ContainsKey("security") || words[1] is not ("Read" or "Ordinary" or "Critical"))
+                    {
+                        throw Wrong("does not declare Read, Ordinary or Critical immediately after the file");
+                    }
+
+                    said["security"] = words[1];
+                    continue;
+                }
+
                 part++;
                 if (part >= parts.Length || words[0] != parts[part] || (words.Length == 2) != (parts[part] != "text") || words is [_, ""])
                 {
@@ -308,6 +322,14 @@ internal static class Snapshot
         Close();
         return held;
     }
+
+    private static Security? ParseSecurity(string? declared) =>
+        declared switch
+        {
+            "Ordinary" => Security.Ordinary,
+            "Critical" => Security.Critical,
+            _ => null,
+        };
 
     public static string Differences(string committed, string fresh)
     {

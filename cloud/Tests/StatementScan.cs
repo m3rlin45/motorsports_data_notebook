@@ -10,13 +10,13 @@ using InfernoCloud.Data;
 namespace InfernoCloud.Tests;
 
 /// <summary>A statement as the build holds it, which the statement check plans (<see cref="StatementCheck"/>).</summary>
-internal sealed record FoundStatement(string Name, string File, string Text, Type Arguments, Type? Row, bool CrossesTeams = false, bool IsMembershipWrite = false)
+internal sealed record FoundStatement(string Name, string File, string Text, Type Arguments, Type? Row, bool CrossesTeams = false, bool IsMembershipWrite = false, Security? Classification = null)
 {
     public override string ToString() => $"{Name} ({File})";
 }
 
 /// <summary>
-/// Finds every statement the build holds (#443 K10.4): every call to <see cref="Statement{TArguments, TRow}.Of"/>
+/// Finds every statement the build holds (#443 K10.4): every call to the read and write factories of <see cref="Statement{TArguments, TRow}"/>
 /// in the compiled code of every assembly of ours that a program's build manifest names, wherever it
 /// is written, read with its text, its records and its source file. Nothing here is typed in: which
 /// assemblies are ours is the manifests' (given two by name, the review's prototype missed a third
@@ -25,7 +25,8 @@ internal sealed record FoundStatement(string Name, string File, string Text, Typ
 /// <remarks>
 /// A statement's text must be a literal at the call (the analyser holds the argument to a constant,
 /// CA1857, which the compiler writes as the instruction before the call). A use of the factory that
-/// is not such a call (a delegate to it, say) is a finding, since its text cannot be read.
+/// is not such a call (a delegate to it, say) is a finding, since its text cannot be read. A write must
+/// additionally name one constant security classification, which the plan check verifies.
 /// </remarks>
 internal static partial class StatementScan
 {
@@ -92,6 +93,7 @@ internal static partial class StatementScan
             }
 
             var code = Decode(il);
+            var branchTargets = code.SelectMany(instruction => instruction.Jumps).ToHashSet();
             for (var index = 0; index < code.Count; index++)
             {
                 if (!IsTheFactory(code[index], method))
@@ -102,10 +104,25 @@ internal static partial class StatementScan
                 var where = $"{method.DeclaringType?.Name}.{method.Name} at IL_{code[index].Offset:x4}";
                 var made = (MethodBase)method.Module.ResolveMember((int)code[index].Operand, TypeArguments(method), MethodArguments(method))!;
                 var records = made.DeclaringType!.GetGenericArguments();
-                if (code[index].Code != OpCodes.Call || index == 0 || code[index - 1].Code != OpCodes.Ldstr)
+                if (code[index].Code != OpCodes.Call || index == 0 || code[index - 1].Code != OpCodes.Ldstr || branchTargets.Contains(code[index].Offset))
                 {
                     findings.Add($"{where} makes a statement whose text is not a literal at the call, so its text cannot be read");
                     continue;
+                }
+
+                Security? classification = null;
+                if (made.Name == nameof(Statement<,>.Write))
+                {
+                    if (
+                        index < 2 || branchTargets.Contains(code[index - 1].Offset)
+                        || Classify(code[index - 2]) is not { } declared
+                    )
+                    {
+                        findings.Add($"{where} makes a write without one constant Ordinary or Critical security classification at the call");
+                        continue;
+                    }
+
+                    classification = declared;
                 }
 
                 if (records.Any(record => record.ContainsGenericParameters))
@@ -135,7 +152,8 @@ internal static partial class StatementScan
                         records[0],
                         records[1],
                         CrossesTeams: file == Path.Combine(Path.GetDirectoryName(SourceOf(typeof(Statement<,>)))!, AcrossTeamsFile),
-                        IsMembershipWrite: membership
+                        IsMembershipWrite: membership,
+                        Classification: classification
                     )
                 );
             }
@@ -148,10 +166,15 @@ internal static partial class StatementScan
         instruction.Code.OperandType is OperandType.InlineMethod or OperandType.InlineTok
         && method.Module.ResolveMember((int)instruction.Operand, TypeArguments(method), MethodArguments(method)) is MethodBase
         {
-            Name: nameof(Statement<,>.Of),
+            Name: nameof(Statement<,>.Read) or nameof(Statement<,>.Write),
             DeclaringType: { IsGenericType: true } type,
         }
         && type.GetGenericTypeDefinition() == typeof(Statement<,>);
+
+    private static Security? Classify(Instruction instruction) =>
+        instruction.Code == OpCodes.Ldc_I4_1 ? Security.Ordinary
+        : instruction.Code == OpCodes.Ldc_I4_2 ? Security.Critical
+        : null;
 
     private static bool IsAMembershipWrite(Instruction instruction, MethodBase method) =>
         instruction.Code == OpCodes.Newobj

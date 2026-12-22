@@ -177,6 +177,36 @@ The system role lists at most 100 cancellation candidates and releases a reserva
 provider confirms cancellation. An outstanding session stays available to that cleanup after
 its grant has been revoked or deleted. An expired reservation stops counting toward quota.
 
+### Classifying application writes
+
+Use `Statement<TArguments, TRow>.Read(sql)` for a query. For every write, choose
+`Write(Security.Ordinary, sql)` or `Write(Security.Critical, sql)` explicitly. The
+choice follows what the statement can change, including writes in a CTE, an upsert
+or a statement with `RETURNING`. A query that just locks a row is a read.
+
+Critical writes can change standing access or identity in a way that recovery must
+preserve independently of the database backup (#435). Removing a passkey is critical.
+Updating its usage counter is ordinary. The guard calls that record sign-in use
+and clean up expired records, refresh device last-use times and maintain upload
+reservations and scan cursors declare ordinary writes separately. Their exact SQL
+and callers remain on the raw SQL allowlist.
+
+Direct upload-device revocation is outside the current recovery event set (#436).
+Keep device access closed after a restore until those grants can be verified.
+
+When adding a mutation, review the table, operation, affected columns and writer
+role against [SecurityPolicy.Writes](../cloud/Schema/SecurityPolicy.cs). CI checks
+that each granted application write has exactly one classification, including
+new columns covered by table-wide grants. Include a policy entry for each new
+critical mutation and name its recovery event. Only the sign-in transaction path
+can execute critical statements. Membership changes also require an actor.
+
+The statement check inspects the compiled declarations and PostgreSQL plans. In
+the disposable test database it plans writes again with protected privileges
+withdrawn to check which columns the statement can change. A missing or incorrect
+classification fails CI. Run `just cloud-snapshot` and review the classifications
+in `cloud/Snapshot/statements.txt` together with the SQL.
+
 ### The additive gate
 
 `cloud/deploy/github/additive.sh` compares the schema snapshot against the PR base and latest
@@ -975,9 +1005,10 @@ The throwaway PostgreSQL listens on `127.0.0.1:54518` by default. For parallel w
 choose an unused port, for example `INFERNO_TEST_POSTGRES_PORT=54519 just cloud-test`.
 
 ```bash
-just cloud-test          # The services' tests
-just cloud-snapshot      # Regenerate schema and statements under cloud/Snapshot/
-just cloud-infra-check   # OpenTofu plans, shell checks and deploy tests
+just cloud-test           # The services' tests
+just cloud-recovery-e2e   # Run the recovery checks
+just cloud-snapshot       # Regenerate schema and statements under cloud/Snapshot/
+just cloud-infra-check    # OpenTofu plans, shell checks and deploy tests
 ```
 
 ## Windows uploader (#436, milestone 2)
@@ -1009,6 +1040,16 @@ although a storage URL can still accept incoming bytes until cancellation or pro
 The optional [uploader test](../uploader/README.md#storage-testbench) uses a local PostgreSQL cluster
 and Google Storage Testbench. Only the test build with `UploaderTestbench=true` references
 the desktop client. Service binaries and ordinary test runs have no dependency on the emulator.
+
+## Local recovery tests
+
+`just cloud-recovery-e2e` requires the .NET 11 SDK and PostgreSQL 18. It starts
+a separate temporary PostgreSQL cluster on loopback, using port 54528 by default.
+Set `INFERNO_TEST_POSTGRES_PORT` to choose a free port. The recipe overrides an
+inherited test database connection and removes the temporary cluster on exit.
+It checks the classification of application writes against the security policy
+and the actual database grants. The same checks run in Build Cloud Server on
+PRs and on master. No cloud credentials or staging resources are needed.
 
 ## Independent production recovery vault
 

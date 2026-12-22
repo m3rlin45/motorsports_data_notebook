@@ -12,22 +12,28 @@ internal sealed class Transaction
     private readonly NpgsqlConnection connection;
     private readonly NpgsqlTransaction transaction;
     private readonly CancellationToken cancel;
+    private readonly string role;
 
     static Transaction() => DefaultTypeMap.MatchNamesWithUnderscores = true;
 
     internal static ConstructorInfo? RowConstructor(Type row, string[] columns, Type[] types) =>
         SqlMapper.GetTypeMap(row) is var map && map.FindExplicitConstructor() is { } chosen ? chosen : map.FindConstructor(columns, types);
 
-    internal Transaction(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken cancel)
+    internal Transaction(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken cancel, string role)
     {
         this.connection = connection;
         this.transaction = transaction;
         this.cancel = cancel;
+        this.role = role;
     }
 
     // Whether the work gave the transaction up (`Abandon`): it is rolled back, not committed, when the work
     // returns.
     internal bool Abandoned { get; private set; }
+
+    // A statement declared security-critical has been sent in this transaction. It may
+    // affect zero rows. The ledger captures the changes that actually occurred.
+    internal bool HasCriticalWrites { get; private set; }
 
     // Who acts in the transaction, once named (`ActAsAsync`); null until then, and in a transaction that never
     // names one.
@@ -75,36 +81,59 @@ internal sealed class Transaction
     internal void Abandon() => Abandoned = true;
 
     internal Task<int> RunAsync<TArguments>(Statement<TArguments, None> statement, TArguments arguments)
-        where TArguments : notnull => connection.ExecuteAsync(Command(statement.Text, arguments));
+        where TArguments : notnull => connection.ExecuteAsync(StatementCommand(statement, arguments));
 
     internal Task<int> RunAsync<TArguments>(MembershipWrite<TArguments> write, TArguments arguments)
         where TArguments : notnull => write.RunAsync(this, arguments);
 
     internal Task<TRow> ReadOneAsync<TArguments, TRow>(Statement<TArguments, TRow> statement, TArguments arguments)
-        where TArguments : notnull => connection.QuerySingleAsync<TRow>(Command(statement.Text, arguments));
+        where TArguments : notnull => connection.QuerySingleAsync<TRow>(StatementCommand(statement, arguments));
 
     internal async Task<TRow?> ReadOptionalAsync<TArguments, TRow>(Statement<TArguments, TRow> statement, TArguments arguments)
         where TArguments : notnull
-        where TRow : class => await connection.QuerySingleOrDefaultAsync<TRow>(Command(statement.Text, arguments));
+        where TRow : class => await connection.QuerySingleOrDefaultAsync<TRow>(StatementCommand(statement, arguments));
 
     internal async Task<IReadOnlyList<TRow>> ReadAsync<TArguments, TRow>(Statement<TArguments, TRow> statement, TArguments arguments)
-        where TArguments : notnull => [.. await connection.QueryAsync<TRow>(Command(statement.Text, arguments))];
+        where TArguments : notnull => [.. await connection.QueryAsync<TRow>(StatementCommand(statement, arguments))];
 
     internal Task<TRow> WayInAsync<TRow>([ConstantExpected] string text, object? arguments) =>
         connection.QuerySingleAsync<TRow>(Command(text, arguments));
 
+    // The guard's side effects are transient sign-in use or ordinary retention cleanup.
+    // The raw SQL door is reserved for those audited functions.
+    internal Task<TRow> WayInWriteAsync<TRow>([ConstantExpected] Security classification, [ConstantExpected] string text, object? arguments) =>
+        classification == Security.Ordinary
+            ? connection.QuerySingleAsync<TRow>(Command(text, arguments))
+            : throw new ArgumentOutOfRangeException(nameof(classification), "The guard's functions may only perform ordinary writes.");
+
     internal Task<int> RunAsync<TArguments>(Statement<TArguments, None> statement, TArguments arguments, Guid team)
-        where TArguments : notnull => connection.ExecuteAsync(Command(statement.Text, OfTeam(arguments, team)));
+        where TArguments : notnull => connection.ExecuteAsync(StatementCommand(statement, OfTeam(arguments, team)));
 
     internal Task<TRow> ReadOneAsync<TArguments, TRow>(Statement<TArguments, TRow> statement, TArguments arguments, Guid team)
-        where TArguments : notnull => connection.QuerySingleAsync<TRow>(Command(statement.Text, OfTeam(arguments, team)));
+        where TArguments : notnull => connection.QuerySingleAsync<TRow>(StatementCommand(statement, OfTeam(arguments, team)));
 
     internal async Task<TRow?> ReadOptionalAsync<TArguments, TRow>(Statement<TArguments, TRow> statement, TArguments arguments, Guid team)
         where TArguments : notnull
-        where TRow : class => await connection.QuerySingleOrDefaultAsync<TRow>(Command(statement.Text, OfTeam(arguments, team)));
+        where TRow : class => await connection.QuerySingleOrDefaultAsync<TRow>(StatementCommand(statement, OfTeam(arguments, team)));
 
     internal async Task<IReadOnlyList<TRow>> ReadAsync<TArguments, TRow>(Statement<TArguments, TRow> statement, TArguments arguments, Guid team)
-        where TArguments : notnull => [.. await connection.QueryAsync<TRow>(Command(statement.Text, OfTeam(arguments, team)))];
+        where TArguments : notnull => [.. await connection.QueryAsync<TRow>(StatementCommand(statement, OfTeam(arguments, team)))];
+
+    private CommandDefinition StatementCommand<TArguments, TRow>(Statement<TArguments, TRow> statement, object? arguments)
+        where TArguments : notnull
+    {
+        if (statement.Classification == Security.Critical)
+        {
+            if (role != SignInDatabase.Role)
+            {
+                throw new InvalidOperationException("A security-critical write requires the sign-in transaction role.");
+            }
+
+            HasCriticalWrites = true;
+        }
+
+        return Command(statement.Text, arguments);
+    }
 
     private CommandDefinition Command(string text, object? arguments) =>
         new(text, arguments is None ? null : arguments, transaction, cancellationToken: cancel);
