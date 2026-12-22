@@ -19,6 +19,7 @@
     <ProjectReference Include="..\Data\InfernoCloud.Data.csproj" />
     <ProjectReference Include="..\Jobs\InfernoCloud.Jobs.csproj" />
     <ProjectReference Include="..\Master\InfernoCloud.Master.csproj" />
+    <ProjectReference Include="..\Recovery\InfernoCloud.Recovery.csproj" />
     <ProjectReference Include="..\Schema\InfernoCloud.Schema.csproj" />
     <ProjectReference Include="..\Server\InfernoCloud.Server.csproj" />
     <ProjectReference Include="..\SignIn\InfernoCloud.SignIn.csproj" />
