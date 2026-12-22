@@ -1995,3 +1995,16 @@ test("an expired approval digest is discarded and never shown for an ineligible 
   assert.equal(scoped.found.get("device-code").value, "");
   assert.equal(scoped.paths().includes("/api/view/devices"), false);
 });
+
+test("an invitation revocation refused by recovery protection warns that access may remain", async () => {
+  const page = await opened({ "/api/members/invitation/revoke": answer(503, { error: "protection-not-applied" }) });
+  const entry = page.found.get("invitations").children[0];
+  actionsOf(entry).children[0].fire("click");
+  await settle();
+  question(entry).children[1].fire("click");
+  await settle();
+
+  assert.match(page.text("problem"), /Previous access may remain in effect. Try again later/);
+  assert.deepEqual(page.paths().slice(-2), ["/api/members/invitation/revoke", "/api/view/team"]);
+  assert.equal(page.shown("done"), false);
+});

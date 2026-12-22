@@ -266,7 +266,7 @@ Invitation clearing makes one update per team, and audit pruning makes up to twe
 1,000 entries per team. The runner reads only the columns needed to age and locate rows.
 The database supplies the audit entry timestamp, which the writing roles cannot backdate.
 
-The runner has no team/account purge or replay ledger writer yet. The audit outbox is
+Team purge remains for #734. The separate security ledger drain uses the sign-in identity. The audit outbox is
 currently the only copy of team audit rows before their 180-day deletion. Use the
 [runner alerts](#6-the-owners-mail-when-the-job-runner-stops) to diagnose missed executions.
 
@@ -600,6 +600,62 @@ captured. Triggers write the immutable event fields to `operator.security_ledger
 same transaction as the change, independently of whether storage can be reached. An action
 attempt in the operator log and its committed security changes are separate records.
 
+The sign-in transaction records whether it executed a critical statement, including
+writes that return rows. The configured writer checks the ledger before committing,
+even for a transaction declared ordinary. An unexpected event in an ordinary
+transaction causes rollback. Ledger maintenance cannot execute critical writes.
+A critical statement that changes no protected state produces no event and needs
+no Osaka write.
+
+The sign-in service and its commands record a complete operation (every event of one
+PostgreSQL transaction) with a unique operation ID. With independent protection enabled,
+they first create `security/<operation ID>/intent-<attempt ID>.json` directly in Osaka.
+Only after Storage confirms that create may the transaction commit. A successful
+PostgreSQL commit is followed by a direct matching create in Osaka at
+`security/<operation ID>/committed-<attempt ID>.json`. Both carry identical version 2
+JSON envelopes with `operationId` and the full `events` array. Each array member is
+the version 1 event with `id`, `at`, `kind`, `accountId`, `teamId`, `targetId`,
+`role`, `priorRole` and `state`, using nulls where fields do not apply. Events contain
+no credential material, address, name, free text or session secret.
+
+A committed operation also goes to Tokyo at
+`source/<operation ID>/committed-<attempt ID>.json`. Tokyo's objects, including legacy
+ones, travel to the Osaka archive prefix and cannot serve as direct independent intent or
+confirmation evidence. Every create uses `ifGenerationMatch=0` and a fresh attempt ID;
+a 412 or unconfirmed upload is insufficient for protection. Recovery matches complete
+operations by ID and payload, including retries with different attempt IDs.
+
+Production's `recovery_vault_enabled` is initially false. Staging and production with the
+switch off commit locally and write Tokyo mirrors only. The sign-in service reports an
+unconfigured independent copy in the `X-Inferno-Recovery-Protection` response header.
+After independent provisioning, fence normal traffic, all old sign-in revisions and
+operator commands before enabling the production switch. Deploy the intent-enforcing
+code, and backfill historical ledger operations while the original source is frozen
+against security changes. The explicit `security-ledger backfill` command reconstructs
+all committed operations, including rows marked copied by an earlier writer, and writes
+matching pairs in Osaka. Rows captured before the service assigned transaction IDs may
+have one operation ID per event. These retrospective pairs are evidence of committed
+history from the frozen source; they do not attest precommit protection before cutover. Establish
+independent cutover coverage against the frozen source before reopening. A recovery
+point predating the verified cutover cannot establish coverage after source loss.
+
+Once enabled, a failed or unknown intent write rolls back the change and answers 503
+`protection-not-applied`; this includes revocations (#433 ruling 114). A credential
+or membership can remain usable during the vault outage. A committed change followed by
+missing confirmation answers 503 `protection-incomplete`. An uncertain PostgreSQL
+commit answers 503 `protection-unknown`; the user must verify the current state before
+retrying. The service never confirms an unacknowledged commit. An intent alone provides
+evidence of a possible change, independent of whether PostgreSQL committed it.
+
+The hourly `security-ledger` job reads committed outbox rows and retries full operation
+pairs, including an interrupted commit reply, missing confirmation or lost Storage
+acknowledgement. The local copy markers are operational state, updated for the whole
+operation together. Tokyo failures leave the source copy pending but permit later Osaka
+confirmations; the retry job fails visibly while required copies remain incomplete.
+Only confirmed independent coverage permits recovery to reopen unaffected rights.
+Unmatched intents require conservative invalidation of their affected rights; a missing
+or unverifiable cutover boundary keeps the whole service closed.
+
 Objects are retained for 365 days, deleted by lifecycle at age 366 days and recoverable
 during the seven-day soft-delete window. Retention must outlast every restorable database
 copy. Both environments use unlocked policies. Locking is irreversible and the period can
@@ -613,6 +669,13 @@ by `operator-action`. Entries contain IDs and times. The team audit row and job 
 show what committed, since the separate object is written first. Failed ends get a new
 attempt ID on retry. The sign-in service has object-create permission only, and uploads
 use `ifGenerationMatch=0` so an entry already at that name cannot be overwritten.
+With production's vault switch enabled, the same attempted entry is written directly
+to the independent operator log as well. The vault's replication schedule also copies
+source objects, including earlier attempts. A failed attempt write prevents granting
+emergency access. Ending emergency access still requires the durable security ledger
+intent when independent protection is enabled. If the attempted operator log write
+fails and the security ledger operation commits, the command reports incomplete
+operator-log protection. An operator log attempt alone does not establish commitment.
 
 Objects are held 180 days and deleted the following day. Both environments use unlocked
 policies, so the owner and pipeline can remove the protection. The project Owner retains
@@ -1060,6 +1123,9 @@ inherited test database connection and removes the temporary cluster on exit.
 It checks the classification of application writes against the security policy
 and the actual database grants. It also verifies that PostgreSQL triggers capture
 each declared security event and ignore ordinary writes and unchanged values.
+The sign-in and web APIs run against two teams. A loopback Storage emulator
+receives the production writer’s uploads. The test checks membership removal
+when the vault refuses the intent, accepts both writes or loses the confirmation.
 The same checks run in Build Cloud Server on
 PRs and on master. No cloud credentials or staging resources are needed.
 

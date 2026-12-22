@@ -239,6 +239,57 @@ MasterSql.Teams
   text
     | select id, name, status from operator.team order by name, id
 
+SecurityLedgerSql.Mark
+  file Data/SecurityLedger.cs
+  security Ordinary
+  arguments LedgerMark
+    @Copied boolean
+    @Id uuid
+    @Protected boolean
+    @team uuid
+  row None
+  text
+    | update operator.security_ledger
+    | set copied_at = case when @Copied then coalesce(copied_at, clock_timestamp()) else copied_at end,
+    |     protected_at = case when @Protected then coalesce(protected_at, clock_timestamp()) else protected_at end
+    | where transaction_id = @Id
+
+SecurityLedgerSql.OfOperation
+  file Data/SecurityLedger.cs
+  security Read
+  arguments LedgerOperation
+    @Id uuid
+    @team uuid
+  row SecurityLedgerEvent
+    id uuid
+    at timestamp with time zone
+    kind text
+    account_id uuid
+    team_id uuid
+    target_id uuid
+    role text
+    prior_role text
+    state text
+    copied_at timestamp with time zone
+    protected_at timestamp with time zone
+  text
+    | select id, at, kind, account_id, team_id, target_id, role, prior_role, state, copied_at, protected_at from operator.security_ledger where transaction_id = @Id order by at, id
+
+SecurityLedgerSql.Pending
+  file Data/SecurityLedger.cs
+  security Read
+  arguments LedgerPending
+    @After uuid
+    @Backfill boolean
+    @Independent boolean
+    @team uuid
+  row LedgerOperation
+    id uuid
+  text
+    | select distinct transaction_id as id from operator.security_ledger
+    | where transaction_id > @After and (@Backfill or copied_at is null or (@Independent and protected_at is null))
+    | order by transaction_id limit 100
+
 SignInAcrossTeamsSql.DeleteMembershipsOfAccount
   file Data/SignInAcrossTeamsSql.cs
   security Critical

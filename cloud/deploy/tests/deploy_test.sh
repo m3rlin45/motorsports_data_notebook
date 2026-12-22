@@ -186,9 +186,9 @@ case "$*" in
   "output -raw services") echo -n "server signin" ;;
   "output -raw sites") echo -n "server=site-a signin=site-b" ;;
   "output -raw database") echo -n "project:region:main" ;;
-  "output -raw settings") echo -n "server=DATABASE_USER=server@project.iam,INFERNO_ENVIRONMENT=staging,INFERNO_RAW_BUCKET= signin=DATABASE_USER=signin@project.iam,INFERNO_ENVIRONMENT=staging,INFERNO_RAW_BUCKET=" ;;
+  "output -raw settings") echo -n "server=DATABASE_USER=server@project.iam,INFERNO_ENVIRONMENT=staging,INFERNO_RAW_BUCKET= signin=DATABASE_USER=signin@project.iam,INFERNO_ENVIRONMENT=staging,INFERNO_RAW_BUCKET=,INFERNO_SECURITY_LEDGER=project-ledger" ;;
   "output -raw commands") echo -n "break-glass make-team operator-action prove-mail support-person" ;;
-  "output -raw scheduled") echo -n "jobs" ;;
+  "output -raw scheduled") echo -n "jobs security-ledger" ;;
   "output -raw iap") echo -n "master" ;;
 esac
 STUB
@@ -247,7 +247,7 @@ fresh() {
       echo -n "server signin" > "$work/workspace/run/services"
       echo -n "server=inferno-racing-staging signin=inferno-racing-staging-auth" > "$work/workspace/run/sites"
       echo -n "break-glass make-team operator-action prove-mail support-person" > "$work/workspace/run/commands"
-      echo -n "jobs" > "$work/workspace/run/scheduled"
+      echo -n "jobs security-ledger" > "$work/workspace/run/scheduled"
       echo -n "" > "$work/workspace/run/iap"
       echo "signin-00007 https://candidate.signin.example https://signin.example" > "$work/workspace/run/revision.signin"
       ;;
@@ -392,9 +392,9 @@ expect "  with no approval" called "tofu apply -input=false -no-color -auto-appr
 expect "  and leaves the later steps its services, as OpenTofu gives them" test "$(cat "$work/workspace/run/services")" = "server signin"
 expect "  and its sites" test "$(cat "$work/workspace/run/sites")" = "server=site-a signin=site-b"
 expect "  and its database" test "$(cat "$work/workspace/run/database")" = "project:region:main"
-expect "  and what its services are told of it" test "$(cat "$work/workspace/run/settings")" = "server=DATABASE_USER=server@project.iam,INFERNO_ENVIRONMENT=staging,INFERNO_RAW_BUCKET= signin=DATABASE_USER=signin@project.iam,INFERNO_ENVIRONMENT=staging,INFERNO_RAW_BUCKET="
+expect "  and what its services are told of it" test "$(cat "$work/workspace/run/settings")" = "server=DATABASE_USER=server@project.iam,INFERNO_ENVIRONMENT=staging,INFERNO_RAW_BUCKET= signin=DATABASE_USER=signin@project.iam,INFERNO_ENVIRONMENT=staging,INFERNO_RAW_BUCKET=,INFERNO_SECURITY_LEDGER=project-ledger"
 expect "  and its operator's commands" test "$(cat "$work/workspace/run/commands")" = "break-glass make-team operator-action prove-mail support-person"
-expect "  and its scheduled jobs" test "$(cat "$work/workspace/run/scheduled")" = "jobs"
+expect "  and its scheduled jobs" test "$(cat "$work/workspace/run/scheduled")" = "jobs security-ledger"
 expect "  and its services behind IAP" test "$(cat "$work/workspace/run/iap")" = "master"
 
 
@@ -741,6 +741,7 @@ done
 fresh staging
 expect "scheduled runs in staging" step scheduled
 expect "  giving the job runner this run's image and its command" called "run jobs update jobs --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=jobs/InfernoCloud.Jobs.dll,run"
+expect "  giving the security ledger retry job this run's image" called "run jobs update security-ledger --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=signin/InfernoCloud.SignIn.dll,security-ledger"
 expect_not "  and starting nothing" called "run jobs execute"
 
 fresh production
@@ -888,7 +889,7 @@ production_with_the_switch_on() {
     echo -n "server signin master" > "$work/workspace/run/services"
     echo -n "server=inferno-racing-prod signin=inferno-racing-prod-auth" > "$work/workspace/run/sites"
     echo -n "$signin_commands" > "$work/workspace/run/commands"
-    echo -n "jobs" > "$work/workspace/run/scheduled"
+    echo -n "jobs security-ledger" > "$work/workspace/run/scheduled"
     echo -n "master" > "$work/workspace/run/iap"
     export SERVING="$COMMIT_A" SIGNED_IN=',"database":"ok"' ACCOUNT="pipeline@inferno-racing-prod.iam.gserviceaccount.com"
   }
@@ -930,6 +931,7 @@ production_with_the_switch_on() {
 
   expect "switch on: scheduled runs in production" step scheduled
   expect "  giving the job runner this run's image and its command, in production's project" called "run jobs update jobs --project=inferno-racing-prod --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=jobs/InfernoCloud.Jobs.dll,run"
+  expect "  giving the security ledger retry job this run's image, in production" called "run jobs update security-ledger --project=inferno-racing-prod --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=signin/InfernoCloud.SignIn.dll,security-ledger"
   expect_not "  and not starting it" called "run jobs execute jobs"
 
   expect "switch on: hosting runs in production" step hosting

@@ -130,6 +130,15 @@ public static class MakeTeamCommand
             output.WriteLine($"{Name}: failed: the owner's invitation was not mailed ({failed.Message}). Nothing is made.");
             return 1;
         }
+        catch (SecurityProtectionException failed)
+        {
+            output.WriteLine($"{Name}: failed: {failed.Message}.");
+            if (mailed && failed.Outcome == SecurityProtectionOutcome.NotApplied)
+            {
+                output.WriteLine("The owner's mailed invitation opens nothing.");
+            }
+            return 1;
+        }
         catch (DatabaseException failed) when (mailed)
         {
             output.WriteLine($"{Name}: failed after the owner's invitation was mailed{Of(id)}: {failed.Message}. {DeadLink}");

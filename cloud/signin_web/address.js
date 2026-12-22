@@ -76,6 +76,13 @@ async function finish(used, credential) {
     show("account", true);
     return undefined;
   }
+  const protection = protectionFailure(confirmed);
+  if (protection !== null) {
+    keeper.reset();
+    problem(protection);
+    show("retry", confirmed.body.error === "protection-not-applied");
+    return undefined;
+  }
   show("confirming", true);
   if (confirmed !== null && confirmed.status === 400) {
     problem(messages.refused);
