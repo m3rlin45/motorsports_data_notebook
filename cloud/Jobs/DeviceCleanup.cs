@@ -14,7 +14,10 @@ public static class DeviceCleanup
             {
                 // The job obtains only inactive sessions. Never hold its single database
                 // connection across provider calls. A repeat DELETE is safe after a lost reply.
-                await storage.CancelAsync(item.SessionUrl, cancel);
+                if (item.SessionUrl is { } url)
+                {
+                    await storage.CancelAsync(url, cancel);
+                }
                 await database.FinishDeviceCancellationAsync(item, cancel);
             }
             catch (UploadStorageFailed)

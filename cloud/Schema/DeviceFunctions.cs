@@ -6,6 +6,18 @@ internal static class DeviceFunctions
 {
     private const string TransferResult = "OUT team_id uuid, OUT id uuid, OUT status text, OUT size bigint, OUT sha256 text, OUT session_url text";
 
+    private const string InactiveBrowser = """
+        f.state <> 'stored'
+        and (f.state = 'closed' or f.expires_at <= clock_timestamp()
+             or not exists (select from team.membership m
+                            join team.person p on p.team_id = m.team_id and p.id = m.person_id
+                            join operator.team o on o.id = m.team_id
+                            where m.team_id = f.team_id and m.person_id = f.person_id
+                            and (m.ends_at is null or m.ends_at > clock_timestamp())
+                            and not m.scoped and m.role in ('owner', 'admin', 'engineer', 'driver')
+                            and p.removed_at is null and o.status = 'active'))
+        """;
+
     public static readonly Function[] All =
     [
         new(
@@ -271,21 +283,24 @@ internal static class DeviceFunctions
             """,
             Roles.Device
         ),
-        // The cleanup runner learns only capability URIs no longer usable by a device.
-        // The record stays until the provider confirms cancellation, including across retries.
+        // The cleanup runner learns only inactive reservations. Browser
+        // eligibility follows the same live membership, person, role and team checks as upload.
         new(
             Roles.GuardSchema, "device_cancel_candidates", "",
             "TABLE(team_id uuid, id uuid, session_url text)", "volatile", Definer: true,
-            """
+            $"""
 
             begin
-                return query select u.team_id, u.id, u.session_url
-                    from team.device_upload u
-                    where u.state <> 'stored' and u.session_url is not null
+                return query select c.team_id, c.id, c.session_url from (
+                    select u.team_id, u.id, u.session_url from team.device_upload u
+                    where u.state <> 'stored'
                     and (u.state = 'closed' or u.expires_at <= clock_timestamp()
                          or not exists (select from team.device d where d.team_id = u.team_id and d.id = u.device_id
                                         and d.revoked_at is null and d.last_seen_at > clock_timestamp() - interval '180 days'))
-                    order by u.team_id, u.id limit 100;
+                    union all
+                    select f.team_id, f.id, f.session_url from team.raw_file f
+                    where {InactiveBrowser}
+                    ) c order by c.team_id, c.id limit 100;
             end
 
             """,
@@ -294,18 +309,24 @@ internal static class DeviceFunctions
         new(
             Roles.GuardSchema, "device_cancel_done", "which_team uuid, which_upload uuid, url text",
             "boolean", "volatile", Definer: true,
-            """
+            $"""
 
             declare
                 gone uuid;
             begin
                 delete from team.device_upload u
-                    where u.team_id = which_team and u.id = which_upload and u.session_url = url
+                    where u.team_id = which_team and u.id = which_upload and u.session_url is not distinct from url
                     and u.state <> 'stored'
                     and (u.state = 'closed' or u.expires_at <= clock_timestamp()
                          or not exists (select from team.device d where d.team_id = u.team_id and d.id = u.device_id
                                         and d.revoked_at is null and d.last_seen_at > clock_timestamp() - interval '180 days'))
                     returning u.id into gone;
+                if gone is null then
+                    delete from team.raw_file f
+                        where f.team_id = which_team and f.id = which_upload and f.session_url is not distinct from url
+                        and {InactiveBrowser}
+                        returning f.id into gone;
+                end if;
                 return gone is not null;
             end
 

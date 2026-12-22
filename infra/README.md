@@ -458,9 +458,12 @@ the staging pipeline and verify the runtime identity can create incoming objects
 incoming generation and create and verify originals without list, overwrite or delete rights.
 Check the browser's cross-origin PUT, Range visibility and server-requested length against
 Cloud Storage. The bucket retains incoming bytes through the retry window under its
-incoming-only lifecycle rule. Reconcile orphaned promotions. Wire provider
-cancellation on revocation and expiry, usage limits and recovery before rollout. Database
-expiry alone does not revoke a storage session.
+incoming-only lifecycle rule. The hourly staging job cancels attached browser sessions
+after expiry or loss of upload eligibility, sharing the 100-entry batch with device
+sessions. Until the next run or provider expiry, the URL may still accept incoming bytes.
+Retrying a failed or expired upload leaves the old URL in a closed reservation for
+cleanup. Reconcile orphaned promotions, and verify usage limits, cancellation and recovery
+before rollout.
 
 ### Reading Account and Team from an existing sign-in
 
@@ -950,8 +953,10 @@ requires the device to send its bytes. The server checks the device at reservati
 attaching storage, before verification and at catalog publication. A dead storage session is committed for
 verification just as in the browser. A retired device reservation retains its session URL
 for cancellation and stops counting toward quota. A 401 pauses the helper.
-The hourly staging job asks the guard for up to 100 inactive device sessions, issues a
-bounded DELETE to each validated storage URL and acknowledges successful cancellations.
+The hourly staging job asks the guard for up to 100 inactive device and browser sessions
+in total, issues a bounded DELETE to each validated storage URL and acknowledges successful
+cancellations. An inactive reservation with no attached URL is released without a provider
+call.
 The session URL itself authorizes cancellation. The job needs no bucket grant. A provider
 failure leaves that entry for another attempt. Revocation prevents commits immediately,
 although a storage URL can still accept incoming bytes until cancellation or provider expiry.

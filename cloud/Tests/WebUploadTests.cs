@@ -1,5 +1,7 @@
 using System.Net;
 using System.Text.Json;
+using InfernoCloud.Data;
+using InfernoCloud.Jobs;
 using InfernoCloud.Service;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -268,5 +270,72 @@ public sealed partial class WebApiTests
         var again = await SignInAsync(web, site, owner);
         var retry = await web.PostAsync(Init, file, cookie: again.Cookie, mark: again.Mark);
         Assert.Equal("uploading", retry.Json.GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task BrowserCleanupRetriesExpiredAndRevokedSessionsAndKeepsActiveAndStoredFiles()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await using var site = new SignInSite(cluster);
+        var storage = new TestStorage();
+        await using var web = new WebSite(cluster, WebSite.Calling(site), services => services.AddSingleton<IUploadStorage>(storage));
+        var owner = await EnrolAsync(site);
+        var driver = await EnrolDriverAsync(site, owner);
+        var ownerSession = await SignInAsync(web, site, owner);
+        var driverSession = await SignInAsync(web, site, driver);
+
+        async Task<DeviceCancellation> Start(WebSession session, char digest)
+        {
+            var body = JsonSerializer.Serialize(new { name = "test.xrk", size = 100, sha256 = new string(digest, 64), modifiedMs = 0 });
+            var answer = await web.PostAsync(Init, body, cookie: session.Cookie, mark: session.Mark);
+            Assert.Equal(HttpStatusCode.OK, answer.Status);
+            return new(owner.Team, answer.Json.GetProperty("id").GetGuid(), answer.Json.GetProperty("url").GetString());
+        }
+
+        var stored = await Start(driverSession, 'a');
+        Assert.Equal(HttpStatusCode.OK, (await web.PostAsync(Commit, JsonSerializer.Serialize(new { id = stored.Id }),
+            cookie: driverSession.Cookie, mark: driverSession.Mark)).Status);
+        var expired = await Start(ownerSession, 'b');
+        var revoked = await Start(driverSession, 'c');
+        var active = await Start(ownerSession, 'c');
+        var unattached = Guid.CreateVersion7();
+        await Hand("""
+            insert into team.raw_file (team_id, id, sha256, size, name, person_id, created_at, expires_at, state)
+            values (@team, @id, repeat('d', 64), 100, 'test.xrk', @person, now(), now() + interval '24 hours', 'uploading')
+            """, ("team", owner.Team), ("id", unattached), ("person", driver.Person));
+
+        await using var jobs = cluster.Service(TestCluster.Logins.Jobs, pool: ConnectionBudget.Job);
+        var runner = new SystemDatabase(jobs);
+        Assert.Empty(await runner.DeviceCancellationsAsync(Cancel));
+        await Hand("""
+            update team.raw_file set created_at = now() - interval '25 hours', expires_at = now() - interval '1 hour'
+            where team_id = @team and id = @id
+            """, ("team", owner.Team), ("id", expired.Id));
+        await Hand("delete from team.membership where team_id = @team and person_id = @person",
+            ("team", owner.Team), ("person", driver.Person));
+
+        // Replacing an expired transfer must not lose the old URL before cancellation.
+        var replacement = await Start(ownerSession, 'b');
+        Assert.NotEqual(expired.Id, replacement.Id);
+        var candidates = await runner.DeviceCancellationsAsync(Cancel);
+        Assert.Equal(new[] { expired.Id, revoked.Id, unattached }.Order(), candidates.Select(item => item.Id).Order());
+        Assert.Null(Assert.Single(candidates, item => item.Id == unattached).SessionUrl);
+        Assert.False(await runner.FinishDeviceCancellationAsync(active, Cancel));
+        Assert.False(await runner.FinishDeviceCancellationAsync(expired with { SessionUrl = null }, Cancel));
+        Assert.False(await runner.FinishDeviceCancellationAsync(stored with { SessionUrl = null }, Cancel));
+
+        storage.CancelFails = true;
+        Assert.False(await DeviceCleanup.RunAsync(runner, storage, Cancel));
+        Assert.Equal(new[] { expired.Id, revoked.Id }.Order(), (await runner.DeviceCancellationsAsync(Cancel)).Select(item => item.Id).Order());
+        Assert.Empty(storage.Cancelled);
+        storage.CancelFails = false;
+        Assert.True(await DeviceCleanup.RunAsync(runner, storage, Cancel));
+        Assert.Empty(await runner.DeviceCancellationsAsync(Cancel));
+        Assert.Equal(new[] { expired.SessionUrl, revoked.SessionUrl }.Order(), storage.Cancelled.Order());
+
+        var listed = await web.PostAsync(ListFiles, FirstPage, cookie: ownerSession.Cookie, mark: ownerSession.Mark);
+        Assert.Equal(new[] { active.Id, stored.Id, replacement.Id }.Order(), listed.Json.GetProperty("files").EnumerateArray().Select(item => item.GetProperty("id").GetGuid()).Order());
+        Assert.Equal(active, await Start(ownerSession, 'c'));
+        Assert.Equal(replacement, await Start(ownerSession, 'b'));
     }
 }
