@@ -18,8 +18,8 @@ public sealed class PolicyTests(TestCluster cluster)
     private const string PoliciesChanged = "The policy script has changed since the last run: the migrate step applies it.";
     private const string PutBack = "The grants and policies were not as the last run left them, and the policy script has not changed: ";
     private const string DisableTeamRowSecurity = "alter table team.person disable row level security";
-    private const string CurrentVersionReached = "The database is at version 17.";
-    private const string CurrentVersionUnchanged = "The database is at version 17, as the files are.";
+    private const string CurrentVersionReached = "The database is at version 18.";
+    private const string CurrentVersionUnchanged = "The database is at version 18, as the files are.";
     private const string ApplyingSessionViews = "Applying 0013_session_views.";
     private const string ApplyingOperatorIap = "Applying 0014_operator_iap.";
     private const string ApplyingRawUploads = "Applying 0015_raw_uploads.";
@@ -105,6 +105,25 @@ public sealed class PolicyTests(TestCluster cluster)
             .Select(column => $"no statistics are gathered on a column of a team table: alter table team.raw_purge alter column {column} set statistics 0"),
         "no statistics are gathered on a column of a team table: alter table team.team alter column raw_upload_lock set statistics 0",
     ];
+
+    private const string ApplyingSecurityLedger = "Applying 0018_security_ledger.";
+
+    private static string LedgerFunctionWritten =>
+        $"the function operator.capture_security_change is as written: {Function.All.Single(function => function.Name == "capture_security_change").Create}";
+
+    private static readonly string[] LedgerGrants =
+    [
+        "signin_role may select on operator.security_ledger: grant select on operator.security_ledger to signin_role",
+        .. new[] { "transaction_id", "kind", "account_id", "team_id", "target_id", "role", "prior_role", "state" }.Select(column =>
+            $"signin_role may insert the column {column} on operator.security_ledger: grant insert ({column}) on operator.security_ledger to signin_role"),
+        .. new[] { "copied_at", "protected_at" }.Select(column =>
+            $"signin_role may update the column {column} on operator.security_ledger: grant update ({column}) on operator.security_ledger to signin_role"),
+    ];
+
+    private static readonly string[] LedgerTriggers = Trigger.All
+        .Where(trigger => trigger.RequiresTable == "operator.security_ledger")
+        .Select(trigger => $"{trigger.Schema}.{trigger.Table} has the trigger {trigger.Name}, as written: {trigger.Create}")
+        .ToArray();
 
     private static readonly IReadOnlyList<Rule> Script = Policies.Script();
 
@@ -315,7 +334,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 .Where(line =>
                     line is not ("operator.operator_account: " or "operator.operator_ceremony: " or "operator.operator_credential: "
                         or "operator.operator_enrolment: " or "operator.operator_session: " or "operator.operator_action: "
-                        or "operator.operator_action_address: ")
+                        or "operator.operator_action_address: " or "operator.security_ledger: ")
                 )
         );
 
@@ -1095,6 +1114,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. GuardStatusRuleWritten,
                 $"the function team.membership_audit is as written: {audit.Create}",
                 .. MarkFunctionsWritten,
+                LedgerFunctionWritten,
                 "signin_role may not update the whole of account.user_account: revoke update on account.user_account from signin_role",
                 "signin_role may update the column email on account.user_account: grant update (email) on account.user_account to signin_role",
                 "signin_role may update the column email_verified_at on account.user_account: "
@@ -1112,12 +1132,14 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingRawUploads,
                 ApplyingDevices,
                 ApplyingFileLifecycle,
+                ApplyingSecurityLedger,
                 .. RawPoliciesTaken,
                 "team.invitation has the policy system_read, as written: create policy system_read on team.invitation for select to system_role "
                     + "using (accepted_at is null and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours')",
                 "team.invitation has the policy system_clear, as written: create policy system_clear on team.invitation for update to system_role "
                     + "using (accepted_at is null and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours' and email is not null) "
                     + "with check (email is null)",
+                .. LedgerGrants,
                 RawPurgeReadTaken,
                 "team_role may select every column but token_hash on team.invitation: "
                     + "grant select (invited_by, revoked_at, scoped, guardian_consent_at) on team.invitation to team_role",
@@ -1149,7 +1171,8 @@ public sealed class PolicyTests(TestCluster cluster)
                 ),
                 .. RawStatsTaken,
                 $"team.raw_purge has the trigger raw_forget, as written: {Trigger.All.Single(trigger => trigger.Name == "raw_forget").Create}",
-                "The policy script made 198 change(s).",
+                .. LedgerTriggers,
+                "The policy script made 217 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -1324,7 +1347,9 @@ public sealed class PolicyTests(TestCluster cluster)
         ApplyingRawUploads,
         ApplyingDevices,
         ApplyingFileLifecycle,
+        ApplyingSecurityLedger,
         .. RawPoliciesTaken,
+        .. LedgerGrants,
         RawPurgeReadTaken,
         .. RawTeamGrantsTaken,
         "team_role may update every column but a row's team on every table of team the web server writes: "
@@ -1342,8 +1367,9 @@ public sealed class PolicyTests(TestCluster cluster)
         .. DeviceStatsTaken,
         "no statistics are gathered on a column of a team table: alter table team.person alter column support_person_id set statistics 0",
         .. RawStatsTaken,
-                $"team.raw_purge has the trigger raw_forget, as written: {Trigger.All.Single(trigger => trigger.Name == "raw_forget").Create}",
-        "The policy script made 175 change(s).",
+        $"team.raw_purge has the trigger raw_forget, as written: {Trigger.All.Single(trigger => trigger.Name == "raw_forget").Create}",
+        .. LedgerTriggers,
+        "The policy script made 193 change(s).",
         "The catalog test passed.",
         CurrentVersionReached,
     ];
@@ -1946,6 +1972,7 @@ public sealed class PolicyTests(TestCluster cluster)
             alter table account.webauthn_ceremony drop column user_id;
             {TeamMarksTakenAway}
             {OperatorAccountsTakenAway}
+            {LedgerTakenAway}
             {SessionViewsTakenAway}
             {RawUploadsTakenAway}
             revoke select on operator.support_person from {Roles.Master};
@@ -1974,6 +2001,7 @@ public sealed class PolicyTests(TestCluster cluster)
             [
                 .. GuardStatusRuleWritten,
                 .. MarkFunctionsWritten,
+                LedgerFunctionWritten,
                 StatusGiven,
                 MasterReadsSupportList,
                 .. MarksHeld,
@@ -1985,7 +2013,9 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingRawUploads,
                 ApplyingDevices,
                 ApplyingFileLifecycle,
+                ApplyingSecurityLedger,
                 .. RawPoliciesTaken,
+                .. LedgerGrants,
                 RawPurgeReadTaken,
                 .. RawTeamGrantsTaken,
                 LabelGiven,
@@ -1998,7 +2028,8 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. DeviceStatsTaken,
                 .. RawStatsTaken,
                 $"team.raw_purge has the trigger raw_forget, as written: {Trigger.All.Single(trigger => trigger.Name == "raw_forget").Create}",
-                "The policy script made 175 change(s).",
+                .. LedgerTriggers,
+                "The policy script made 194 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -2050,6 +2081,10 @@ public sealed class PolicyTests(TestCluster cluster)
 
     private const string LabelGiven =
         "signin_role may update the column label on account.credential: grant update (label) on account.credential to signin_role";
+
+    // The historic releases predate both the capture function (and its triggers) and its table.
+    private const string LedgerTakenAway =
+        "drop function operator.capture_security_change() cascade; drop table operator.security_ledger;";
 
     private const string OperatorAccountsTakenAway =
         "drop table operator.operator_action_address, operator.operator_action; "
@@ -2134,6 +2169,7 @@ public sealed class PolicyTests(TestCluster cluster)
             values (@team, uuidv7(), 'invited@alpha.example', 'driver', @person, @by, sha256(@person::text::bytea), now() + interval '7 days');
             {TeamMarksTakenAway}
             {OperatorAccountsTakenAway}
+            {LedgerTakenAway}
             {SessionViewsTakenAway}
             {RawUploadsTakenAway}
             revoke select on operator.support_person from {Roles.Master};
@@ -2168,6 +2204,7 @@ public sealed class PolicyTests(TestCluster cluster)
             [
                 .. GuardStatusRuleWritten,
                 .. MarkFunctionsWritten,
+                LedgerFunctionWritten,
                 StatusGiven,
                 MasterReadsSupportList,
                 .. MarksHeld,
@@ -2178,7 +2215,9 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingRawUploads,
                 ApplyingDevices,
                 ApplyingFileLifecycle,
+                ApplyingSecurityLedger,
                 .. RawPoliciesTaken,
+                .. LedgerGrants,
                 RawPurgeReadTaken,
                 .. RawTeamGrantsTaken,
                 .. MarkColumnsGiven,
@@ -2190,7 +2229,8 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. DeviceStatsTaken,
                 .. RawStatsTaken,
                 $"team.raw_purge has the trigger raw_forget, as written: {Trigger.All.Single(trigger => trigger.Name == "raw_forget").Create}",
-                "The policy script made 174 change(s).",
+                .. LedgerTriggers,
+                "The policy script made 193 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -2445,6 +2485,7 @@ public sealed class PolicyTests(TestCluster cluster)
             alter table team.person drop column support_person_id;
             {TeamMarksTakenAway}
             {OperatorAccountsTakenAway}
+            {LedgerTakenAway}
             {SessionViewsTakenAway}
             {RawUploadsTakenAway}
             delete from {Migrator.VersionTable} where version >= 6;

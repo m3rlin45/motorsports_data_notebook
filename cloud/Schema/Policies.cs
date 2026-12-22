@@ -156,6 +156,17 @@ public static class Policies
 
     public static readonly TableGrant[] TableGrants =
     [
+        new(Roles.OperatorSchema, "security_ledger", Roles.SignIn, "select"),
+        new(Roles.OperatorSchema, "security_ledger", Roles.SignIn, "insert", "transaction_id"),
+        new(Roles.OperatorSchema, "security_ledger", Roles.SignIn, "insert", "kind"),
+        new(Roles.OperatorSchema, "security_ledger", Roles.SignIn, "insert", "account_id"),
+        new(Roles.OperatorSchema, "security_ledger", Roles.SignIn, "insert", "team_id"),
+        new(Roles.OperatorSchema, "security_ledger", Roles.SignIn, "insert", "target_id"),
+        new(Roles.OperatorSchema, "security_ledger", Roles.SignIn, "insert", "role"),
+        new(Roles.OperatorSchema, "security_ledger", Roles.SignIn, "insert", "prior_role"),
+        new(Roles.OperatorSchema, "security_ledger", Roles.SignIn, "insert", "state"),
+        new(Roles.OperatorSchema, "security_ledger", Roles.SignIn, "update", "copied_at"),
+        new(Roles.OperatorSchema, "security_ledger", Roles.SignIn, "update", "protected_at"),
         // The web server, inside a team: it reads every team table and writes the ordinary ones,
         // never a row's team, and never reads a token's hash. The audit outbox it only adds to.
         new(Roles.TeamSchema, Open, Roles.Team, "select"),
@@ -884,6 +895,11 @@ public static class Policies
                 from pg_class c
                 join pg_namespace n on n.oid = c.relnamespace
                 where n.nspname = @schema and c.relname = @table and c.relkind in ('r', 'p')
+                      and (@requires_table = '' or exists (
+                          select from pg_class required
+                          join pg_namespace required_schema on required_schema.oid = required.relnamespace
+                          where required_schema.nspname || '.' || required.relname = @requires_table and required.relkind in ('r', 'p')
+                      ))
             ),
             written as (
                 select t.tgrelid
@@ -907,7 +923,8 @@ public static class Policies
             ("table", trigger.Table),
             ("name", trigger.Name),
             ("create", trigger.Create),
-            ("printed", trigger.Printed)
+            ("printed", trigger.Printed),
+            ("requires_table", trigger.RequiresTable)
         )
         {
             As = Roles.Migrator,
