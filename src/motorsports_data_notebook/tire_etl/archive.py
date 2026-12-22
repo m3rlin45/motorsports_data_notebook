@@ -283,6 +283,8 @@ def build_session(
     verdict: dict,
 ) -> dict[str, list[dict]]:
     """Write one supplement and return its index rows."""
+    from .added_channels import store_channel
+
     sid = session["session_id"]
     registry = load_registry(root)
     vehicle = session["car"] if session["car"] != session.get("car_declared") else None
@@ -302,6 +304,9 @@ def build_session(
             )
         )
         catalog.extend(log_catalog(part, names, registry, rid, sid))
+        for name, config in registry.items():
+            if not config.get("family"):
+                store_channel(root, name, config, rid, part, names)
     supplement = _supplement(log, names, sid, base)
     path = root / "supplements" / f"{sid}.parquet"
     if path.exists():
