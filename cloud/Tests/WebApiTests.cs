@@ -1117,6 +1117,13 @@ public sealed class TeamDatabaseTests(TestCluster cluster)
                 nameof(TeamSql.ReserveRawUpload),
                 nameof(TeamSql.ReadRawUpload),
                 nameof(TeamSql.ListRawFiles),
+                nameof(TeamSql.WasPurged),
+                nameof(TeamSql.ForgetPurge),
+                nameof(TeamSql.LifecycleFile),
+                nameof(TeamSql.DeleteRawFile),
+                nameof(TeamSql.RestoreRawFile),
+                nameof(TeamSql.RememberPurge),
+                nameof(TeamSql.PurgeRawFile),
                 nameof(TeamSql.AttachRawSession),
                 nameof(TeamSql.StoreRawUpload),
             ],
@@ -1126,9 +1133,10 @@ public sealed class TeamDatabaseTests(TestCluster cluster)
             statements,
             statement =>
             {
-                if (statement.Name == nameof(TeamSql.ReserveRawUpload))
+                if (statement.Name is nameof(TeamSql.ReserveRawUpload) or nameof(TeamSql.RememberPurge))
                 {
-                    Assert.StartsWith("insert into team.raw_file (team_id,", statement.Text, StringComparison.Ordinal);
+                    var table = statement.Name == nameof(TeamSql.ReserveRawUpload) ? "raw_file" : "raw_purge";
+                    Assert.StartsWith($"insert into team.{table} (team_id,", statement.Text, StringComparison.Ordinal);
                     Assert.Contains("values (@team,", statement.Text, StringComparison.Ordinal);
                 }
                 else

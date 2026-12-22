@@ -755,6 +755,20 @@ run "the_raw_store_is_private_and_write_once" {
     }
   }
 
+  override_resource {
+    target = google_service_account.jobrunner[0]
+    values = {
+      email = "jobrunner@example.iam.gserviceaccount.com"
+    }
+  }
+
+  override_resource {
+    target = google_project_iam_custom_role.raw_cleanup[0]
+    values = {
+      id = "projects/example/roles/rawCleanup"
+    }
+  }
+
   assert {
     condition = (
       length(google_storage_bucket.raw) == 1
@@ -802,6 +816,20 @@ run "the_raw_store_is_private_and_write_once" {
       && google_storage_bucket_iam_member.server_uploads_raw[0].member == "serviceAccount:server@example.iam.gserviceaccount.com"
     )
     error_message = "Only the staging server must have the exact bucket-scoped create and get permissions."
+  }
+
+  assert {
+    condition = (
+      length(google_project_iam_custom_role.raw_cleanup) == 1
+      && google_project_iam_custom_role.raw_cleanup[0].project == "example"
+      && google_project_iam_custom_role.raw_cleanup[0].role_id == "rawCleanup"
+      && toset(google_project_iam_custom_role.raw_cleanup[0].permissions) == toset(["storage.objects.list", "storage.objects.delete"])
+      && length(google_storage_bucket_iam_member.jobrunner_cleans_raw) == 1
+      && google_storage_bucket_iam_member.jobrunner_cleans_raw[0].bucket == "example-raw"
+      && google_storage_bucket_iam_member.jobrunner_cleans_raw[0].role == "projects/example/roles/rawCleanup"
+      && google_storage_bucket_iam_member.jobrunner_cleans_raw[0].member == "serviceAccount:jobrunner@example.iam.gserviceaccount.com"
+    )
+    error_message = "Only the hourly job may have the raw cleanup role, scoped to the raw bucket."
   }
 
   assert {

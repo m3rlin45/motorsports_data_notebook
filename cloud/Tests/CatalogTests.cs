@@ -105,7 +105,7 @@ public sealed class CatalogTests(TestCluster cluster)
                 "each role runs the functions of guard_owner's that name it: grant execute on function guard.operator_forget() to system_role",
                 "each role runs the functions of guard_owner's that name it: grant execute on function guard.support_forget() to system_role",
                 .. DevicePolicyExpectations.EntryGrants,
-                "The policy script made 65 change(s).",
+                "The policy script made 81 change(s).",
                 "The catalog test passed.",
                 "The database is at version 0, as the files are.",
             ],
@@ -748,6 +748,7 @@ public sealed class CatalogTests(TestCluster cluster)
         await using var superuser = cluster.AsSuperuser();
         await superuser.RunAsync("alter table team.membership disable trigger user", Cancel);
         await superuser.RunAsync("alter table team.person disable trigger user", Cancel);
+        await superuser.RunAsync("alter table team.raw_purge disable trigger user", Cancel);
 
         var lines = await Migrate(ShippedAnd("extra", TestFiles.TeamTable("extra")));
 
@@ -759,9 +760,9 @@ public sealed class CatalogTests(TestCluster cluster)
 
         Assert.Contains("The catalog test passed.", lines);
         Assert.Equal(
-            "O,O,O",
+            "O,O,O,O",
             await superuser.ScalarAsync<string>(
-                "select string_agg(tgenabled::text, ',') from pg_trigger where tgrelid in ('team.membership'::regclass, 'team.person'::regclass) and not tgisinternal",
+                "select string_agg(tgenabled::text, ',') from pg_trigger where tgrelid in ('team.membership'::regclass, 'team.person'::regclass, 'team.raw_purge'::regclass) and not tgisinternal",
                 Cancel
             )
         );

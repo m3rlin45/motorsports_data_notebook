@@ -146,6 +146,13 @@ unexpired reservations by descending UUIDv7, 25 at a time. The list returns name
 upload status, uploader names and reservation and storage times. The support reader cannot
 read the session URL.
 
+Unscoped owners, admins and engineers can move files to Deleted files and restore them for 14 days.
+Deleted files still count against quota. Owners and admins may purge immediately. The hourly
+job purges expired entries. Purge releases quota and leaves the team digest to block automatic
+resends (HTTP 410). It retires open transfers for cancellation and forgets device receipts.
+Only an explicit browser re-import can replace a purged file. The digest stays blocked until
+that upload commits. Physical deletion follows when the storage scan reaches the object.
+
 ### Device upload catalog
 
 The sign-in service owns `team.device`. Its rows bind a credential hash to one membership.
@@ -438,7 +445,9 @@ above apply to all three browser paths. The browser never supplies a team or an 
    `sha256` and modification time in Unix milliseconds (`modifiedMs`). The staging limits
    are 256 MiB per file and 50 GiB of stored or reserved bytes per team. Reservations expire
    after 24 hours. A matching stored file returns its id and stored status. Only the same
-   uploader can resume a pending reservation.
+   uploader can resume a pending reservation. A matching deleted file returns
+   `{"status":"deleted"}`. A purged digest returns `{"status":"purged"}` and opens no
+   session until the member confirms re-import by repeating init with `"reimport":true`.
 2. For an uploading response, keep the id and resumable URL in memory. Treat the URL as a
    credential. The browser probes Cloud Storage for the accepted byte range before sending
    chunks. A retry or a new selection of the same file can use the existing reservation.
@@ -451,7 +460,11 @@ above apply to all three browser paths. The browser never supplies a team or an 
 4. POST `/api/files/list` with `{"before":null}` for the newest files, or the previous
    response's `next` cursor for older files. The response lists visible files, with a null
    `next` when there are no more. The session advertises this capability as
-   `filesEnabled: true` for every unscoped member, including viewers.
+   `filesEnabled: true` for every unscoped member, including viewers. Owners, admins and
+   engineers can add `"deleted":true` to see files still within their restore window. Each
+   of `/api/files/delete`, `/api/files/restore` and `/api/files/purge` takes only the
+   file ID. The server checks the member's current permissions and team on every operation.
+   Purge requires an owner or admin and the page asks for confirmation.
 
 Before enabling real uploads, apply the [raw upload storage](#raw-upload-storage) plan through
 the staging pipeline and verify the runtime identity can create incoming objects, read the
@@ -575,8 +588,26 @@ preconditions protect the destination, and overwriting also requires delete perm
 The server gets no list, update or delete access. The bucket has 14-day soft delete.
 Its only lifecycle rule deletes objects under `incoming/` when they reach age two days,
 after the 24-hour reservation window. The temporary bytes then follow the bucket's soft-delete
-window. Originals under `t/{team_id}/raw/` have no age-based deletion. File deletion and
-the independent copy are later steps of #436 and #435.
+window. Originals under `t/{team_id}/raw/` have no lifecycle deletion. The independent
+copy is a later step of #435.
+
+The hourly job has a separate `rawCleanup` role with list and delete permissions
+on this bucket. It expires at most 100 catalog files past their 14-day restore window and
+scans at most 20 original objects and 20 stored catalog rows per run. A normal original is
+eligible for orphan removal after 48 hours, well past the 24-hour reservation lifetime.
+An explicitly purged hash is eligible at any age, when the rotating scan next reaches it.
+The database rechecks stored rows,
+deleted files within their restore period and live browser and device reservations for
+the hash while holding the same team lock used for reservation and publication. The job
+issues DELETE for the checked generation with a matching generation precondition and a
+three-second deadline while it holds that lock. A provider failure or an ambiguous
+response is reported and retried on a later scan. If a request times out after reaching
+storage, a delayed delete of that generation could race reuse by a new reservation.
+An exact-name metadata listing checks stored rows and reports missing originals (team and file IDs) and fails the execution
+for operator attention. The database holds both scan positions across runs. Each pass
+returns to the beginning after its last page, including when individual objects fail.
+Malformed object names or metadata are counted and left alone. Logs contain counts and
+object identities, and no session URLs, provider response bodies or access tokens.
 
 The bucket CORS configuration lists only `https://staging.inferno.racing`, method `PUT`,
 and `Content-Type`, `Content-Range` and `Range` headers. The JSON API used by the server and
@@ -592,13 +623,20 @@ access logging setup, including 30-day retention (#433, ruling 33) and break-gla
 to log contents, which can include sensitive request URIs. The pipeline and project Owner
 retain their infrastructure privileges.
 
-The staging and production plan tests cover these resources and the upload permission set.
-Before enabling uploads, read back the actual bucket permissions, including inherited grants
-and the legacy Cloud Build account (#602). Verify the server can create, verify and promote a
-test object but cannot list, overwrite or delete objects. Once the live checks pass, set
+The staging and production plan tests cover these resources and both permission sets.
+Before enabling staging uploads, verify that the server can create, verify and promote a
+test object, test the real browser PUT and its readable Range header, and check cancellation
+of unfinished and finished sessions. Once the live checks pass, set
 `INFERNO_RAW_BUCKET` to the raw bucket name in `local.raw_upload_settings` in raw.tf.
-The pipeline distributes the one setting to the web and sign-in revisions. Production
+The pipeline distributes the one setting to the web and sign-in revisions. After enabling staging,
+interrupt and resume a real XRK, retry a lost commit, and submit it from two accounts. Verify
+one stored original, delete, restore and purge it, then check the next hourly run. Production
 currently plans no raw bucket, role, grant or upload setting.
+Before enabling production uploads, resolve access logging (#941) and read back the bucket
+permissions, including inherited grants and the legacy Cloud Build account (#602). Verify
+that the server cannot list, overwrite or delete objects. Also resolve cancellation fairness
+(#943) and account for retained incoming bytes (#944). Whole-team purge (#734) must remove
+the team’s storage objects as well as its database rows.
 
 ## The master tool
 
@@ -957,7 +995,7 @@ The hourly staging job asks the guard for up to 100 inactive device and browser 
 in total, issues a bounded DELETE to each validated storage URL and acknowledges successful
 cancellations. An inactive reservation with no attached URL is released without a provider
 call.
-The session URL itself authorizes cancellation. The job needs no bucket grant. A provider
+The session URL itself authorizes cancellation. A provider
 failure leaves that entry for another attempt. Revocation prevents commits immediately,
 although a storage URL can still accept incoming bytes until cancellation or provider expiry.
 

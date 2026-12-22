@@ -63,6 +63,7 @@ public static partial class WebApi
     {
         null => Error(401),
         { Status: "quota" } => Error(413),
+        { Status: "suppressed" } => Error(410),
         { Status: "stored" } => Results.Json(new UploadAnswer(transfer.Id, "stored", null), WebJson.Strict.UploadAnswer),
         { Status: "uploading", SessionUrl: { } url } => Results.Json(new UploadAnswer(transfer.Id, "uploading", url), WebJson.Strict.UploadAnswer),
         _ => Error(409),

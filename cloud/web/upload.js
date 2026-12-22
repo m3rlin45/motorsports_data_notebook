@@ -77,11 +77,14 @@ function uploadRow(file, session) {
   item.append(name, status, progress, retry);
   document.getElementById("upload-files").append(item);
 
-  const row = { file, status, progress, retry, pending: false, hash: null, id: null, url: null, transferred: false };
+  const row = { file, status, progress, retry, pending: false, hash: null, id: null, url: null, transferred: false, reimport: false };
   retry.addEventListener("click", () => {
     if (!uploadCurrent(session)) {
       return;
     }
+    row.reimport = retry.textContent === "Re-import";
+    retry.textContent = "Retry";
+    retry.setAttribute("aria-label", `Retry ${file.name}`);
     queueUpload(row);
     processUploads(session);
   });
@@ -240,9 +243,20 @@ async function uploadFile(row, session) {
   }
   if (row.id === null) {
     setUploadStatus(row, "Starting upload…");
-    const answer = await uploadApi("/api/upload/init", {
-      name: file.name, size: file.size, sha256: row.hash, modifiedMs: file.lastModified,
-    }, session);
+    const body = { name: file.name, size: file.size, sha256: row.hash, modifiedMs: file.lastModified };
+    if (row.reimport) {
+      body.reimport = true;
+      row.reimport = false;
+    }
+    const answer = await uploadApi("/api/upload/init", body, session);
+    if (answer?.status === "purged") {
+      row.retry.textContent = "Re-import";
+      row.retry.setAttribute("aria-label", `Re-import ${file.name}`);
+      throw new UploadFailure("This file was permanently removed. Select Re-import to confirm you want to upload it again.");
+    }
+    if (answer?.status === "deleted") {
+      throw new UploadFailure("This file is in Deleted files. Restore it there or ask your team admin.", "never");
+    }
     if (!validUploadId(answer?.id)) {
       throw new UploadFailure("The upload service returned an invalid session. Retry in a moment.");
     }

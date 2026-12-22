@@ -204,6 +204,61 @@ public sealed partial class WebApiTests
     }
 
     [Fact]
+    public async Task FileLifecycleUsesTheCurrentTeamAndRoleAndRequiresExplicitReimport()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await using var site = new SignInSite(cluster);
+        var storage = new TestStorage();
+        await using var web = new WebSite(cluster, WebSite.Calling(site), services => services.AddSingleton<IUploadStorage>(storage));
+        var owner = await EnrolAsync(site);
+        var driver = await EnrolDriverAsync(site, owner);
+        var ownerSession = await SignInAsync(web, site, owner);
+        var driverSession = await SignInAsync(web, site, driver);
+        var otherSession = await SignInAsync(web, site, await EnrolAsync(site, "Beta", "beta@example.com"));
+        Task<WebAnswer> Send(WebSession session, string path, string body) =>
+            web.PostAsync(path, body, cookie: session.Cookie, mark: session.Mark);
+
+        var file = FileBody("race.xrk");
+        var started = await Send(ownerSession, Init, file);
+        var id = started.Json.GetProperty("id").GetGuid();
+        var body = JsonSerializer.Serialize(new { id });
+        Assert.Equal(HttpStatusCode.OK, (await Send(ownerSession, Commit, body)).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send(driverSession, "/api/files/delete", body)).Status);
+        Assert.Equal(HttpStatusCode.NotFound, (await Send(otherSession, "/api/files/delete", body)).Status);
+        Assert.Equal(HttpStatusCode.NotFound, (await Send(otherSession, "/api/files/purge", body)).Status);
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await web.PostAsync("/api/files/delete", body, origin: null, cookie: ownerSession.Cookie, mark: ownerSession.Mark)).Status);
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await web.PostAsync("/api/files/delete", body, cookie: ownerSession.Cookie, mark: "stale")).Status);
+
+        await Hand("update team.membership set role = 'engineer' where team_id = @team and person_id = @person",
+            ("team", owner.Team), ("person", driver.Person));
+        Assert.Equal(HttpStatusCode.OK, (await Send(driverSession, "/api/files/delete", body)).Status);
+        Assert.Empty((await Send(ownerSession, ListFiles, FirstPage)).Json.GetProperty("files").EnumerateArray());
+        var deleted = Assert.Single((await Send(driverSession, ListFiles, """{"before":null,"deleted":true}""")).Json.GetProperty("files").EnumerateArray());
+        Assert.Equal("deleted", deleted.GetProperty("status").GetString());
+        Assert.Equal(id, deleted.GetProperty("id").GetGuid());
+        Assert.Equal(DateTimeKind.Utc, deleted.GetProperty("deletedAt").GetDateTime().Kind);
+        Assert.Equal("deleted", (await Send(driverSession, Init, file)).Json.GetProperty("status").GetString());
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send(driverSession, "/api/files/purge", body)).Status);
+        Assert.Equal(HttpStatusCode.OK, (await Send(driverSession, "/api/files/restore", body)).Status);
+        Assert.Single((await Send(ownerSession, ListFiles, FirstPage)).Json.GetProperty("files").EnumerateArray());
+
+        Assert.Equal(HttpStatusCode.OK, (await Send(ownerSession, "/api/files/purge", body)).Status);
+        Assert.Equal("""{"status":"purged"}""", (await Send(ownerSession, Init, file)).Body);
+        Assert.Equal(HttpStatusCode.Conflict, (await Send(ownerSession, Commit, body)).Status);
+        Assert.Single(storage.Starts);
+        var reimported = await Send(ownerSession, Init, file[..^1] + ",\"reimport\":true}");
+        Assert.Equal("uploading", reimported.Json.GetProperty("status").GetString());
+        var fresh = reimported.Json.GetProperty("id").GetGuid();
+        Assert.NotEqual(fresh, id);
+        Assert.Equal("""{"status":"purged"}""", (await Send(ownerSession, Init, file)).Body);
+        Assert.Equal(HttpStatusCode.OK, (await Send(ownerSession, Commit, JsonSerializer.Serialize(new { id = fresh }))).Status);
+        Assert.Equal("stored", (await Send(ownerSession, Init, file)).Json.GetProperty("status").GetString());
+        Assert.Equal(2, storage.Starts.Count);
+    }
+
+    [Fact]
     public async Task InvalidOrDeadTransfersAreRetiredOnlyForTheirUploader()
     {
         await World.DeployAsync(cluster, Cancel);
