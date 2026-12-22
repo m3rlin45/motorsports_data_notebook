@@ -1,5 +1,6 @@
 using InfernoCloud.Data;
 using InfernoCloud.Jobs;
+using InfernoCloud.Service;
 
 using var stop = new CancellationTokenSource();
 Console.CancelKeyPress += (_, pressed) =>
@@ -8,4 +9,12 @@ Console.CancelKeyPress += (_, pressed) =>
     stop.Cancel();
 };
 
-return await JobRun.RunAsync(args, () => MainDatabase.FromEnvironment(ConnectionBudget.Job), Console.Out, Console.Error, stop.Token);
+// Only staging has upload storage. Session cancellation is authorized by the URL itself.
+using var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, ActivityHeadersPropagator = null })
+{
+    Timeout = TimeSpan.FromSeconds(3),
+};
+var storage = Deployment.FromEnvironment() == Deployment.Staging
+    ? new UploadStorage(http, "inferno-racing-staging-raw", Deployment.Staging.WebOrigin)
+    : null;
+return await JobRun.RunAsync(args, () => MainDatabase.FromEnvironment(ConnectionBudget.Job), Console.Out, Console.Error, stop.Token, storage);

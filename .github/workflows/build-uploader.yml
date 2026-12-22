@@ -1,0 +1,46 @@
+name: Build Inferno Uploader
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'uploader/**'
+      - 'global.json'
+      - '.github/workflows/build-uploader.yml'
+  pull_request:
+    paths:
+      - 'uploader/**'
+      - 'global.json'
+      - '.github/workflows/build-uploader.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-publish:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Run local queue tests
+        run: dotnet test uploader/Queue.Tests/Queue.Tests.csproj -c Release
+
+      - name: Run offline device protocol tests
+        run: dotnet test uploader/Transport.Tests/Transport.Tests.csproj -c Release
+
+      - name: Run protected credential storage tests
+        run: dotnet test uploader/Windows.Tests/Windows.Tests.csproj -c Release
+
+      - name: Publish standalone Windows uploader
+        run: dotnet publish uploader/Windows/Windows.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true
+
+      - name: Verify executable
+        run: |
+          if (-not (Test-Path uploader/Windows/bin/Release/net11.0-windows/win-x64/publish/InfernoUploader.exe -PathType Leaf)) {
+            throw 'Standalone uploader executable is missing.'
+          }

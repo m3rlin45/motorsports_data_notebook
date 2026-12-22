@@ -778,6 +778,37 @@ internal static class SignInSql
         "select exists (select from account.page_pass where pass_hash = @PassHash and expires_at - now() > @LeftSeconds * interval '1 second') as is_taken"
     );
 
+    internal static readonly Statement<TeamAt, UploadDeviceRow> ListUploadDevices = Statement<TeamAt, UploadDeviceRow>.Of(
+        """
+        select id, name, created_at, last_seen_at
+        from team.device
+        where team_id = @team and revoked_at is null and now() - last_seen_at < interval '180 days'
+        order by name, id
+        """
+    );
+
+    internal static readonly Statement<NewUploadDevice, None> ApproveUploadDevice = Statement<NewUploadDevice, None>.Of(
+        """
+        insert into team.device (team_id, id, membership_id, token_hash, name)
+        values (@team, @Id, @Membership, @TokenHash, @Name)
+        on conflict (team_id, token_hash) do nothing
+        """
+    );
+
+    internal static readonly Statement<UploadDeviceAt, None> RevokeUploadDevice = Statement<UploadDeviceAt, None>.Of(
+        """
+        update team.device set revoked_at = now()
+        where team_id = @team and id = @Id and revoked_at is null
+        """
+    );
+
+    internal static readonly Statement<UploadDeviceAudit, None> AuditUploadDevice = Statement<UploadDeviceAudit, None>.Of(
+        $"""
+        insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail)
+        values (@team, @Id, @Person, '{Actor.PersonKind}', @Action, @Device, 'device', @Detail)
+        """
+    );
+
     internal static readonly Statement<AccountId, None> DeleteSignInUsesOfAccount = Statement<AccountId, None>.Of(
         "delete from account.sign_in_use where sign_in_id in (select id from account.sign_in where user_id = @Id)"
     );
@@ -1402,6 +1433,14 @@ internal sealed record InvitationAudit(Guid Team, Guid Id, Guid Person, Guid Inv
 internal sealed record NamesRow(string TeamName, string PersonName);
 
 internal sealed record AccountRevocationAudit(Guid Team, Guid Id, Guid User, Guid Invitation, string Detail);
+
+internal sealed record UploadDeviceRow(Guid Id, string Name, DateTime CreatedAt, DateTime LastSeenAt);
+
+internal sealed record NewUploadDevice(Guid Team, Guid Id, Guid Membership, byte[] TokenHash, string Name);
+
+internal sealed record UploadDeviceAt(Guid Team, Guid Id);
+
+internal sealed record UploadDeviceAudit(Guid Team, Guid Id, Guid Person, Guid Device, string Action, string Detail);
 
 internal sealed record PassFreshness(byte[] PassHash, int LeftSeconds)
 {

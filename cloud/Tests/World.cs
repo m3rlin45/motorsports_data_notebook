@@ -171,6 +171,21 @@ internal static class World
             ("team", team.Team),
             ("person", team.Person)
         );
+        await hand.RunAsync(
+            """
+            with linked as (
+                insert into team.device (team_id, id, membership_id, token_hash, name)
+                values (@team, uuidv7(), @membership, @hash, 'Track laptop') returning id
+            )
+            insert into team.device_upload (team_id, id, device_id, sha256, size, name, modified_ms, created_at, expires_at, state)
+            select @team, uuidv7(), id, repeat('b', 64), 256, 'other.xrz', 0, now(), now() + interval '24 hours', 'uploading'
+            from linked
+            """,
+            cancel,
+            ("team", team.Team),
+            ("membership", team.Membership),
+            ("hash", MadeUp())
+        );
     }
 
     public static async Task<(Guid Membership, Guid User)> AddMemberAsync(

@@ -1,6 +1,6 @@
 using System.Net;
 using System.Text.Json;
-using InfernoCloud.Server;
+using InfernoCloud.Service;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace InfernoCloud.Tests;
@@ -28,7 +28,19 @@ public sealed partial class WebApiTests
             }
         }
 
-        public Task CancelAsync(string url, CancellationToken cancel) => throw new InvalidOperationException("Unexpected cancellation");
+        public bool CancelFails { get; set; }
+        public List<string> Cancelled { get; } = [];
+
+        public Task CancelAsync(string url, CancellationToken cancel)
+        {
+            if (CancelFails)
+            {
+                throw new UploadStorageFailed("Provider unavailable");
+            }
+
+            Cancelled.Add(url);
+            return Task.CompletedTask;
+        }
     }
 
     private const string Init = "/api/upload/init";

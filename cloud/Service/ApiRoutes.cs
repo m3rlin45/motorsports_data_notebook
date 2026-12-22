@@ -21,6 +21,8 @@ namespace InfernoCloud.Service;
 /// origin, ours included, reaches it. Either is refused with 403, <c>{"error":"forbidden"}</c>.
 /// </para>
 /// <para>
+/// Endpoints carrying <see cref="DeviceUpload"/> also accept a separate bearer-only
+/// request without an origin, session or cookie. No other page route accepts that form.
 /// The check belongs to the route, not to a path: it runs on every request whose route carries a
 /// mark, after routing has chosen the route (so whatever the letter case of the path that reached
 /// it) and before the route's handler binds or reads anything. A request that reaches no route is
@@ -52,6 +54,26 @@ public static class ApiRoutes
         internal static PageChecked Mark { get; } = new();
     }
 
+    // Only the upload endpoints may accept a non-browser device credential. Never allow a
+    // bearer request to fall back to a browser session, or a browser to reach the device path.
+    public sealed class DeviceUpload
+    {
+        public const string IdHeader = "X-Inferno-Device";
+
+        internal static bool Accepts(HttpRequest request, string pageOrigin)
+        {
+            var headers = request.Headers;
+            if (!headers.ContainsKey("Authorization"))
+            {
+                return !headers.ContainsKey(IdHeader) && IsPageWrite(request, pageOrigin);
+            }
+
+            return headers.Authorization.Count == 1 && !headers.ContainsKey("Origin") &&
+                !headers.ContainsKey("Cookie") && !headers.ContainsKey(WriteHeader) &&
+                !headers.ContainsKey("X-Inferno-Session") && !headers.ContainsKey("Sec-Fetch-Site");
+        }
+    }
+
     public sealed class ServerChecked
     {
         private ServerChecked() { }
@@ -69,7 +91,10 @@ public static class ApiRoutes
             {
                 var marks = context.GetEndpoint()?.Metadata;
                 if (
-                    (marks?.GetMetadata<PageChecked>() is not null && !IsPageWrite(context.Request, pageOrigin))
+                    (marks?.GetMetadata<PageChecked>() is not null &&
+                        !(marks.GetMetadata<DeviceUpload>() is null
+                            ? IsPageWrite(context.Request, pageOrigin)
+                            : DeviceUpload.Accepts(context.Request, pageOrigin)))
                     || (marks?.GetMetadata<ServerChecked>() is not null && context.Request.Headers.Origin.Count != 0)
                 )
                 {
