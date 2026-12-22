@@ -83,11 +83,11 @@ run "staging_has_the_sign_in_host" {
   assert {
     condition = (
       module.platform.raw_bucket == "inferno-racing-staging-raw"
-      && strcontains("${split(" ", output.settings)[0]},", ",INFERNO_RAW_BUCKET=,")
-      && strcontains("${split(" ", output.settings)[1]},", ",INFERNO_RAW_BUCKET=,")
+      && strcontains("${split(" ", output.settings)[0]},", ",INFERNO_RAW_BUCKET=${module.platform.raw_bucket},")
+      && strcontains("${split(" ", output.settings)[1]},", ",INFERNO_RAW_BUCKET=${module.platform.raw_bucket},")
       && !strcontains(split(" ", output.settings)[2], "INFERNO_RAW_BUCKET=")
     )
-    error_message = "Staging must provision the raw bucket with browser uploads and upload helpers still disabled."
+    error_message = "Staging must enable browser uploads and upload helpers using the raw bucket."
   }
 }
 
@@ -605,11 +605,11 @@ run "the_database_is_as_declared" {
 
   assert {
     condition = output.settings == join(" ", [
-      "server=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging,INFERNO_RAW_BUCKET=",
-      "signin=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging,INFERNO_RAW_BUCKET=,MAIL_KEY_SECRET=projects/example/secrets/resend-api-key",
+      "server=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging,INFERNO_RAW_BUCKET=example-raw",
+      "signin=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging,INFERNO_RAW_BUCKET=example-raw,MAIL_KEY_SECRET=projects/example/secrets/resend-api-key",
       "master=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging,OPERATOR_ACTION_JOB=projects/example/locations/asia-northeast1/jobs/operator-action",
     ])
-    error_message = "The services' settings are not the database's instance, its name, each one's login and the environment's name, the shared disabled upload setting and the sign-in service's mail key reference."
+    error_message = "The services' settings are not the database's instance, its name, each one's login and the environment's name, the shared raw bucket and the sign-in service's mail key reference."
   }
 }
 
