@@ -2799,7 +2799,7 @@ TeamSql.RetireRawUpload
     @team uuid
   row None
   text
-    | delete from team.raw_file where team_id = @team and id = @Id and person_id = @Person
+    | update team.raw_file set state = 'closed' where team_id = @team and id = @Id and person_id = @Person
     | and state = 'uploading'
 
 TeamSql.StoreRawUpload

@@ -49,7 +49,7 @@ public static class JobRun
         if (storage is not null)
         {
             cancelled = await DeviceCleanup.RunAsync(runner, storage, cancel);
-            await output.WriteLineAsync(cancelled ? "device cancellation: done." : "device cancellation: retry pending.");
+            await output.WriteLineAsync(cancelled ? "upload cancellation: done." : "upload cancellation: retry pending.");
         }
 
         if (!cancelled || swept.Append(cleared).Append(aged).Append(entries).Append(forgotten).Any(kind => kind.End == SweepEnd.Failed))
