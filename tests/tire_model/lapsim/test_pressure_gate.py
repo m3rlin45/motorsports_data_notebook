@@ -431,7 +431,10 @@ def _cell(lap_time_s: float) -> pg.SimCell:
 
 @pytest.fixture(scope="module")
 def scored(tmp_path_factory):
+    from tests._timeseries_fixture import empty_telemetry
+
     tmp = tmp_path_factory.mktemp("fold")
+    empty_telemetry(tmp)
     table = pace.build_table(_ranged(_model(), oval=(0.5, 1.0)), _oval_track())
     mid = float(table.lap_time_s[6])
     times = {"d1": mid, "d2": mid * 1.01, "d3": mid * 0.99, "d4": mid * 1.02}

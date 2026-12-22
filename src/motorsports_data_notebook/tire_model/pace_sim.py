@@ -12,6 +12,7 @@ import pandas as pd
 import pyarrow as pa
 
 from .heat_input import DEFAULT_G_CLIP, ShareParams, share_heat_rate
+from .cleaning import session_fingerprint, tire_telemetry
 
 logger = logging.getLogger(__name__)
 
@@ -44,9 +45,9 @@ class LapSamples:
         return float(self.dt_s.sum())
 
 
-_SAMPLE_CACHE: dict[tuple[str, str, str], dict[tuple[str, int], LapSamples]] = {}
+_SAMPLE_CACHE: dict[tuple[str, ...], dict[tuple[str, int], LapSamples]] = {}
 _SAMPLE_FOLD: dict[str, Any] = {"tracks": None, "sessions": {}, "laps": {}}
-_LAP_CACHE: dict[tuple[str, str, str], tuple[dict[tuple[str, int], LapSamples], set[int]]] = {}
+_LAP_CACHE: dict[tuple[str, ...], tuple[dict[tuple[str, int], LapSamples], set[int]]] = {}
 
 
 def _session_samples(
@@ -171,7 +172,8 @@ class LapSamplesOf:
             ident = tuple(sorted((k, track_identity(v)) for k, v in self.over.items()))
             if _SAMPLE_FOLD["tracks"] != (self.rkey, self.frame, ident):
                 _SAMPLE_FOLD.update(tracks=(self.rkey, self.frame, ident), sessions={}, laps={})
-        self.sessions = [f.stem for f in sorted((self.root / "timeseries").glob("*/*.parquet"))]
+        self.reader = tire_telemetry(root)
+        self.sessions = sorted(set(self.reader.laps["session_id"].to_pylist()))
         self._known = set(self.sessions)
 
     def of_session(self, sid: str) -> dict[tuple[str, int], LapSamples]:
@@ -182,7 +184,7 @@ class LapSamplesOf:
         store: dict[Any, dict[tuple[str, int], LapSamples]] = (
             _SAMPLE_FOLD["sessions"] if on_fold else _SAMPLE_CACHE
         )
-        key = (self.rkey, self.frame, sid)
+        key = (self.rkey, self.frame, sid, session_fingerprint(self.root, sid))
         if key not in store:
             store[key] = _session_samples(self.root, sid, self.frame)
         return store[key]
@@ -199,7 +201,7 @@ class LapSamplesOf:
         for sid, nums in sorted(by_session.items()):
             on_fold = bool(self.over) and session_layout(self.root, sid) in self.over
             store = _SAMPLE_FOLD["laps"] if on_fold else _LAP_CACHE
-            key = (self.rkey, self.frame, sid)
+            key = (self.rkey, self.frame, sid, session_fingerprint(self.root, sid))
             done = store.setdefault(key, ({}, set()))
             new = nums - done[1]
             if new:
@@ -217,7 +219,9 @@ class LapSamplesOf:
 
         on_fold = bool(self.over) and session_layout(self.root, sid) in self.over
         store = _SAMPLE_FOLD["laps"] if on_fold else _LAP_CACHE
-        return store[(self.rkey, self.frame, sid)][0].get((sid, int(lap[1])))
+        return store[(self.rkey, self.frame, sid, session_fingerprint(self.root, sid))][0].get(
+            (sid, int(lap[1]))
+        )
 
 
 def _lap_samples(lap: pd.DataFrame) -> LapSamples | None:

@@ -10,10 +10,12 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
+import pyarrow.compute as pc
 import pytest
 
 from motorsports_data_notebook.tire_etl.aggregates import compute_corner_aggregates
-from motorsports_data_notebook.tire_etl.dataset import load_group
+from motorsports_data_notebook.telemetry import CorrectionContext, RAW, Telemetry
+from motorsports_data_notebook.telemetry.corrections import concat, samples_for
 from tests._timeseries_fixture import write_session_timeseries
 from motorsports_data_notebook.tire_model.cleaning import (
     DRIFT_MIN_SCREENED,
@@ -26,10 +28,53 @@ from motorsports_data_notebook.tire_model.cleaning import (
     gas_drift_screen,
     load_tpms_timeseries,
     mask_corner_sessions,
-    mask_stale_session_prefix,
-    mask_stale_stint_starts,
-    mask_stale_tpms,
+    held_at_wakeup,
+    held_at_stint_start,
 )
+
+
+def _correct_wide(ts: pa.Table, *fixes) -> pa.Table:
+    """Keep the old fixtures' native clock while testing the new long-stream fixes."""
+    names = [n for n in ts.column_names if n.startswith("tpms_")]
+    times = np.rint(
+        (ts["t_session_s"].to_numpy() if "t_session_s" in ts.column_names else np.arange(len(ts)))
+        * 1000
+    )
+    samples = concat([samples_for("s", name, times, ts[name]) for name in names])
+    if "stint_id" in ts.column_names and "lap_num" in ts.column_names:
+        laps = []
+        for ln in set(ts["lap_num"].to_pylist()):
+            m = ts["lap_num"].to_numpy() == ln
+            laps.append(
+                {
+                    "lap_num": ln,
+                    "stint_id": int(ts["stint_id"].to_numpy()[m][0]),
+                    "start_ms": times[m].min(),
+                    "end_ms": times[m].max() + 1,
+                }
+            )
+        lap_table = pa.Table.from_pylist(laps)
+    else:
+        lap_table = pa.table({"lap_num": [], "stint_id": [], "start_ms": [], "end_ms": []})
+    context = CorrectionContext("s", lap_table, pa.table({}), {}, {}, samples, (None, None))
+    for fix in fixes:
+        samples = fix(samples, context)
+    for name in names:
+        values = samples.filter(pc.equal(samples["channel"], name))["value"].cast(ts[name].type)
+        ts = ts.set_column(ts.schema.get_field_index(name), name, values)
+    return ts
+
+
+def mask_stale_session_prefix(ts):
+    return _correct_wide(ts, held_at_wakeup)
+
+
+def mask_stale_stint_starts(ts):
+    return _correct_wide(ts, held_at_stint_start)
+
+
+def mask_stale_tpms(ts):
+    return _correct_wide(ts, held_at_wakeup, held_at_stint_start)
 
 
 def _laps(rows: list[dict]) -> pa.Table:
@@ -196,7 +241,6 @@ def test_mask_stale_session_prefix_masks_each_tpms_channel_independently() -> No
 def test_stale_mask_is_per_corner_first_change_on_either_stream() -> None:
     import numpy as np
     import pyarrow as pa
-    from motorsports_data_notebook.tire_model.cleaning import mask_stale_session_prefix
 
     n = 12
     # FL: pressure changes at sample 3, temperature only at sample 8.
@@ -241,7 +285,7 @@ def test_clean_laps_rebuilds_tpms_summary_from_masked_timeseries(tmp_path) -> No
             "tpms_temp_rl_c": pa.array(temp, type=pa.float32()),
         }
     )
-    write_session_timeseries(root, sid, ts, partition="2026-10")
+    write_session_timeseries(root, sid, ts, partition="2026-10", lap_times_s={0: 120, 1: 80})
     laps = pd.DataFrame(
         [
             {
@@ -290,6 +334,28 @@ def test_clean_laps_rebuilds_tpms_summary_from_masked_timeseries(tmp_path) -> No
     lap1 = out[out["lap_num"] == 1].iloc[0]
     assert lap1["exclude_reason"] == "tpms_stuck"
     assert not bool(lap1["tire_usable"])
+
+
+def test_all_held_packets_replace_existing_lap_figures(tmp_path):
+    (tmp_path / "laps").mkdir()
+    sid = "held"
+    write_session_timeseries(
+        tmp_path,
+        sid,
+        pa.table(
+            {
+                "lap_num": [1] * 4,
+                "t_lap_s": [0.0, 1.0, 2.0, 3.0],
+                "tpms_press_fl_bar": [1.6] * 4,
+                "tpms_temp_fl_c": [20.0] * 4,
+            }
+        ),
+    )
+    laps = _laps([_base_lap(session_id=sid, tpms_press_fl_start=1.6, tpms_temp_fl_start=20.0)])
+    pq.write_table(laps, tmp_path / "laps/laps.parquet")
+    out = clean_laps(tmp_path, laps.to_pandas())
+    assert np.isnan(out["tpms_press_fl_start"].iloc[0])
+    assert np.isnan(out["tpms_temp_fl_start"].iloc[0])
 
 
 def test_clean_laps_passes_through_synthetic_frames_with_usability() -> None:
@@ -434,12 +500,6 @@ def test_stint_start_is_left_alone_unless_three_counts_within_60_s(press: list[f
     assert np.isfinite(_col(out, "tpms_temp_rr_c")).all()
 
 
-def test_stint_start_mask_needs_the_stint_and_the_session_clock() -> None:
-    ts = _tpms_table([(1, 0, 0.0, [1.3, 1.3], [20.0, 20.0])])
-    with pytest.raises(ValueError, match="stint_id"):
-        mask_stale_stint_starts(ts.drop_columns(["stint_id"]))
-
-
 def _write_wet_outlap_session(root: Path, sid: str) -> None:
     n0, n1 = 140, 100
     t0 = 0.1 + TPMS_DT_S * np.arange(n0)
@@ -491,8 +551,12 @@ def test_a_real_cooling_step_is_read_with_its_time(tmp_path) -> None:
     sid = "2026-02-07_103020_Inferno-86_sodegaura_a4512"
     _write_wet_outlap_session(tmp_path, sid)
     # what the session-start mask alone leaves: 1.88 bar from the temperature's refresh
-    raw = load_group(tmp_path, sid, "tpms").select(
-        ["t_session_s", "tpms_press_rr_bar", "tpms_temp_rr_c"]
+    raw = (
+        Telemetry.open(tmp_path)
+        .only([sid])
+        .using(RAW)
+        .native(sid, "tpms")
+        .select(["t_session_s", "tpms_press_rr_bar", "tpms_temp_rr_c"])
     )
     p_old = _col(mask_stale_session_prefix(raw), "tpms_press_rr_bar")
     k_old = int(np.argmax(np.isfinite(p_old)))
@@ -628,6 +692,19 @@ def _fold_dataset(root: Path) -> None:
             for n in (1, 2)
         ]
         pq.write_table(_laps(rows), laps_dir(root) / f"{sid}.parquet")
+        write_session_timeseries(
+            root,
+            sid,
+            pa.table(
+                {
+                    "lap_num": [1] * 3 + [2] * 3,
+                    "t_lap_s": [0.0, 10.0, 59.0] * 2,
+                    "tpms_press_fl_bar": [2.00, 2.01, 2.02, 2.03, 2.04, 2.05],
+                    "tpms_press_rr_bar": [2.00, 2.01, 2.02, 2.03, 2.04, 2.05],
+                }
+            ),
+            lap_times_s={1: 61.0 + k, 2: 62.0 + k},
+        )
         pq.write_table(
             pa.table(
                 {
@@ -642,6 +719,49 @@ def _fold_dataset(root: Path) -> None:
             ),
             sessions_dir(root) / f"{sid}.parquet",
         )
+
+
+def test_fit_and_validation_use_edited_lap_intervals_with_warm_caches(tmp_path):
+    from motorsports_data_notebook.tire_model import statespace as ss
+    from motorsports_data_notebook.tire_model import warmup_table as wt
+    from motorsports_data_notebook.tire_model.validate import _load_sessions_and_laps
+
+    _fold_dataset(tmp_path)
+    with ss.reusing_sessions({}):
+        initial = wt._load_filtered_laps(tmp_path).set_index(["session_id", "lap_num"])
+        assert initial.loc[("s0", 1), "lap_time_s"] == 61
+        assert initial.loc[("s0", 1), "tpms_press_fl_max"] == pytest.approx(2.02)
+        path = tmp_path / "telemetry" / "laps.parquet"
+        rows = pq.read_table(path).to_pylist()
+        by_key = {(r["session_id"], r["lap_num"]): r for r in rows}
+        by_key[("s0", 1)].update(stint_id=2, end_ms=55_000)
+        by_key[("s0", 2)].update(lap_num=3, stint_id=2)
+        by_key[("s1", 2)].update(start_ms=500_000, end_ms=563_000)
+        by_key[("s2", 1)].update(lap_type="in")
+        pq.write_table(pa.Table.from_pylist(rows, schema=pq.read_schema(path)), path)
+
+        fitted = wt._load_filtered_laps(tmp_path).set_index(["session_id", "lap_num"])
+        _, validated = _load_sessions_and_laps(tmp_path)
+        validated = validated.set_index(["session_id", "lap_num"])
+        for frame in (fitted, validated):
+            assert ("s0", 2) not in frame.index
+            assert frame.loc[("s0", 1), "stint_id"] == 2
+            assert frame.loc[("s0", 1), "lap_time_s"] == 55
+            assert frame.loc[("s0", 1), "tpms_press_fl_max"] == pytest.approx(2.01)
+            assert frame.loc[("s0", 3), "tpms_press_fl_start"] == pytest.approx(2.03)
+        assert ("s1", 2) not in fitted.index
+        assert ("s2", 1) not in fitted.index
+        assert np.isnan(validated.loc[("s1", 2), "tpms_press_fl_max"])
+        assert validated.loc[("s1", 2), "exclude_reason"] == "no_tpms"
+        assert validated.loc[("s2", 1), "is_inlap"]
+        # Cleaning a subset of sessions must not put the other sessions back.
+        legacy_s0 = pq.read_table(tmp_path / "laps" / "s0.parquet").to_pandas()
+        subset = clean_laps(tmp_path, legacy_s0)
+        assert subset["session_id"].tolist() == ["s0", "s0"]
+        assert subset["lap_num"].tolist() == [1, 3]
+    pd.testing.assert_frame_equal(
+        fitted, wt._load_filtered_laps(tmp_path).set_index(["session_id", "lap_num"])
+    )
 
 
 def test_a_folds_laps_are_the_frame_kept_for_the_run_with_its_own_drift_masked(
@@ -673,6 +793,22 @@ def test_a_folds_laps_are_the_frame_kept_for_the_run_with_its_own_drift_masked(
             pd.testing.assert_frame_equal(got, want, check_exact=True)
             got.loc[:, "tpms_press_rr_max"] = -1.0  # the fold's own copy
         assert sum(1 for k in memo if k[:2] == ("of_run", "filtered_laps")) == 1
+
+
+def test_training_reader_rejects_held_out_sessions(tmp_path):
+    from motorsports_data_notebook.tire_model.cleaning import (
+        training_without,
+        tire_telemetry,
+        session_fingerprint,
+    )
+
+    _fold_dataset(tmp_path)
+    session_fingerprint(tmp_path, "s1")
+    with training_without(tmp_path, ["s1"]):
+        assert "s1" not in tire_telemetry(tmp_path).recordings["session_id"].to_pylist()
+        with pytest.raises(ValueError, match="selection"):
+            session_fingerprint(tmp_path, "s1")
+    assert session_fingerprint(tmp_path, "s1")
 
 
 def test_the_weather_and_its_water_balance_kept_for_the_run_are_the_ones_read(

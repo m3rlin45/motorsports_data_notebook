@@ -28,6 +28,7 @@ def write_session_timeseries(
     accel_source: str = "imu",
     gyro_source: str = "none",
     windows: str = "",
+    lap_times_s: dict[int, float] | None = None,
 ) -> Path:
     df = frame.to_pandas() if isinstance(frame, pa.Table) else frame.copy()
     df = df.reset_index(drop=True)
@@ -47,7 +48,7 @@ def write_session_timeseries(
         for ln in sorted(set(lap.tolist())):
             m = lap == ln
             t_sess[m] = t_lap[m] + offset
-            offset += float(np.nanmax(t_lap[m])) + 1.0
+            offset += lap_times_s[ln] if lap_times_s else float(np.nanmax(t_lap[m])) + 1.0
     if "t_lap_s" in df.columns:
         t_lap_s = df["t_lap_s"].to_numpy(dtype=np.float64)
     else:
@@ -94,14 +95,20 @@ def write_session_timeseries(
     arcs = []
     for num in sorted(set(lap.tolist())):
         m = lap == num
+        start_ms = int(round((t_sess[m] - t_lap_s[m]).min() * 1000))
+        end_ms = (
+            start_ms + round(lap_times_s[num] * 1000)
+            if lap_times_s
+            else int(round(t_sess[m].max() * 1000)) + 1
+        )
         arcs.append(
             dict(
                 session_id=session_id,
                 lap_num=int(num),
                 stint_id=int(stint[m][0]),
                 lap_type="out" if num == 0 else "full",
-                start_ms=int(round((t_sess[m] - t_lap_s[m]).min() * 1000)),
-                end_ms=int(round(t_sess[m].max() * 1000)) + 1,
+                start_ms=start_ms,
+                end_ms=end_ms,
             )
         )
     write_indexes(
