@@ -399,9 +399,10 @@ public static class Catalog
                 left join pg_roles g on g.oid = held.grantee
                 where held.is_grantable
                     or not exists (
-                        select from unnest(@schemas, @tables, @roles, @privileges, @columns)
-                            as want (schema, tbl, role, privilege, cols)
+                        select from unnest(@schemas, @tables, @roles, @privileges, @columns, @with_tables)
+                            as want (schema, tbl, role, privilege, cols, with_table)
                         where want.schema = held.nspname and want.role = g.rolname
+                            and (want.with_table = '' or exists (select from pg_class required join pg_namespace ns on ns.oid = required.relnamespace where ns.nspname || '.' || required.relname = want.with_table))
                             and upper(want.privilege) = held.privilege_type
                             and {Policies.GrantIsOn}
                             and ((held.attname is null and want.cols is null) or {Policies.ColumnIsIn})
@@ -415,7 +416,8 @@ public static class Catalog
                 ("tables", Policies.TableGrants.Select(grant => grant.Table).ToArray()),
                 ("roles", Policies.TableGrants.Select(grant => grant.Role).ToArray()),
                 ("privileges", Policies.TableGrants.Select(grant => grant.Privilege).ToArray()),
-                ("columns", Policies.TableGrants.Select(grant => grant.Columns).ToArray())
+                ("columns", Policies.TableGrants.Select(grant => grant.Columns).ToArray()),
+                ("with_tables", Policies.TableGrants.Select(grant => grant.WithTable ?? "").ToArray())
             ),
             new(
                 "a token's hash in a team table that the web server's or the support reader's role may read",
@@ -440,14 +442,15 @@ public static class Catalog
                 join pg_class c on c.oid = p.polrelid
                 join pg_namespace n on n.oid = c.relnamespace
                 where not exists (
-                    select from unnest(@tables, @names) as want (tbl, name)
-                    where n.nspname = @team and want.name = p.polname and (want.tbl = '*' or want.tbl = c.relname)
+                    select from unnest(@tables, @names, @with_tables) as want (tbl, name, with_table)
+                    where (want.with_table = '' or exists (select from pg_class required join pg_namespace ns on ns.oid = required.relnamespace where ns.nspname || '.' || required.relname = want.with_table)) and n.nspname = @team and want.name = p.polname and (want.tbl = '*' or want.tbl = c.relname)
                 )
                 order by 1
                 """,
                 ("team", Roles.TeamSchema),
                 ("tables", Policies.TablePolicies.Select(policy => policy.Table).ToArray()),
-                ("names", Policies.TablePolicies.Select(policy => policy.Name).ToArray())
+                ("names", Policies.TablePolicies.Select(policy => policy.Name).ToArray()),
+                ("with_tables", Policies.TablePolicies.Select(policy => policy.WithTable ?? "").ToArray())
             ),
             new(
                 "a trigger that is not on the list",

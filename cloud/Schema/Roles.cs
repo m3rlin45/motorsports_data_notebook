@@ -36,6 +36,8 @@ public static class Roles
 
     public const string SignIn = "signin_role";
 
+    public const string Device = "device_role";
+
     public const string Support = "support_role";
 
     // The role of the job runner (#434 B8): it deletes what has expired or been used in the account tables, past
@@ -46,7 +48,7 @@ public static class Roles
 
     public const string Master = "master_role";
 
-    public static readonly string[] All = [Migrator, GuardOwner, Team, SignIn, Support, System, Master];
+    public static readonly string[] All = [Migrator, GuardOwner, Team, SignIn, Support, System, Master, Device];
 
     public static readonly string[] Owners = [Migrator, GuardOwner];
 
@@ -73,6 +75,7 @@ public static class Roles
             (Migrator, logins.Migrator),
             (GuardOwner, logins.Migrator),
             (Team, logins.Server),
+            (Device, logins.Server),
             (SignIn, logins.SignIn),
             (System, logins.Jobs),
             (Master, logins.Master),

@@ -18,20 +18,25 @@ public sealed class PolicyTests(TestCluster cluster)
     private const string PoliciesChanged = "The policy script has changed since the last run: the migrate step applies it.";
     private const string PutBack = "The grants and policies were not as the last run left them, and the policy script has not changed: ";
     private const string DisableTeamRowSecurity = "alter table team.person disable row level security";
-    private const string CurrentVersionReached = "The database is at version 15.";
-    private const string CurrentVersionUnchanged = "The database is at version 15, as the files are.";
+    private const string CurrentVersionReached = "The database is at version 16.";
+    private const string CurrentVersionUnchanged = "The database is at version 16, as the files are.";
     private const string ApplyingSessionViews = "Applying 0013_session_views.";
     private const string ApplyingOperatorIap = "Applying 0014_operator_iap.";
     private const string ApplyingRawUploads = "Applying 0015_raw_uploads.";
+    private const string ApplyingDevices = "Applying 0016_device_uploads.";
 
+    private static readonly string[] UploadTables = ["device", "device_upload", "raw_file"];
     private static readonly string[] RawPoliciesTaken =
     [
-        "row-level security is on on every team table: alter table team.raw_file enable row level security",
-        "row-level security is forced, the tables' owner included on every team table: alter table team.raw_file force row level security",
-        "every team table has the policy team_p, as written: create policy team_p on team.raw_file for all to team_role "
-            + "using (team_id = (select guard.team_id())) with check (team_id = (select guard.team_id()))",
-        "every team table has the policy migrator_p, as written: create policy migrator_p on team.raw_file for all to migrator using (true) with check (true)",
-        "every team table has the policy support_p, as written: create policy support_p on team.raw_file for select to support_role using (team_id = (select guard.support_team_id()))",
+        .. UploadTables.Select(table => $"row-level security is on on every team table: alter table team.{table} enable row level security"),
+        .. UploadTables.Select(table => $"row-level security is forced, the tables' owner included on every team table: alter table team.{table} force row level security"),
+        .. UploadTables.Select(table => $"every team table has the policy team_p, as written: create policy team_p on team.{table} for all to team_role "
+            + "using (team_id = (select guard.team_id())) with check (team_id = (select guard.team_id()))"),
+        .. UploadTables.Select(table => $"every team table has the policy migrator_p, as written: create policy migrator_p on team.{table} for all to migrator using (true) with check (true)"),
+        "team.device has the policy signin_p, as written: create policy signin_p on team.device for all to signin_role using (true) with check (true)",
+        .. new[] { "device", "device_upload", "raw_file", "team" }.Select(table =>
+            $"team.{table} has the policy guard_p, as written: create policy guard_p on team.{table} for all to guard_owner using (true) with check (true)"),
+        .. UploadTables.Select(table => $"every team table has the policy support_p, as written: create policy support_p on team.{table} for select to support_role using (team_id = (select guard.support_team_id()))"),
     ];
 
     private static readonly string[] RawTeamGrantsTaken =
@@ -43,15 +48,44 @@ public sealed class PolicyTests(TestCluster cluster)
         "team_role may update the column state on team.raw_file: grant update (state) on team.raw_file to team_role",
         "team_role may update the column session_url on team.raw_file: grant update (session_url) on team.raw_file to team_role",
         "team_role may update the column stored_at on team.raw_file: grant update (stored_at) on team.raw_file to team_role",
+        .. new[] { "team_id", "size", "state", "expires_at" }.Select(column =>
+            $"team_role may select the column {column} on team.device_upload: grant select ({column}) on team.device_upload to team_role"),
+    ];
+
+    private static readonly string[] DeviceSignInGrantsTaken =
+    [
+        "signin_role may select on team.device: grant select on team.device to signin_role",
+        "signin_role may insert on team.device: grant insert on team.device to signin_role",
+        "signin_role may update the column revoked_at on team.device: grant update (revoked_at) on team.device to signin_role",
+    ];
+
+    private static readonly string[] DeviceGuardGrantsTaken =
+    [
+        "guard_owner may select on team.device: grant select on team.device to guard_owner",
+        "guard_owner may update the column last_seen_at on team.device: grant update (last_seen_at) on team.device to guard_owner",
+        .. new[] { "select", "insert", "delete" }.Select(verb => $"guard_owner may {verb} on team.device_upload: grant {verb} on team.device_upload to guard_owner"),
+        .. new[] { "state", "session_url" }.Select(column => $"guard_owner may update the column {column} on team.device_upload: grant update ({column}) on team.device_upload to guard_owner"),
+        "guard_owner may select the column team_id on team.team: grant select (team_id) on team.team to guard_owner",
+        "guard_owner may update the column raw_upload_lock on team.team: grant update (raw_upload_lock) on team.team to guard_owner",
+        .. new[] { "select", "insert", "delete" }.Select(verb => $"guard_owner may {verb} on team.raw_file: grant {verb} on team.raw_file to guard_owner"),
+        "guard_owner may update the column state on team.raw_file: grant update (state) on team.raw_file to guard_owner",
+    ];
+
+    private static readonly string[] DeviceStatsTaken =
+    [
+        .. new[] { "team_id", "id", "membership_id", "token_hash", "name", "created_at", "last_seen_at", "revoked_at" }
+            .Select(column => $"no statistics are gathered on a column of a team table: alter table team.device alter column {column} set statistics 0"),
+        .. new[] { "team_id", "id", "device_id", "sha256", "size", "name", "modified_ms", "created_at", "expires_at", "state", "session_url" }
+            .Select(column => $"no statistics are gathered on a column of a team table: alter table team.device_upload alter column {column} set statistics 0"),
     ];
 
     private const string RawSupportGrantTaken =
         "support_role may select every column but session_url on team.raw_file: "
-        + "grant select (team_id, id, sha256, size, name, modified_ms, person_id, created_at, expires_at, state, stored_at) on team.raw_file to support_role";
+        + "grant select (team_id, id, sha256, size, name, modified_ms, person_id, created_at, expires_at, state, stored_at, device_id) on team.raw_file to support_role";
 
     private static readonly string[] RawStatsTaken =
     [
-        .. new[] { "team_id", "id", "sha256", "size", "name", "modified_ms", "person_id", "created_at", "expires_at", "state", "session_url", "stored_at" }
+        .. new[] { "team_id", "id", "sha256", "size", "name", "modified_ms", "person_id", "created_at", "expires_at", "state", "session_url", "stored_at", "device_id" }
             .Select(column => $"no statistics are gathered on a column of a team table: alter table team.raw_file alter column {column} set statistics 0"),
         "no statistics are gathered on a column of a team table: alter table team.team alter column raw_upload_lock set statistics 0",
     ];
@@ -306,6 +340,7 @@ public sealed class PolicyTests(TestCluster cluster)
         .. SupportMayRun,
         SystemMayRun,
         SystemMayRunSupport,
+        .. DevicePolicyExpectations.EntryGrants,
     ];
 
     private const string TeamNameMayRun =
@@ -343,6 +378,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 "each role that works in a schema of migrator's may use it: grant usage on schema operator to system_role",
                 MasterUsesOperator,
                 "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to team_role",
+                DevicePolicyExpectations.GuardUsage,
                 SupportUsesGuard,
                 SystemUsesGuard,
                 "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to migrator",
@@ -505,7 +541,7 @@ public sealed class PolicyTests(TestCluster cluster)
             Cancel
         );
         Assert.Equal(
-            "functions 0, default rights 0, schema rights 12, support role 0",
+            "functions 0, default rights 0, schema rights 13, support role 0",
             await look.ScalarAsync<string>(
                 $"""
                 select format('functions %s, default rights %s, schema rights %s, support role %s',
@@ -712,7 +748,8 @@ public sealed class PolicyTests(TestCluster cluster)
     }
 
     private static string BeforeRawUploads(string rights) =>
-        string.Join("\n", rights.Split('\n').Where(line => !line.StartsWith("team.team (raw_upload_lock): ", StringComparison.Ordinal)));
+        string.Join("\n", rights.Split('\n').Where(line => !line.StartsWith("team.team (raw_upload_lock): ", StringComparison.Ordinal)
+            && !line.StartsWith("team.team (team_id): ", StringComparison.Ordinal)));
 
     private static string BeforeTheSupportPerson(string rights) =>
         string.Join("\n", rights.Split('\n').Where(line => !line.StartsWith("team.person (support_person_id): ", StringComparison.Ordinal)));
@@ -731,6 +768,7 @@ public sealed class PolicyTests(TestCluster cluster)
     {
         ["team.person"] = ["support_person_id"],
         ["team.team"] = ["raw_upload_lock"],
+        ["team.raw_file"] = ["device_id"],
         ["account.credential"] = ["label"],
         ["account.webauthn_ceremony"] = ["user_id"],
         ["account.auth_code"] = ["view_hash"],
@@ -1056,6 +1094,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingSessionViews,
                 ApplyingOperatorIap,
                 ApplyingRawUploads,
+                ApplyingDevices,
                 .. RawPoliciesTaken,
                 "team.invitation has the policy system_read, as written: create policy system_read on team.invitation for select to system_role "
                     + "using (accepted_at is null and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours')",
@@ -1073,21 +1112,24 @@ public sealed class PolicyTests(TestCluster cluster)
                 "signin_role may insert on operator.support_person: grant insert on operator.support_person to signin_role",
                 "signin_role may update the column removed_at on operator.support_person: "
                     + "grant update (removed_at) on operator.support_person to signin_role",
+                .. DeviceSignInGrantsTaken,
                 .. new[] { "guardian_consent_at", "guardian_consent_by" }.Select(column =>
                     $"signin_role may update the column {column} on team.membership: grant update ({column}) on team.membership to signin_role"
                 ),
                 "signin_role may update the column revoked_at on team.invitation: grant update (revoked_at) on team.invitation to signin_role",
+                .. DeviceGuardGrantsTaken,
                 "support_role may select every column but token_hash on team.invitation: "
                     + "grant select (invited_by, revoked_at, scoped, guardian_consent_at) on team.invitation to support_role",
                 RawSupportGrantTaken,
                 "system_role may select the column revoked_at on team.invitation: grant select (revoked_at) on team.invitation to system_role",
                 .. OperatorAccountsTaken[2..],
+                .. DeviceStatsTaken,
                 .. new[] { ("invitation", "invited_by"), ("invitation", "revoked_at"), ("invitation", "scoped"), ("invitation", "guardian_consent_at"),
                     ("membership", "guardian_consent_at"), ("membership", "guardian_consent_by"), ("person", "support_person_id") }.Select(column =>
                     $"no statistics are gathered on a column of a team table: alter table team.{column.Item1} alter column {column.Item2} set statistics 0"
                 ),
                 .. RawStatsTaken,
-                "The policy script made 122 change(s).",
+                "The policy script made 177 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -1226,7 +1268,7 @@ public sealed class PolicyTests(TestCluster cluster)
         var lines = await Migrate(MigrationFile.Shipped());
 
         Assert.Equal([.. BirthDateAndCountryTakenBack, .. TheSupportListTaken], lines);
-        Assert.Equal(rows, OperatorAccountsAside(await EveryRowAsync(look, "operator.support_person", "team.raw_file")));
+        Assert.Equal(rows, OperatorAccountsAside(await EveryRowAsync(look, "operator.support_person", "team.raw_file", "team.device", "team.device_upload")));
         Assert.Equal(
             "0 on the list, 0 people of one",
             await look.ScalarAsync<string>(
@@ -1260,6 +1302,7 @@ public sealed class PolicyTests(TestCluster cluster)
         ApplyingSessionViews,
         ApplyingOperatorIap,
         ApplyingRawUploads,
+        ApplyingDevices,
         .. RawPoliciesTaken,
         .. RawTeamGrantsTaken,
         "team_role may update every column but a row's team on every table of team the web server writes: "
@@ -1269,11 +1312,14 @@ public sealed class PolicyTests(TestCluster cluster)
         "signin_role may select on operator.support_person: grant select on operator.support_person to signin_role",
         "signin_role may insert on operator.support_person: grant insert on operator.support_person to signin_role",
         "signin_role may update the column removed_at on operator.support_person: grant update (removed_at) on operator.support_person to signin_role",
+        .. DeviceSignInGrantsTaken,
+        .. DeviceGuardGrantsTaken,
         RawSupportGrantTaken,
         .. OperatorAccountsTaken[2..],
+        .. DeviceStatsTaken,
         "no statistics are gathered on a column of a team table: alter table team.person alter column support_person_id set statistics 0",
         .. RawStatsTaken,
-        "The policy script made 99 change(s).",
+        "The policy script made 154 change(s).",
         "The catalog test passed.",
         CurrentVersionReached,
     ];
@@ -1335,6 +1381,7 @@ public sealed class PolicyTests(TestCluster cluster)
             SystemUsesGuard,
             SystemMayRun,
             SystemMayRunSupport,
+            .. DevicePolicyExpectations.EntryGrants.Where(line => line.EndsWith("to system_role", StringComparison.Ordinal)),
             "team.invitation has the policy system_read, as written: create policy system_read on team.invitation for select to system_role "
             + "using (accepted_at is null and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours')",
             "team.invitation has the policy system_clear, as written: create policy system_clear on team.invitation for update to system_role "
@@ -1912,14 +1959,18 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingSessionViews,
                 ApplyingOperatorIap,
                 ApplyingRawUploads,
+                ApplyingDevices,
                 .. RawPoliciesTaken,
                 .. RawTeamGrantsTaken,
                 LabelGiven,
                 .. MarkColumnsGiven,
+                .. DeviceSignInGrantsTaken,
+                .. DeviceGuardGrantsTaken,
                 RawSupportGrantTaken,
                 .. OperatorAccountsTaken[2..].Where(line => line != MasterReadsSupportList),
+                .. DeviceStatsTaken,
                 .. RawStatsTaken,
-                "The policy script made 99 change(s).",
+                "The policy script made 154 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -1978,7 +2029,8 @@ public sealed class PolicyTests(TestCluster cluster)
 
     /// <summary>The columns and their dependent constraints and index added by 0013.</summary>
     private const string RawUploadsTakenAway =
-        "drop table team.raw_file; alter table team.team drop column raw_upload_lock;";
+        "drop table team.device_upload, team.device, team.raw_file; alter table team.team drop column raw_upload_lock; "
+        + "drop policy guard_p on team.team; revoke select (team_id) on team.team from guard_owner;";
 
     private const string SessionViewsTakenAway =
         "alter table account.auth_code drop column view_hash; "
@@ -2096,13 +2148,17 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingSessionViews,
                 ApplyingOperatorIap,
                 ApplyingRawUploads,
+                ApplyingDevices,
                 .. RawPoliciesTaken,
                 .. RawTeamGrantsTaken,
                 .. MarkColumnsGiven,
+                .. DeviceSignInGrantsTaken,
+                .. DeviceGuardGrantsTaken,
                 RawSupportGrantTaken,
                 .. OperatorAccountsTaken[2..].Where(line => line != MasterReadsSupportList),
+                .. DeviceStatsTaken,
                 .. RawStatsTaken,
-                "The policy script made 98 change(s).",
+                "The policy script made 153 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -2645,6 +2701,7 @@ public sealed class PolicyTests(TestCluster cluster)
         ["team.membership"] = ["guardian_consent_at", "guardian_consent_by"],
         ["team.person"] = ["support_person_id"],
         ["team.team"] = ["raw_upload_lock"],
+        ["team.raw_file"] = ["device_id"],
         ["account.credential"] = ["label"],
         ["account.webauthn_ceremony"] = ["user_id"],
         ["operator.team"] = ["deleted_at", "purge_after", "deleted_by"],
@@ -2957,7 +3014,7 @@ public sealed class PolicyTests(TestCluster cluster)
             [
                 $"the function guard.team_id is as written: {Function.All.Single(function => function.Name == "team_id").Create}",
                 "each role runs the functions of guard_owner's that name it: grant execute on function guard.team_id() to team_role",
-                .. new[] { "audit_outbox", "invitation", "membership", "person", "raw_file", "team" }.Select(table =>
+                .. new[] { "audit_outbox", "device", "device_upload", "invitation", "membership", "person", "raw_file", "team" }.Select(table =>
                     $"every team table has the policy team_p, as written: create policy team_p on team.{table} for all to team_role "
                     + "using (team_id = (select guard.team_id())) with check (team_id = (select guard.team_id()))"
                 ),
@@ -3047,7 +3104,7 @@ public sealed class PolicyTests(TestCluster cluster)
             [
                 $"the function guard.support_team_id is as written: {Function.All.Single(function => function.Name == "support_team_id").Create}",
                 "each role runs the functions of guard_owner's that name it: grant execute on function guard.support_team_id() to support_role",
-                .. new[] { "audit_outbox", "invitation", "membership", "person", "raw_file", "team" }.Select(table =>
+                .. new[] { "audit_outbox", "device", "device_upload", "invitation", "membership", "person", "raw_file", "team" }.Select(table =>
                     $"every team table has the policy support_p, as written: create policy support_p on team.{table} for select to support_role "
                     + "using (team_id = (select guard.support_team_id()))"
                 ),
@@ -3151,7 +3208,7 @@ public sealed class PolicyTests(TestCluster cluster)
             async connection =>
             {
                 var counts = new List<(string Table, string Seen)>();
-                foreach (var table in tables)
+                foreach (var table in tables.Where(table => table != "device"))
                 {
                     var seen = await connection.ScalarAsync<string>(string.Format(Counted, table), Cancel, ("a", a.Team));
                     counts.Add((table, seen));
@@ -3176,10 +3233,13 @@ public sealed class PolicyTests(TestCluster cluster)
             }
         }
 
+        var noDevice = await Assert.ThrowsAsync<PostgresException>(() => World.AsServerAsync(
+            cluster, a.Hash, connection => connection.ScalarAsync<string>(string.Format(Counted, "device"), Cancel, ("a", a.Team)), Cancel));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, noDevice.SqlState);
         await using var readers = cluster.As(TestCluster.Reader, errorDetail: true);
         await using var reader = await readers.OpenConnectionAsync(Cancel);
         await World.EnterAsReaderAsync(reader, a.Team, Cancel);
-        foreach (var table in tables)
+        foreach (var table in tables.Where(table => table is not ("device" or "device_upload")))
         {
             var own = table == "audit_outbox" ? 3 : 1;
             var seen = await World.AsReaderAsync(
@@ -3188,6 +3248,12 @@ public sealed class PolicyTests(TestCluster cluster)
                 Cancel
             );
             Assert.Equal($"team.{table}: {own} own, 0 other", $"team.{table}: {seen}");
+        }
+        foreach (var table in new[] { "device", "device_upload" })
+        {
+            var denied = await Assert.ThrowsAsync<PostgresException>(() => World.AsReaderAsync(
+                reader, connection => connection.ScalarAsync<string>(string.Format(Counted, table), Cancel, ("a", a.Team)), Cancel));
+            Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, denied.SqlState);
         }
     }
 

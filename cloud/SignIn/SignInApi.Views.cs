@@ -21,7 +21,7 @@ public static partial class SignInApi
     /// <summary>Read-only audit data for a redeemed browser view.</summary>
     public const string AuditViewPath = ApiRoutes.PagesPrefix + AuditViewRoute;
 
-    private static void MapViews(RouteGroupBuilder api, SignInDatabase signIn, ILogger logger)
+    private static void MapViews(RouteGroupBuilder api, SignInDatabase signIn, ILogger logger, bool devicesEnabled)
     {
         api.MapPost(
             AccountViewRoute,
@@ -55,7 +55,7 @@ public static partial class SignInApi
                     "view team",
                     logger,
                     (_, view, binding) => signIn.ReadTeamViewAsync(view, binding, cancel),
-                    TeamViewAnswered,
+                    view => TeamViewAnswered(view, devicesEnabled),
                     cancel
                 )
         );
@@ -112,7 +112,7 @@ public static partial class SignInApi
 
     private static TeamAnswer TeamOf(TeamOfAccount team) => new(team.Id, team.Name, team.Role);
 
-    private static IResult TeamViewAnswered(TeamView view)
+    private static IResult TeamViewAnswered(TeamView view, bool devicesEnabled)
     {
         var team = TeamOf(view.Team);
         return view.Page switch
@@ -125,12 +125,13 @@ public static partial class SignInApi
                     [.. whole.Members.Select(MemberAnswer.Of)],
                     [.. whole.Invitations.Select(InvitationAnswer.Of)],
                     [.. whole.People.Select(each => new PersonAnswer(each.Person, each.Name))],
-                    [.. whole.SupportPeople.Select(each => new SupportPersonAnswer(each.Id, each.Name))]
+                    [.. whole.SupportPeople.Select(each => new SupportPersonAnswer(each.Id, each.Name))],
+                    devicesEnabled
                 ),
                 SignInJson.Strict.TeamViewAnswer
             ),
             MembersPage.OwnInvitations own => Results.Json(
-                new EngineerViewAnswer(view.Account, team, own.Role, own.Scoped, [.. own.Invitations.Select(InvitationAnswer.Of)]),
+                new EngineerViewAnswer(view.Account, team, own.Role, own.Scoped, [.. own.Invitations.Select(InvitationAnswer.Of)], devicesEnabled && !own.Scoped),
                 SignInJson.Strict.EngineerViewAnswer
             ),
             _ => throw new InvalidOperationException("No answer for this Team view."),
@@ -158,10 +159,12 @@ internal sealed record TeamViewAnswer(
     MemberAnswer[] Members,
     InvitationAnswer[] Invitations,
     PersonAnswer[] People,
-    SupportPersonAnswer[] SupportPeople
+    SupportPersonAnswer[] SupportPeople,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DevicesEnabled
 );
 
-internal sealed record EngineerViewAnswer(Guid Account, TeamAnswer Team, string Role, bool Scoped, InvitationAnswer[] Invitations);
+internal sealed record EngineerViewAnswer(Guid Account, TeamAnswer Team, string Role, bool Scoped, InvitationAnswer[] Invitations,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DevicesEnabled);
 
 [JsonSerializable(typeof(ViewRequest))]
 [JsonSerializable(typeof(AuditViewRequest))]

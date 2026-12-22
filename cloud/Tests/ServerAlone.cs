@@ -148,6 +148,9 @@ internal sealed record TwoTeams(
 
     public Guid Upload { get; } = Guid.CreateVersion7();
     public Guid ExpiredUpload { get; } = Guid.CreateVersion7();
+    public Guid Device { get; } = Guid.CreateVersion7();
+    public Guid DeviceUpload { get; } = Guid.CreateVersion7();
+    public static string DeviceUploadHash => new('c', 64);
     public static string RawHash => new('a', 64);
     public static string ExpiredHash => new('b', 64);
 
@@ -228,6 +231,10 @@ internal sealed record TwoTeams(
                     (@team, @ownerMembership, @ownerPerson, @owner, 'owner'),
                     (@team, @firstMembership, @firstPerson, @first, 'driver'),
                     (@team, @secondMembership, @secondPerson, @second, 'viewer');
+                insert into team.device (team_id, id, membership_id, name, token_hash, created_at, last_seen_at)
+                values (@team, @device, @ownerMembership, 'Uploader of ' || @name, @deviceHash, @when, @when);
+                insert into team.device_upload (team_id, id, device_id, sha256, size, name, modified_ms, created_at, expires_at, state)
+                values (@team, @deviceUpload, @device, @deviceUploadHash, 25, @name || '-device.xrk', 0, @when, @when + interval '24 hours', 'uploading');
                 insert into team.membership (team_id, id, person_id, user_id, role, created_at, support_reason, by_operator, ends_at)
                 values (@team, @supportMembership, @supportEndedPerson, @supportAccount, 'viewer', @when - interval '2 days',
                     'Looking at ' || @name || '''s lap times', true, @when - interval '1 day');
@@ -262,6 +269,10 @@ internal sealed record TwoTeams(
                 ("team", side.Team),
                 ("upload", Upload),
                 ("expiredUpload", ExpiredUpload),
+                ("device", Device),
+                ("deviceHash", side.SignInHash),
+                ("deviceUpload", DeviceUpload),
+                ("deviceUploadHash", DeviceUploadHash),
                 ("rawHash", RawHash),
                 ("expiredHash", ExpiredHash),
                 ("name", side.Name),

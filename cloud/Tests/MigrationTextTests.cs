@@ -178,6 +178,15 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
             values ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000fa', repeat('a', 64), 512, 'session.xrk',
                 '00000000-0000-7000-8000-0000000000b1', '2026-01-12 00:00+00', '2026-01-13 00:00+00', 'uploading');
             """,
+        [16] = """
+            insert into team.device (team_id, id, membership_id, token_hash, name)
+            values ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000fb',
+                '00000000-0000-7000-8000-0000000000c1', decode(repeat('a0', 32), 'hex'), 'Seeded helper');
+            insert into team.device_upload (team_id, id, device_id, sha256, size, name, modified_ms, created_at, expires_at, state)
+            values ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000fc',
+                '00000000-0000-7000-8000-0000000000fb', repeat('b', 64), 512, 'device.xrk', 123,
+                '2026-01-12 00:00+00', '2026-01-13 00:00+00', 'uploading');
+            """,
     };
 
     // What the gate makes, as the server's superuser, before a file runs, and takes away after: a record of what

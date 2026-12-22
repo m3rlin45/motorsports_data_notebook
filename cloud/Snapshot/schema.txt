@@ -359,6 +359,45 @@ team.audit_outbox
   constraint audit_outbox_pkey PRIMARY KEY (team_id, id)
   constraint audit_outbox_team_id_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
 
+team.device
+  column team_id uuid not null
+  column id uuid not null
+  column membership_id uuid not null
+  column token_hash bytea not null
+  column name text not null
+  column created_at timestamp with time zone not null default now()
+  column last_seen_at timestamp with time zone not null default now()
+  column revoked_at timestamp with time zone
+  constraint device_hash_key UNIQUE (team_id, token_hash)
+  constraint device_hash_shape CHECK ((octet_length(token_hash) = 32))
+  constraint device_membership_fkey FOREIGN KEY (team_id, membership_id) REFERENCES team.membership(team_id, id) ON DELETE CASCADE
+  constraint device_name_shape CHECK (((length(name) >= 1) AND (length(name) <= 100)))
+  constraint device_pkey PRIMARY KEY (team_id, id)
+  constraint device_team_id_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
+  CREATE INDEX device_hash_idx ON team.device USING btree (token_hash)
+  CREATE INDEX device_membership_idx ON team.device USING btree (team_id, membership_id)
+
+team.device_upload
+  column team_id uuid not null
+  column id uuid not null
+  column device_id uuid not null
+  column sha256 text not null
+  column size bigint not null
+  column name text not null
+  column modified_ms bigint not null
+  column created_at timestamp with time zone not null
+  column expires_at timestamp with time zone not null
+  column state text not null
+  column session_url text
+  constraint device_upload_expiry CHECK ((expires_at = (created_at + '24:00:00'::interval)))
+  constraint device_upload_hash_shape CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text))
+  constraint device_upload_name_shape CHECK (((length(name) >= 1) AND (length(name) <= 255)))
+  constraint device_upload_pkey PRIMARY KEY (team_id, id)
+  constraint device_upload_positive_size CHECK ((size > 0))
+  constraint device_upload_state_shape CHECK (((state = ANY (ARRAY['uploading'::text, 'closed'::text])) OR ((state = 'stored'::text) AND (session_url IS NULL))))
+  constraint device_upload_team_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
+  CREATE UNIQUE INDEX device_upload_active_key ON team.device_upload USING btree (team_id, device_id, sha256) WHERE (state <> 'closed'::text)
+
 team.invitation
   column team_id uuid not null
   column id uuid not null default uuidv7()
@@ -437,6 +476,7 @@ team.raw_file
   column state text not null
   column session_url text
   column stored_at timestamp with time zone
+  column device_id uuid
   constraint raw_file_expiry CHECK ((expires_at = (created_at + '24:00:00'::interval)))
   constraint raw_file_hash_shape CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text))
   constraint raw_file_name_shape CHECK (((length(name) >= 1) AND (length(name) <= 255)))

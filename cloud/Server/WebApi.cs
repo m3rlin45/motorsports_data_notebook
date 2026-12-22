@@ -76,10 +76,10 @@ public static partial class WebApi
         app.UseApiChecks(deployment.WebOrigin);
 
         var api = app.MapPagesGroup();
-        var uploads = app.Services.GetService<IUploadStorage>();
+        var uploads = deployment == Deployment.Staging ? app.Services.GetService<IUploadStorage>() : null;
         if (uploads is not null)
         {
-            MapUploads(api, teams, uploads, logger);
+            MapUploads(api, teams, new DeviceDatabase(database), uploads, logger);
         }
 
         // Where signing in goes: a page cannot know the sign-in host from its own address.
