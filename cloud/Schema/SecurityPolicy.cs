@@ -111,6 +111,9 @@ public static class SecurityPolicy
         Ordinary(Operator, "operator_session", "INSERT", ["id", "operator_id", "token_hash", "created_at", "expires_at", "ended_at", "is_iap"]),
         Ordinary(Operator, "operator_session", "UPDATE", ["ended_at"]),
         Ordinary(Operator, "operator_session", "DELETE", []),
+        // Internal outbox bookkeeping has no further recovery event.
+        Ordinary(Operator, "security_ledger", "INSERT", ["transaction_id", "kind", "account_id", "team_id", "target_id", "role", "prior_role", "state"]),
+        Ordinary(Operator, "security_ledger", "UPDATE", ["copied_at", "protected_at"]),
         Ordinary(Operator, "support_entry", "INSERT", ["id", "team_id", "reason", "login", "entered_at", "ends_at"]),
         Ordinary(Operator, "support_entry", "DELETE", []),
         Critical(Operator, "support_person", "INSERT", ["id", "user_id", "name", "added_at", "removed_at"], "support-person-created", Credential),

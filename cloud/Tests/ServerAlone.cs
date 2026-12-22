@@ -652,6 +652,7 @@ internal static class ServerAlone
         for (var run = 0; run < sample.Runs; run++)
         {
             await world.PlantAsync(superuser, tables, cancel);
+            await sample.PrepareAsync(senders, run);
             var before = await tables.RowsAsync(superuser, cancel);
             Answered answer;
             try

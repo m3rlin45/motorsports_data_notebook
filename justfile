@@ -261,6 +261,7 @@ cloud-recovery-e2e:
     export INFERNO_TEST_POSTGRES
     filter='FullyQualifiedName~.SecurityPolicyTests.'
     filter+='|FullyQualifiedName~.StatementCheckTests.'
+    filter+='|FullyQualifiedName~.SecurityCaptureTests.'
     (cd cloud && dotnet test Tests --filter "$filter" -- RunConfiguration.TreatNoTestsAsError=true)
 
 # The committed snapshot of the schema and of the statements (cloud/Snapshot; #443 K10.4, K10.5), written

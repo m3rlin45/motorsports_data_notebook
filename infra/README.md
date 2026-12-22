@@ -207,6 +207,12 @@ withdrawn to check which columns the statement can change. A missing or incorrec
 classification fails CI. Run `just cloud-snapshot` and review the classifications
 in `cloud/Snapshot/statements.txt` together with the SQL.
 
+[SecurityCapture](../cloud/Schema/SecurityCapture.cs) generates the ledger triggers
+from the critical entries in this policy. For updates, it compares the old and new
+values of the listed columns and applies any additional transition condition.
+When adding a critical write, specify the event's IDs and categorical fields and
+extend the PostgreSQL capture test to exercise the transition.
+
 ### The additive gate
 
 `cloud/deploy/github/additive.sh` compares the schema snapshot against the PR base and latest
@@ -586,9 +592,13 @@ The pinned record holds the browser and Hosting measurements.
 
 ## The ledger
 
-`<project>-ledger` in Tokyo holds deletion IDs and times for replay after restoring a
-database backup. The replay writer and separate vault replica are still pending (#435).
-OpenTofu provisions the bucket behind the switch with IAM-only access and no writer.
+`<project>-ledger` in Tokyo records committed security changes for replay (#435 C3).
+Migration 0018 captures account deletion, credential removal (including recovery), address
+changes, membership removal, role and ownership changes, support list changes and team
+status transitions. Grants, invitation changes and ended operator outcome rows are also
+captured. Triggers write the immutable event fields to `operator.security_ledger` in the
+same transaction as the change, independently of whether storage can be reached. An action
+attempt in the operator log and its committed security changes are separate records.
 
 Objects are retained for 365 days, deleted by lifecycle at age 366 days and recoverable
 during the seven-day soft-delete window. Retention must outlast every restorable database
@@ -1048,7 +1058,9 @@ a separate temporary PostgreSQL cluster on loopback, using port 54528 by default
 Set `INFERNO_TEST_POSTGRES_PORT` to choose a free port. The recipe overrides an
 inherited test database connection and removes the temporary cluster on exit.
 It checks the classification of application writes against the security policy
-and the actual database grants. The same checks run in Build Cloud Server on
+and the actual database grants. It also verifies that PostgreSQL triggers capture
+each declared security event and ignore ordinary writes and unchanged values.
+The same checks run in Build Cloud Server on
 PRs and on master. No cloud credentials or staging resources are needed.
 
 ## Independent production recovery vault
