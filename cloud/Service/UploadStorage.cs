@@ -174,7 +174,7 @@ public sealed partial class UploadStorage : IUploadStorage, IRawCleanupStorage
             Content = new ByteArrayContent([]),
         };
         using var response = await SendAsync(request, cancel);
-        if ((int)response.StatusCode is not (499 or 404 or 410))
+        if ((int)response.StatusCode is not (200 or 499 or 404 or 410))
         {
             throw new UploadStorageFailed($"Storage answered {(int)response.StatusCode} to cancellation.");
         }

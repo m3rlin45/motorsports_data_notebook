@@ -73,3 +73,42 @@ def test_parse_since_returns_date_or_none() -> None:
     assert _parse_since("2026-04-01") == date(2026, 4, 1)
     with pytest.raises(ValueError):
         _parse_since("not-a-date")
+
+
+def test_query_reads_current_archive_and_samples(tmp_path, capsys) -> None:
+    import pandas as pd
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from tests._timeseries_fixture import write_session_timeseries
+
+    write_session_timeseries(
+        tmp_path, "s1", pd.DataFrame({"t_session_s": [0.0, 1.0], "speed_ms": [10.0, 20.0]})
+    )
+    archive = tmp_path / "telemetry" / "laps.parquet"
+    laps = pq.read_table(archive)
+    pq.write_table(
+        laps.set_column(
+            laps.schema.get_field_index("end_ms"), "end_ms", pa.array([500], pa.int64())
+        ),
+        archive,
+    )
+    parser = build_parser()
+    args = parser.parse_args(
+        ["query", "--dataset-root", str(tmp_path), "SELECT count(*) AS n FROM recordings"]
+    )
+    assert args.func(args) == 0 and capsys.readouterr().out.split() == ["n", "1"]
+    args = parser.parse_args(
+        [
+            "query",
+            "--dataset-root",
+            str(tmp_path),
+            "SELECT sum(value) AS total FROM lap_samples",
+            "--channels",
+            "speed_ms",
+            "--session",
+            "s1",
+            "--raw",
+        ]
+    )
+    assert args.func(args) == 0 and capsys.readouterr().out.split() == ["total", "10.0"]

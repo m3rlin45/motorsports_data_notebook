@@ -146,7 +146,9 @@ def simulated_smoothing(
         path = Path(cars_dir) / f"{car_name.replace(' ', '_')}.json"
         if not path.exists():
             continue
-        model = cm.CarModel.load(path)
+        model = cm.load_saved_car(root, path)
+        if model is None:
+            continue
         try:
             share = ho.share_for(car_name, shares)
         except KeyError:
@@ -313,7 +315,7 @@ def check_heat_chain(
     rep.notes.append(
         f"{len(own)} laps in {own.groupby(['session_id', 'stint_id']).ngroups} stints that "
         f"production fits; {len(scored)} have a heat from both sides. The chain is given the "
-        "samples production bins (`kinematics.load_kinematics`, moving, outside discarded "
+        "samples production bins (`Telemetry.alignment`, moving, outside discarded "
         "windows) and production's fitted shares."
     )
 

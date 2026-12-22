@@ -77,6 +77,7 @@ public sealed class UploadStorageTests
     }
 
     [Theory]
+    [InlineData(200)]
     [InlineData(499)]
     [InlineData(404)]
     [InlineData(410)]

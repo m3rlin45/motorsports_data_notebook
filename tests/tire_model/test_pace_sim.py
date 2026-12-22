@@ -12,7 +12,7 @@ import pytest
 
 from motorsports_data_notebook.tire_model import heat_frame
 from motorsports_data_notebook.tire_model.heat_input import CarFacts, ShareParams
-from tests._timeseries_fixture import write_session_timeseries
+from tests._timeseries_fixture import write_session_timeseries, empty_telemetry
 from motorsports_data_notebook.tire_model.pace_sim import (
     CORNERS,
     GRID_FACTORS,
@@ -169,7 +169,7 @@ class TestBuildPaceModel:
         )
 
     def test_no_timeseries(self, tmp_path: Path) -> None:
-        (tmp_path / "timeseries").mkdir()
+        empty_telemetry(tmp_path)
         assert build_pace_model(tmp_path, _laps_meta("s0", [60.0] * 8), {"ToyCar": _share()}) == {}
         assert load_lap_samples(tmp_path) == {}
 

@@ -10,9 +10,11 @@ import pytest
 from motorsports_data_notebook.tire_model import heat_frame as hf
 from motorsports_data_notebook.tire_model.lapsim import car as cm
 from motorsports_data_notebook.tire_model.lapsim import fold_tracks as ft
+from motorsports_data_notebook.tire_model.lapsim import frame as frm
 from motorsports_data_notebook.tire_model.lapsim import geometry as geo
 from motorsports_data_notebook.tire_model.lapsim import pressure_gate as pg
 from motorsports_data_notebook.tire_model.lapsim import samples as smp
+from motorsports_data_notebook.tire_model.lapsim import track as trk
 from motorsports_data_notebook.tire_model.lapsim.tyres_frame import track_identity
 
 from ._synthetic import LAYOUT_ID, write_dataset, write_model_json
@@ -155,6 +157,56 @@ def test_the_car_is_made_of_the_sessions_left(pair: tuple[Path, Path]) -> None:
     left_a = pg.without_sessions(sim_a.tables, {HELD}).throttle
     left_b = pg.without_sessions(sim_b.tables, {HELD}).throttle
     assert not left_a.reset_index(drop=True).equals(left_b.reset_index(drop=True))
+
+
+def test_fold_fits_cannot_read_held_out_samples_even_from_the_cache(tmp_path, monkeypatch):
+    root = _dataset(tmp_path / "dataset", False)
+    committed = smp.load_track(root, LAYOUT_ID, tracks_dir=root / "tracks")
+    sim = _sim(root, {LAYOUT_ID: committed})
+    held_rows = sim.index[sim.index["session_id"] == HELD]
+    lap_nums = held_rows["lap_num"].astype(int).tolist()
+    store = pg.SignalStore(root)
+    cached = store.get(HELD, LAYOUT_ID, held_rows)
+    assert cached is not None
+
+    def check_excluded():
+        reads = (
+            lambda: geo.load_session_geometry(root, HELD, LAYOUT_ID),
+            lambda: frm.load_inertial(root, HELD),
+            lambda: smp.session_signals(root, HELD, LAYOUT_ID),
+            lambda: trk.session_signature(root, HELD),
+            lambda: store.get(HELD, LAYOUT_ID, held_rows),
+            lambda: trk._session_laps(root, HELD, LAYOUT_ID, lap_nums, None),
+        )
+        for read in reads:
+            with pytest.raises(ValueError, match="outside this Telemetry selection"):
+                read()
+        assert geo.load_session_geometry(root, KEPT, LAYOUT_ID) is not None
+
+    build = trk.build_track_model
+    assemble = smp.assemble_tables
+
+    def checked_build(*args, **kwargs):
+        check_excluded()
+        return build(*args, **kwargs)
+
+    def checked_assemble(*args, **kwargs):
+        check_excluded()
+        return assemble(*args, **kwargs)
+
+    monkeypatch.setattr(trk, "build_track_model", checked_build)
+    monkeypatch.setattr(smp, "assemble_tables", checked_assemble)
+    with trk.keeping_traces({}):
+        # Both session-local caches have an entry before the training fit.
+        trk._session_laps(root, HELD, LAYOUT_ID, lap_nums, None)
+        own = _tracks(root)
+        assert own[LAYOUT_ID] is not None
+        fold = pg.fold_sim(sim, {HELD}, own, store)
+        assert KEPT in fold.tables.sessions["session_id"].values
+        assert HELD not in fold.tables.sessions["session_id"].values
+        # Scoring is outside the restricted fit.
+        assert store.get(HELD, LAYOUT_ID, held_rows) is cached
+        assert geo.load_session_geometry(root, HELD, LAYOUT_ID) is not None
 
 
 def test_a_strict_fold_reads_no_inferred_compound(

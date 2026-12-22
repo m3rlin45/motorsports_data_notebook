@@ -429,6 +429,7 @@ def check_track_holdout(
             )
             if folds_dir is not None:
                 stem = f"{layout}__without_{held_name.replace(' ', '-')}__rung{int(rung)}"
+                donor_model.meta["dataset_signature"] = geo._index_signature(root)
                 donor_model.save(Path(folds_dir) / f"{stem}.json")
                 (Path(folds_dir) / f"{stem}__speed.json").write_text(
                     json.dumps(

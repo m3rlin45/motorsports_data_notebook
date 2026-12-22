@@ -1,0 +1,318 @@
+from datetime import date
+import json
+from pathlib import Path
+from types import ModuleType
+
+import numpy as np
+import pyarrow as pa
+import pyarrow.compute as pc
+import pyarrow.parquet as pq
+import pytest
+import yaml
+
+from motorsports_data_notebook import profiles
+from motorsports_data_notebook.telemetry import (
+    DEFAULT,
+    FIXES,
+    RAW,
+    Corrections,
+    Telemetry,
+    hash_fold,
+)
+from motorsports_data_notebook.telemetry.reader import _fill
+from motorsports_data_notebook.tire_etl.dataset import timeseries_summary, write_timeseries
+from motorsports_data_notebook.tire_etl.kinematics import KinematicsVerdict, session_kinematics
+
+
+def _wide(sid, times, *, gps=False):
+    n = len(times)
+    if gps:
+        cols = {
+            "speed_ms": np.full(n, 10.0, np.float32),
+            "gps_lat_g": np.full(n, 0.5, np.float32),
+            "gps_long_g": np.full(n, -0.2, np.float32),
+            "gps_lat": np.linspace(35, 35.0001, n),
+            "gps_lon": np.linspace(140, 140.0001, n),
+        }
+    else:
+        cols = {
+            "gear": np.full(n, 2.0, np.float32),
+            "surf_temp_fl_ch1_c": np.resize([30.0, -40.0, 200.0, np.inf], n),
+        }
+    return pa.table(
+        {
+            "session_id": [sid] * n,
+            "timebase": ["gps" if gps else "controls"] * n,
+            "family": ["gps" if gps else "controls"] * n,
+            "t_session_s": np.asarray(times, dtype=np.float64),
+            "lap_num": np.ones(n, np.int16),
+            "stint_id": np.zeros(n, np.int16),
+            "sample_idx": np.arange(n, dtype=np.int32),
+            "t_lap_s": np.asarray(times, dtype=np.float32),
+            **cols,
+        }
+    )
+
+
+@pytest.fixture
+def dataset(tmp_path):
+    root = tmp_path / "telemetry"
+    root.mkdir()
+    registry = {
+        name: {"key": name, "units": "", "family": family, "interpolate": True}
+        for name, family in [
+            ("gear", "controls"),
+            ("surf_temp_fl_ch1_c", "surface"),
+            *[
+                (c, "gps")
+                for c in ("speed_ms", "lat_g", "long_g", "yaw_rate_dps", "gps_lat", "gps_lon")
+            ],
+        ]
+    }
+    registry["new_channel"] = {"key": "native_new", "units": "", "interpolate": False}
+    (root / "channels.yaml").write_text(yaml.safe_dump(registry))
+    recordings, laps, verdicts, catalog = [], [], [], []
+    for sid, vehicle in [("a", "KK-SII"), ("b", "KK-F")]:
+        tb = pa.concat_tables(
+            [_wide(sid, np.arange(0, 3, 0.05), gps=True), _wide(sid, [0.0, 0.5, 0.5, 2.0])],
+            promote_options="permissive",
+        )
+        partition = "2025-01"
+        base = tmp_path / "timeseries" / partition / f"{sid}.parquet"
+        write_timeseries(tb, base, summary=timeseries_summary(tb))
+        sup = _wide(sid, [3.0, 3.50025])
+        write_timeseries(
+            sup, root / "supplements" / f"{sid}.parquet", summary=timeseries_summary(sup)
+        )
+        recordings.append(
+            {
+                "recording_id": sid,
+                "session_id": sid,
+                "vehicle": vehicle,
+                "car": vehicle,
+                "date": date(2025, 1, 1),
+                "offset_ms": 0,
+                "layout_id": "test",
+            }
+        )
+        laps.append(
+            {
+                "session_id": sid,
+                "lap_num": 1,
+                "stint_id": 0,
+                "lap_type": "full",
+                "start_ms": 0,
+                "end_ms": 3000,
+            }
+        )
+        v = KinematicsVerdict(
+            accel_source="gps_channel", gyro_source="gps_position", window_s=1, windows="GDG"
+        ).to_json()
+        verdicts.append(
+            {
+                "session_id": sid,
+                "partition": partition,
+                "verdict": json.dumps(v),
+                "outside_windows": json.dumps(v),
+            }
+        )
+        catalog.append(
+            {
+                "recording_id": sid,
+                "session_id": sid,
+                "channel": "native_new",
+                "key": "native_new",
+                "interpolate": None,
+            }
+        )
+    for name, rows in [
+        ("recordings", recordings),
+        ("laps", laps),
+        ("verdicts", verdicts),
+        ("catalog", catalog),
+    ]:
+        pq.write_table(pa.Table.from_pylist(rows), root / f"{name}.parquet")
+    return tmp_path
+
+
+def test_raw_samples_and_lap_boundaries(dataset):
+    tel = Telemetry(dataset).only(["a"])
+    raw = tel.using(RAW).samples(["gear", "surf_temp_fl_ch1_c"])
+    gear = raw.filter(pc.equal(raw["channel"], "gear"))
+    assert gear["t_ms"].to_pylist() == [0, 500, 500, 2000, 3000, 3500.25]
+    assert len(tel.in_laps(gear)) == 4
+    assert raw["fix"].null_count == len(raw)
+    surf = tel.samples(["surf_temp_fl_ch1_c"])
+    assert np.isnan(surf["value"].to_numpy()[1:4]).all()
+    assert surf["fix"].to_pylist()[1:3] == ["infrared_range", "infrared_range"]
+    with pytest.raises(ValueError, match="selection"):
+        tel.only(["b"])
+    with pytest.raises(ValueError, match="selection"):
+        tel.in_laps(Telemetry(dataset).only(["b"]).samples(["gear"]))
+    with pytest.raises(ValueError, match="RAW"):
+        tel.using(RAW).frame(["gear"], tel.laps)
+    old = tel.fingerprint()
+    path = dataset / "telemetry/laps.parquet"
+    laps = pq.read_table(path)
+    laps = laps.set_column(laps.schema.get_field_index("end_ms"), "end_ms", pa.array([4000, 3000]))
+    pq.write_table(laps, path)
+    reopened = Telemetry.open(dataset).only(["a"])
+    assert len(reopened.in_laps(gear)) == 6
+    assert old != reopened.fingerprint()
+    (dataset / "telemetry/supplements/a.parquet").unlink()
+    with pytest.raises(FileNotFoundError, match="supplement"):
+        reopened.samples(["gear"])
+
+
+def test_motion_matches_legacy_and_blank_spans(dataset):
+    tel = Telemetry(dataset).only(["a"])
+    src = pq.read_table(dataset / "timeseries/2025-01/a.parquet")
+    verdict = KinematicsVerdict.from_json(json.loads(tel.verdicts["verdict"][0].as_py()))
+    expected = session_kinematics(src, verdict)
+    actual = tel.alignment("a", include_supplements=False)
+    assert actual is not None and expected is not None
+    for name in ("t_session_s", "speed_ms", "lat_g", "long_g", "yaw_rate_dps"):
+        np.testing.assert_allclose(
+            actual[name].to_numpy(), expected[name].to_numpy(), equal_nan=True
+        )
+    assert actual["lat_source"].to_pylist() == expected["lat_source"].to_pylist()
+    frame = tel.frame(["long_g", "gear"], tel.laps)
+    assert np.isnan(
+        frame["long_g"].to_numpy()[
+            (frame["t_ms"].to_numpy() >= 1000) & (frame["t_ms"].to_numpy() < 2000)
+        ]
+    ).all()
+    assert np.all(frame["gear"].to_numpy() == 2)
+    assert np.isnan(
+        _fill(np.array([0.5, 1.5]), np.array([0, 1, 2]), np.array([0, np.nan, 2]), None, True)
+    ).all()
+
+
+def _brake_zero(samples, context):
+    changed = pc.equal(samples["channel"], "gear")
+    return samples.set_column(3, "value", pc.if_else(changed, 3.0, samples["value"])).set_column(
+        4, "fix", pc.if_else(changed, "brake_zero", samples["fix"])
+    )
+
+
+def test_profile_order_and_fingerprint(dataset, monkeypatch):
+    vehicle = profiles.VehicleProfile(
+        "KK-SII", corrections={"fixes": ["brake_zero"], "hold": {"gear": 0.1}}
+    )
+    monkeypatch.setitem(FIXES, "brake_zero", _brake_zero)
+    monkeypatch.setattr(profiles, "load_profile_definitions", lambda: {"kk_s2": vehicle})
+    tel = Telemetry(dataset)
+    assert tel.fingerprint() == Telemetry(dataset).fingerprint()
+    assert tel.only(["a"]).fingerprint() != tel.only(["b"]).fingerprint()
+    gear = tel.only(["a"]).samples(["gear"])
+    assert set(gear["value"].to_pylist()) == {3.0}
+    assert set(gear["fix"].to_pylist()) == {"brake_zero"}
+    assert set(tel.only(["b"]).samples(["gear"])["value"].to_pylist()) == {2.0}
+    assert np.isnan(tel.only(["a"]).aligned("a", ["gear"], np.array([0.25]))["gear"][0].as_py())
+    corrected = tel.using(DEFAULT.extend(hold={"g*": 1.0}))
+    assert corrected.only(["a"]).aligned("a", ["gear"], np.array([0.25]))["gear"][0].as_py() == 3.0
+    assert corrected.fingerprint() != tel.fingerprint()
+    vehicle.corrections["fixes"] = ["unknown"]
+    with pytest.raises(ValueError, match="Unknown vehicle fix"):
+        Telemetry(dataset)
+
+
+def test_added_channel_and_folds(dataset):
+    tel = Telemetry(dataset).only(["a"])
+    with pytest.raises(FileNotFoundError, match="just telemetry-add new_channel"):
+        tel.samples(["new_channel"])
+    path = dataset / "telemetry/channels/new_channel/a.parquet"
+    path.parent.mkdir(parents=True)
+    pq.write_table(pa.table({"t_ms": [0, 100], "value": [3.0, 4.0]}), path)
+    assert tel.samples(["new_channel"])["value"].to_pylist() == [3.0, 4.0]
+    filled = tel.aligned("a", ["new_channel"], np.array([0.0, 0.05, 0.1]))
+    np.testing.assert_equal(filled["new_channel"].to_numpy(), [3, np.nan, 4])
+    days = [date(2025, 1, 1), "2025-01-01 12:00", date(2025, 1, 2)]
+    folds = hash_fold(days)
+    assert folds[0] == folds[1]
+    np.testing.assert_array_equal(hash_fold(days[1:]), folds[1:])
+
+
+def test_fix_channel_dependencies_use_previous_corrections(dataset):
+    def needs_motion(samples, context):
+        speed = samples.filter(pc.equal(samples["channel"], "speed_ms"))
+        if len(speed) and speed["fix"].null_count == 0:
+            return _brake_zero(samples, context)
+        return samples
+
+    needs_motion.channels = ("speed_ms",)
+    tel = Telemetry(dataset).only(["a"]).using(DEFAULT.extend(fixes=[needs_motion]))
+    gear = tel.samples(["gear"])
+    assert gear["value"].to_pylist() == [3.0] * len(gear)
+    assert set(gear["fix"].to_pylist()) == {"brake_zero"}
+    old = tel.fingerprint()
+    needs_motion.channels = ("long_g",)
+    assert tel.fingerprint() != old
+    needs_motion.channels = ("missing_channel",)
+    with pytest.raises(ValueError, match="Unregistered channel missing_channel"):
+        tel.samples(["gear"])
+    needs_motion.channels = ("new_channel",)
+    with pytest.raises(FileNotFoundError, match="just telemetry-add new_channel"):
+        tel.samples(["gear"])
+
+
+def test_fingerprint_tracks_module_qualified_collaborators(dataset, monkeypatch):
+    helper = ModuleType("brake_calibration")
+
+    def original(samples, context):
+        return samples
+
+    helper.calibrate = original
+
+    def corrected(samples, context):
+        return helper.calibrate(samples, context)
+
+    tel = Telemetry(dataset).only(["a"]).using(DEFAULT.extend(fixes=[corrected]))
+    fingerprint = tel.fingerprint()
+    assert tel.samples(["gear"])["value"].to_pylist() == [2.0] * 6
+    monkeypatch.setattr(helper, "calibrate", _brake_zero)
+    assert tel.fingerprint() != fingerprint
+    assert tel.samples(["gear"])["value"].to_pylist() == [3.0] * 6
+    assert tel.fingerprint() == tel.fingerprint()
+
+
+def test_frame_masks_gps_speed_gap_without_changing_alignment(dataset):
+    sid = "a"
+    t = np.arange(0, 3, 0.05)
+    gps = _wide(sid, t[(t < 0.6) | (t >= 2.1)], gps=True)
+    n = len(t)
+    imu = pa.table(
+        {
+            "session_id": [sid] * n,
+            "timebase": ["accel"] * n,
+            "family": ["accel"] * n,
+            "t_session_s": t,
+            "lat_g": np.full(n, 0.5, np.float32),
+            "long_g": np.full(n, -0.2, np.float32),
+        }
+    )
+    raw = pa.concat_tables([gps, imu], promote_options="permissive")
+    base = dataset / "timeseries/2025-01/a.parquet"
+    write_timeseries(raw, base, summary=timeseries_summary(raw))
+    verdict_path = dataset / "telemetry/verdicts.parquet"
+    verdicts = pq.read_table(verdict_path)
+    verdict = KinematicsVerdict(accel_source="imu", gyro_source="none")
+    updated = pc.if_else(
+        pc.equal(verdicts["session_id"], sid), json.dumps(verdict.to_json()), verdicts["verdict"]
+    )
+    pq.write_table(
+        verdicts.set_column(verdicts.schema.get_field_index("verdict"), "verdict", updated),
+        verdict_path,
+    )
+    tel = Telemetry(dataset).only([sid])
+    alignment = tel.alignment(sid, include_supplements=False)
+    legacy = session_kinematics(raw, verdict)
+    np.testing.assert_array_equal(alignment["speed_ms"].to_numpy(), legacy["speed_ms"].to_numpy())
+    assert np.isfinite(alignment["speed_ms"].to_numpy()).all()
+    frame = tel.frame(["speed_ms", "long_g"], tel.laps)
+    clock = frame["t_ms"].to_numpy()
+    speed = frame["speed_ms"].to_numpy()
+    gap = (clock > 550) & (clock < 2100)
+    assert np.isnan(speed[gap]).all()
+    assert np.isfinite(speed[~gap]).all()
+    assert np.isfinite(frame["long_g"].to_numpy()[gap]).all()

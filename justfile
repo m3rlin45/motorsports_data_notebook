@@ -52,6 +52,9 @@ run-clean: clean run
 tire-etl *ARGS:
     uv run python -m motorsports_data_notebook.tire_etl.cli extract {{ARGS}}
 
+telemetry-add CHANNEL *ARGS:
+    uv run --extra tire-etl python -m motorsports_data_notebook.tire_etl.added_channels {{CHANNEL}} {{ARGS}}
+
 # One `claude -p` (Sonnet) call per track day over the run-notes .txt files
 # and the sessions' RaceStudio "Long Comment"s: matches notes to sessions,
 # extracts cold pressures / tire compound / track condition. Cached per day
@@ -84,8 +87,8 @@ tire-amedas *ARGS:
     uv run python -m motorsports_data_notebook.tire_etl.cli enrich-amedas {{ARGS}}
 
 # Ad-hoc SQL query over the dataset via DuckDB
-tire-query SQL:
-    uv run python -m motorsports_data_notebook.tire_etl.cli query "{{SQL}}"
+tire-query SQL *ARGS:
+    uv run python -m motorsports_data_notebook.tire_etl.cli query "{{SQL}}" {{ARGS}}
 
 # Run all phases in order (full refresh)
 tire-refresh: tire-etl tire-notes tire-weather tire-amedas

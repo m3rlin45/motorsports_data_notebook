@@ -367,6 +367,7 @@ async function storagePut(row, session, range, body) {
     }
     case 404:
     case 410:
+    case 499:
       // A lost final reply can leave a dead session. Let commit verify the bytes.
       return null;
     default: throw new UploadFailure("Storage could not complete the upload. Retry to resume.", retryForStatus(response.status));

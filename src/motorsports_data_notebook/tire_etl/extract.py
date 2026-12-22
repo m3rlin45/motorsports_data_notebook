@@ -19,7 +19,7 @@ import numpy as np
 import pyarrow as pa
 
 from .aggregates import compute_corner_aggregates, compute_lap_dynamics
-from .dataset import build_timeseries_table, narrowest_float, timeseries_summary
+from .dataset import build_timeseries_table, legacy_registry, narrowest_float, timeseries_summary
 from .discovery import SessionCandidate, parse_filename, scan_aim_tree
 from .kinematics import (
     KIN_ROW_COLUMNS,
@@ -40,56 +40,10 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 CORNERS = ("fl", "fr", "rl", "rr")
-CORNER_AIM_CODES = {"fl": "LF", "fr": "RF", "rl": "LR", "rr": "RR"}
-
-# Channel families stored at their native rate: profile key -> canonical
-# column, per family. The AIM names come from the profile's channel_names.
-FAMILY_KEYS: dict[str, dict[str, str]] = {
-    "gps": {
-        "gps_latitude": "gps_lat",
-        "gps_longitude": "gps_lon",
-        "gps_altitude": "gps_alt_m",
-        "gps_speed": "speed_ms",
-        "gps_lateral_g": "gps_lat_g",
-        "gps_inline_g": "gps_long_g",
-        "gps_yaw_rate": "gps_yaw_rate_dps",
-    },
-    "accel": {"imu_lateral_g": "lat_g", "imu_inline_g": "long_g", "vertical_g": "vert_g"},
-    "gyro": {
-        "yaw_rate": "yaw_rate_dps",
-        "pitch_rate": "pitch_rate_dps",
-        "roll_rate": "roll_rate_dps",
-    },
-    "tpms": {
-        **{f"tpms_press_{c}": f"tpms_press_{c}_bar" for c in CORNERS},
-        **{f"tpms_temp_{c}": f"tpms_temp_{c}_c" for c in CORNERS},
-    },
-    "surface": {
-        f"tire_temp_{c}_{i}": f"surf_temp_{c}_ch{i}_c" for c in CORNERS for i in range(1, 9)
-    },
-    # ``throttle_deg`` is the ECU's throttle angle where a car logs one (the
-    # KK-F's ``TA``, on every one of its files; its percentage channel exists
-    # on some only and is a different signal).
-    "controls": {
-        "throttle": "throttle_pct",
-        "throttle_angle": "throttle_deg",
-        "brake": "brake_bar",
-        "steering": "steer_deg",
-    },
-    # Wheel speeds stay in the logger's km/h (GPS speed is m/s).
-    "drivetrain": {
-        "rpm": "engine_rpm",
-        "gear": "gear",
-        **{f"wheel_speed_{c}": f"wheel_speed_{c}_kmh" for c in CORNERS},
-    },
-}
 # Position must keep the file's double precision: float32 quantises latitude
 # to ~0.5 m and longitude to ~1.5 m at 36°N / 139°E, which destroys the
 # curvature the IMU validation is referenced to.
 FLOAT64_CHANNELS = {"gps_lat", "gps_lon"}
-TIRE_PRESS_KEYS = [f"tpms_press_{c}" for c in CORNERS]
-TIRE_TEMP_KEYS = [f"tpms_temp_{c}" for c in CORNERS]
-SURF_TEMP_KEYS = {c: [f"tire_temp_{c}_{i}" for i in range(1, 9)] for c in CORNERS}
 
 
 @dataclass(frozen=True)
@@ -101,6 +55,7 @@ class ExtractResult:
     error_msg: str | None
     timebases: list[dict] | None = None  # per-timebase summary (dataset.timeseries_summary)
     kinematics: dict | None = None  # KinematicsVerdict.to_json()
+    log: Any = None  # loaded recording(s), used to preserve the omitted samples
 
 
 _ID_UNSAFE = re.compile(r"[^A-Za-z0-9.+-]+")
@@ -404,11 +359,10 @@ def _log_parts(log: Any) -> list[tuple[Any, int]]:
 def _wanted_channels(channel_names: dict[str, str]) -> dict[str, tuple[str, str]]:
     """``{aim_channel_name: (family, canonical_column)}`` for the profile."""
     out: dict[str, tuple[str, str]] = {}
-    for family, keys in FAMILY_KEYS.items():
-        for key, canonical in keys.items():
-            aim = channel_names.get(key)
-            if aim and aim not in out:
-                out[aim] = (family, canonical)
+    for canonical, spec in legacy_registry().items():
+        aim = channel_names.get(spec["key"])
+        if aim and aim not in out:
+            out[aim] = (spec["family"], canonical)
     return out
 
 
@@ -714,6 +668,7 @@ def extract_session(
             timeseries=pa.table({}),
             status="error",
             error_msg="no_ref_channel",
+            log=log,
         )
 
     lap_nums = [int(x) for x in laps_table.column("num").to_pylist()]
@@ -752,6 +707,7 @@ def extract_session(
             timeseries=pa.table({}),
             status="error",
             error_msg="no_samples",
+            log=log,
         )
 
     # Sensor verdict: validate the IMU against GPS on the fastest full lap,
@@ -816,6 +772,7 @@ def extract_session(
         error_msg=err,
         timebases=tb_summary,
         kinematics=verdict.to_json(),
+        log=log,
     )
 
 
@@ -1206,10 +1163,14 @@ def _extract_group(
     paths: list[Path],
     dataset_root: Path,
     overrides: Mapping[OverrideKey, FileOverride] | None = None,
-) -> dict[str, str]:
-    """Extract one file group (split on wall-clock gaps and layout, one
-    session per subgroup) and upsert the results; ``{path: status}``."""
+    *,
+    preserve_on_error: frozenset[Path] = frozenset(),
+    archived_without_laps: Mapping[str, frozenset[tuple[Path, str]]] | None = None,
+) -> tuple[dict[str, str], bool]:
+    """Extract a file group and return its statuses and whether it was imported."""
+    from .archive import update_import
     from .dataset import upsert_session
+    from .discovery import stem_key
 
     t0 = time.perf_counter()
     # Filename grouping can fuse two separate track sessions that AIM
@@ -1240,7 +1201,7 @@ def _extract_group(
             split = _split_on_layout(split, det_by_path)
             subgroups = [(sp, sl, so, [det_by_path[str(p)] for p in sp]) for sp, sl, so in split]
 
-    status_by_path: dict[str, str] = {}
+    results = []
     for sub_paths, sub_logs, sub_offsets, sub_dets in subgroups:
         result = extract_session(
             sub_paths,
@@ -1266,13 +1227,36 @@ def _extract_group(
                 time.perf_counter() - t0,
             )
 
+        if result.status == "error" and preserve_on_error.intersection(sub_paths):
+            sid = result.session_row["session_id"][0].as_py()
+            # A decoded session already stored entirely in its supplement can
+            # still have no valid laps. Reconcile its archive like any other
+            # decode, even though its status remains error.
+            members = (archived_without_laps or {}).get(sid)
+            if result.log is None or members != frozenset(stem_key(p) for p in sub_paths):
+                # A failed replacement can have a different session ID. Leave
+                # previous archives live, including other subgroups of a
+                # previously merged session.
+                logger.warning("Failed re-import of %s; retaining existing sessions", paths[0].name)
+                return {str(p): "error" for p in paths}, False
+        results.append((sub_paths, result))
+
+    status_by_path: dict[str, str] = {}
+    for sub_paths, result in results:
         car_overrides = {
             str(p): ov.car for p in sub_paths if (ov := override_for(overrides, p)) is not None
         }
-        upsert_session(dataset_root, result, all_xrk_paths=sub_paths, car_overrides=car_overrides)
+        preserve_samples = update_import(dataset_root, sub_paths, result)
+        upsert_session(
+            dataset_root,
+            result,
+            all_xrk_paths=sub_paths,
+            car_overrides=car_overrides,
+            preserve_samples=preserve_samples,
+        )
         for p in sub_paths:
             status_by_path[str(p)] = result.status
-    return status_by_path
+    return status_by_path, True
 
 
 def run_extract(
@@ -1285,34 +1269,44 @@ def run_extract(
     retry_errors: bool = False,
 ) -> dict[str, int]:
     """Extract all new sessions and upsert them into the dataset."""
+    from .archive import prune_archive, telemetry_root
     from .dataset import load_manifest, prune_orphan_sessions, remove_manifest_entries
     from .discovery import group_split_sessions, stem_key
 
     existing = load_manifest(dataset_root)
-    counts = {"scanned": 0, "skipped": 0, "extracted": 0, "errors": 0}
+    supplements = telemetry_root(dataset_root) / "supplements"
+    active_stems = {
+        stem_key(Path(p))
+        for p, entry in existing.items()
+        if entry.get("status") != "error"
+        or (supplements / f"{entry['session_id']}.parquet").exists()
+    }
+    sessions: dict[str, list[dict]] = {}
+    for entry in existing.values():
+        sessions.setdefault(entry["session_id"], []).append(entry)
+    archived_without_laps = {
+        sid: frozenset(stem_key(Path(entry["xrk_path"])) for entry in entries)
+        for sid, entries in sessions.items()
+        if all(entry.get("status") == "error" and entry.get("n_samples") == 0 for entry in entries)
+        and (supplements / f"{sid}.parquet").exists()
+    }
+    counts = {"scanned": 0, "skipped": 0, "extracted": 0, "errors": 0, "superseded": 0}
 
     overrides = load_overrides(dataset_root)
     candidates = scan_aim_tree(aim_root, since=since, only_car=only_car, overrides=overrides)
     scanned_by_stem = {stem_key(c.path): str(c.path) for c in candidates}
-    scanned_paths = set(scanned_by_stem.values())
-    superseded = [
-        old
-        for old in existing
-        if old not in scanned_paths and stem_key(Path(old)) in scanned_by_stem
-    ]
-    for old in superseded:
-        logger.info(
-            "manifest: %s superseded by %s",
-            Path(old).name,
-            Path(scanned_by_stem[stem_key(Path(old))]).name,
-        )
-        del existing[old]
-    counts["superseded"] = remove_manifest_entries(dataset_root, superseded)
+    superseded: dict[str, list[str]] = {}
+    for old in existing:
+        new = scanned_by_stem.get(stem_key(Path(old)))
+        if new is not None and new != old:
+            superseded.setdefault(new, []).append(old)
     groups = group_split_sessions(candidates)
     from . import EXTRACTOR_VERSION
 
     for group in groups:
         counts["scanned"] += len(group)
+        paths = [c.path for c in group]
+        replaced = [old for p in paths for old in superseded.get(str(p), [])]
         stats = [(c.path, c.path.stat()) for c in group]
         mtimes = [s.st_mtime_ns for _, s in stats]
         sizes = [s.st_size for _, s in stats]
@@ -1330,28 +1324,40 @@ def run_extract(
                 or prior.get("extractor_version") != EXTRACTOR_VERSION
                 or prior.get("car_override") != (override.car if override else None)
                 or (prior.get("status") == "error" and retry_errors)
+                or (
+                    prior.get("status") != "error"
+                    and not (supplements / f"{prior['session_id']}.parquet").exists()
+                )
             ):
                 all_clean = False
                 break
-        if all_clean and not force:
+        if all_clean and not force and not replaced:
             counts["skipped"] += len(group)
             continue
 
-        paths = [c.path for c in group]
-        status_by_path = _extract_group(paths, dataset_root, overrides)
+        preserve_on_error = frozenset(p for p in paths if stem_key(p) in active_stems)
+        status_by_path, imported = _extract_group(
+            paths,
+            dataset_root,
+            overrides,
+            preserve_on_error=preserve_on_error,
+            archived_without_laps=archived_without_laps,
+        )
         for p in paths:
             if status_by_path.get(str(p), "error") == "error":
                 counts["errors"] += 1
             else:
                 counts["extracted"] += 1
 
-        for cand, mtime_ns, size in zip(group, mtimes, sizes):
-            existing[str(cand.path)] = {
-                "xrk_mtime_ns": mtime_ns,
-                "file_size": size,
-                "extractor_version": EXTRACTOR_VERSION,
-                "status": status_by_path.get(str(cand.path), "error"),
-            }
+        if imported:
+            for old in replaced:
+                logger.info(
+                    "manifest: %s superseded by %s",
+                    Path(old).name,
+                    Path(scanned_by_stem[stem_key(Path(old))]).name,
+                )
+            counts["superseded"] += remove_manifest_entries(dataset_root, replaced)
     pruned = prune_orphan_sessions(dataset_root)
     counts["pruned_sessions"] = pruned["session_rows"]
+    prune_archive(dataset_root)
     return counts

@@ -1,0 +1,34 @@
+name: Telemetry
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled, unlabeled]
+
+permissions:
+  pull-requests: read
+
+jobs:
+  preserve-samples:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Allow new sample files and protect existing readings
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const override = 'allow-sample-rewrite';
+            if (pr.labels.some(label => label.name === override)) return;
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              ...context.repo, pull_number: pr.number, per_page: 100
+            });
+            if (files.length !== pr.changed_files) {
+              return core.setFailed('Could not inspect every changed file. Split the PR or review it explicitly.');
+            }
+            const samples = /^data\/(tire_dataset\/timeseries|telemetry\/(supplements|channels))\/.*\.parquet$/;
+            for (const file of files) {
+              if (file.status === 'added') continue;
+              const path = file.previous_filename ?? file.filename;
+              if (samples.test(path)) {
+                core.setFailed(`Existing sample file changed: ${path}. Review the change before applying ${override}.`);
+              }
+            }

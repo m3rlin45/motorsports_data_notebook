@@ -437,9 +437,9 @@ marks must not clear a newer session. The server calls the configured sign-in ho
 
 ### Browser uploads (#436, milestone 1)
 
-The first transfer path ends at verified storage. The deployment pipeline currently gives
-both the web and sign-in services an empty `INFERNO_RAW_BUCKET` setting. Only the staging
-services with a database and a nonempty value enable their upload and device routes.
+The first transfer path ends at verified storage. The deployment pipeline gives the web and
+sign-in services the staging raw bucket name as `INFERNO_RAW_BUCKET`. The upload and device
+routes require staging, a database and a nonempty bucket setting.
 The home page shows the transfer controls only when `/api/session/read` returns
 `uploadsEnabled: true` for an unscoped owner, admin, engineer or driver. The session checks
 above apply to all three browser paths. The browser never supplies a team or an object name.
@@ -454,8 +454,8 @@ above apply to all three browser paths. The browser never supplies a team or an 
 2. For an uploading response, keep the id and resumable URL in memory. Treat the URL as a
    credential. The browser probes Cloud Storage for the accepted byte range before sending
    chunks. A retry or a new selection of the same file can use the existing reservation.
-   After a storage 404 or 410, commit still checks for a completed upload. Missing or
-   mismatched bytes retire the reservation so the next attempt gets a new ID and URL.
+   After a storage PUT returns 404, 410 or 499, commit still checks for a completed upload.
+   Missing or mismatched bytes retire the reservation so the next attempt gets a new ID and URL.
 3. POST `/api/upload/commit` with the id. The server streams the incoming generation to verify
    size and SHA-256, then copies that generation into the team's raw prefix with a create-only
    precondition. It rechecks authorization before marking the catalog row stored. Repeating
@@ -469,14 +469,16 @@ above apply to all three browser paths. The browser never supplies a team or an 
    file ID. The server checks the member's current permissions and team on every operation.
    Purge requires an owner or admin and the page asks for confirmation.
 
-Before enabling real uploads, apply the [raw upload storage](#raw-upload-storage) plan through
-the staging pipeline and verify the runtime identity can create incoming objects, read the
-incoming generation and create and verify originals without list, overwrite or delete rights.
-Check the browser's cross-origin PUT, Range visibility and server-requested length against
-Cloud Storage. The bucket retains incoming bytes through the retry window under its
-incoming-only lifecycle rule. The hourly staging job cancels attached browser sessions
-after expiry or loss of upload eligibility, sharing the 100-entry batch with device
+Staging activation follows the live checks described in [raw upload storage](#raw-upload-storage),
+including the runtime identity's storage calls, the browser's cross-origin PUT, Range visibility
+and server-requested length against Cloud Storage. The bucket retains incoming bytes through
+the retry window under its incoming-only lifecycle rule. The hourly staging job cancels
+attached browser sessions after expiry or loss of upload eligibility, sharing the 100-entry batch with device
 sessions. Until the next run or provider expiry, the URL may still accept incoming bytes.
+In staging, cancellation of an incomplete session and a subsequent PUT probe both returned
+HTTP 499. Cancellation of a finished session returned HTTP 200. The server treats 200,
+404, 410 and 499 as terminal cancellation responses. The browser and Windows uploader
+treat PUT responses 404, 410 and 499 as dead sessions and check commit as above.
 Retrying a failed or expired upload leaves the old URL in a closed reservation for
 cleanup. Reconcile orphaned promotions, and verify usage limits, cancellation and recovery
 before rollout.
@@ -616,8 +618,8 @@ The bucket CORS configuration lists only `https://staging.inferno.racing`, metho
 and `Content-Type`, `Content-Range` and `Range` headers. The JSON API used by the server and
 browser accepts cross-origin requests independently of the bucket configuration. The server
 supplies the configured origin when opening a resumable session. IAM, application authorization
-and session URL secrecy protect the upload. The browser's cross-origin PUT and readable
-`Range` still need a live test. See [Cloud Storage CORS behavior](https://docs.cloud.google.com/storage/docs/cross-origin).
+and session URL secrecy protect the upload. Staging activation requires a live test of the
+browser's cross-origin PUT and readable `Range`. See [Cloud Storage CORS behavior](https://docs.cloud.google.com/storage/docs/cross-origin).
 
 The staging organization policy restricts IAM members to its organization. Cloud Storage's
 [usage and storage logs](https://docs.cloud.google.com/storage/docs/access-logs) require an
@@ -629,12 +631,12 @@ retain their infrastructure privileges.
 The staging and production plan tests cover these resources and both permission sets.
 Before enabling staging uploads, verify that the server can create, verify and promote a
 test object, test the real browser PUT and its readable Range header, and check cancellation
-of unfinished and finished sessions. Once the live checks pass, set
-`INFERNO_RAW_BUCKET` to the raw bucket name in `local.raw_upload_settings` in raw.tf.
-The pipeline distributes the one setting to the web and sign-in revisions. After enabling staging,
-interrupt and resume a real XRK, retry a lost commit, and submit it from two accounts. Verify
-one stored original, delete, restore and purge it, then check the next hourly run. Production
-currently plans no raw bucket, role, grant or upload setting.
+of unfinished and finished sessions. Merge the staging activation change once those live
+checks pass. In raw.tf, `local.raw_upload_settings` sets `INFERNO_RAW_BUCKET` to the raw bucket
+name. The pipeline distributes this setting to the web and sign-in revisions. After enabling
+staging, interrupt and resume a real XRK, retry a lost commit, and submit it from two accounts.
+Verify one stored original, delete, restore and purge it, then check the next hourly run.
+Production currently plans no raw bucket, role, grant or upload setting.
 Before enabling production uploads, resolve access logging (#941) and read back the bucket
 permissions, including inherited grants and the legacy Cloud Build account (#602). Verify
 that the server cannot list, overwrite or delete objects. Also resolve cancellation fairness

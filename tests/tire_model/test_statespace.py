@@ -14,7 +14,7 @@ import pytest
 
 from motorsports_data_notebook.tire_model import heat_frame
 from motorsports_data_notebook.tire_model import statespace as ss
-from motorsports_data_notebook.tire_model.cleaning import mask_stale_session_prefix
+from motorsports_data_notebook.tire_model.cleaning import _stale_prefix_len
 from motorsports_data_notebook.tire_model.energy_balance import P_ATM_BAR, T_ZERO_C_TO_K
 from tests._timeseries_fixture import write_session_timeseries
 
@@ -91,9 +91,7 @@ def _make_stint(
         w = np.floor(ts["t_session_s"].to_numpy() / 20.0).astype(int)
         ts.loc[np.isin(w, discard_windows), "lat_g"] = 4.0
     write_session_timeseries(root, sid, ts, windows=windows)
-    masked = mask_stale_session_prefix(pa.Table.from_pandas(ts[["tpms_press_fl_bar"]]))
-    pm = masked.column("tpms_press_fl_bar").to_numpy(zero_copy_only=False)
-    k0 = int(np.argmax(np.isfinite(pm)))
+    k0 = _stale_prefix_len(ts["tpms_press_fl_bar"].to_numpy())
     i0 = k0 // HZ
     t_anchor_s = float(ts["t_session_s"].iloc[k0])
     laps = pd.DataFrame(
@@ -426,9 +424,9 @@ class TestReusingSessions:
         bins = [k for k in memo if k[0] == "bins"]
         frames = {k[3] for k in bins}
         assert frames == {heat_frame.SENSOR}
-        x_laps = {k[5] for k in bins if k[2] == "s_x"}
+        x_laps = {k[6] for k in bins if k[2] == "s_x"}
         assert x_laps == {tuple(range(6)), tuple(range(5))}
-        assert len({k[6] for k in bins}) == 2  # the fit's heat input and the speed terms'
+        assert len({k[7] for k in bins}) == 2  # the fit's heat input and the speed terms'
 
     def test_a_warm_memo_carries_nothing_of_a_held_out_session(self, tmp_path: Path) -> None:
         import pickle
@@ -467,6 +465,7 @@ class TestReusingSessions:
         laps = _three_sessions(tmp_path)
         current = ["track-a"]
         monkeypatch.setattr(ss, "_placed", lambda root, sid: (current[0], None))
+        monkeypatch.setattr(ss, "session_fingerprint", lambda *a: "test")
         with ss.reusing_sessions() as memo:
             ss.stint_speed_terms(tmp_path, laps)
             n = len(memo)
@@ -498,6 +497,7 @@ class TestReusingSessions:
 
         current = ["track-a"]
         monkeypatch.setattr(ss, "_placed", lambda root, sid: (current[0], None))
+        monkeypatch.setattr(ss, "session_fingerprint", lambda *a: "test")
         assert ss.of_session(tmp_path, "s", ("x",), make) == {"n": 1}
         assert ss.of_session(tmp_path, "s", ("x",), make) == {"n": 2}  # nothing kept
         with ss.reusing_sessions():
@@ -539,9 +539,8 @@ class TestReusingSessions:
             "motorsports_data_notebook.tire_model.lapsim.tyres_frame.track_identity",
             lambda t: "none" if t is None else ("id-a" if t is tracks["a"] else "id-b"),
         )
-        monkeypatch.setattr(
-            "motorsports_data_notebook.tire_etl.dataset.load_group", lambda *a, **k: None
-        )
+        monkeypatch.setattr(ss, "corrected_group", lambda *a, **k: None)
+        monkeypatch.setattr(ss, "session_fingerprint", lambda *a: "test")
         monkeypatch.setattr(ss, "_SERIES", OrderedDict())
         with heat_frame.using(heat_frame.TYRES):
             a = ss._session_timeseries(str(tmp_path), "s")

@@ -201,6 +201,16 @@ class CarModel:
         return cls.from_json(json.loads(Path(path).read_text()))
 
 
+def load_saved_car(root: Path, path: Path) -> CarModel | None:
+    """Read a saved C2 fit only while its dataset signature is current."""
+    model = CarModel.load(path)
+    signature = model.meta.get("dataset_signature")
+    if signature != geo._index_signature(root):
+        logger.warning("car fit %s is stale; rerun check-car-fit", path)
+        return None
+    return model
+
+
 def _round(v: float | None, nd: int) -> float | None:
     return None if v is None or not np.isfinite(v) else round(float(v), nd)
 

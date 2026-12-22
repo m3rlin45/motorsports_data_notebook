@@ -547,6 +547,33 @@ class TestCleanLapIndex:
         assert set(ix["session_id"]) == {"2026-01-10_a"}
         assert len(ix) == 4
 
+    def test_lap_and_verdict_edits_invalidate_a_warm_index(self, root, tmp_path):
+        import json
+        import pyarrow.parquet as pq
+
+        cache = tmp_path / "cache"
+        sid = "2026-01-10_a"
+        initial = geo.clean_lap_index(root, cache_dir=cache)
+        assert initial.set_index(["session_id", "lap_num"]).loc[(sid, 1), "clean"]
+        path = root / "telemetry" / "laps.parquet"
+        rows = pq.read_table(path).to_pylist()
+        next(r for r in rows if r["session_id"] == sid and r["lap_num"] == 1)["start_ms"] += 4000
+        pq.write_table(pa.Table.from_pylist(rows, schema=pq.read_schema(path)), path)
+        moved = geo.clean_lap_index(root, cache_dir=cache)
+        assert (
+            moved.set_index(["session_id", "lap_num"]).loc[(sid, 1), "clean_reason"]
+            == "no_interval"
+        )
+        path = root / "telemetry" / "verdicts.parquet"
+        rows = pq.read_table(path).to_pylist()
+        row = next(r for r in rows if r["session_id"] == sid)
+        row["verdict"] = json.dumps({**json.loads(row["verdict"]), "windows": "D" * 20})
+        pq.write_table(pa.Table.from_pylist(rows, schema=pq.read_schema(path)), path)
+        changed = geo.clean_lap_index(root, cache_dir=cache)
+        assert changed.set_index(["session_id", "lap_num"]).loc[(sid, 2), "has_discard"]
+        geo._INDEX_CACHE.clear()
+        pd.testing.assert_frame_equal(changed, geo.clean_lap_index(root))
+
     def test_summary_counts(self, root):
         import json
 

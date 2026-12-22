@@ -388,9 +388,11 @@ def test_fit_label_takes_the_override() -> None:
 
 
 def test_lapsim_label_takes_the_override(tmp_path) -> None:
+    from tests._timeseries_fixture import empty_telemetry
     from motorsports_data_notebook.tire_etl.paths import weather_dir
     from motorsports_data_notebook.tire_model.lapsim import geometry as geo
 
+    empty_telemetry(tmp_path)
     wdir = weather_dir(tmp_path) / "fuji"
     wdir.mkdir(parents=True)
     _rain_day().to_parquet(wdir / "2026.parquet")

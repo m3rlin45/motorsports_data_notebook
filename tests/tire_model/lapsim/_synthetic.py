@@ -13,7 +13,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from motorsports_data_notebook.tire_model.lapsim import geometry as geo
-from tests._timeseries_fixture import write_session_timeseries
+from motorsports_data_notebook.tire_etl.archive import telemetry_root
+from tests._timeseries_fixture import empty_telemetry, write_session_timeseries
 
 STRAIGHT_M = 200.0
 RADIUS_M = 50.0
@@ -176,6 +177,7 @@ def lap_rows(session_id: str, truth: dict) -> pd.DataFrame:
 
 
 def write_dataset(root: Path, sessions: dict[str, dict]) -> None:
+    empty_telemetry(root)
     session_rows = []
     laps = []
     for sid, spec in sessions.items():
@@ -209,6 +211,19 @@ def write_dataset(root: Path, sessions: dict[str, dict]) -> None:
     )
     pq.write_table(
         pa.Table.from_pandas(pd.concat(laps, ignore_index=True)), root / "laps/2026-01.parquet"
+    )
+
+    archive = telemetry_root(root)
+    path = archive / "laps.parquet"
+    stored = pq.read_table(path)
+    types = pd.concat(laps).set_index(["session_id", "lap_num"])["lap_type"]
+    labels = [
+        types.loc[sid, num]
+        for sid, num in zip(stored["session_id"].to_pylist(), stored["lap_num"].to_pylist())
+    ]
+    pq.write_table(
+        stored.set_column(stored.schema.get_field_index("lap_type"), "lap_type", pa.array(labels)),
+        path,
     )
 
 
