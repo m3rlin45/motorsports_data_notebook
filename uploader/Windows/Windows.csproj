@@ -1,7 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <AssemblyName>InfernoUploader</AssemblyName>
+    <AssemblyName Condition="'$(UploaderEnvironment)' == 'Staging'">InfernoUploader-Staging</AssemblyName>
+    <AssemblyName Condition="'$(UploaderEnvironment)' == 'Production'">InfernoUploader</AssemblyName>
+    <Version>0.1.0-dev</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <RootNamespace>Inferno.Uploader</RootNamespace>
     <TargetFramework>net11.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>

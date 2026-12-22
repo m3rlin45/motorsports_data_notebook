@@ -6,12 +6,12 @@ using System.Text.Json.Serialization;
 
 namespace Inferno.Uploader;
 
-/// <summary>Staging device uploads. Every attempt starts with an authenticated reservation.</summary>
+/// <summary>Device uploads. Every attempt starts with an authenticated reservation.</summary>
 public sealed class DeviceSender : IFileSender, IDisposable
 {
-    private const string App = "https://staging.inferno.racing";
+    private const string App = UploaderEnvironment.AppOrigin;
     private const string StorageHost = "storage.googleapis.com";
-    private const string StoragePath = "/upload/storage/v1/b/inferno-racing-staging-raw/o";
+    private const string StoragePath = "/upload/storage/v1/b/" + UploaderEnvironment.StorageBucket + "/o";
     private const int ChunkSize = 8 * 1024 * 1024;
     private const long MaxSize = 256L * 1024 * 1024;
 
@@ -33,7 +33,8 @@ public sealed class DeviceSender : IFileSender, IDisposable
 
         this.token = token;
         this.grant = grant;
-        http = new HttpClient(handler) { MaxResponseContentBufferSize = 16 * 1024 };
+        // An 8 MiB chunk can take several minutes on a slow track connection.
+        http = new HttpClient(handler) { MaxResponseContentBufferSize = 16 * 1024, Timeout = TimeSpan.FromMinutes(15) };
     }
 
     public async Task<SendResult> SendAsync(Stream content, string name, long modifiedMs, string sha256, CancellationToken cancel)
@@ -97,7 +98,7 @@ public sealed class DeviceSender : IFileSender, IDisposable
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         request.Headers.Add("X-Inferno-Device", grant.Id.ToString("D"));
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-        timeout.CancelAfter(http.Timeout);
+        timeout.CancelAfter(TimeSpan.FromSeconds(100));
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
 
         if (response.StatusCode != HttpStatusCode.OK)
@@ -106,6 +107,7 @@ public sealed class DeviceSender : IFileSender, IDisposable
             {
                 401 or 403 => SendResult.Revoked,
                 413 => SendResult.QuotaExceeded,
+                410 when operation == "init" => SendResult.Skipped,
                 422 when operation == "commit" => SendResult.Retry,
                 400 or 422 => SendResult.Rejected,
                 _ => SendResult.Retry,
@@ -140,7 +142,7 @@ public sealed class DeviceSender : IFileSender, IDisposable
         }
 
         // A returned session is a scoped credential. Accept the same path and query
-        // parameters as the server's GCS validator, with the fixed staging bucket.
+        // parameters as the server's GCS validator, with the configured bucket.
         var query = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var parameter in uri.Query[1..].Split('&'))
         {

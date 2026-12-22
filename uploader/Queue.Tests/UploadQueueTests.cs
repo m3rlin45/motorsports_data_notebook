@@ -41,6 +41,47 @@ public sealed class UploadQueueTests
     }
 
     [Fact]
+    public async Task PurgedFilesStaySkippedAcrossRescanAndRestartWhileResetPreservesExclusions()
+    {
+        using var files = new TestFiles();
+        string excluded = files.Write("old.xrk", "excluded run");
+        var queue = UploadQueue.Create(files.StatePath, files.Team, files.Folder, includeExisting: false);
+        // Older queue files have no skipped-hash field.
+        var oldState = JsonNode.Parse(File.ReadAllText(files.StatePath))!.AsObject();
+        oldState.Remove("SkippedHashes");
+        File.WriteAllText(files.StatePath, oldState.ToJsonString());
+
+        string removed = files.Write("purged.xrk", "purged run");
+        queue.Observe(TestContext.Current.CancellationToken);
+        await Settle();
+        var sender = new RecordingSender { Result = SendResult.Skipped };
+        Assert.Equal(new QueueStatus(0, 0, 0, false, Skipped: 1), await Run(queue, sender));
+
+        files.Write("stored.xrk", "stored run");
+        File.Move(removed, Path.Combine(files.Folder, "renamed-purged.xrk"));
+        File.Move(excluded, Path.Combine(files.Folder, "renamed-old.xrk"));
+        queue = UploadQueue.Open(files.StatePath, files.Team);
+        queue.Observe(TestContext.Current.CancellationToken);
+        await Settle();
+        sender.Result = SendResult.Stored;
+        Assert.Equal(new QueueStatus(0, 1, 0, false, Skipped: 1), await Run(queue, sender, retry: true));
+        Assert.Equal(2, sender.Sent.Count);
+
+        queue.ResetUploadHistory();
+        queue = UploadQueue.Open(files.StatePath, files.Team);
+        Assert.Equal(new QueueStatus(2, 0, 0, false), queue.Observe(TestContext.Current.CancellationToken));
+        await Settle();
+        Assert.Equal(new QueueStatus(0, 2, 0, false), await Run(queue, sender));
+        Assert.Equal(4, sender.Sent.Count);
+        Assert.DoesNotContain(sender.Sent, file => file.Content == "excluded run");
+
+        queue.MarkRevoked();
+        Assert.True(queue.ResetUploadHistory().Revoked);
+        Assert.True((await Run(queue, sender)).Revoked);
+        Assert.Equal(4, sender.Sent.Count);
+    }
+
+    [Fact]
     public async Task ExcludedBytesRemainExcludedAfterFolderRenameAndTimestampChange()
     {
         using var files = new TestFiles();

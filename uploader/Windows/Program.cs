@@ -12,7 +12,7 @@ internal static class Program
     private static void Run(bool background)
     {
         string dataPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Inferno", "Uploader");
+            "Inferno", UploaderEnvironment.DataFolder);
         FileStream instanceLock;
         try
         {
@@ -25,13 +25,13 @@ internal static class Program
         {
             if (!background)
                 MessageBox.Show("The uploader is already running or cannot access its local data. " +
-                    "Check the notification area and your local storage.", "Inferno Uploader",
+                    "Check the notification area and your local storage.", UploaderEnvironment.Title,
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
         catch (UnauthorizedAccessException)
         {
-            MessageBox.Show("The uploader cannot access its local data folder.", "Inferno Uploader",
+            MessageBox.Show("The uploader cannot access its local data folder.", UploaderEnvironment.Title,
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
