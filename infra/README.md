@@ -454,8 +454,8 @@ above apply to all three browser paths. The browser never supplies a team or an 
 2. For an uploading response, keep the id and resumable URL in memory. Treat the URL as a
    credential. The browser probes Cloud Storage for the accepted byte range before sending
    chunks. A retry or a new selection of the same file can use the existing reservation.
-   After a storage 404 or 410, commit still checks for a completed upload. Missing or
-   mismatched bytes retire the reservation so the next attempt gets a new ID and URL.
+   After a storage PUT returns 404, 410 or 499, commit still checks for a completed upload.
+   Missing or mismatched bytes retire the reservation so the next attempt gets a new ID and URL.
 3. POST `/api/upload/commit` with the id. The server streams the incoming generation to verify
    size and SHA-256, then copies that generation into the team's raw prefix with a create-only
    precondition. It rechecks authorization before marking the catalog row stored. Repeating
@@ -477,6 +477,10 @@ Cloud Storage. The bucket retains incoming bytes through the retry window under 
 incoming-only lifecycle rule. The hourly staging job cancels attached browser sessions
 after expiry or loss of upload eligibility, sharing the 100-entry batch with device
 sessions. Until the next run or provider expiry, the URL may still accept incoming bytes.
+In staging, cancellation of an incomplete session and a subsequent PUT probe both returned
+HTTP 499. Cancellation of a finished session returned HTTP 200. The server treats 200,
+404, 410 and 499 as terminal cancellation responses. The browser and Windows uploader
+treat PUT responses 404, 410 and 499 as dead sessions and check commit as above.
 Retrying a failed or expired upload leaves the old URL in a closed reservation for
 cleanup. Reconcile orphaned promotions, and verify usage limits, cancellation and recovery
 before rollout.
