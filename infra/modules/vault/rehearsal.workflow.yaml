@@ -1,0 +1,38 @@
+# Observe the recorded rehearsal marker. This is a scheduling check and does
+# not authorize opening a restored database.
+main:
+  steps:
+    - list_reports:
+        call: http.get
+        args:
+          url: ${"https://storage.googleapis.com/storage/v1/b/" + sys.get_env("REHEARSAL_BUCKET") + "/o"}
+          auth:
+            type: OAuth2
+          query:
+            prefix: reports/
+            fields: "items(name,timeCreated),nextPageToken"
+        result: reports
+    - initialize:
+        assign:
+          - newest: 0
+          - latest: ""
+    - each_report:
+        for:
+          value: report
+          in: ${default(map.get(reports.body, "items"), [])}
+          steps:
+            - newer:
+                switch:
+                  - condition: ${time.parse(report.timeCreated) > newest or (time.parse(report.timeCreated) == newest and not text.match_regex(report.name, "-ok[.]json$"))}
+                    assign:
+                      - newest: ${time.parse(report.timeCreated)}
+                      - latest: ${report.name}
+    - age:
+        assign:
+          - seconds: ${sys.now() - newest}
+    - report_recent:
+        switch:
+          - condition: ${seconds < 0 or seconds > 8640000 or default(map.get(reports.body, "nextPageToken"), "") != "" or not text.match_regex(latest, "-ok[.]json$")}
+            raise: "The latest restore rehearsal failed or is missing, in the future or over 100 days old"
+    - healthy:
+        return: "Recent passing rehearsal report"

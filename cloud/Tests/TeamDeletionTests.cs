@@ -489,7 +489,9 @@ public sealed class TeamDeletionTests(TestCluster cluster)
         var (gone, came) = (Missing(before, after), Missing(after, before));
         var was = Assert.Single(gone).Row;
         Assert.Equal($"operator.team {alpha.Team} deleted by {alpha.User}", $"{gone[0].Table} {Text(was, "id")} {Text(was, "status")} by {Text(was, "deleted_by")}");
-        Assert.Equal(["account.user_security_event", "operator.team", "team.audit_outbox"], came.Select(each => each.Table).Order(StringComparer.Ordinal));
+        Assert.Equal(["account.user_security_event", "operator.security_ledger", "operator.team", "team.audit_outbox"], came.Select(each => each.Table).Order(StringComparer.Ordinal));
+        var change = Assert.Single(came, each => each.Table == "operator.security_ledger").Row;
+        Assert.Equal(("team-changed", alpha.Team.ToString(), "active"), (Text(change, "kind"), Text(change, "team_id"), Text(change, "state")));
         var now = came.Single(each => each.Table == "operator.team").Row;
         Assert.Equal("active, no mark", $"{Text(now, "status")}, {Text(now, "deleted_at") ?? Text(now, "purge_after") ?? Text(now, "deleted_by") ?? "no mark"}");
         foreach (var column in new[] { "status", "deleted_at", "purge_after", "deleted_by" })
@@ -533,7 +535,9 @@ public sealed class TeamDeletionTests(TestCluster cluster)
         var after = await EveryRowAsync();
         var (gone, came) = (Missing(before, after), Missing(after, before));
         Assert.Equal(["operator.team"], gone.Select(each => each.Table));
-        Assert.Equal(["account.user_security_event", "operator.team", "team.audit_outbox"], came.Select(each => each.Table).Order(StringComparer.Ordinal));
+        Assert.Equal(["account.user_security_event", "operator.security_ledger", "operator.team", "team.audit_outbox"], came.Select(each => each.Table).Order(StringComparer.Ordinal));
+        var change = Assert.Single(came, each => each.Table == "operator.security_ledger").Row;
+        Assert.Equal(("team-changed", alpha.Team.ToString(), "deleted"), (Text(change, "kind"), Text(change, "team_id"), Text(change, "state")));
         var (was, now) = (gone[0].Row, came.Single(each => each.Table == "operator.team").Row);
         Assert.True(DateTimeOffset.Parse(Text(now, "purge_after")!) < DateTimeOffset.Parse(Text(was, "purge_after")!));
         Assert.True(DateTimeOffset.Parse(Text(now, "purge_after")!) <= DateTimeOffset.UtcNow);

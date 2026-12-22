@@ -32,7 +32,38 @@ async function post(path, body) {
     credentials: "omit",
     cache: "no-store",
   });
-  return { status: response.status, body: response.ok ? await response.json() : null };
+  if (response.ok) {
+    return { status: response.status, body: await response.json() };
+  }
+  if (response.status === 503) {
+    try {
+      const answered = { status: 503, body: await response.json() };
+      if (protectionFailure(answered) !== null) {
+        return { status: 503, body: { error: answered.body.error } };
+      }
+    } catch {
+      // An unavailable service may answer without JSON.
+    }
+  }
+  return { status: response.status, body: null };
+}
+
+// Only these explicitly defined outcomes describe the database change. Other failures retain
+// the page's usual error handling, and service-provided prose is never displayed.
+function protectionFailure(answered) {
+  if (answered?.status !== 503) {
+    return null;
+  }
+  switch (answered.body?.error) {
+    case "protection-not-applied":
+      return "Your change was not applied. Previous access may remain in effect. Try again later.";
+    case "protection-incomplete":
+      return "Your change was made, but recovery protection could not be confirmed. Do not repeat the change. Check its current state.";
+    case "protection-unknown":
+      return "The result of your change is uncertain. Check its current state before trying again.";
+    default:
+      return null;
+  }
 }
 
 function appRequest(given) {

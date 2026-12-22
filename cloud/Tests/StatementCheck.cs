@@ -45,6 +45,10 @@ internal enum StatementRule
     NeedlessCrossing,
 
     MembershipWrite,
+
+    SecurityClassification,
+
+    CriticalRole,
 }
 
 internal sealed record Finding(FoundStatement Statement, StatementRule Rule, string What)
@@ -97,6 +101,11 @@ internal sealed record Finding(FoundStatement Statement, StatementRule Rule, str
 /// acts sends (#433, ruling 90); and one made so must write a membership. A membership written by a
 /// cascade is in no plan: the one cascade to it is a team's purge, for which the trigger writes no
 /// row.</para>
+/// <para><b>A write's security classification.</b> Every statement with a ModifyTable plan node
+/// declares a write. PostgreSQL checks the exact privileges needed by the statement, including
+/// CTEs and upserts. Planning again with protected mutation privileges revoked distinguishes
+/// Critical and Ordinary. This avoids interpreting SQL column assignments in our own parser.
+/// A Critical statement must run through the sign-in transaction path.</para>
 /// <para>What it does not see: the functions behind a cast through text (an I/O conversion) and the
 /// other expressions that call a routine with no right checked (XML and SQL/JSON constructors,
 /// <c>TABLESAMPLE</c> methods, which read no table), triggers (the policy script's), and reflection
@@ -214,7 +223,7 @@ internal static class StatementCheck
             await transaction.SaveAsync("statement", cancel);
             try
             {
-                await PlanAsync(connection, statement, tables, findings, cancel);
+                await PlanAsync(connection, transaction, statement, tables, findings, cancel);
             }
             finally
             {
@@ -288,6 +297,7 @@ internal static class StatementCheck
 
     private static async Task PlanAsync(
         NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
         FoundStatement statement,
         TeamTables tables,
         List<Finding> findings,
@@ -369,14 +379,11 @@ internal static class StatementCheck
         CheckRow(statement, names, types, Find);
 
         await RunAsync(connection, $"set local role {Roles.Migrator}", cancel);
+        var explain = $"explain (verbose, format json) execute {name}{(count == 0 ? "" : $"({string.Join(", ", Enumerable.Repeat("null", count))})")}";
         string plan;
         try
         {
-            plan = (await ScalarAsync<string?>(
-                connection,
-                $"explain (verbose, format json) execute {name}{(count == 0 ? "" : $"({string.Join(", ", Enumerable.Repeat("null", count))})")}",
-                cancel
-            ))!;
+            plan = (await ScalarAsync<string?>(connection, explain, cancel))!;
         }
         catch (PostgresException refused) when (refused.SqlState == PostgresErrorCodes.InsufficientPrivilege)
         {
@@ -413,6 +420,34 @@ internal static class StatementCheck
         var team = placed.Where(pair => pair.Value.Equals(TeamArgument, StringComparison.OrdinalIgnoreCase)).Select(pair => (int?)pair.Key).FirstOrDefault();
         var reading = new Reading(team, placed, tables);
         reading.Node(top, "");
+        if (reading.Writes.Count == 0)
+        {
+            if (statement.Classification is not null)
+            {
+                Find(StatementRule.SecurityClassification, "it declares a write but its plan writes no table");
+            }
+        }
+        else if (statement.Classification is not (Security.Ordinary or Security.Critical))
+        {
+            Find(StatementRule.SecurityClassification, "its plan writes a table, so it must declare Ordinary or Critical");
+        }
+        else
+        {
+            var critical = reading.Writes.Any(write => SecurityPolicy.Mutations.Any(mutation =>
+                mutation.Schema == write.Schema && mutation.Table == write.Table
+            )) && await RequiresProtectionAsync(connection, transaction, explain, cancel);
+            var required = critical ? Security.Critical : Security.Ordinary;
+            if (statement.Classification != required)
+            {
+                Find(StatementRule.SecurityClassification, $"it declares {statement.Classification}, but its planned mutations require {required}");
+            }
+
+            if (statement.Classification == Security.Critical && ServerAlone.SenderOf(statement) != Sender.SignIn)
+            {
+                Find(StatementRule.CriticalRole, "it declares a Critical write outside the sign-in transaction path");
+            }
+        }
+
         foreach (var written in Syntax(root).Distinct())
         {
             reading.Refusals.Add(
@@ -450,6 +485,36 @@ internal static class StatementCheck
         }
 
         findings.AddRange(reading.Refusals.Select(found => new Finding(statement, found.Rule, found.What)));
+    }
+
+    private static async Task<bool> RequiresProtectionAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        string explain,
+        CancellationToken cancel
+    )
+    {
+        await transaction.SaveAsync("security", cancel);
+        try
+        {
+            await RunAsync(connection, "set local role none", cancel);
+            await RunAsync(connection, SecurityPrivilegeProbe.RestrictOrdinaryWritesSql(Roles.Migrator), cancel);
+            await RunAsync(connection, $"set local role {Roles.Migrator}", cancel);
+            try
+            {
+                await ScalarAsync<string?>(connection, explain, cancel);
+                return false;
+            }
+            catch (PostgresException refused) when (refused.SqlState == PostgresErrorCodes.InsufficientPrivilege)
+            {
+                return true;
+            }
+        }
+        finally
+        {
+            await transaction.RollbackAsync("security", cancel);
+            await transaction.ReleaseAsync("security", cancel);
+        }
     }
 
     private static async Task<(string[] Names, Type[] Types)> ColumnsAsync(NpgsqlCommand command, CancellationToken cancel)
@@ -638,6 +703,8 @@ internal static class StatementCheck
 
         public List<string> MembershipWrites { get; } = [];
 
+        public List<(string Schema, string Table)> Writes { get; } = [];
+
         public void Node(JsonElement node, string within)
         {
             var kind = node.GetProperty("Node Type").GetString();
@@ -652,6 +719,7 @@ internal static class StatementCheck
             var label = relation is null ? $"{kind}{within}" : $"{kind} on {node.GetProperty("Schema").GetString()}.{relation} {alias}{within}";
             if (kind == "ModifyTable")
             {
+                Writes.Add((schema.GetString()!, relation!));
                 var operation = node.GetProperty("Operation").GetString();
                 if (operation == "Merge")
                 {
