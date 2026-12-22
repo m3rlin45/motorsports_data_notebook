@@ -16,5 +16,13 @@ internal static class DevicePolicyExpectations
         Execute + "device_close(hash bytea, which uuid, upload uuid, " + Transfer + ") to device_role",
         Execute + "device_cancel_candidates() to system_role",
         Execute + "device_cancel_done(which_team uuid, which_upload uuid, url text) to system_role",
+        Execute + "raw_forget() to migrator",
+        Execute + "raw_purge_due() to system_role",
+        Execute + "raw_removable(which_team uuid, digest text, aged boolean) to system_role",
+        Execute + "raw_object_cursor() to system_role",
+        Execute + "raw_save_page(token text) to system_role",
+        Execute + "raw_save_position(which_team uuid, which_file uuid) to system_role",
+        Execute + "raw_stored_batch(maximum integer, OUT team_ids uuid[], OUT ids uuid[], OUT hashes text[]) to system_role",
+        Execute + "raw_still_stored(which_team uuid, which_file uuid, digest text) to system_role",
     ];
 }

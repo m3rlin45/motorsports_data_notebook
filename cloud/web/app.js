@@ -109,7 +109,7 @@ async function read() {
     openUploads(mark, team.name);
   }
   if (answer.body.filesEnabled === true) {
-    openTeamFiles(mark);
+    openTeamFiles(mark, role);
   }
   const open = destination;
   destination = null;
@@ -125,15 +125,20 @@ function clearTeamFiles() {
   fileListStatus(null);
   show("file-list-more", false);
   show("file-list-retry", false);
+  show("file-list-toggle", false);
+  show("file-action-status", false);
   show("team-files", false);
 }
 
-function openTeamFiles(mark) {
+function openTeamFiles(mark, role) {
   clearTeamFiles();
   if (markMoved(mark)) {
     reload();
   } else if (mark !== null) {
-    teamFiles = { mark, next: null, request: null };
+    teamFiles = { mark, role, deleted: false, next: null, request: null };
+    document.getElementById("file-list-toggle").textContent = "Deleted files";
+    document.getElementById("team-files-heading").textContent = "Team files";
+    show("file-list-toggle", opensMembers.includes(role));
     show("team-files", true);
     refreshTeamFiles(mark);
   }
@@ -180,7 +185,8 @@ async function loadTeamFiles(session, before) {
   show("file-list-more", false);
   show("file-list-retry", false);
   try {
-    const answer = await post("/api/files/list", { before }, session.mark, request.signal);
+    const body = session.deleted ? { before, deleted: true } : { before };
+    const answer = await post("/api/files/list", body, session.mark, request.signal);
     if (session.request !== request || !teamFilesCurrent(session)) {
       return;
     }
@@ -200,9 +206,9 @@ async function loadTeamFiles(session, before) {
       throw new Error("Invalid file list response");
     }
     const { files, next } = answer.body;
-    list.append(...files.map(fileListRow));
+    list.append(...files.map((file) => fileListRow(file, session)));
     session.next = next;
-    fileListStatus(before === null && files.length === 0 ? "No files have been uploaded yet." : null);
+    fileListStatus(before === null && files.length === 0 ? (session.deleted ? "No files to restore." : "No files have been uploaded yet.") : null);
     show("file-list-more", next !== null);
   } catch {
     if (session.request === request && teamFilesCurrent(session)) {
@@ -221,7 +227,7 @@ function validFilePage(page) {
   return Array.isArray(page?.files) && (page.next === null || validUploadId(page.next)) &&
     page.files.every((file) => validUploadId(file?.id) && typeof file.name === "string" &&
       Number.isSafeInteger(file.size) && file.size >= 0 && typeof file.uploader === "string" &&
-      (file.status === "stored" || file.status === "uploading") && date(file.createdAt) &&
+      (file.status === "stored" || file.status === "uploading" || file.status === "deleted" && date(file.deletedAt)) && date(file.createdAt) &&
       (file.storedAt === null || date(file.storedAt)));
 }
 
@@ -247,7 +253,7 @@ function fileTimestamp(label, date) {
   return line;
 }
 
-function fileListRow(file) {
+function fileListRow(file, session) {
   const item = document.createElement("li");
   const title = document.createElement("div");
   title.className = "file-list-title";
@@ -255,7 +261,7 @@ function fileListRow(file) {
   name.textContent = file.name;
   const status = document.createElement("span");
   status.className = file.status === "stored" ? "file-status stored" : "file-status";
-  status.textContent = file.status === "stored" ? "Stored" : "Uploading";
+  status.textContent = { stored: "Stored", uploading: "Uploading", deleted: "Deleted" }[file.status];
   title.append(name, status);
   const details = document.createElement("p");
   details.textContent = `${fileSize(file.size)} · Uploader: ${file.uploader}`;
@@ -263,7 +269,55 @@ function fileListRow(file) {
   if (file.storedAt !== null) {
     item.append(fileTimestamp("Stored", file.storedAt));
   }
+  if (file.status === "deleted") {
+    item.append(fileTimestamp("Restore before", new Date(Date.parse(file.deletedAt) + 14 * 86400000).toISOString()));
+  }
+  if (opensMembers.includes(session.role) && file.status !== "uploading") {
+    const actions = document.createElement("div");
+    actions.className = "file-actions";
+    actions.append(fileAction(file.status === "deleted" ? "restore" : "delete", file, session));
+    if (session.role === "owner" || session.role === "admin") {
+      actions.append(fileAction("purge", file, session));
+    }
+    item.append(actions);
+  }
   return item;
+}
+
+function fileAction(action, file, session) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = { delete: "Delete", restore: "Restore", purge: "Purge" }[action];
+  button.setAttribute("aria-label", `${button.textContent} ${file.name}`);
+  button.addEventListener("click", async () => {
+    if (!teamFilesCurrent(session) || button.disabled) return;
+    if (action === "purge" && !window.confirm(`Permanently remove ${file.name}? This ends the 14-day restore period.`)) return;
+    button.disabled = true;
+    const status = document.getElementById("file-action-status");
+    show("file-action-status", true);
+    status.textContent = "Updating file…";
+    try {
+      const answer = await post(`/api/files/${action}`, { id: file.id }, session.mark);
+      if (!teamFilesCurrent(session)) return;
+      if (answer.status === 401) {
+        clearTeamFiles();
+        reload();
+        return;
+      }
+      status.textContent = answer.status === 200
+        ? { delete: "File deleted. Restore it within 14 days.", restore: "File restored.", purge: "File purged. Storage quota released." }[action]
+        : answer.status === 403 ? "You no longer have permission to change this file." : "Couldn't change this file. Refresh and try again.";
+      refreshTeamFiles(session.mark);
+    } catch {
+      if (teamFilesCurrent(session)) {
+        status.textContent = "Couldn't change this file. Refresh and try again.";
+        refreshTeamFiles(session.mark);
+      }
+    } finally {
+      button.disabled = false;
+    }
+  });
+  return button;
 }
 
 // The signed-out view: "Sign in" where the service names a sign-in host and this browser can sign
@@ -372,6 +426,15 @@ document.getElementById("members").addEventListener("click", () => {
 });
 document.getElementById("sign-out").addEventListener("click", signOut);
 document.getElementById("retry").addEventListener("click", start);
+document.getElementById("file-list-toggle").addEventListener("click", () => {
+  if (teamFiles !== null && teamFilesCurrent(teamFiles)) {
+    teamFiles.deleted = !teamFiles.deleted;
+    document.getElementById("file-list-toggle").textContent = teamFiles.deleted ? "Back to team files" : "Deleted files";
+    document.getElementById("team-files-heading").textContent = teamFiles.deleted ? "Deleted files" : "Team files";
+    show("file-action-status", false);
+    refreshTeamFiles(teamFiles.mark);
+  }
+});
 document.getElementById("file-list-more").addEventListener("click", () => {
   if (teamFiles !== null && teamFiles.request === null && teamFiles.next !== null) {
     loadTeamFiles(teamFiles, teamFiles.next);

@@ -100,6 +100,11 @@ internal static class DeviceFunctions
 
                 -- The browser and every helper lock the same team anchor before inspecting usage.
                 perform t.team_id from team.team t where t.team_id = g.team_id for no key update;
+                if exists (select from team.raw_purge p where p.team_id = g.team_id and p.sha256 = digest)
+                   or exists (select from team.raw_file f where f.team_id = g.team_id and f.sha256 = digest and f.deleted_at is not null) then
+                    status := 'suppressed';
+                    return;
+                end if;
                 reserved_at := clock_timestamp();
                 -- Retain an expired session URI for a cancellation runner, while giving its
                 -- replacement a fresh ID and its own incoming object.
@@ -230,6 +235,11 @@ internal static class DeviceFunctions
                 id := held.id;
                 size := held.size;
                 sha256 := held.sha256;
+                if exists (select from team.raw_purge p where p.team_id = g.team_id and p.sha256 = held.sha256)
+                   or exists (select from team.raw_file f where f.team_id = g.team_id and f.sha256 = held.sha256 and f.deleted_at is not null) then
+                    status := 'suppressed';
+                    return;
+                end if;
                 status := 'stored';
                 if held.state = 'stored' then
                     return;

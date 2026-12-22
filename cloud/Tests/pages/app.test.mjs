@@ -80,6 +80,7 @@ class Server {
   upload = null;
   filesEnabled = undefined;
   fileList = null;
+  fileAction = null;
 
   code(team, challenge) {
     const code = padded(`code${++this.made}`);
@@ -126,6 +127,9 @@ class Server {
     }
     if (path === "/api/files/list") {
       return this.fileList(body, session);
+    }
+    if (path.startsWith("/api/files/")) {
+      return this.fileAction(path, body, session);
     }
     session.live = false;
     browser.cookie = null;
@@ -211,6 +215,7 @@ class Browser {
   digestFails = false;
   storagePut = null;
   holdRetryTimers = false;
+  confirm = () => false;
 
   tab() {
     const tab = new Tab(this);
@@ -439,6 +444,7 @@ function load(tab, name, hash) {
       return new Promise((resolve) => tab.held.push(() => resolve(response)));
     },
   };
+  context.confirm = (message) => tab.browser.confirm(message);
   context.window = context;
   vm.createContext(context);
   vm.runInContext(read("session.js"), context, { filename: "session.js" });
@@ -1495,4 +1501,89 @@ test("sign-out cancels a scheduled upload retry before it can run", async () => 
   assert.equal(page.shown("uploads"), false);
   assert.equal(page.timers.size, 0);
   assert.deepEqual(uploadRequests(page).map(({ path }) => path), ["/api/upload/init"]);
+});
+
+test("managing files moves them to the deleted list, restores them, and confirms purge", async () => {
+  const browser = new Browser();
+  browser.server.filesEnabled = true;
+  let current = file1;
+  browser.server.fileList = ({ deleted }) => [200, {
+    files: current && (deleted === true) === (current.status === "deleted") ? [current] : [], next: null,
+  }];
+  browser.server.fileAction = (path, body) => {
+    assert.equal(body.id, file1.id);
+    if (path.endsWith("/delete")) current = { ...file1, status: "deleted", deletedAt: "2026-12-21T12:00:00Z" };
+    if (path.endsWith("/restore")) current = file1;
+    if (path.endsWith("/purge")) current = null;
+    return [200, {}];
+  };
+  const tab = await signedInForUploads(browser);
+  const page = tab.page;
+  const actions = () => page.found.get("file-list").children[0].children.at(-1).children;
+  assert.equal(page.shown("file-list-toggle"), true);
+  assert.deepEqual(actions().map(button => button.textContent), ["Delete", "Purge"]);
+  actions()[0].fire("click");
+  await settle();
+  assert.deepEqual(fileRows(page), []);
+  page.click("file-list-toggle");
+  await settle();
+  assert.equal(page.text("team-files-heading"), "Deleted files");
+  assert.deepEqual(actions().map(button => button.textContent), ["Restore", "Purge"]);
+  actions()[0].fire("click");
+  await settle();
+  assert.deepEqual(fileRows(page), []);
+  page.click("file-list-toggle");
+  await settle();
+  assert.equal(fileRows(page).length, 1);
+  actions()[1].fire("click");
+  await settle();
+  assert.equal(fileRows(page).length, 1);
+  browser.confirm = (message) => {
+    assert.match(message, /Permanently remove/);
+    return true;
+  };
+  actions()[1].fire("click");
+  await settle();
+  assert.deepEqual(fileRows(page), []);
+  assert.match(page.text("file-action-status"), /quota released/);
+  assert.deepEqual(page.sent.filter(request => request.path === "/api/files/purge").length, 1);
+  sentOnlyItsOwnMark(tab);
+});
+
+test("file controls reflect the current member role", async () => {
+  for (const role of ["admin", "engineer", "driver", "viewer"]) {
+    const browser = new Browser();
+    browser.server.role = role;
+    browser.server.filesEnabled = true;
+    browser.server.fileList = () => [200, { files: [file1], next: null }];
+    const tab = await signedInForUploads(browser);
+    const page = tab.page;
+    const children = page.found.get("file-list").children[0].children;
+    const actions = children.at(-1).className === "file-actions" ? children.at(-1).children.map(node => node.textContent) : [];
+    assert.deepEqual(actions, role === "admin" ? ["Delete", "Purge"] : role === "engineer" ? ["Delete"] : []);
+    assert.equal(page.shown("file-list-toggle"), role === "admin" || role === "engineer");
+  }
+});
+
+test("a purged file waits for a member to confirm re-import", async () => {
+  const browser = new Browser();
+  browser.server.uploadsEnabled = true;
+  browser.server.upload = (path, body) => path.endsWith("/commit") ? [200, stored]
+    : body.reimport ? [200, uploading] : [200, { status: "purged" }];
+  browser.storagePut = () => storageResponse(200);
+  const tab = await signedInForUploads(browser);
+  const page = tab.page;
+  chooseFiles(page, [new File(["race"], "race.xrk")]);
+  await settle();
+  const row = uploadRows(page)[0];
+  assert.equal(row.retry.textContent, "Re-import");
+  assert.equal(row.retry.hidden, false);
+  assert.equal(page.storageSent.length, 0);
+  assert.equal(uploadRequests(page).length, 1);
+  assert.equal(uploadRequests(page)[0].body.reimport, undefined);
+  row.retry.fire("click");
+  await settle();
+  assert.equal(uploadRequests(page)[1].body.reimport, true);
+  assert.equal(row.status.textContent, "Stored");
+  sentOnlyItsOwnMark(tab);
 });

@@ -1,6 +1,6 @@
 namespace InfernoCloud.Data;
 
-public sealed class SystemDatabase(MainDatabase database)
+public sealed partial class SystemDatabase(MainDatabase database)
 {
     internal const string Role = "system_role";
 

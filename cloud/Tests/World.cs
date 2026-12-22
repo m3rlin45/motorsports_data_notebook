@@ -165,7 +165,8 @@ internal static class World
         await hand.RunAsync(
             """
             insert into team.raw_file (team_id, id, sha256, size, name, person_id, created_at, expires_at, state)
-            values (@team, uuidv7(), repeat('a', 64), 512, 'session.xrk', @person, now(), now() + interval '24 hours', 'uploading')
+            values (@team, uuidv7(), repeat('a', 64), 512, 'session.xrk', @person, now(), now() + interval '24 hours', 'uploading');
+            insert into team.raw_purge (team_id, sha256) values (@team, repeat('d', 64))
             """,
             cancel,
             ("team", team.Team),

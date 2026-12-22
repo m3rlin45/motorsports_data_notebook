@@ -28,7 +28,7 @@ public sealed class UploadStorageFailed(string message) : Exception(message);
 /// Use a direct HttpClient with redirects, cookies and automatic decompression disabled,
 /// and without logging handlers or default credentials. The session URI is a credential.
 /// </remarks>
-public sealed class UploadStorage : IUploadStorage
+public sealed partial class UploadStorage : IUploadStorage, IRawCleanupStorage
 {
     public const string Variable = "INFERNO_RAW_BUCKET";
 
@@ -99,7 +99,7 @@ public sealed class UploadStorage : IUploadStorage
     public async Task CommitAsync(Guid teamId, Guid id, long size, string sha256, CancellationToken cancel)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(size);
-        if (sha256.Length != 64 || !sha256.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f')))
+        if (!IsSha256(sha256))
         {
             throw new ArgumentException("The SHA-256 must be 64 lowercase hex digits.", nameof(sha256));
         }
@@ -109,7 +109,7 @@ public sealed class UploadStorage : IUploadStorage
         var source = await ObjectAsync(incoming, token, cancel) ?? throw new UploadNotReady();
         await VerifyAsync(incoming, source, size, sha256, token, cancel);
 
-        var raw = $"t/{teamId:D}/raw/{sha256}";
+        var raw = RawName(teamId, sha256);
         var rewrite =
             $"{ObjectUrl(incoming)}/rewriteTo/b/{bucket}/o/{Uri.EscapeDataString(raw)}"
             + $"?sourceGeneration={source.Generation}&ifSourceGenerationMatch={source.Generation}&ifGenerationMatch=0";
