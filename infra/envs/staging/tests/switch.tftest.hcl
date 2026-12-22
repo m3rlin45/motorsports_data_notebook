@@ -76,7 +76,7 @@ run "staging_has_the_sign_in_host" {
   }
 
   assert {
-    condition     = output.scheduled == "jobs"
+    condition     = output.scheduled == "jobs security-ledger"
     error_message = "Staging's run would not give the job runner its image."
   }
 
@@ -301,8 +301,8 @@ run "the_operators_commands_are_the_sign_in_services" {
   }
 
   assert {
-    condition     = keys(google_cloud_run_v2_job.command) == ["break-glass", "make-team", "operator-action", "prove-mail", "support-person"]
-    error_message = "The operator's commands are not break-glass, make-team, operator-action, support-person and prove-mail (TEMPORARY)."
+    condition     = keys(google_cloud_run_v2_job.command) == ["break-glass", "make-team", "operator-action", "prove-mail", "security-ledger", "support-person"]
+    error_message = "The sign-in jobs must include break-glass, make-team, operator-action, support-person, security-ledger and prove-mail (TEMPORARY)."
   }
 
   assert {
@@ -315,12 +315,13 @@ run "the_operators_commands_are_the_sign_in_services" {
       for job in google_cloud_run_v2_job.command : {
         for variable in job.template[0].template[0].containers[0].env : variable.name => variable.value
         } == {
-        DATABASE_INSTANCE    = google_sql_database_instance.main[0].connection_name
-        DATABASE_NAME        = "inferno"
-        DATABASE_USER        = trimsuffix(google_service_account.sign_in[0].email, ".gserviceaccount.com")
-        INFERNO_ENVIRONMENT  = "staging"
-        INFERNO_OPERATOR_LOG = "example-operator-log"
-        MAIL_KEY_SECRET      = "projects/example/secrets/resend-api-key"
+        DATABASE_INSTANCE       = google_sql_database_instance.main[0].connection_name
+        DATABASE_NAME           = "inferno"
+        DATABASE_USER           = trimsuffix(google_service_account.sign_in[0].email, ".gserviceaccount.com")
+        INFERNO_ENVIRONMENT     = "staging"
+        INFERNO_OPERATOR_LOG    = "example-operator-log"
+        INFERNO_SECURITY_LEDGER = "example-ledger"
+        MAIL_KEY_SECRET         = "projects/example/secrets/resend-api-key"
       }
     ])
     error_message = "An operator's command is not told the database, the sign-in service's login, the environment, where the mail key is kept and the operator's log, and nothing else."
@@ -606,7 +607,7 @@ run "the_database_is_as_declared" {
   assert {
     condition = output.settings == join(" ", [
       "server=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging,INFERNO_RAW_BUCKET=",
-      "signin=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging,INFERNO_RAW_BUCKET=,MAIL_KEY_SECRET=projects/example/secrets/resend-api-key",
+      "signin=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging,INFERNO_RAW_BUCKET=,INFERNO_SECURITY_LEDGER=example-ledger,MAIL_KEY_SECRET=projects/example/secrets/resend-api-key",
       "master=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging,OPERATOR_ACTION_JOB=projects/example/locations/asia-northeast1/jobs/operator-action",
     ])
     error_message = "The services' settings are not the database's instance, its name, each one's login and the environment's name, the shared disabled upload setting and the sign-in service's mail key reference."
@@ -628,6 +629,21 @@ run "the_ledger_keeps_each_entry_a_year" {
     project_id  = "example"
     environment = "staging"
     identity    = true
+  }
+
+  assert {
+    condition = (
+      length(google_storage_bucket_iam_member.sign_in_writes_ledger) == 1
+      && google_storage_bucket_iam_member.sign_in_writes_ledger[0].role == "roles/storage.objectCreator"
+      && google_storage_bucket_iam_member.sign_in_writes_ledger[0].member == "serviceAccount:${google_service_account.sign_in[0].email}"
+      && local.program_settings["signin"]["INFERNO_SECURITY_LEDGER"] == "example-ledger"
+      && !contains(keys(local.program_settings["signin"]), "INFERNO_VAULT_LEDGER")
+      && !contains(keys(local.program_settings["server"]), "INFERNO_SECURITY_LEDGER")
+      && google_cloud_scheduler_job.security_ledger[0].schedule == "17 * * * *"
+      && google_cloud_run_v2_job_iam_member.scheduler_starts_ledger[0].role == "roles/run.invoker"
+      && google_cloud_run_v2_job_iam_member.scheduler_starts_ledger[0].name == "security-ledger"
+    )
+    error_message = "The source ledger and drain must use create-only grants and remain separate from the vault in staging."
   }
 
   assert {

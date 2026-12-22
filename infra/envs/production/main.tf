@@ -25,6 +25,12 @@ terraform {
   }
 }
 
+variable "recovery_vault_enabled" {
+  description = "Enable the independently provisioned Osaka vault after the administrator verifies its grants."
+  type        = bool
+  default     = false
+}
+
 locals {
   project_id = "inferno-racing-prod"
 }
@@ -56,6 +62,9 @@ module "platform" {
   ]
 
   database_tier = "db-f1-micro"
+
+  recovery_vault_ledger       = var.recovery_vault_enabled ? "inferno-racing-vault-ledger" : ""
+  recovery_vault_operator_log = var.recovery_vault_enabled ? "inferno-racing-vault-operator-log" : ""
 
   # Keep the pre-provisioned secret independently of the identity switch (#433, ruling 85).
   mail_key = true
