@@ -128,7 +128,7 @@ exit and straights each vary by 0.15–0.18 s, apex and stop by ~0.1 s.
 4.2 Sample the scatter in §2 at the selected use. For a fixed time
 solve only the lap level for each draw. Weight by the prior density
 divided by lap-time sensitivity and report effective sample size.
-Both solvers need scales per lap and node.
+The solver needs scales per lap and node.
 
 4.3 Use these draws for stint heat uncertainty and the max driver's
 ledger of corner success and time by phase against the composite.
@@ -154,7 +154,7 @@ before reporting uncertainty.
 ## 6. Remaining design
 
 The [staged plan](https://github.com/m3rlin45/motorsports_data_notebook/blob/80a0027ffeb03bcaf8d30a15bedb6d76d616d465/docs/lapsim_driver_model.md#L332-L367) continues with per-node and per-lap
-scales in both solvers, a validated sampler and heat uncertainty,
+scales in the solver, a validated sampler and heat uncertainty,
 wet composites if supported, and the stint-level direction test.
 Require evidence before adding radius, speed, day or onset terms.
 The highest corner, P99 limit and E* selection gate were dropped.

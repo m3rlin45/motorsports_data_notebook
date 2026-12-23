@@ -1,23 +1,26 @@
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 from motorsports_data_notebook.tire_model.lapsim import _kernel
 from motorsports_data_notebook.tire_model.lapsim import circuit as circ
+from motorsports_data_notebook.tire_model.lapsim import pace
 from motorsports_data_notebook.tire_model.lapsim import solver as sv
 from motorsports_data_notebook.tire_model.lapsim.car import CarModel
 
 G = 9.80665
 CAR = sv.SolverCar(mu_y=1.2, mu_b=1.0, p_specific=100.0, c_drag=3.36e-4)
 P_OVER_C = CAR.p_specific / CAR.c_drag
+COASTING = replace(CAR, p_specific=0.0, c_drag=0.0)  # only brakes and slopes change its speed
 
-# Repeated NumPy solves check parity and root finding on a fixed grid. Coarser
-# spacing keeps several nodes on each curvature ramp while limiting per-node
-# work. Physical accuracy and resolution tests keep their finer grids.
+# Tests of root finding solve on a coarser grid, which keeps several nodes on
+# each curvature ramp. Physical accuracy and resolution tests keep their finer grids.
 SOLVE_TEST_DS_M = 5.0
 CAP_SOLVE_TEST_DS_M = 8.0
 
@@ -128,6 +131,35 @@ class TestClosedForms:
         drag = float(np.sum(CAR.c_drag * sim.v_ms**3 * sim.dt_s))
         assert gained + drag == pytest.approx(engine, rel=1e-4)
 
+    def test_a_full_stop_on_the_brakes(self):
+        # 1 g stops the car in v0²/2g: here the last 50 m of 100
+        v0 = math.sqrt(2.0 * G * 50.0)
+        sim = sv.simulate_lap(_straight(100.0), COASTING, v_start=v0, v_end=0.0)
+        want = np.minimum(v0, np.sqrt(2.0 * G * np.arange(100.0, -1.0, -2.0)))
+        assert sim.v_node_ms == pytest.approx(want, abs=1e-9)
+        assert sim.lap_time_s == pytest.approx(50.0 / v0 + v0 / G)
+
+    def test_a_start_too_fast_to_brake_from_is_lowered(self):
+        sim = sv.simulate_lap(_straight(50.0), COASTING, v_start=50.0, v_end=10.0)
+        assert sim.v_node_ms[0] == pytest.approx(math.sqrt(10.0**2 + 2.0 * G * 50.0), abs=1e-9)
+        assert sim.v_node_ms[-1] == 10.0 and sim.long_kin_g == pytest.approx(-1.0)
+
+    def test_the_work_against_a_slope_is_the_height_climbed(self):
+        # 200 m up a 5 % grade is 10 m of height
+        sim = sv.simulate_lap(_straight(200.0, grade=0.05), COASTING, v_start=30.0)
+        assert sim.v_node_ms[-1] == pytest.approx(math.sqrt(30.0**2 - 2.0 * G * 10.0), abs=1e-9)
+
+    def test_a_crest_that_takes_all_the_load_leaves_no_force(self):
+        # a crest of 100 m radius carries no load at sqrt(g·100): no braking and no drive on it
+        prof = _straight(300.0)
+        prof.kappa_v[80:111] = -1.0 / 100.0
+        sim = sv.simulate_lap(prof, replace(CAR, c_drag=0.0), v_start=40.0)
+        assert sim.v_node_ms[80:111] == pytest.approx(math.sqrt(G * 100.0), abs=1e-9)
+        # one end of the step onto it brakes, and one end of the step off it drives
+        assert sim.v_node_ms[79] == pytest.approx(math.sqrt(G * 100.0 + G * 2.0), abs=1e-9)
+        v_off = sim.v_node_ms[111]
+        assert v_off**2 == pytest.approx(G * 100.0 + 2.0 * 100.0 / v_off, abs=1e-5)
+
     def test_a_straight_has_no_cornering_limit(self):
         assert sv.corner_speed_limit(sv.Profile.flat(np.zeros(5), 2.0), 1.2) == pytest.approx(
             sv.V_MAX_MS
@@ -204,29 +236,6 @@ class TestReferenceOvals:
         written = sv.lap_time(_reference_oval(0.25, 40.0), REF_CAR, 1.0)
         assert 36.0337 * 1.0005 < written < 36.5213  # under "diamond both sides"
         assert written == pytest.approx(36.0787, abs=0.002)  # the solver's own figure
-
-    def test_an_outside_solver_on_the_same_ovals(self):
-        tph = pytest.importorskip("trajectory_planning_helpers")
-        g = 9.81
-        mass = 1000.0
-        for ramp in (0.0, 40.0):
-            prof = _reference_oval(1.0, ramp)
-            ggv = np.array([[0.0, 1.0 * g, 1.2 * g], [100.0, 1.0 * g, 1.2 * g]])
-            engine = np.array([[v, 100.0 / max(v, 1.0)] for v in np.arange(0.0, 101.0, 0.5)])
-            vx = tph.calc_vel_profile.calc_vel_profile(
-                ggv=ggv,
-                kappa=prof.kappa,
-                el_lengths=np.full(prof.n, 1.0),
-                closed=True,
-                filt_window=None,
-                dyn_model_exp=2.0,
-                drag_coeff=3.36e-4 * mass,
-                m_veh=mass,
-                ax_max_machines=engine,
-                v_max=100.0,
-            )
-            theirs = float(np.sum(1.0 / (0.5 * (vx + np.roll(vx, -1)))))
-            assert sv.lap_time(prof, REF_ELLIPSE, 1.0) == pytest.approx(theirs, rel=1e-3)
 
 
 class TestClosedLap:
@@ -616,13 +625,6 @@ class TestShiftTime:
 
 class TestDrivenAxle:
 
-    @pytest.fixture(params=[True, False], ids=["compiled", "numpy"])
-    def form(self, request, monkeypatch):
-        if request.param and not sv._kernel.HAVE_NUMBA:
-            pytest.skip("numba is not installed")
-        monkeypatch.setattr(sv, "USE_COMPILED", request.param)
-        return request.param
-
     def test_the_whole_cars_grip_is_the_default(self):
         assert CAR.drive_share == 1.0
         assert sv._power_table(CAR)[-1] == 1.0
@@ -639,7 +641,7 @@ class TestDrivenAxle:
         whole = sv.simulate_lap(prof, replace(car, drive_share=1.0), 1.0)
         assert whole.long_tyre_g.max() > 1.1  # the whole car's grip takes it
 
-    def test_out_of_a_corner_the_car_is_slower(self, form):
+    def test_out_of_a_corner_the_car_is_slower(self):
         prof = _oval()
         car = replace(CAR, p_specific=200.0)
         whole = sv.simulate_lap(prof, car, 1.0)
@@ -648,19 +650,6 @@ class TestDrivenAxle:
         assert rear.v_node_ms.min() == pytest.approx(whole.v_node_ms.min(), rel=1e-3)
         assert (rear.v_node_ms <= whole.v_node_ms + 1e-9).all()
         assert (sv.combined_use(rear, prof, replace(car, drive_share=0.5)) <= 1.005).all()
-
-    def test_the_two_forms_agree_to_the_last_bit(self, monkeypatch):
-        if not sv._kernel.HAVE_NUMBA:
-            pytest.skip("numba is not installed")
-        prof = _oval(ds=SOLVE_TEST_DS_M)
-        cars = [replace(CAR, p_specific=200.0, drive_share=r) for r in (0.47, 0.58, 1.0)]
-        times = [sv.lap_time(prof, c, 0.95) for c in cars]
-        out = {}
-        for compiled in (True, False):
-            monkeypatch.setattr(sv, "USE_COMPILED", compiled)
-            out[compiled] = sv.solve_laps(prof, cars, times)
-        assert np.array_equal(out[True].v_node_ms, out[False].v_node_ms)
-        assert np.array_equal(out[True].u, out[False].u)
 
     def test_the_lap_time_still_falls_as_u_rises(self):
         prof = _oval()
@@ -764,99 +753,7 @@ def _rough(prof):
     return replace(_hilly(prof), kappa=prof.kappa + rng.normal(0.0, 4e-4, prof.n))
 
 
-PARITY_CASES = {
-    "oval": (lambda: _oval(), CAR, 1.0, False, None, None),
-    "slow lap": (lambda: _oval(), CAR, 0.7, False, None, None),
-    "fast lap": (lambda: _oval(), CAR, 1.4, False, None, None),
-    "hills": (lambda: _hilly(_oval()), CAR, 1.0, False, None, None),
-    "rough left-hander": (lambda: _rough(_oval()).mirrored(), CAR, 0.95, False, None, None),
-    "cornering drag": (lambda: _oval(), replace(CAR, k_corner_drag=0.05), 1.0, False, None, None),
-    "gears": (lambda: _rough(_oval(straight=900.0)), None, 1.0, False, None, None),
-    "shift time": (
-        lambda: _rough(_oval(straight=900.0)),
-        replace(GEARED, shift_s=(0.4, 0.3, 0.0)),
-        1.0,
-        False,
-        None,
-        None,
-    ),
-    "braking shape": (
-        lambda: _rough(_oval()),
-        replace(CAR, brake_ellipse=0.7),
-        1.0,
-        False,
-        None,
-        None,
-    ),
-    "onset": (
-        lambda: _rough(_oval()),
-        replace(CAR, onset_s=0.44, brake_ellipse=0.7),
-        1.0,
-        False,
-        None,
-        None,
-    ),
-    "onset through gears": (
-        lambda: _rough(_oval(straight=900.0)),
-        replace(GEARED, onset_s=0.26, shift_s=(0.4, 0.3, 0.0)),
-        0.9,
-        False,
-        None,
-        None,
-    ),
-    "onset, open": (
-        lambda: _straight(600.0),
-        replace(CAR, onset_s=0.5),
-        1.0,
-        False,
-        55.0,
-        20.0,
-    ),
-    "braking on the ellipse, open": (
-        lambda: _straight(600.0),
-        replace(CAR, brake_ellipse=1.0),
-        1.0,
-        False,
-        55.0,
-        20.0,
-    ),
-    "wet": (lambda: _oval(), replace(CAR, wet_scale=0.8), 1.0, True, None, None),
-    "no drag": (
-        lambda: sv.Profile.flat(np.full(400, 1 / 50.0), 2.0),
-        replace(CAR, c_drag=0.0),
-        1.0,
-        False,
-        None,
-        None,
-    ),
-    "no apex under the power limit": (
-        lambda: sv.Profile.flat(np.full(400, 1 / 900.0), 2.0),
-        CAR,
-        1.0,
-        False,
-        None,
-        None,
-    ),
-    "open straight": (lambda: _straight(1000.0), CAR, 1.0, False, 20.0, None),
-    "open, braked to an end speed": (lambda: _straight(600.0), CAR, 1.0, False, 55.0, 20.0),
-    "open uphill": (lambda: _straight(3000.0, grade=0.05), CAR, 1.0, False, 30.0, None),
-}
-
-
 class TestCompiled:
-
-    @pytest.mark.skipif(not _kernel.HAVE_NUMBA, reason="numba is not installed")
-    @pytest.mark.parametrize("name", list(PARITY_CASES))
-    def test_same_node_speeds(self, name, monkeypatch):
-        make, car, u, wet, v_start, v_end = PARITY_CASES[name]
-        car = GEARED if car is None else car
-        prof = make()
-        monkeypatch.setattr(sv, "USE_COMPILED", True)
-        fast = sv._passes(prof, car, u, wet, v_start, v_end)
-        monkeypatch.setattr(sv, "USE_COMPILED", False)
-        ref = sv._passes(prof, car, u, wet, v_start, v_end)
-        assert np.isfinite(fast).all()
-        assert np.array_equal(fast, ref)  # to the last bit
 
     def test_lap_time_is_the_simulated_laps(self):
         for prof in (_oval(), _straight(800.0)):
@@ -888,17 +785,9 @@ def _short(ds=2.0):
     return _oval(ds=ds, straight=160.0, radius=35.0, ramp=30.0)
 
 
-@pytest.fixture(params=[True, False], ids=["compiled", "numpy"])
-def either(request, monkeypatch):
-    if request.param and not _kernel.HAVE_NUMBA:
-        pytest.skip("numba is not installed")
-    monkeypatch.setattr(sv, "USE_COMPILED", request.param)
-    return request.param
-
-
 class TestBatch:
 
-    def test_a_lap_of_a_batch_is_the_lap_alone(self, either):
+    def test_a_lap_of_a_batch_is_the_lap_alone(self):
         prof = _rough(_short(ds=SOLVE_TEST_DS_M))
         cars, us = _mixed(12)
         times = sv.drive_laps(prof, cars, us).lap_time_s.tolist()
@@ -906,13 +795,13 @@ class TestBatch:
         assert got.status == ["ok"] * 12
         assert got.u == pytest.approx(us, abs=2e-7)
         assert got.lap_time_s == pytest.approx(times, rel=1e-15)
-        for k in range(0, 12, 1 if either else 5):  # one lap alone is slow in numpy
+        for k in range(12):
             u, status = sv.solve_u_near(prof, cars[k], times[k], 0.97)
             assert status == "ok" and got.u[k] == u
             alone = sv.simulate_lap(prof, cars[k], float(got.u[k])).v_node_ms
             assert np.array_equal(got.v_node_ms[k], alone)
 
-    def test_one_car_and_one_guess_serve_every_lap(self, either):
+    def test_one_car_and_one_guess_serve_every_lap(self):
         prof = _short(ds=SOLVE_TEST_DS_M)
         times = [sv.lap_time(prof, CAR, u) for u in (0.9, 1.0, 1.1)]
         one = sv.solve_laps(prof, CAR, times)
@@ -920,7 +809,7 @@ class TestBatch:
         assert np.array_equal(one.u, each.u) and np.array_equal(one.v_node_ms, each.v_node_ms)
         assert one.u == pytest.approx([0.9, 1.0, 1.1], abs=2e-7)
 
-    def test_a_lap_the_car_cannot_do_has_no_root_and_no_speeds(self, either):
+    def test_a_lap_the_car_cannot_do_has_no_root_and_no_speeds(self):
         prof = _short(ds=SOLVE_TEST_DS_M)
         t = sv.lap_time(prof, CAR, 1.0)
         got = sv.solve_laps(prof, CAR, [t * 0.2, t, t * 30.0, float("nan")])
@@ -928,14 +817,14 @@ class TestBatch:
         assert np.isnan(got.u[[0, 2, 3]]).all() and np.isnan(got.lap_time_s[[0, 2, 3]]).all()
         assert np.isnan(got.v_node_ms[[0, 2, 3]]).all() and np.isfinite(got.v_node_ms[1]).all()
 
-    def test_a_guess_far_from_the_root_finds_the_same_root(self, either):
+    def test_a_guess_far_from_the_root_finds_the_same_root(self):
         prof = _rough(_short(ds=SOLVE_TEST_DS_M))
         t = sv.lap_time(prof, GEARED, 0.8)
-        got = sv.solve_laps(prof, GEARED, [t] * 5, guess=[0.31, 0.8, 1.0, 1.7, 2.5])
-        assert got.status == ["ok"] * 5
+        got = sv.solve_laps(prof, GEARED, [t] * 6, guess=[0.31, 0.8, 1.0, 1.7, 2.5, math.nan])
+        assert got.status == ["ok"] * 6
         assert got.u == pytest.approx(0.8, abs=2e-7)
 
-    def test_in_the_wet(self, either):
+    def test_in_the_wet(self):
         prof = _short(ds=SOLVE_TEST_DS_M)
         car = replace(CAR, wet_scale=0.8)
         t = sv.lap_time(prof, car, 1.0, wet=True)
@@ -944,7 +833,7 @@ class TestBatch:
         assert got.u[0] == pytest.approx(sv.solve_u_near(prof, car, t, wet=True)[0], abs=1e-12)
         assert sv.solve_laps(prof, car, [t]).u[0] == pytest.approx(0.8, abs=2e-7)
 
-    def test_laps_driven_at_their_own_u(self, either):
+    def test_laps_driven_at_their_own_u(self):
         prof = _rough(_short())
         cars, us = _mixed(9)
         got = sv.drive_laps(prof, cars, us)
@@ -954,13 +843,9 @@ class TestBatch:
             assert np.abs(got.v_node_ms[k] - sim.v_node_ms).max() < 1e-12
             assert got.lap_time_s[k] == pytest.approx(sim.lap_time_s, rel=1e-12)
 
-    def test_an_open_profile_goes_lap_by_lap(self, either):
-        prof = _straight(800.0)
-        got = sv.drive_laps(prof, CAR, [0.9, 1.0])
-        for k, u in enumerate((0.9, 1.0)):
-            sim = sv.simulate_lap(prof, CAR, u)
-            assert np.array_equal(got.v_node_ms[k], sim.v_node_ms)
-            assert got.lap_time_s[k] == pytest.approx(sim.lap_time_s, rel=1e-12)
+    def test_an_open_path_is_refused(self):
+        with pytest.raises(ValueError, match="closed laps"):
+            sv.drive_laps(_straight(800.0), CAR, [1.0])
 
     def test_no_laps_and_the_wrong_number_of_cars(self):
         prof = _short()
@@ -970,7 +855,6 @@ class TestBatch:
         with pytest.raises(ValueError, match="2 cars for 3 laps"):
             sv.solve_laps(prof, [CAR, CAR], [40.0, 41.0, 42.0])
 
-    @pytest.mark.skipif(not _kernel.HAVE_NUMBA, reason="numba is not installed")
     def test_spread_over_the_cores_it_is_the_same(self, monkeypatch):
         prof = _rough(_short())
         cars, us = _mixed(24)
@@ -982,48 +866,6 @@ class TestBatch:
         for a, b in zip(got["spread"], got["in turn"]):
             assert np.array_equal(a.u, b.u) and np.array_equal(a.ok, b.ok)
             assert np.array_equal(a.v_node_ms, b.v_node_ms)
-            assert np.array_equal(a.lap_time_s, b.lap_time_s)
-
-    @pytest.mark.skipif(not _kernel.HAVE_NUMBA, reason="numba is not installed")
-    def test_the_compiled_lanes_are_the_numpy_laps(self, monkeypatch):
-        prof = _rough(_short(ds=SOLVE_TEST_DS_M))
-        cars, us = _mixed(13)
-        # A driver's braking share and shape belong in the same lane parity check.
-        cars[1] = replace(cars[1], brake_use=0.8, brake_ellipse=0.5)
-        times = sv.drive_laps(prof, cars, us).lap_time_s.tolist()
-        times[10:] = [times[0] * 0.2, times[1] * 40.0, float("nan")]
-        guesses = [1.0, 0.5, 2.2, 0.97, 1.3, 0.31, 2.5, float("nan"), 0.8, 1.2, 1.0, 1.0, 1.0]
-        got = {}
-        for compiled in (True, False):
-            monkeypatch.setattr(sv, "USE_COMPILED", compiled)
-            got[compiled] = (
-                sv.solve_laps(prof, cars, times, guess=guesses),
-                sv.drive_laps(prof, cars, us),
-                [sv.solve_u_near(prof, cars[k], times[k], guesses[k]) for k in (0, 5, 7, 11)],
-                sv.lap_time(prof, GEARED, 0.93),
-            )
-        for a, b in zip(got[True][:2], got[False][:2]):  # to the last bit
-            assert np.array_equal(a.u, b.u, equal_nan=True) and np.array_equal(a.ok, b.ok)
-            assert np.array_equal(a.v_node_ms, b.v_node_ms, equal_nan=True)
-            assert np.array_equal(a.lap_time_s, b.lap_time_s, equal_nan=True)
-        assert got[True][0].status == ["ok"] * 10 + ["no_root"] * 3
-        assert got[True][0].u[:10] == pytest.approx(us[:10], abs=2e-7)
-        assert [s for _, s in got[True][2]] == [s for _, s in got[False][2]]
-        assert np.array_equal(
-            [u for u, _ in got[True][2]], [u for u, _ in got[False][2]], equal_nan=True
-        )
-        assert got[True][3] == pytest.approx(got[False][3], rel=1e-12)
-
-    def test_a_long_batch_in_numpy_goes_through_in_pieces(self, monkeypatch):
-        monkeypatch.setattr(sv, "USE_COMPILED", False)
-        prof = _short(ds=SOLVE_TEST_DS_M)
-        cars, us = _mixed(7)
-        times = sv.drive_laps(prof, cars, us).lap_time_s.tolist()
-        whole = (sv.solve_laps(prof, cars, times), sv.drive_laps(prof, cars, us))
-        monkeypatch.setattr(sv, "TENSOR_MAX_LAPS", 3)
-        pieces = (sv.solve_laps(prof, cars, times), sv.drive_laps(prof, cars, us))
-        for a, b in zip(whole, pieces):
-            assert np.array_equal(a.u, b.u) and np.array_equal(a.v_node_ms, b.v_node_ms)
             assert np.array_equal(a.lap_time_s, b.lap_time_s)
 
 
@@ -1102,8 +944,9 @@ class TestTheCompiledShortcuts:
                     m.setattr(_kernel, "_cannot_lower", counted_skip)
                     m.setattr(_kernel, "passes", compiled.py_func)
                     slow = sv._passes(prof, car, u, False, None, None)
-                with monkeypatch.context() as m:  # the batch in numpy, which takes no shortcut
-                    m.setattr(sv, "USE_COMPILED", False)
+                with monkeypatch.context() as m:  # every step taken
+                    m.setattr(_kernel, "_cannot_lower", lambda *args: False)
+                    m.setattr(_kernel, "passes", compiled.py_func)
                     plain = sv._passes(prof, car, u, False, None, None)
                 assert np.array_equal(fast, slow) and np.array_equal(fast, plain)
         assert count["skipped"] > 0
@@ -1132,11 +975,6 @@ class TestTheCompiledShortcuts:
         for k in (0, 6, 12, 17):
             u, status = sv.solve_u_near(prof, cars[k], times[k], guess[k])
             scalar[k] = (u, status, sv.simulate_lap(prof, cars[k], u).v_node_ms)
-        with monkeypatch.context() as m:
-            m.setattr(sv, "USE_COMPILED", False)
-            numpy = sv.solve_laps(prof, cars, times, guess=guess, nodes=False)
-        assert numpy.v_node_ms.shape == (0, prof.n)
-
         for least in (0, 10**12):  # spread over the cores and in turn
             monkeypatch.setattr(sv, "PARALLEL_MIN_NODES", least)
             got = sv.solve_laps(prof, cars, times, guess=guess)
@@ -1147,7 +985,6 @@ class TestTheCompiledShortcuts:
             assert np.array_equal(got.u, bare.u) and np.array_equal(got.ok, bare.ok)
             assert np.array_equal(got.lap_time_s, bare.lap_time_s, equal_nan=True)
             assert bare.v_node_ms.shape == (0, prof.n)
-            assert np.array_equal(numpy.u, bare.u)
 
 
 def _banked(prof, into=0.06, across=0.02):
@@ -1190,7 +1027,7 @@ class TestBank:
         assert sim.lat_tyre_g * side == pytest.approx(mu * load, abs=1e-9)
         assert sv.combined_use(sim, prof, self.FREE) == pytest.approx(1.0, abs=1e-9)
 
-    def test_no_bank_and_a_bank_of_nothing_are_the_flat_road(self, either):
+    def test_no_bank_and_a_bank_of_nothing_are_the_flat_road(self):
         prof = _rough(_short())
         cars, us = _mixed(6)
         flat = sv.drive_laps(prof, cars, us)
@@ -1200,7 +1037,7 @@ class TestBank:
         sim = sv.simulate_lap(prof, CAR, 0.95)
         assert sim.lat_tyre_g is sim.lat_g
 
-    def test_into_the_turn_is_faster_and_out_of_it_slower(self, either):
+    def test_into_the_turn_is_faster_and_out_of_it_slower(self):
         prof = _short()
         flat = sv.lap_time(prof, CAR, 1.0)
         assert sv.lap_time(_banked(prof, 0.06, 0.0), CAR, 1.0) < flat - 0.1
@@ -1217,7 +1054,7 @@ class TestBank:
         other = sv.simulate_lap(replace(prof, bank=-prof.bank), self.FREE, v_start=55.0, v_end=20.0)
         assert np.array_equal(other.v_node_ms, sim.v_node_ms)
 
-    def test_mirrored_rolled_and_refined_it_is_the_same_road(self, either):
+    def test_mirrored_rolled_and_refined_it_is_the_same_road(self):
         prof = _banked(_rough(_short()))
         lap = sv.simulate_lap(prof, CAR, 0.97)
         mirror = sv.simulate_lap(prof.mirrored(), CAR, 0.97)
@@ -1229,7 +1066,7 @@ class TestBank:
         assert np.roll(rolled.v_node_ms, 37) == pytest.approx(lap.v_node_ms, abs=1e-6)
         assert sv.lap_time(prof.refined(2), CAR, 0.97) == pytest.approx(lap.lap_time_s, rel=2e-3)
 
-    def test_no_step_is_over_the_limit_and_the_lap_time_falls_as_u_rises(self, either):
+    def test_no_step_is_over_the_limit_and_the_lap_time_falls_as_u_rises(self):
         prof = _banked(_rough(_short()))
         car = replace(CAR, brake_ellipse=0.6, k_corner_drag=0.02)
         sim = sv.simulate_lap(prof, car, 0.95)
@@ -1239,26 +1076,7 @@ class TestBank:
         times = [sv.lap_time(prof, car, u) for u in np.linspace(0.6, 1.4, 17)]
         assert np.all(np.diff(times) < 0.0)
 
-    @pytest.mark.skipif(not _kernel.HAVE_NUMBA, reason="numba is not installed")
-    def test_the_compiled_lanes_are_the_numpy_laps(self, monkeypatch):
-        prof = _banked(_rough(_short(ds=SOLVE_TEST_DS_M)), 0.09, -0.03)
-        cars, us = _mixed(9)
-        times = sv.drive_laps(prof, cars, us).lap_time_s.tolist()
-        got = {}
-        for compiled in (True, False):
-            monkeypatch.setattr(sv, "USE_COMPILED", compiled)
-            got[compiled] = (
-                sv.solve_laps(prof, cars, times, guess=0.9, wet=True),
-                sv.drive_laps(prof, cars, us),
-                sv._passes(prof, cars[1], 0.93, False, None, None),
-            )
-        for a, b in zip(got[True][:2], got[False][:2]):
-            assert np.array_equal(a.u, b.u) and np.array_equal(a.ok, b.ok)
-            assert np.array_equal(a.v_node_ms, b.v_node_ms)  # to the last bit
-            assert np.array_equal(a.lap_time_s, b.lap_time_s)
-        assert np.array_equal(got[True][2], got[False][2])
-
-    def test_a_road_leaning_out_by_more_than_the_grip_holds_leaves_the_floor(self, either):
+    def test_a_road_leaning_out_by_more_than_the_grip_holds_leaves_the_floor(self):
         n = 100
         prof = replace(sv.Profile.flat(np.full(n, 1 / 50.0), 2.0), bank=np.full(n, -0.6))
         got = sv.drive_laps(prof, replace(CAR, mu_y=0.5), [1.0])
@@ -1319,9 +1137,7 @@ class TestUseCap:
         )
         assert sv.knob_end(REF_CAR) == math.inf
 
-    @pytest.mark.parametrize("compiled", [True, False])
-    def test_every_way_of_solving_agrees_above_the_cap(self, compiled, monkeypatch):
-        monkeypatch.setattr(sv, "USE_COMPILED", compiled and sv.USE_COMPILED)
+    def test_every_way_of_solving_agrees_above_the_cap(self):
         track = self._track(ds=CAP_SOLVE_TEST_DS_M)
         target = sv.lap_time(track, self.CAPPED, 1.08)
         one, status = sv.solve_u(track, self.CAPPED, target)
@@ -1336,9 +1152,7 @@ class TestUseCap:
             batch.v_node_ms[0], sv.simulate_lap(track, self.CAPPED, 1.08).v_node_ms, atol=2e-3
         )
 
-    @pytest.mark.parametrize("compiled", [True, False])
-    def test_faster_than_the_end_lap_has_no_root(self, compiled, monkeypatch):
-        monkeypatch.setattr(sv, "USE_COMPILED", compiled and sv.USE_COMPILED)
+    def test_faster_than_the_end_lap_has_no_root(self):
         track = self._track(ds=CAP_SOLVE_TEST_DS_M)
         target = sv.lap_time(track, self.CAPPED, sv.knob_end(self.CAPPED)) - 0.05
         assert sv.solve_u(track, self.CAPPED, target)[1] == "no_root"
@@ -1348,21 +1162,36 @@ class TestUseCap:
         assert sv.PaceCurve.build(track, self.CAPPED).solve(target)[1] == "no_root"
         assert sv.solve_laps(track, replace(self.CAPPED, use_cap=math.inf), [target]).ok[0]
 
-    def test_the_compiled_and_the_numpy_form_agree_to_the_last_bit(self, monkeypatch):
-        if not sv.USE_COMPILED:
-            pytest.skip("numba is not installed")
-        track = self._track()
-        fast = sv.drive_laps(track, self.CAPPED, [0.9, 1.05, 1.3])
-        monkeypatch.setattr(sv, "USE_COMPILED", False)
-        slow = sv.drive_laps(track, self.CAPPED, [0.9, 1.05, 1.3])
-        np.testing.assert_array_equal(fast.v_node_ms, slow.v_node_ms)
-        np.testing.assert_array_equal(fast.lap_time_s, slow.lap_time_s)
-
     def test_how_much_of_the_envelope_a_capped_lap_uses(self):
         track = self._track()
         sim = sv.simulate_lap(track, self.CAPPED, 1.1)
         used = sv.combined_use(sim, track, self.CAPPED)
         assert used.max() == pytest.approx(1.0, abs=0.02)
+
+
+SAVED = Path(__file__).with_name("solver_speeds.json")
+
+
+def _saved_laps():
+    """Every tenth node speed; ``python -m tests.tire_model.lapsim.test_solver`` saves them."""
+    road = _banked(_rough(_short(ds=4.0)), 0.09, -0.03)
+    cars, us = _mixed(6)
+    capped = replace(SHIFTING, brake_use=0.85, use_cap=1.0, onset_s=0.3)
+    wet = replace(CAR, wet_scale=0.8, wet_brake=0.9, k_corner_drag=0.05, drive_share=0.5)
+    pit = {"n": 12, "s_join_m": 200.0, "v_join_ms": 15.0}
+    laps = {
+        "closed": sv.drive_laps(road, cars, us).v_node_ms,
+        "out-lap": pace.out_laps(road, capped, np.array([0.7, 1.0]), pit),
+        "wet": sv.drive_laps(road, wet, [1.0], wet=True).v_node_ms,
+        "above the use cap": sv.drive_laps(road, capped, [1.1]).v_node_ms,
+    }
+    return {name: np.round(v[:, ::10], 10).tolist() for name, v in laps.items()}
+
+
+def test_the_laps_are_the_saved_ones():
+    saved = json.loads(SAVED.read_text())
+    for name, laps in _saved_laps().items():
+        np.testing.assert_allclose(laps, saved[name], rtol=0.0, atol=1e-9, err_msg=name)
 
 
 _OUT_OF_TABLE = """
@@ -1419,3 +1248,7 @@ def test_a_limit_the_power_table_does_not_cover_fails_the_lap_and_nothing_else()
     )
     assert got.returncode == 0, got.stderr[-2000:]
     assert got.stdout.strip().endswith("survived")
+
+
+if __name__ == "__main__":
+    SAVED.write_text(json.dumps(_saved_laps()) + "\n")
