@@ -199,6 +199,7 @@ operator.operator_action
   column outcome text
   column confirmation_hash bytea
   column iap_approved_at timestamp with time zone
+  column is_test boolean not null default false
   constraint operator_action_approved CHECK (((approved_at IS NULL) = (approved_with IS NULL)))
   constraint operator_action_ended CHECK (((ended_at IS NULL) OR (started_at IS NOT NULL)))
   constraint operator_action_execution CHECK (((started_at IS NULL) = (execution IS NULL)))

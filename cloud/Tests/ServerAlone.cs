@@ -357,8 +357,8 @@ internal sealed record TwoTeams(
                 insert into operator.operator_account (id, name, iap_subject, created_at) values (@account, @name, @subject, @when);
                 insert into operator.operator_session (id, operator_id, token_hash, created_at, expires_at, is_iap)
                 values (@session, @account, @sessionHash, now(), now() + interval '10 minutes', true);
-                insert into operator.operator_action (id, operator_id, session_id, kind, name, state, asked_at, confirmation_hash)
-                values (@action, @account, @session, 'make team', @teamName, '', @later - interval '5 minutes', @confirmationHash);
+                insert into operator.operator_action (id, operator_id, session_id, kind, name, state, asked_at, confirmation_hash, is_test)
+                values (@action, @account, @session, 'make team', @teamName, '', @later - interval '5 minutes', @confirmationHash, true);
                 insert into operator.operator_action
                     (id, operator_id, session_id, kind, support_person_id, state, asked_at, iap_approved_at, confirmation_hash)
                 values (@waiting, @account, @session, 'support person remove', @supportPerson, '',

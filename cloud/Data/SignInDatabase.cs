@@ -26,13 +26,17 @@ public sealed partial class SignInDatabase(MainDatabase database)
 
     /// <summary>Creates the team and owner invitation in one transaction for the make-team command.</summary>
     /// <param name="team">Team and owner details, invitation hash and optional quota counts.</param>
-    /// <param name="beforeCommit">Receives the new IDs after writes and before commit, without access to the transaction.</param>
+    /// <param name="beforeCommit">
+    /// Receives the new IDs after writes and before commit, without access to the transaction. It mails the
+    /// invitation and answers null, or answers the link of one that is held in place of being mailed (#977),
+    /// which is then written in this transaction.
+    /// </param>
     /// <remarks>
     /// A send failure rolls everything back. A commit failure after sending leaves an unusable link
     /// that cannot be recovered from the stored hash. Concurrent commands may exceed quota together.
     /// </remarks>
     /// <exception cref="DatabaseException">The database refused the work, was unavailable, or failed to commit.</exception>
-    public Task<TeamMaking> MakeTeamAsync(NewTeam team, Func<TeamMaking.Made, Task> beforeCommit, CancellationToken cancel) =>
+    public Task<TeamMaking> MakeTeamAsync(NewTeam team, Func<TeamMaking.Made, Task<string?>> beforeCommit, CancellationToken cancel) =>
         database.InTransactionAsync<TeamMaking>(
             Role,
             async transaction =>
@@ -54,7 +58,7 @@ public sealed partial class SignInDatabase(MainDatabase database)
                 }
 
                 var made = new TeamMaking.Made(Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
-                await transaction.RunAsync(SignInSql.MakeRegistryRow, new RegistryRow(made.Team, team.Name));
+                await transaction.RunAsync(SignInSql.MakeRegistryRow, new RegistryRow(made.Team, team.Name, team.IsTest));
                 await transaction.RunAsync(SignInSql.MakeAnchor, new Anchor(made.Team));
                 await transaction.RunAsync(SignInSql.MakePerson, new NewPerson(made.Team, made.Person, team.OwnerName));
                 await transaction.RunAsync(
@@ -72,7 +76,11 @@ public sealed partial class SignInDatabase(MainDatabase database)
                         $"owner's person {made.Person}, invited by invitation {made.Invitation}"
                     )
                 );
-                await beforeCommit(made);
+                if (await beforeCommit(made) is { } link)
+                {
+                    await HoldMailAsync(transaction, HeldMail.Invitation, team.OwnerAddress, link);
+                }
+
                 return made;
             },
             cancel,
@@ -1200,7 +1208,8 @@ public sealed record NewTeam(
     string OwnerAddress,
     byte[] TokenHash,
     DateTimeOffset ExpiresAt,
-    InvitationCounts? Counts = null
+    InvitationCounts? Counts = null,
+    bool IsTest = false
 );
 
 public sealed record InvitationCounts(DateTimeOffset DayFrom, DateTimeOffset AddressFrom, int PerEnvironment, int PerAddress);

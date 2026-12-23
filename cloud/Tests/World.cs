@@ -38,7 +38,7 @@ internal static class World
         await Migrator.RunAsync(migrator, MigrationFile.Shipped(), TestCluster.Logins, TestCluster.Admin, _ => { }, cancel);
     }
 
-    public static readonly Func<TeamMaking.Made, Task> Unmailed = _ => Task.CompletedTask;
+    public static readonly Func<TeamMaking.Made, Task<string?>> Unmailed = _ => Task.FromResult<string?>(null);
 
     public static readonly Func<IPasskeyLookups, Task<SignInCeremony>> NoSignIn = _ =>
         throw new InvalidOperationException("An account has the invitation's address, which this test does not make.");

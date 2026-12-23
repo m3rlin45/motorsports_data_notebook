@@ -29,7 +29,8 @@ internal sealed class OperatorActionSamples : SampleFile
                     null,
                     true,
                     world.When.AddMinutes(-1),
-                    world.When
+                    world.When,
+                    false
                 )
             ),
             Writes(SignInSql.StartAction, new ActionStart(one.Waiting, "execution of the sample"), 1),

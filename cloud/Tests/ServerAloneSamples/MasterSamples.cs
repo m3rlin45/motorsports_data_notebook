@@ -19,27 +19,27 @@ internal sealed class MasterSamples : SampleFile
             Writes(MasterSql.MakeSession, new NewSession(Guid.CreateVersion7(), one.Account, World.MadeUp(), now, now + MasterDatabase.SessionLifetime), 1),
             Reads(MasterSql.IapSessionOf, new IapSession(one.Subject, one.SessionHash), new SessionRow(one.Session, one.Account, one.Name)),
             Writes(MasterSql.EndIapSession, new IapSession(one.Subject, one.SessionHash), 1),
-            Reads(MasterSql.Teams, None.Value, new RegisteredTeam(world.A.Team, "alpha", "active"), new RegisteredTeam(world.B.Team, "bravo", "active")),
+            Reads(MasterSql.Teams, None.Value, new RegisteredTeam(world.A.Team, "alpha", "active", false), new RegisteredTeam(world.B.Team, "bravo", "active", false)),
             Reads(MasterSql.NameOnList, new SupportPersonOnList(world.SupportPerson), new ListedName("Support of the list")),
             Reads(MasterSql.SupportList, None.Value, new ListedPerson(world.SupportPerson, "Support of the list")),
             Reads(MasterSql.TeamOnRegistry, new TeamAt(world.A.Team), new ListedName("alpha")),
             Reads(MasterSql.NewestHeldLink, new HeldMailOf(one.HeldAddress, HeldMail.Recovery), new HeldLink(one.HeldLink)),
             Writes(
                 MasterSql.AskAction,
-                new NewAction(Guid.CreateVersion7(), one.Account, one.Session, "make team", null, null, "Team three", null, null, World.MadeUp()),
+                new NewAction(Guid.CreateVersion7(), one.Account, one.Session, "make team", null, null, "Team three", null, null, World.MadeUp(), true),
                 1
             ),
             Writes(MasterSql.AskAddress, new NewActionAddress(one.Waiting, "owner@three.example", "Owner of three"), 1),
             Reads(
                 MasterSql.HoldActionToApprove,
                 new ActionToApprove(one.Action, one.Account, one.Session, one.ConfirmationHash),
-                new ActionHeld("make team", one.TeamName, null, one.Address, "Owner of the team", null, null, null, null, null)
+                new ActionHeld("make team", one.TeamName, null, one.Address, "Owner of the team", null, null, null, null, null, true)
             ),
             Writes(MasterSql.ApproveAction, new ActionToApprove(one.Action, one.Account, one.Session, one.ConfirmationHash), 1),
             Reads(
                 MasterSql.Actions,
                 account,
-                new ActionRow(one.Action, "make team", one.Name, one.TeamName, null, null, null, null, world.Later.AddMinutes(-5), true, null, null, null, null, null),
+                new ActionRow(one.Action, "make team", one.Name, one.TeamName, null, null, null, null, world.Later.AddMinutes(-5), true, null, null, null, null, null, true),
                 new ActionRow(
                     one.Waiting,
                     "support person remove",
@@ -55,7 +55,8 @@ internal sealed class MasterSamples : SampleFile
                     null,
                     null,
                     null,
-                    null
+                    null,
+                    false
                 ),
                 new ActionRow(
                     one.Running,
@@ -72,7 +73,8 @@ internal sealed class MasterSamples : SampleFile
                     world.When.AddMinutes(-1),
                     null,
                     null,
-                    null
+                    null,
+                    false
                 )
             ),
         ];

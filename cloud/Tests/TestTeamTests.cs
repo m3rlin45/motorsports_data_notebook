@@ -8,7 +8,7 @@ namespace InfernoCloud.Tests;
 
 // Test teams (#976): the flag, which nothing changes once a team is made, and the address rule in each direction,
 // by statements sent under the sign-in service's login, which is the one that writes these rows; then what the
-// service's own steps refuse before the database would. No command makes a test team yet, so the tests write one.
+// service's own steps refuse before the database would. How the operator makes one is OperatorActionTests'.
 [Collection(DatabaseCollection.Name)]
 public sealed class TestTeamTests(TestCluster cluster)
 {

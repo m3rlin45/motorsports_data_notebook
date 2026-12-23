@@ -247,6 +247,17 @@ test("lists treat names and action outcomes as text", async () => {
   ui.assertDone();
 });
 
+test("the list of teams says which are test teams", async () => {
+  const team = home.teams[0];
+  const ui = consoleWith(
+    ["/api/home", 200, { ...home, teams: [{ ...team, isTest: false }, { ...team, name: "Tango", isTest: true }] }],
+    ["/api/actions", 200, recent],
+  );
+  await ui.settle();
+  assert.deepEqual(ui.get("teams").children.map((line) => line.textContent), ["Team One (active)", "Tango (active, test team)"]);
+  ui.assertDone();
+});
+
 test("the operator page has no client storage, markup injection, or passkey APIs", () => {
   for (const word of ["localStorage", "sessionStorage", "indexedDB", "document.cookie", "innerHTML", "outerHTML", "insertAdjacentHTML", "XMLHttpRequest", "sendBeacon", "WebSocket", "EventSource", 'credentials: "omit"', "navigator.credentials", "/api/enrol", "/api/keys"]) {
     assert.ok(!source.includes(word), "master.js names " + word);

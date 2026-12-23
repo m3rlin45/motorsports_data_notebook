@@ -64,7 +64,8 @@ public sealed partial class SignInDatabase
                     waiting.SessionId,
                     waiting.ApprovedWith,
                     new DateTimeOffset(waiting.AskedAt, TimeSpan.Zero),
-                    new DateTimeOffset(waiting.ApprovedAt, TimeSpan.Zero)
+                    new DateTimeOffset(waiting.ApprovedAt, TimeSpan.Zero),
+                    waiting.IsTest
                 );
             },
             cancel
@@ -96,5 +97,6 @@ public sealed record ActionTaken(
     Guid Session,
     Guid? ApprovedWith,
     DateTimeOffset AskedAt,
-    DateTimeOffset ApprovedAt
+    DateTimeOffset ApprovedAt,
+    bool IsTest
 );
