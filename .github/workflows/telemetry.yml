@@ -1,0 +1,42 @@
+name: Telemetry
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited, labeled, unlabeled]
+
+permissions:
+  pull-requests: read
+
+jobs:
+  preserve-samples:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Allow new sample files and protect existing readings
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const params = { ...context.repo, pull_number: context.payload.pull_request.number };
+            const override = 'allow-sample-rewrite';
+            // Linking a stack changes the base after the opened event. Read the
+            // current diff and count together, retrying if retargeted mid-check.
+            const read = async () => {
+              const files = await github.paginate(github.rest.pulls.listFiles, {
+                ...params, per_page: 100
+              });
+              const { data: pr } = await github.rest.pulls.get(params);
+              return { files, pr };
+            };
+            let { files, pr } = await read();
+            if (files.length !== pr.changed_files) ({ files, pr } = await read());
+            if (pr.labels.some(label => label.name === override)) return;
+            if (files.length !== pr.changed_files) {
+              return core.setFailed('Could not inspect every changed file. Split the PR or review it explicitly.');
+            }
+            const samples = /^data\/(tire_dataset\/timeseries|telemetry\/(supplements|channels))\/.*\.parquet$/;
+            for (const file of files) {
+              if (file.status === 'added') continue;
+              const path = file.previous_filename ?? file.filename;
+              if (samples.test(path)) {
+                core.setFailed(`Existing sample file changed: ${path}. Review the change before applying ${override}.`);
+              }
+            }
