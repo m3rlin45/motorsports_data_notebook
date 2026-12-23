@@ -38,7 +38,6 @@ class TestWetLine:
             x_m=dry.x_m[keep],
             y_m=dry.y_m[keep],
             alt_m=dry.alt_m[keep],
-            grade=dry.grade[keep],
             n_laps=dry.n_laps[keep],
             kappa_se=dry.kappa_se[keep],
         )

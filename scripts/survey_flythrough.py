@@ -476,7 +476,7 @@ def load_photo(
                 east, north, _, _ = autopolis_seed_line()
             else:
                 east, north, _, _ = seed_line(
-                    REPO / "data/lapsim/tracks" / f"{layout}.json", plane=plane
+                    REPO / "data/lapsim/driven_lines" / f"{layout}.json", plane=plane
                 )
             try:
                 o = ortho_mosaic(

@@ -106,7 +106,7 @@ def use_of(part_s: float, times: np.ndarray, uses: np.ndarray = USES) -> float:
 
 
 def outlap_use(
-    who: cg.Who, tracks: dict[str, trk.TrackModel], root: Path, outs: pd.DataFrame
+    who: cg.Who, tracks: dict[str, trk.DrivenLine], root: Path, outs: pd.DataFrame
 ) -> dict[str, dict]:
     """The out-lap use per raw car, condition and layout (module
     docstring) from the out-laps from the pit of the sessions ``outs``

@@ -486,7 +486,7 @@ def support_of(model: cm.CarModel, layout_id: str) -> dict:
 
 def build_table(
     model: cm.CarModel,
-    track: trk.TrackModel,
+    track: trk.DrivenLine,
     *,
     powertrain: str | None = None,
     knots: int = KNOTS,
@@ -533,7 +533,7 @@ def build_table(
     )
 
 
-def from_dict(data: dict, model: cm.CarModel, track: trk.TrackModel) -> PaceTable:
+def from_dict(data: dict, model: cm.CarModel, track: trk.DrivenLine) -> PaceTable:
     """A saved table against the model and the track it was built on."""
     assumes = dict(data["assumes"])
     planted = assumes.get("planted") or {}
