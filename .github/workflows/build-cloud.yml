@@ -24,7 +24,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: cloud
+          sparse-checkout: |
+            cloud
+            uploader
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
@@ -174,7 +176,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: cloud
+          sparse-checkout: |
+            cloud
+            uploader
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
