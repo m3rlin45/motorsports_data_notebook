@@ -58,7 +58,7 @@ if ! listed="$(gcloud secrets versions list "$SECRET" --project="$PROJECT_ID" --
   printf '%s\n' "$listed" >&2
   exit 1
 fi
-before="$(awk -F'\t' '$2 == "ENABLED" { print $1 }' <<< "$listed")"
+before="$(awk -F'\t' 'toupper($2) == "ENABLED" { print $1 }' <<< "$listed")"
 
 if ! said="$(printf '%s' "$key" | gcloud secrets versions add "$SECRET" --project="$PROJECT_ID" --data-file=- --quiet 2>&1)"; then
   unset key
@@ -77,7 +77,7 @@ for version in $before; do
   echo "${PROJECT_ID}: ${SECRET}: disabled version ${version}, enabled before."
 done
 
-now="$(gcloud secrets versions list "$SECRET" --project="$PROJECT_ID" --format='value(name.basename(),state)' | awk -F'\t' '$2 == "ENABLED" { print $1 }')"
+now="$(gcloud secrets versions list "$SECRET" --project="$PROJECT_ID" --format='value(name.basename(),state)' | awk -F'\t' 'toupper($2) == "ENABLED" { print $1 }')"
 if [[ "$(wc -l <<< "$now")" -ne 1 || -z "$now" ]] || grep --quiet --line-regexp --fixed-strings -- "$now" <<< "$before"; then
   echo "${PROJECT_ID}: ${SECRET}: the enabled versions are not the one added alone (enabled: $(echo "$now" | tr '\n' ' ')): look at it in the console." >&2
   exit 1
