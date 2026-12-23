@@ -781,7 +781,8 @@ public sealed partial class SignInDatabase(MainDatabase database)
     /// <see cref="AddressChangeToMake.EnvironmentFrom"/> on. Then the account's changes neither
     /// made nor ended are ended, and the new one is written: where the address can be had, with
     /// it, its link to be mailed to it; where it cannot (an account has it, the asker's own
-    /// included, or a team has a pending invitation to it, which would make an account of it),
+    /// included, or a team has a pending invitation to it, which would make an account of it; or
+    /// one of it and the account's address is a test address and the other is not, #976),
     /// ended as it is written, with no address, and mailed to nobody.
     /// </summary>
     /// <remarks>
@@ -817,7 +818,8 @@ public sealed partial class SignInDatabase(MainDatabase database)
 
                 await transaction.RunAsync(SignInSql.EndAddressChanges, new AccountId(user));
                 var id = Guid.CreateVersion7();
-                if (await AddressIsHadAsync(transaction, change.Address))
+                var held = await transaction.ReadOneAsync(SignInSql.AddressOfAccount, new AccountId(user));
+                if (TestAddresses.Has(held.Email) != TestAddresses.Has(change.Address) || await AddressIsHadAsync(transaction, change.Address))
                 {
                     await transaction.RunAsync(
                         SignInSql.MakeEndedAddressChange,

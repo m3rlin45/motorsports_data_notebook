@@ -44,6 +44,11 @@ public sealed partial class SignInDatabase
                     return Refuse<Inviting>($"the actor is {actor.Role}, who does not invite one of the team's people again");
                 }
 
+                if (!(await transaction.ReadOneAsync(SignInSql.IsTeamOfKind, new TeamOfKind(team, TestAddresses.Has(invite.Address)))).IsTaken)
+                {
+                    return Refuse<Inviting>($"a test team invites addresses under {TestAddresses.Domain} alone, and no other team invites one");
+                }
+
                 if ((await transaction.ReadOneAsync(SignInSql.InvitationsOfTeam, new TeamSince(team, invite.DayFrom))).Count >= invite.PerTeam)
                 {
                     return NotNow(transaction, $"the team has made {invite.PerTeam} invitations in the UTC day");

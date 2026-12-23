@@ -627,6 +627,7 @@ public sealed class MakeTeamValidationTests
     [InlineData("Alpha", "Ada Owner", " ada@example.com", "the owner's address is not one")]
     [InlineData("Alpha", "Ada Owner", "adé@example.com", "the owner's address is not one")]
     [InlineData("Alpha", "Ada Owner", "Ada Owner <ada@example.com>", "the owner's address is not one")]
+    [InlineData("Alpha", "Ada Owner", "Ada@Inferno.Invalid", "the owner's address is under inferno.invalid, which is for test teams")]
     public async Task ArgumentsThatAreNotPlainAreRefusedBeforeTheDatabase(string team, string owner, string address, string why)
     {
         var (code, said) = await RunAsync([team, owner, address], Deployment.Staging);

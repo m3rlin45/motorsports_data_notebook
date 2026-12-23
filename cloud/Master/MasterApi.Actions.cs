@@ -26,6 +26,7 @@ public static partial class MasterApi
                     MailText.NameRefusal(request.Name) is not null
                     || MailText.NameRefusal(request.OwnerName) is not null
                     || MailAddresses.AsKept(request.Email) is not { } address
+                    || TestAddresses.Has(address)
                 )
                 {
                     return RefusedFor(logger, "actions/make-team", "a name or the address is not one make-team takes");
@@ -51,7 +52,11 @@ public static partial class MasterApi
                     return RefusedFor(logger, "actions/support-person/add", "not the route's request");
                 }
 
-                if (MailText.NameRefusal(request.Name) is not null || MailAddresses.AsKept(request.Email) is not { } address)
+                if (
+                    MailText.NameRefusal(request.Name) is not null
+                    || MailAddresses.AsKept(request.Email) is not { } address
+                    || TestAddresses.Has(address)
+                )
                 {
                     return RefusedFor(logger, "actions/support-person/add", "the name or the address is not one support-person takes");
                 }

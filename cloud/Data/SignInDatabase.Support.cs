@@ -62,6 +62,12 @@ public sealed partial class SignInDatabase
                     return Refuse<SupportGranted>("the pass's account is no live owner or admin of its team");
                 }
 
+                // Without a lock: whether a team is a test team never changes (#976).
+                if (!(await transaction.ReadOneAsync(SignInSql.IsTeamOfKind, new TeamOfKind(team, false))).IsTaken)
+                {
+                    return Refuse<SupportGranted>("the team is a test team, which lets no support person in");
+                }
+
                 // Without a lock as well: the list's row is shared only once the account is held,
                 // after it, as a removal from the list takes them.
                 if (await transaction.ReadOptionalAsync(SignInSql.SupportPerson, new SupportPersonId(supportPerson)) is not { } listed)

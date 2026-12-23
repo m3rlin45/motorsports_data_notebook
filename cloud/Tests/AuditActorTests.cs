@@ -27,8 +27,13 @@ public sealed class AuditActorTests(TestCluster cluster)
         return person;
     }
 
-    private async Task<NewMembership> NewAsync(TeamOf team) =>
-        new(team.Team, Guid.CreateVersion7(), await PersonAsync(team), Guid.CreateVersion7(), "viewer");
+    private async Task<NewMembership> NewAsync(TeamOf team)
+    {
+        var user = Guid.CreateVersion7();
+        await using var hand = cluster.AsSuperuser();
+        await hand.RunAsync("insert into account.user_account (id, email) values (@user, @email)", Cancel, ("user", user), ("email", $"member@{user:N}.example"));
+        return new(team.Team, Guid.CreateVersion7(), await PersonAsync(team), user, "viewer");
+    }
 
     private async Task<string> Audit(Guid membership)
     {
