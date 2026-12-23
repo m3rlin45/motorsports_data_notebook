@@ -744,6 +744,45 @@ the action types and their argument rules. The immutable entry carries the opera
 session IDs, the IAP approval method, the action's other IDs, times, kind and outcome at claim.
 It excludes names, reasons and addresses.
 
+### The test tool
+
+`cloud/TestTool/` makes test teams on staging and acts as their users (#978), with no inbox and no
+person. It asks for a team through the operator API as a service account, reads the owner's
+[held](#mail) invitation there, and from then on uses the routes the pages use, with software
+passkeys. Staging's addresses are constants of its build, it takes addresses under
+`inferno.invalid` alone, and nothing points it elsewhere. It is in no image and no release.
+
+```bash
+just cloud-test-tool fixture         # two test teams and their members, or a sign-in to those it made
+just cloud-test-tool fixture --new   # others, whatever it made before
+just cloud-test-tool                 # every command: a team, an enrolment, an invitation, a sign-in, a recovery
+```
+
+The fixture is a first team with a member in each of the five roles, and a second team that the
+first one's viewer owns. The tool prints ids, names, roles and test addresses, and an action's
+outcome where no team was made.
+
+A fixture's six invitations do not count against staging's day, so `fixture --new` can run again
+the same day. They are still refused once real invitations and break-glass notices have filled the
+day. A test team makes 10 invitations a day, and an address has three invitations and three
+recoveries in 24 hours, as any other.
+
+gcloud must be signed in as a service account, or set to impersonate one
+(`auth/impersonate_service_account`). That account needs the IAP grant on staging's master
+service and the right to sign as itself, as [`test-operator`](#the-master-tool) has.
+
+The passkeys and the fixture are in `~/.local/share/inferno/staging-test-users.json`
+(`$XDG_DATA_HOME` moves it, `--file PATH` names another), readable by the user alone. Whoever
+reads it can sign in as those test accounts. Deleting it loses nothing that `fixture` does not
+make again. The tool runs on Linux and macOS.
+
+The library under it, `cloud/Client/`, holds the form of a request, the cookies, the waiting and the
+typed calls, and is where the CLI starts (#974). A busy service is asked again for up to a
+minute. Any other refusal ends the run with the route and the status.
+
+It does not prove that mail arrives, that the operator's pages work, or that a real authenticator
+does.
+
 ## Where things are
 
 | Location | Responsibility |
@@ -752,6 +791,7 @@ It excludes names, reasons and addresses.
 | `cloud/deploy/steps/` | Steps shared by the two environments |
 | `cloud/deploy/github/` | GitHub gate, release lookup, deploy monitoring and compatibility gates |
 | `cloud/deploy/tests/` | Deploy steps and PR gates exercised with stand-ins |
+| `cloud/Client/`, `cloud/TestTool/` | The client library, and [staging's test tool](#the-test-tool) on it |
 | `cloud/firebase.json` | Pages, rewrites and headers for each Hosting site |
 | `infra/modules/platform/` | Resources applied inside each project |
 | `infra/envs/{staging,production}/` | Environment settings, separate state and switch tests |

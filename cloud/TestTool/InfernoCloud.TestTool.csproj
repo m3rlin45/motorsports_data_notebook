@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Staging's test tool (#978), run from a checkout alone: it is in no image and no release. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>InfernoCloud.TestTool</RootNamespace>
+    <IsPublishable>false</IsPublishable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Client\InfernoCloud.Client.csproj" />
+  </ItemGroup>
+
+</Project>
