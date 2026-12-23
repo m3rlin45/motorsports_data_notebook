@@ -63,6 +63,7 @@ class TestPackagedOutline:
 
     def test_loads_with_attribution(self, outline):
         assert to.available_outlines() == [
+            "autopolis",
             "fuji_gp",
             "motegi_full",
             "okayama_gp",

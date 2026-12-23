@@ -264,6 +264,7 @@ def main(argv: list[str] | None = None) -> int:
         nargs="?",
         default="fuji_gp",
         choices=(
+            "autopolis",
             "fuji_gp",
             "motegi_full",
             "okayama_gp",
@@ -288,6 +289,7 @@ def main(argv: list[str] | None = None) -> int:
         nargs="?",
         default="fuji_gp",
         choices=(
+            "autopolis",
             "fuji_gp",
             "motegi_full",
             "okayama_gp",

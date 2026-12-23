@@ -13,6 +13,9 @@ import numpy as np
 from ...track_outline import FORMAT, encode_path, outline_from_dict
 from . import survey as sv
 from .gates import GateItem, GateReport
+from .survey_autopolis import ATTRIBUTION as AUTOPOLIS_ATTRIBUTION
+from .survey_autopolis import PHOTO_DATE as AUTOPOLIS_PHOTO_DATE
+from .survey_autopolis import PLANE as AUTOPOLIS_PLANE
 from .survey_motegi import ATTRIBUTION as MOTEGI_ATTRIBUTION
 from .survey_motegi import PLANE as MOTEGI_PLANE
 from .survey_okayama import ATTRIBUTION as OKAYAMA_ATTRIBUTION
@@ -240,7 +243,33 @@ TSUKUBA = Circuit(
     kerbs_from_gsi=True,
 )
 
-CIRCUITS = {c.layout_id: c for c in (FUJI, OKAYAMA, SODEGAURA, SUZUKA, MOTEGI, TSUKUBA)}
+_AUTOPOLIS_GROUND = "林野庁 2016 LiDAR ground points, PDL1.0, processed"
+AUTOPOLIS = Circuit(
+    layout_id="autopolis",
+    venue="autopolis",
+    name="Autopolis International Racing Course (surveyed)",
+    title="Autopolis",
+    plane=AUTOPOLIS_PLANE,
+    table="autopolis.csv",
+    attribution=AUTOPOLIS_ATTRIBUTION,
+    credit=f"Track outline: {_SODEGAURA_PHOTO}; heights: {_AUTOPOLIS_GROUND}",
+    credit_3d=f"Track: {_SODEGAURA_PHOTO}; heights: {_AUTOPOLIS_GROUND}",
+    terrain_credit=f"Terrain: {_AUTOPOLIS_GROUND}",
+    sf_s_m=0.0,
+    sf_label="control / finish line (photo estimate)",
+    survey_flown=f"{AUTOPOLIS_PHOTO_DATE} (GSI seamless imagery); September–October 2016 (LiDAR)",
+    edges="course marking, kerb or asphalt-verge transition traced on GSI's seamless imagery; "
+    "obscured edges are estimated",
+    limits="nominal display limits with an assumed paint allowance",
+    contents="the main racing course's edges and limits, with a control line marker",
+    heights="m, as supplied by the Forestry Agency's 2016 airborne LiDAR ground points "
+    "(vertical datum unspecified); height and bank fitted along the road",
+    report="A",
+    paint_note="painted edge widths are unresolved; nominal paint allowance is an estimate",
+    kerbs_from_gsi=True,
+)
+
+CIRCUITS = {c.layout_id: c for c in (FUJI, OKAYAMA, SODEGAURA, SUZUKA, MOTEGI, TSUKUBA, AUTOPOLIS)}
 
 CROSSING_HALF_M = 40.0
 
@@ -556,8 +585,8 @@ def build_pit_features(
     plane: tuple[float, float] = sv.PLANE_VIII,
 ) -> dict[str, Any]:
     """The pit lane's part of the outline: its edges as open lines in the
-    driving direction (they start and end on the track's right edge, the
-    left one along it across each mouth), the line between the fast lane
+    driving direction (one edge follows the track's edge across each mouth),
+    the line between the fast lane
     and the working lane, the lines across the lane and the joins."""
     from .survey_pit import LINE_NAMES
 
@@ -598,23 +627,30 @@ def build_pit_features(
     return feats
 
 
+def pit_join_side(pit: dict[str, np.ndarray]) -> str:
+    """Side of the pit lane that shares the track edge at each mouth."""
+    return "right" if "right_join" in pit else "left"
+
+
 def pit_joins(pit: dict[str, np.ndarray]) -> list[dict[str, Any]]:
     """Where the pit lane meets the track, from its table: per mouth the
-    lane's stations whose left edge is the track's right edge and the
-    track's arc lengths there."""
+    shared edge's stations and the track's arc lengths there. The original
+    asset format omits the side when the lane's left edge joins the track."""
     out = []
     names = iter(("entry", "exit"))
-    for a, b in open_runs(pit["left_join"] > 0):
+    side = pit_join_side(pit)
+    for a, b in open_runs(pit[f"{side}_join"] > 0):
         js = pit["join_track_s_m"][a:b]
-        out.append(
-            {
-                "name": next(names, "join"),
-                "s_from_m": round(float(pit["s_m"][a]), 2),
-                "s_to_m": round(float(pit["s_m"][b - 1]), 2),
-                "track_s_from_m": round(float(js[0]), 2),
-                "track_s_to_m": round(float(js[-1]), 2),
-            }
-        )
+        join = {
+            "name": next(names, "join"),
+            "s_from_m": round(float(pit["s_m"][a]), 2),
+            "s_to_m": round(float(pit["s_m"][b - 1]), 2),
+            "track_s_from_m": round(float(js[0]), 2),
+            "track_s_to_m": round(float(js[-1]), 2),
+        }
+        if side == "right":
+            join["side"] = side
+        out.append(join)
     return out
 
 
