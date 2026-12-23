@@ -6,6 +6,7 @@ import pytest
 from motorsports_data_notebook.tire_model.lapsim import survey as sv
 from motorsports_data_notebook.tire_model.lapsim import survey_tsukuba as ss
 from motorsports_data_notebook.tire_model.lapsim.survey_line import SmoothLine
+from motorsports_data_notebook.tire_model.lapsim.survey_sodegaura import Dem5aSurface
 from motorsports_data_notebook.tire_model.lapsim.survey_path import SurveyTrack
 
 TABLE = Path(__file__).resolve().parents[3] / "data/lapsim/survey/tsukuba_2000.csv"
@@ -27,7 +28,7 @@ def test_chroma_detects_grass_before_brighter_gravel_and_masks_gantry():
 
 
 def test_no_fallback_when_dem5a_is_unavailable(tmp_path):
-    dem = ss.GsiSurface(tmp_path, fetch=False)
+    dem = Dem5aSurface(tmp_path, fetch=False)
     with pytest.raises(FileNotFoundError, match="DEM5A"):
         dem.sample(np.array([ss.ORIGIN.real]), np.array([ss.ORIGIN.imag]))
 

@@ -12,8 +12,6 @@ from __future__ import annotations
 import math
 from typing import Any
 
-import numpy as np
-
 from . import pressure as pr
 from .export import DIGITS, sig
 
@@ -70,7 +68,6 @@ def support_of(src: pr.SimSource, condition: str) -> dict[str, float]:
 
 def sim_entry(
     src: pr.SimSource,
-    factor: np.ndarray,
     condition: str,
     fed_use: float,
     wet_use: float | None = None,
@@ -85,7 +82,7 @@ def sim_entry(
             None,
             f"no {condition} fed use: no raw car of the car model has a {condition} session",
         )
-    entry = src.entry(factor, use=use, warm_up=condition)
+    entry = src.entry(use=use, warm_up=condition)
     if entry is None:
         return None, f"the {condition} fed use ({use:.3f}) is outside the pace table's knots"
     return entry, SIM
@@ -150,7 +147,6 @@ def serve(
 def serve_cell(
     model: dict[str, Any],
     src: pr.SimSource,
-    factor: np.ndarray,
     track: str,
     raw_car: str,
     fed_use: float,
@@ -167,7 +163,7 @@ def serve_cell(
     out = model
     src, fed_use, wet_use = as_served(src, fed_use, wet_use)
     for cond in sorted(dict.fromkeys(conditions), key=lambda c: c != "dry"):
-        entry, why = sim_entry(src, factor, cond, fed_use, wet_use)
+        entry, why = sim_entry(src, cond, fed_use, wet_use)
         if entry is not None:
             out = serve(out, track, raw_car, cond, entry, support=support_of(src, cond))
         how[cond] = why

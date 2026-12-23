@@ -82,16 +82,6 @@ def tangents_open(east: np.ndarray, north: np.ndarray, half: int = 3) -> tuple[n
     return te / k, tn / k
 
 
-def grade_open(z: np.ndarray, ds: float, half_m: float) -> np.ndarray:
-    """``dz/ds`` of an open profile by the central difference over
-    ``± half_m`` (one-sided at the ends)."""
-    n = len(z)
-    k = max(1, int(round(half_m / ds)))
-    i = np.arange(n)
-    a, b = np.clip(i - k, 0, n - 1), np.clip(i + k, 0, n - 1)
-    return np.asarray((z[b] - z[a]) / ((b - a) * ds))
-
-
 def _fill(v: np.ndarray) -> np.ndarray:
     ok = np.isfinite(v)
     if ok.all() or not ok.any():

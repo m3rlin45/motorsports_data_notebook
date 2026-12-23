@@ -2,19 +2,17 @@
 
 from __future__ import annotations
 
-import argparse
 import json
+from functools import partial
 from pathlib import Path
 
 import numpy as np
 
-from ...tire_etl.paths import repo_root
 from . import survey as sv
 from . import survey_kerbs
 from . import survey_line
 from . import survey_okayama as so
 from . import survey_sodegaura as sd
-from .dem import GsiDem, tile_coordinates
 
 PLANE = (36.0, 136.0)  # EPSG:6674
 ATTRIBUTION = sd.ATTRIBUTION
@@ -34,21 +32,6 @@ def ortho_mosaic(
     margin_m: float = PHOTO_MARGIN_M,
 ) -> sv.Ortho:
     return sd.ortho_mosaic(root, east, north, fetch=fetch, margin_m=margin_m, plane=PLANE)
-
-
-class GsiSurface:
-    """Read DEM5A only. Do not silently step down to a different terrain model."""
-
-    def __init__(self, root: Path, *, fetch: bool = True) -> None:
-        self.tiles = GsiDem(root / "gsi", fetch=fetch)
-
-    def sample(self, east: np.ndarray, north: np.ndarray) -> np.ndarray:
-        lat, lon = sv.jpc_to_latlon(np.asarray(east, float), np.asarray(north, float), PLANE)
-        tx, ty = tile_coordinates(lat.ravel(), lon.ravel(), 15)
-        for x, y in set(zip(tx.astype(int), ty.astype(int))):
-            if self.tiles.tile("dem5a", 15, int(x), int(y)) is None:
-                raise FileNotFoundError(f"Missing GSI DEM5A tile 15/{x}/{y}")
-        return self.tiles._sample("dem5a", 15, lat.ravel(), lon.ravel()).reshape(lat.shape)
 
 
 BRIDGE = {
@@ -82,96 +65,24 @@ BRIDGE = {
 }
 
 
-def _observe(
-    photo: sv.Ortho, line: survey_line.SmoothLine, prior: np.ndarray, penalty: float
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    from scipy.ndimage import gaussian_filter1d
-
-    # Some stretches of Suzuka are narrow
-    # with only a faint white stripe before a much brighter barrier.
-    offsets = np.arange(-11.0, 11.01, sd.BIN_M)
-    z = line.x[:, None] + 1j * line.y[:, None] + 1j * np.exp(1j * line.heading[:, None]) * offsets
-    y, a, b = so.colour_parts(so.ortho_bilinear(photo, z.real, z.imag))
-
-    def diff(c: np.ndarray) -> np.ndarray:
-        return np.asarray(c - np.median(c[:, abs(offsets) <= 1.5], axis=1, keepdims=True))
-
-    chroma = np.hypot(diff(a), diff(b))
-    light = diff(y)
-    contrast = np.maximum(np.abs(light) / 45, chroma / 25)
-    departure = gaussian_filter1d(np.clip(contrast, 0, 1.3), 2.0, axis=0, mode="wrap")
-
-    def side(name: str, sign: int) -> tuple[np.ndarray, np.ndarray]:
-        mask = departure[:, ::sign]
-        rise = np.roll(mask, -2, axis=1) - np.roll(mask, 2, axis=1)
-        score = rise - 0.5 * np.roll(mask, 5, axis=1)
-        score[:, (offsets < 1.5) | (offsets > 8)] = -np.inf
-        idx = np.argmax(score - penalty * (offsets + sd.BIN_M - prior[:, None] / 2) ** 2, axis=1)
-        weight = np.clip((score[np.arange(len(idx)), idx] - 0.08) / 0.6, 0, 1)
-        for a0, b0 in BRIDGE[name]:
-            weight[a0:b0] = 0
-        return offsets[idx] + sd.BIN_M, weight
-
-    return *side("left", 1), *side("right", -1)
+_observe = partial(sd.observe_contrast, light_scale=45, chroma_scale=25, reach_m=8, spans=BRIDGE)
 
 
 def trace_edges(photo: sv.Ortho, east: np.ndarray, north: np.ndarray) -> sv.Walk:
-    from scipy.ndimage import gaussian_filter1d
-
-    line = sd._guide(photo, east, north, 10.0, ordered=True)
-    for penalty, mu in ((0.035, 120), (0.08, 2200)):
-        prior = np.interp(
-            line.s,
+    walk = sd.trace_contrast(
+        photo,
+        east,
+        north,
+        _observe,
+        BRIDGE,
+        guide_width_m=10.0,
+        passes=((0.035, 120), (0.08, 2200)),
+        width_prior=(
             [595, 715, 2875, 2920, 2980, 3060, 5510, 5730],
             [12.6, 9.4, 9.4, 12, 12, 9.4, 9.4, 12.6],
-        )
-        left, wl, right, wr = _observe(photo, line, prior, penalty)
-        weight = wl * wr
-        width = survey_line.trend_filter(
-            (weight * (left + right) + 0.3 * prior) / (weight + 0.3),
-            order=2,
-            mu=70,
-            closed=True,
-            weights=weight + 0.3,
-            eps=1e-6,
-        )
-        width = gaussian_filter1d(width, 5.0, mode="wrap")
-        shift = (wl * (left - width / 2) - wr * (right - width / 2)) / (wl + wr + 0.05)
-        old = line
-        line = survey_line.fit_line(
-            old.x - np.sin(old.heading) * shift,
-            old.y + np.cos(old.heading) * shift,
-            weights=0.01 + wl + wr,
-            order=2,
-            mu=mu,
-            k0=0.004,
-            ordered=True,
-        )
-    s, displacement = sv.project_closed(line.x, line.y, old.x, old.y, ordered=True)
-
-    def transfer(values: np.ndarray) -> np.ndarray:
-        return np.asarray(np.interp(line.s, s, values, period=line.length_m))
-
-    half = transfer(width) / 2
-    bridges = [
-        sv.Bridge(side, start, stop, "photo gap")
-        for side, intervals in BRIDGE.items()
-        for start, stop in intervals
-    ]
-    walk = sv.Walk(
-        line.x,
-        line.y,
-        np.cos(line.heading),
-        np.sin(line.heading),
-        np.where(transfer(wl) >= 0.5, transfer(left + displacement), np.nan),
-        np.where(transfer(wr) >= 0.5, transfer(right - displacement), np.nan),
-        half.copy(),
-        half.copy(),
-        bridges,
-        0.5,
-        (0.0, 0.0),
+        ),
+        ordered=True,
     )
-
     for start, stop in ((-60, 645), (915, 1075), (2482, 2744), (-1310, -858)):
         sd._straight_edges(walk, start, stop)
     return walk
@@ -321,73 +232,44 @@ def build_survey(root: Path, seed: Path, *, fetch: bool = True) -> tuple[sv.Surv
     east, north, ge, gn = seed_line(seed)
     photo = ortho_mosaic(root, east, north, fetch=fetch)
     walk = trace_edges(photo, east, north)
-    dem = GsiSurface(root, fetch=fetch)
+    dem = sd.Dem5aSurface(root, PLANE, fetch=fetch)
     result = sv.derive_table(dem, walk, ge, gn, plane=PLANE, detect_openings=False, ordered=True)
     _profiles(result, seed)
-    cols = result.columns
-    weak_s, _ = sv.project_closed(cols["x_m"], cols["y_m"], walk.east, walk.north, ordered=True)
-    for side in ("left", "right"):
-        weak = ~np.isfinite(getattr(walk, f"{side}_raw"))
-        weak_on_line = (
-            np.interp(cols["s_m"], weak_s, weak.astype(float), period=result.length_m) >= 0.5
-        )
-        cols[f"{side}_edge_weak"] = (weak_on_line | cols[f"{side}_bridged"].astype(bool)).astype(
-            int
-        )
+    sd.flag_weak_edges(result, walk, ordered=True)
     _refine_front_straight(photo, result)
     survey_kerbs.read_kerbs(result, photo, "suzuka")
     return result, photo
 
 
 def write_table(survey: sv.Survey, path: Path) -> Path:
-    columns = dict(so.TABLE_COLUMNS)
-    columns["raised"] = ("1 for road height inferred above lower terrain, including approaches", 0)
-    columns.update(
-        {
-            "x_m": ("reference line, easting, JGD2011 plane rectangular VI (EPSG:6674), m", 6),
-            "y_m": ("reference line, northing, EPSG:6674, m", 6),
-            "heading_rad": (
-                "heading, rad counter-clockwise from east, unwrapped with zero net turn",
-                9,
-            ),
-            "width_m": ("width between the modeled inner edges of the markings or verges, m", 3),
-            "z_m": ("reference height on GSI DEM5A datum, m, smoothed from z_section_m", 5),
-            "z_section_m": (
-                "height at offset zero of the DEM5A cross-section with a 1 m margin, m, or GPS-based estimate where raised",
-                4,
-            ),
-            "cross_slope": (
-                "rise per metre left on DEM5A cross-sections, interpolated where raised",
-                5,
-            ),
-            "cross_rms_m": (
-                "rms of DEM5A heights about the section plane, m, empty where raised",
-                4,
-            ),
-            "left_line_m": ("empty: painted widths are unresolved in the photo", 3),
-            "left_uncertain_m": ("empty: no numerical uncertainty assigned; see left_edge_weak", 2),
-            "right_uncertain_m": (
-                "empty: no numerical uncertainty assigned; see right_edge_weak",
-                2,
-            ),
-            "left_edge_weak": (
-                "1 where photo evidence is weak, interpolated or locally fitted",
-                0,
-            ),
-            "right_edge_weak": (
-                "1 where photo evidence is weak, interpolated or locally fitted",
-                0,
-            ),
-        }
-    )
+    columns = {
+        **so.TABLE_COLUMNS,
+        "raised": ("1 for road height inferred above lower terrain, including approaches", 0),
+        "x_m": ("reference line, easting, JGD2011 plane rectangular VI (EPSG:6674), m", 6),
+        "y_m": ("reference line, northing, EPSG:6674, m", 6),
+        "heading_rad": (
+            "heading, rad counter-clockwise from east, unwrapped with zero net turn",
+            9,
+        ),
+        "width_m": ("width between the modeled inner edges of the markings or verges, m", 3),
+        "z_m": ("reference height on GSI DEM5A datum, m, smoothed from z_section_m", 5),
+        "z_section_m": (
+            "height at offset zero of the DEM5A cross-section with a 1 m margin, m, or GPS-based estimate where raised",
+            4,
+        ),
+        "cross_slope": (
+            "rise per metre left on DEM5A cross-sections, interpolated where raised",
+            5,
+        ),
+        "cross_rms_m": ("rms of DEM5A heights about the section plane, m, empty where raised", 4),
+        **sd.PHOTO_COLUMNS,
+    }
     header = [
         "Suzuka Circuit (鈴鹿サーキット), full course.",
         *sv.table_conventions(
             survey,
             direction="figure eight, lower crossing first",
-            precision="Positions use a 0.5 m raster of the October-December 2023 GSI seamless photo at zoom 18. "
-            "Heights use GSI DEM5A (5 m source grid). Numerical precision supports "
-            "interpolation and differentiation. Absolute accuracy has not been independently measured.",
+            precision=sd.precision_line("October-December 2023", "DEM5A", 5),
         ),
         "Edges follow image contrast at the course marking, kerb or asphalt-verge transition. "
         "The photo fit penalizes changes of curvature and changes in width taper. "
@@ -408,25 +290,15 @@ def write_table(survey: sv.Survey, path: Path) -> Path:
 
 
 def main() -> None:
-    repo = repo_root()
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cache", type=Path, default=repo / "workspace/lapsim/suzuka")
-    parser.add_argument("--out", type=Path, default=repo / "data/lapsim/survey/suzuka_full.csv")
-    parser.add_argument("--offline", action="store_true")
-    parser.add_argument("--overview", type=Path)
-    args = parser.parse_args()
-    survey, photo = build_survey(
-        args.cache, repo / "data/lapsim/tracks/suzuka_full.json", fetch=not args.offline
+    sd.build_command(
+        __doc__,
+        build_survey,
+        write_table,
+        "suzuka",
+        "suzuka_full",
+        "Suzuka Circuit — GSI seamless aerial imagery, October-December 2023",
+        epsg=6674,
     )
-    print(write_table(survey, args.out))
-    if args.overview:
-        sv.draw_overview(
-            survey,
-            photo,
-            args.overview,
-            title="Suzuka Circuit — GSI seamless aerial imagery, October-December 2023",
-            axes=("easting, EPSG:6674 (m)", "northing (m)"),
-        )
 
 
 if __name__ == "__main__":

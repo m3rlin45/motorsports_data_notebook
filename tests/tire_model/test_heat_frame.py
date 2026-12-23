@@ -227,31 +227,17 @@ class TestFallbacks:
 
 
 class TestFitAndScoreFollowTheFrame:
-    def test_build_warmup_table_fits_in_the_frame_asked_for(
+    def test_build_warmup_table_fits_in_the_frame_in_force(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         from motorsports_data_notebook.tire_model import warmup_table as wt
 
         monkeypatch.setattr(wt, "_build_warmup_table", lambda *a, **k: {"frame": hf.current()})
         assert wt.build_warmup_table(Path("."), write_artifacts=False) == {"frame": hf.TYRES}
-        got = wt.build_warmup_table(Path("."), write_artifacts=False, heat_frame=hf.SENSOR)
+        with hf.using(hf.SENSOR):
+            got = wt.build_warmup_table(Path("."), write_artifacts=False)
         assert got == {"frame": hf.SENSOR}
         assert hf.current() == hf.TYRES
-
-    def test_fit_fold_passes_the_frame(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from motorsports_data_notebook.tire_model import validate as va
-
-        seen: dict = {}
-
-        def fake(root, **kw):  # type: ignore[no-untyped-def]
-            seen.update(kw)
-            return {}
-
-        monkeypatch.setattr(va, "build_warmup_table", fake)
-        va._fit_fold(Path("."), ["a"], heat_frame=hf.SENSOR)
-        assert seen["heat_frame"] == hf.SENSOR and seen["exclude_session_ids"] == {"a"}
-        va._fit_fold(Path("."), ["a"])
-        assert seen["heat_frame"] == hf.TYRES
 
     def test_session_series_are_cached_per_frame(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from motorsports_data_notebook.tire_model import statespace as ss
@@ -279,39 +265,6 @@ class TestFitAndScoreFollowTheFrame:
         assert np.allclose(a.kin["lat_g"], [0.5, 0.6])
 
 
-class TestServedFactor:
-    def test_unit_factors_cover_every_kind_of_source(self) -> None:
-        import pandas as pd
-
-        from motorsports_data_notebook.tire_model.lapsim.pressure_gate import (
-            heats_in_tyres_frame,
-            unit_factors,
-        )
-
-        got = unit_factors(pd.DataFrame({"source": ["imu", "tyres"]}))
-        assert set(got) == {"", "imu", "gps", "mixed", "tyres"}
-        assert all(np.array_equal(v, np.ones(4)) for v in got.values())
-        assert heats_in_tyres_frame()
-        with hf.using(hf.SENSOR):
-            assert not heats_in_tyres_frame()
-
-    def test_one_in_the_tyres_frame_whatever_the_source(self) -> None:
-        from motorsports_data_notebook.tire_model.lapsim.pressure_gate import served_factor
-
-        factors = {"imu": np.array([0.9, 0.9, 0.9, 0.9]), "gps": np.array([1.1, 1.1, 1.1, 1.1])}
-        tyres = {"heat_input": {"frame": "tyres"}}
-        for source in ("imu", "gps", "", "mixed"):
-            assert np.array_equal(served_factor(tyres, factors, source), np.ones(4))
-
-    def test_the_cells_factor_by_source_in_the_sensor_frame(self) -> None:
-        from motorsports_data_notebook.tire_model.lapsim.pressure_gate import served_factor
-
-        factors = {"imu": np.array([0.9, 0.9, 0.9, 0.9])}
-        got = served_factor({}, factors, "imu")
-        assert got is not None and np.array_equal(got, factors["imu"])
-        assert served_factor({}, factors, "gps") is None
-
-
 class TestFoldCache:
     def test_a_tyres_fold_has_its_own_key_and_the_sensor_key_is_unchanged(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -325,23 +278,26 @@ class TestFoldCache:
         monkeypatch.setattr(pg, "_tyres_signature", lambda: "TYRES")
         fits: list[str] = []
 
-        def fake(root, ids, heat_frame="tyres"):  # type: ignore[no-untyped-def]
-            fits.append(heat_frame)
-            return {"heat_input": {"frame": heat_frame}} if heat_frame != "sensor" else {}
+        def fake(root, ids):  # type: ignore[no-untyped-def]
+            fits.append(hf.current())
+            return {"heat_input": {"frame": hf.current()}} if hf.current() != "sensor" else {}
 
         monkeypatch.setattr(va, "_fit_fold", fake)
         pooled = ("cleaning",)  # the fits of before: cleaned on a threshold of every session
-        a = pg.fold_model(Path("."), ["x", "y"], tmp_path, heat_frame="sensor", leaks=pooled)
+        with hf.using("sensor"):
+            a = pg.fold_model(Path("."), ["x", "y"], tmp_path, leaks=pooled)
         b = pg.fold_model(Path("."), ["x", "y"], tmp_path, leaks=pooled)  # the default: tyres
-        pg.fold_model(Path("."), ["y", "x"], tmp_path, heat_frame="sensor", leaks=pooled)
-        pg.fold_model(Path("."), ["x", "y"], tmp_path, heat_frame="tyres", leaks=pooled)
+        with hf.using("sensor"):
+            pg.fold_model(Path("."), ["y", "x"], tmp_path, leaks=pooled)
+        pg.fold_model(Path("."), ["x", "y"], tmp_path, leaks=pooled)
         assert fits == ["sensor", "tyres"]
         assert a == {} and b == {"heat_input": {"frame": "tyres"}}
         sensor_key = hashlib.sha256(("x\ny" + "SIG").encode()).hexdigest()[:24]
         assert (tmp_path / "pressure_folds" / f"{sensor_key}.json").exists()
         assert len(list((tmp_path / "pressure_folds").glob("*.json"))) == 2
         # A fold cleaned on its sessions left alone is a fit of its own.
-        pg.fold_model(Path("."), ["x", "y"], tmp_path, heat_frame="sensor")
+        with hf.using("sensor"):
+            pg.fold_model(Path("."), ["x", "y"], tmp_path)
         strict_key = hashlib.sha256(("x\ny" + "SIG\ncleaning=strict").encode()).hexdigest()
         assert fits == ["sensor", "tyres", "sensor"]
         assert (tmp_path / "pressure_folds" / f"{strict_key[:24]}.json").exists()
