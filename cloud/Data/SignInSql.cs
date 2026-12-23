@@ -1033,6 +1033,10 @@ internal static class SignInSql
         "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'support ended', @Detail)"
     );
 
+    internal static readonly Statement<TeamOfKind, Taken> IsTeamOfKind = Statement<TeamOfKind, Taken>.Of(
+        "select is_test = @IsTest as is_taken from operator.team where id = @team"
+    );
+
     internal static readonly Statement<TeamAt, RegisteredTeamRow> TeamInRegistry = Statement<TeamAt, RegisteredTeamRow>.Of(
         "select name, status from operator.team where id = @team"
     );
@@ -1499,6 +1503,8 @@ internal sealed record PasskeyName(Guid User, Guid Passkey, string Label);
 internal sealed record PasskeyOf(Guid User, Guid Passkey);
 
 internal sealed record PasskeyListed(Guid Id, string? Label, DateTime CreatedAt, DateTime? LastUsedAt);
+
+internal sealed record TeamOfKind(Guid Team, bool IsTest);
 
 internal sealed record RegisteredTeamRow(string Name, string Status);
 

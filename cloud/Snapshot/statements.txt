@@ -1311,6 +1311,16 @@ SignInSql.InviteOwner
     | insert into team.invitation (team_id, id, email, role, person_id, token_hash, expires_at)
     | values (@team, @Id, @Email, 'owner', @Person, @TokenHash, @ExpiresAt)
 
+SignInSql.IsTeamOfKind
+  file Data/SignInSql.cs
+  arguments TeamOfKind
+    @IsTest boolean
+    @Team uuid
+  row Taken
+    is_taken boolean
+  text
+    | select is_test = @IsTest as is_taken from operator.team where id = @team
+
 SignInSql.ListUploadDevices
   file Data/SignInSql.cs
   arguments TeamAt

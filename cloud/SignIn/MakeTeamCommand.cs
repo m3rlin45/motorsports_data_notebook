@@ -189,9 +189,13 @@ public static class MakeTeamCommand
         }
 
         // Accept plain ASCII addresses so application and database lowercasing agree.
-        return MailAddresses.AsKept(address) is not null
-            ? null
-            : $"the owner's address is not one that is mailed: ASCII letters, digits and . _ + - before one @, a domain of two or more labels after it, at most {AddressLength} characters";
+        if (MailAddresses.AsKept(address) is not { } kept)
+        {
+            return $"the owner's address is not one that is mailed: ASCII letters, digits and . _ + - before one @, a domain of two or more labels after it, at most {AddressLength} characters";
+        }
+
+        // Only a test team's owner has such an address, and the command makes no test team (#976).
+        return TestAddresses.Has(kept) ? $"the owner's address is under {TestAddresses.Domain}, which is for test teams" : null;
     }
 
     internal static string? NameRefusal(string name) => MailText.NameRefusal(name);

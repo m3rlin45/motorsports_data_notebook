@@ -532,6 +532,10 @@ public sealed class SupportGrantTests(TestCluster cluster)
         Assert.Equal(1, (await RunAsync("add", "nobody@support.example", "Sam")).Code);
         Assert.Equal(1, (await RunAsync("add", "unverified@support.example", "Sam")).Code);
         Assert.Equal(1, (await RunAsync("add", Address, " Sam")).Code);
+        Assert.Equal(
+            (1, "support-person: refused: the address is under inferno.invalid, and a test account is never support. Nothing is changed.\n"),
+            await RunAsync("add", "Sam@Inferno.Invalid", "Sam")
+        );
         var added = await RunAsync("add", "SAM@Support.example", "Sam");
         Assert.Equal(0, added.Code);
         var id = await Look<Guid>("select id from operator.support_person where user_id = @user", ("user", user));

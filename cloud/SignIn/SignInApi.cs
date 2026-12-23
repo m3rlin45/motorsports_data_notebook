@@ -1835,7 +1835,7 @@ public static partial class SignInApi
                     return;
                 case AddressAsking.Unavailable unavailable:
                     logger.LogWarning(
-                        "Change of address {Change} of account {Account} was asked for an address an account has or a team invited: it is written ended, and nothing is mailed.",
+                        "Change of address {Change} of account {Account} was asked for an address an account has or a team invited, or to or from a test address: it is written ended, and nothing is mailed.",
                         unavailable.Change,
                         unavailable.Account
                     );

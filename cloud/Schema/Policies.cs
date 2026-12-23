@@ -884,6 +884,12 @@ public static class Policies
                 from pg_class c
                 join pg_namespace n on n.oid = c.relnamespace
                 where n.nspname = @schema and c.relname = @table and c.relkind in ('r', 'p')
+                    and (@with_column = '' or exists (
+                        select from pg_attribute a
+                        join pg_class required on required.oid = a.attrelid
+                        join pg_namespace ns on ns.oid = required.relnamespace
+                        where ns.nspname || '.' || required.relname || '.' || a.attname = @with_column and a.attnum > 0 and not a.attisdropped
+                    ))
             ),
             written as (
                 select t.tgrelid
@@ -907,7 +913,8 @@ public static class Policies
             ("table", trigger.Table),
             ("name", trigger.Name),
             ("create", trigger.Create),
-            ("printed", trigger.Printed)
+            ("printed", trigger.Printed),
+            ("with_column", trigger.WithColumn ?? "")
         )
         {
             As = Roles.Migrator,

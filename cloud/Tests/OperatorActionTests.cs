@@ -276,7 +276,9 @@ public sealed class OperatorActionTests(TestCluster cluster)
     [InlineData(MasterApi.MakeTeamRoute, """{"name":"New Team","ownerName":"bea@example.com","email":"owner@new-team.example"}""")]
     [InlineData(MasterApi.MakeTeamRoute, """{"name":"New Team","ownerName":"Bea Owner","email":"not an address"}""")]
     [InlineData(MasterApi.MakeTeamRoute, """{"name":"New Team","ownerName":"Bea Owner","email":"owner@new-team.example","hours":3}""")]
+    [InlineData(MasterApi.MakeTeamRoute, """{"name":"New Team","ownerName":"Bea Owner","email":"Owner@Inferno.Invalid"}""")]
     [InlineData(MasterApi.SupportAddRoute, """{"email":"owner@new-team.example","name":"see www.example.com"}""")]
+    [InlineData(MasterApi.SupportAddRoute, """{"email":"sam@inferno.invalid","name":"Sam"}""")]
     [InlineData(MasterApi.SupportRemoveRoute, """{"supportPerson":"0193a1b2-0000-7000-8000-000000000001"}""")]
     [InlineData(
         MasterApi.BreakGlassOpenRoute,

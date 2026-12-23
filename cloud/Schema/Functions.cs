@@ -516,7 +516,8 @@ public sealed record Function(
         // Anything else that touches a mark is refused, a move to 'purging' among them, and the
         // sign-in service's role writes the row by these three moves alone. A change by any other
         // role that neither marks nor unmarks (a team suspended by hand, say) is as it was before
-        // 0010. The times are the transaction's own, as the statements' are.
+        // 0010. The times are the transaction's own, as the statements' are. Whether a team is a test
+        // team (0018) is said as it is made, and no role changes it.
         new(
             Roles.OperatorSchema,
             "team_status_moves",
@@ -542,6 +543,9 @@ public sealed record Function(
                         raise exception 'team %: a team is made unmarked', new.id using errcode = '23514';
                     end if;
                     return new;
+                end if;
+                if new.is_test is distinct from old.is_test then
+                    raise exception 'team %: whether a team is a test team never changes', old.id using errcode = '42501';
                 end if;
                 if not marked and old.status not in ('deleted', 'purging') and current_user <> '{Roles.SignIn}' then
                     return new;
@@ -619,6 +623,80 @@ public sealed record Function(
                     )
                 );
                 return null;
+            end
+
+            """
+        ),
+        // The address rule of test teams (#976), in this trigger and the two after it: a test team
+        // takes only accounts under the test domain and invites only such addresses, no other team
+        // does either, and an account's address never moves into or out of the domain. What a trigger reads of
+        // another table, a team's flag and which side of the domain an account's address is on, never
+        // changes while the row lives, so a change under way beside it cannot make its answer wrong.
+        //
+        // An invitation's address, on every write of one; an address cleared is let through before
+        // the registry is read, which the job runner, who clears them, may not read.
+        new(
+            Roles.TeamSchema,
+            "invitation_test_address",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            $"""
+
+            begin
+                if new.email is null then
+                    return new;
+                end if;
+                if (select t.is_test from operator.team t where t.id = new.team_id)
+                   is distinct from (new.email like '%@{TestAddresses.Domain}') then
+                    raise exception 'invitation %: a test team invites addresses under {TestAddresses.Domain} alone, and no other team invites one', new.id
+                        using errcode = '23514';
+                end if;
+                return new;
+            end
+
+            """
+        ),
+        // A membership, whatever makes it, a support grant and a break-glass included: the account is
+        // under the test domain and the team is a test team, or neither is. An account or a team
+        // that is not there is refused, as nothing says which side it is on.
+        new(
+            Roles.TeamSchema,
+            "membership_test_account",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            $"""
+
+            declare
+                test_team boolean := (select t.is_test from operator.team t where t.id = new.team_id);
+                test_account boolean := (select a.email like '%@{TestAddresses.Domain}' from account.user_account a where a.id = new.user_id);
+            begin
+                if test_account = test_team then
+                    return new;
+                end if;
+                raise exception 'membership %: an account under {TestAddresses.Domain} joins a test team alone, and no other account joins one', new.id
+                    using errcode = '23514';
+            end
+
+            """
+        ),
+        new(
+            Roles.AccountSchema,
+            "user_account_test_address",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            $"""
+
+            begin
+                if (new.email like '%@{TestAddresses.Domain}') is distinct from (old.email like '%@{TestAddresses.Domain}') then
+                    raise exception 'account %: an address never moves into or out of {TestAddresses.Domain}', old.id using errcode = '23514';
+                end if;
+                return new;
             end
 
             """
@@ -802,8 +880,12 @@ public sealed record Function(
     ];
 }
 
-public sealed record Trigger(string Schema, string Table, string Name, string Create, string Printed)
+// `WithColumn` (schema.table.column) is what its function reads that a later file adds: the trigger is made once the
+// column is there, so not in the pass before the files, where it would lock its table while they wait for theirs.
+public sealed record Trigger(string Schema, string Table, string Name, string Create, string Printed, string? WithColumn = null)
 {
+    private const string TestTeamFlag = $"{Roles.OperatorSchema}.team.is_test";
+
     public static readonly Trigger[] All =
     [
         new(Roles.TeamSchema, "raw_purge", "raw_forget",
@@ -826,6 +908,36 @@ public sealed record Trigger(string Schema, string Table, string Name, string Cr
                 + "for each row execute function team.membership_audit()",
             "CREATE TRIGGER membership_audit AFTER INSERT OR DELETE OR UPDATE ON team.membership "
                 + "FOR EACH ROW EXECUTE FUNCTION team.membership_audit()"
+        ),
+        new(
+            Roles.TeamSchema,
+            "membership",
+            "membership_test_account",
+            "create trigger membership_test_account before insert or update of team_id, user_id on team.membership "
+                + "for each row execute function team.membership_test_account()",
+            "CREATE TRIGGER membership_test_account BEFORE INSERT OR UPDATE OF team_id, user_id ON team.membership "
+                + "FOR EACH ROW EXECUTE FUNCTION team.membership_test_account()",
+            WithColumn: TestTeamFlag
+        ),
+        new(
+            Roles.TeamSchema,
+            "invitation",
+            "invitation_test_address",
+            "create trigger invitation_test_address before insert or update of team_id, email on team.invitation "
+                + "for each row execute function team.invitation_test_address()",
+            "CREATE TRIGGER invitation_test_address BEFORE INSERT OR UPDATE OF team_id, email ON team.invitation "
+                + "FOR EACH ROW EXECUTE FUNCTION team.invitation_test_address()",
+            WithColumn: TestTeamFlag
+        ),
+        new(
+            Roles.AccountSchema,
+            "user_account",
+            "user_account_test_address",
+            "create trigger user_account_test_address before update of email on account.user_account "
+                + "for each row execute function account.user_account_test_address()",
+            "CREATE TRIGGER user_account_test_address BEFORE UPDATE OF email ON account.user_account "
+                + "FOR EACH ROW EXECUTE FUNCTION account.user_account_test_address()",
+            WithColumn: TestTeamFlag
         ),
         new(
             Roles.TeamSchema,

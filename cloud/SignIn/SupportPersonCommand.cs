@@ -58,6 +58,12 @@ public static class SupportPersonCommand
                     return 1;
                 }
 
+                if (TestAddresses.Has(address))
+                {
+                    output.WriteLine($"{Name}: refused: the address is under {TestAddresses.Domain}, and a test account is never support. Nothing is changed.");
+                    return 1;
+                }
+
                 return await WithDatabaseAsync(open, output, async database =>
                 {
                     switch (await database.AddSupportPersonAsync(address, name, cancel))

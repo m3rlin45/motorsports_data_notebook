@@ -15,6 +15,7 @@ internal sealed class InviteMemberSamples : SampleFile
         var dayBefore = new DateTimeOffset(world.DayBefore);
         return
         [
+            Reads(SignInSql.IsTeamOfKind, new TeamOfKind(a.Team, false), new Taken(true)).Or(new TeamOfKind(a.Team, true), new Taken(false)),
             Reads(SignInSql.InvitationsOfTeam, new TeamSince(a.Team, dayBefore), new Counted(1)),
             Reads(
                 SignInSql.PendingInvitationsToAddress,

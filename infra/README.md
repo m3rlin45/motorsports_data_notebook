@@ -262,6 +262,15 @@ stored, so the same link cannot be sent again. The address is stored on the acti
 out of the job's execution arguments. The owner's invitation counts against the environment's
 day and the address's window. An existing account accepts with its own key.
 
+A test team is one whose registry row has `is_test`, set as the row is made and never changed. No
+command makes one yet. The database keeps test teams and the addresses under `inferno.invalid`,
+a domain that cannot exist, to each other. A test team invites only such addresses, and no other
+team invites one. An account under the domain joins only a test team, and no other account joins
+one, by a support grant or a break-glass either. An account's address never moves into or out of
+the domain. The services and commands refuse first, and the support list takes no account under
+the domain, so no support person enters a test team. The domain's name is in
+`cloud/Data/TestAddresses.cs`, and the triggers are in `cloud/Schema/Functions.cs`.
+
 ### Mail
 
 Resend is send-only, in Tokyo. Send from `noreply@` on the environment's web origin host.
