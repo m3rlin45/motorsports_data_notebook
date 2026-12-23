@@ -7,6 +7,8 @@ import pyarrow as pa
 import pytest
 
 from motorsports_data_notebook.tire_model import heat_frame as hf
+from motorsports_data_notebook.tire_model import pace_sim
+from tests._timeseries_fixture import write_session_timeseries
 
 
 def _kin() -> pa.Table:
@@ -20,6 +22,22 @@ def _kin() -> pa.Table:
             "lat_source": ["imu", "imu"],
         }
     )
+
+
+def _mock_motion(monkeypatch, kin):
+    from motorsports_data_notebook.tire_model import cleaning
+
+    class Reader:
+        def only(self, ids):
+            return self
+
+        def using(self, corrections):
+            return self
+
+        def alignment(self, sid):
+            return kin
+
+    monkeypatch.setattr(cleaning, "tire_telemetry", lambda root: Reader())
 
 
 class TestUsing:
@@ -83,23 +101,21 @@ class TestFrameOf:
 
 class TestLoadHeatKinematics:
     def test_sensor_is_load_kinematics_itself(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        import motorsports_data_notebook.tire_etl.kinematics as km
 
         kin = _kin()
-        monkeypatch.setattr(km, "load_kinematics", lambda root, sid: kin)
-        assert hf.load_heat_kinematics(Path("."), "s", hf.SENSOR) is kin
+        _mock_motion(monkeypatch, kin)
+        assert hf.load_heat_kinematics(Path("."), "s", hf.SENSOR).equals(kin)
         with hf.using(hf.SENSOR):
-            assert hf.load_heat_kinematics(Path("."), "s") is kin
+            assert hf.load_heat_kinematics(Path("."), "s").equals(kin)
 
     def test_tyres_rebuilds_from_the_sessions_layout_and_track(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        import motorsports_data_notebook.tire_etl.kinematics as km
         from motorsports_data_notebook.tire_model.lapsim import tyres_frame as tf
 
         kin = _kin()
         seen: dict = {}
-        monkeypatch.setattr(km, "load_kinematics", lambda root, sid: kin)
+        _mock_motion(monkeypatch, kin)
         monkeypatch.setattr(hf, "session_layout", lambda root, sid: "tsukuba_2000")
         monkeypatch.setattr(hf, "layout_track", lambda layout: f"track:{layout}")
         monkeypatch.setattr(hf, "_GROUND", {})
@@ -128,18 +144,17 @@ class TestLoadHeatKinematics:
         assert hf.heat_track(Path("."), "s") == "track:tsukuba_2000"
         # an explicit frame wins over the one in force
         with hf.using(hf.TYRES):
-            assert hf.load_heat_kinematics(Path("."), "s", hf.SENSOR) is kin
+            assert hf.load_heat_kinematics(Path("."), "s", hf.SENSOR).equals(kin)
 
 
 class TestFallbacks:
 
     @pytest.fixture(autouse=True)
     def _fresh(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        import motorsports_data_notebook.tire_etl.kinematics as km
 
         monkeypatch.setattr(hf, "_GROUND", {})
         monkeypatch.setattr(hf, "_LEFT_OUT", {})
-        monkeypatch.setattr(km, "load_kinematics", lambda root, sid: _kin())
+        _mock_motion(monkeypatch, _kin())
 
     def test_no_layout_is_left_out_with_a_warning(
         self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
@@ -188,15 +203,13 @@ class TestFallbacks:
     def test_a_root_without_a_sessions_table_is_an_error_not_a_skip(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        from motorsports_data_notebook.tire_model import pace_sim
-
         monkeypatch.setattr(hf, "_LAYOUTS", {})
         with pytest.raises(hf.HeatFrameError, match="sensor"):
             hf.load_heat_kinematics(tmp_path, "s")
         # the pace model's per-file skip does not swallow it
-        (tmp_path / "timeseries" / "2026-01").mkdir(parents=True)
-        (tmp_path / "timeseries" / "2026-01" / "s.parquet").write_bytes(b"")
+        write_session_timeseries(tmp_path, "s", _kin())
         monkeypatch.setattr(pace_sim, "_SAMPLE_CACHE", {})
+        monkeypatch.setattr(pace_sim, "session_fingerprint", lambda *a: "test")
         with pytest.raises(hf.HeatFrameError):
             pace_sim.load_lap_samples(tmp_path)
 
@@ -241,7 +254,6 @@ class TestFitAndScoreFollowTheFrame:
         assert seen["heat_frame"] == hf.TYRES
 
     def test_session_series_are_cached_per_frame(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        import motorsports_data_notebook.tire_etl.dataset as ds
         from motorsports_data_notebook.tire_model import statespace as ss
 
         calls: list[str] = []
@@ -252,7 +264,8 @@ class TestFitAndScoreFollowTheFrame:
 
         monkeypatch.setattr(hf, "heat_inputs", fake)
         monkeypatch.setattr(hf, "lay_heat", lambda inputs, track: inputs.kin)
-        monkeypatch.setattr(ds, "load_group", lambda *a, **k: None)
+        monkeypatch.setattr(ss, "corrected_group", lambda *a, **k: None)
+        monkeypatch.setattr(ss, "session_fingerprint", lambda *a: "test")
         ss._SERIES.clear()
         try:
             a = ss._session_timeseries("/nowhere", "s")

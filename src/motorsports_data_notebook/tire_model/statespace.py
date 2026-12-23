@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import least_squares  # type: ignore[import-untyped]
 
-from .cleaning import mask_stale_tpms
+from .cleaning import TPMS_TS_COLUMNS, corrected_group, session_fingerprint
 from .energy_balance import P_ATM_BAR, T_ZERO_C_TO_K, speed_pressure_factor
 from .heat_input import (
     BUILTIN_GEOMETRY,
@@ -54,7 +54,6 @@ P_REF_ABS_BAR = 2.5  # the heat-input gain ``a`` is quoted at this absolute pres
 P_EXP_BOUNDS = (0.0, 4.0)
 P_MODES = ("anchor", "instant")
 V_REF_MS = 30.0  # the cooling coefficient ``b`` is quoted at this speed
-IR_VALID_C = (-40.0, 200.0)  # IR samples outside this range are sentinels (−200 = unplugged)
 COOL_MODES = ("speed", "speed_axle", "speed_car", "power")
 COOL_EXP_BOUNDS = (0.5, 2.0)
 COOL_DT_REF_K = 20.0
@@ -154,7 +153,7 @@ def _session_timeseries(root_str: str, session_id: str) -> SessionSeries | None:
     return _series_on(str(root_str), str(session_id), current(), _placed(root_str, session_id))
 
 
-_SERIES: OrderedDict[tuple[str, str, str, str], SessionSeries | None] = OrderedDict()
+_SERIES: OrderedDict[tuple[str, ...], SessionSeries | None] = OrderedDict()
 _SERIES_KEPT = 4
 
 
@@ -172,7 +171,7 @@ def _placed(root: Path | str, session_id: str) -> tuple[str, Any]:
 def _series_on(
     root_str: str, session_id: str, frame: str, placed: tuple[str, Any]
 ) -> SessionSeries | None:
-    key = (root_str, session_id, frame, placed[0])
+    key = (root_str, session_id, frame, placed[0], session_fingerprint(root_str, session_id))
     if key in _SERIES:
         _SERIES.move_to_end(key)
         return _SERIES[key]
@@ -219,10 +218,11 @@ def _session_inputs(root_str: str, session_id: str, frame: str) -> SessionInputs
     import os
     import pickle
 
+    fingerprint = session_fingerprint(root_str, session_id)
     where = _STORE["dir"]
     if where is None:
         return _read_inputs(root_str, session_id, frame)
-    name = hashlib.sha256(f"{Path(root_str).resolve()}|{session_id}|{frame}".encode())
+    name = hashlib.sha256(f"{Path(root_str).resolve()}|{session_id}|{frame}|{fingerprint}".encode())
     path = where / f"{name.hexdigest()[:32]}.pickle"
     if path.exists():
         got: SessionInputs = pickle.loads(path.read_bytes())
@@ -236,30 +236,23 @@ def _session_inputs(root_str: str, session_id: str, frame: str) -> SessionInputs
 
 
 def _read_inputs(root_str: str, session_id: str, frame: str) -> SessionInputs:
-    from ..tire_etl.dataset import load_group
     from .heat_frame import heat_inputs
 
     root = Path(root_str)
     heat = heat_inputs(root, session_id, frame)
     if heat.kin is None or "lap_num" not in heat.kin.schema.names:
         return SessionInputs(heat, None, None)
-    tpms_cols = [f"tpms_press_{c}_bar" for c in CORNERS] + [f"tpms_temp_{c}_c" for c in CORNERS]
-    tpms = load_group(root, session_id, "tpms", columns=tpms_cols)
-    tpms_df: pd.DataFrame | None = None
-    if tpms is not None:
-        # The dataset is raw: mask the stale TPMS readings here, by the same
-        # rules as the lap aggregates (the wake-up prefix and each stint's
-        # held first packet). Temperatures are read only so the per-corner
-        # rules can see both streams of a module; the fit uses the pressure.
-        keep = ["t_session_s", "lap_num"] + [c for c in tpms_cols if c in tpms.schema.names]
-        tpms_df = mask_stale_tpms(tpms.select(["stint_id"] + keep)).select(keep).to_pandas()
-    surf = load_group(root, session_id, "surface")
-    surf_df: pd.DataFrame | None = None
-    if surf is not None:
-        zcols = [c for c in surf.schema.names if c.startswith("surf_temp_") and "_ch" in c]
-        if zcols:
-            surf_df = surf.select(["t_session_s", "lap_num"] + zcols).to_pandas()
-    return SessionInputs(heat, tpms_df, surf_df)
+    tpms = corrected_group(root, session_id, "tpms", TPMS_TS_COLUMNS)
+    surface = [f"surf_temp_{c}_ch{i}_c" for c in CORNERS for i in range(1, 9)]
+    surf = corrected_group(root, session_id, "surface", surface)
+
+    def frame_of(table, channels):
+        if table is None:
+            return None
+        keep = ["t_session_s", "lap_num", *[c for c in channels if c in table.column_names]]
+        return table.select(keep).to_pandas()
+
+    return SessionInputs(heat, frame_of(tpms, TPMS_TS_COLUMNS), frame_of(surf, surface))
 
 
 def _laid_series(inputs: SessionInputs, track: Any) -> SessionSeries | None:
@@ -316,7 +309,7 @@ def forget_laid_on(memo: dict[tuple, Any], identities: set[str]) -> None:
         del memo[key]
 
 
-def _session_key(root: Path | str, session_id: str) -> tuple[str, str, str]:
+def _session_key(root: Path | str, session_id: str) -> tuple[str, ...]:
     from .heat_frame import current
 
     return (str(Path(root).resolve()), str(session_id), current())
@@ -325,7 +318,10 @@ def _session_key(root: Path | str, session_id: str) -> tuple[str, str, str]:
 def of_session(root: Path | str, session_id: str, what: tuple, make: Callable[[], Any]) -> Any:
     if _REUSE is None:
         return make()
-    own = _session_key(root, session_id) + (_placed(root, session_id)[0],)
+    own = _session_key(root, session_id) + (
+        _placed(root, session_id)[0],
+        session_fingerprint(root, session_id),
+    )
     key: tuple = ("of_session",) + own + tuple(what)
     if key not in _REUSE:
         _REUSE[key] = make()
@@ -359,7 +355,10 @@ class _SessionBins:
         self.placed = _placed(root, session_id)
         self.key: tuple | None = None
         if _REUSE is not None:
-            self.key = _session_key(root, session_id) + (self.placed[0],)
+            self.key = _session_key(root, session_id) + (
+                self.placed[0],
+                session_fingerprint(root, session_id),
+            )
 
     def _series(self) -> SessionSeries | None:
         return _series_on(self.root, self.session_id, self.frame, self.placed)
@@ -381,7 +380,11 @@ class _SessionBins:
         assert _REUSE is not None
         if self._laid_rows() is None:  # laid first, as _laid_series lays it
             return False
-        key = ("has_laps",) + _session_key(self.root, self.session_id)
+        key = (
+            ("has_laps",)
+            + _session_key(self.root, self.session_id)
+            + (session_fingerprint(self.root, self.session_id),)
+        )
         if key not in _REUSE:  # of the session's own files alone
             kin = self._inputs().heat.kin
             _REUSE[key] = kin is not None and "lap_num" in kin.schema.names
@@ -404,7 +407,11 @@ class _SessionBins:
         assert _REUSE is not None
         if not self._fold_has_series():
             return None
-        key = ("clock",) + _session_key(self.root, self.session_id) + (tuple(lap_nums),)
+        key = (
+            ("clock",)
+            + _session_key(self.root, self.session_id)
+            + (tuple(lap_nums), session_fingerprint(self.root, self.session_id))
+        )
         if key not in _REUSE:  # of the session's own files alone
             got = self._inputs()
             kin = got.heat.kin
@@ -419,7 +426,11 @@ class _SessionBins:
         clock = self._fold_clock(lap_nums)
         if clock is None or self._laid_rows() is None:
             return None
-        key = ("speeds",) + _session_key(self.root, self.session_id) + (tuple(lap_nums),)
+        key = (
+            ("speeds",)
+            + _session_key(self.root, self.session_id)
+            + (tuple(lap_nums), session_fingerprint(self.root, self.session_id))
+        )
         if key not in _REUSE:  # of the stint's clock alone
             _REUSE[key] = _clock_speed(clock)
         return {"v": _REUSE[key].copy(), "lap_end": clock["lap_end"].copy()}
@@ -564,7 +575,6 @@ def _stint_clock(
             if not zcols:
                 continue
             z = sf[zcols].to_numpy(dtype=float)
-            z = np.where((z > IR_VALID_C[0]) & (z < IR_VALID_C[1]), z, np.nan)
             with np.errstate(all="ignore"), warnings.catch_warnings():
                 warnings.simplefilter("ignore", RuntimeWarning)  # all-NaN rows
                 zmean = np.nanmean(z, axis=1)

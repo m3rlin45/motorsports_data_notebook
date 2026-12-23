@@ -196,8 +196,10 @@ def split_pooling(own: tuple[str, ...]) -> dict[str, str]:
 
 def _fit_signature(root: Path) -> str:
     from ..warmup_table import CAR_FIT_ALIASES
+    from ..cleaning import tire_telemetry
 
     h = hashlib.sha256(geo._index_signature(root).encode())
+    h.update(tire_telemetry(root).fingerprint().encode())
     if dict(CAR_FIT_ALIASES) != _SHIPPED_POOLING:
         h.update(repr(sorted(CAR_FIT_ALIASES.items())).encode())
     src = Path(__file__).resolve().parent.parent
@@ -261,7 +263,7 @@ def fold_model(
         if path.exists():
             model: dict[str, Any] = json.loads(path.read_text())
             return model
-    with holding_out(without):
+    with holding_out(without, leak="cleaning" in leaks):
         model = _fit_fold(root, ids, heat_frame)
     if "simulation" in model:
         raise RuntimeError("a fold's fit has simulated entries placed in it: the export saw it")

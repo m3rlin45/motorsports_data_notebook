@@ -24,7 +24,14 @@ from ..tire_etl.paths import (
     weather_dir,
 )
 from . import wetness as _wetness
-from .cleaning import clean_laps, clean_laps_but_drift, drifting_flags, mask_corner_sessions
+from .cleaning import (
+    clean_laps,
+    clean_laps_but_drift,
+    drifting_flags,
+    mask_corner_sessions,
+    tire_telemetry,
+    training_without,
+)
 from .energy_balance import P_ATM_BAR, T_ZERO_C_TO_K, t_effective_c, t_road_proxy_c
 from .predict import RAW_CAR_TABLES, SCHEMA_VERSION
 from .weather_record import load_weather_record
@@ -83,7 +90,8 @@ def build_warmup_table(
 ) -> dict[str, Any]:
     from .heat_frame import resolve, using
 
-    with using(resolve(heat_frame)):
+    root = Path(dataset_root) if dataset_root else default_dataset_root()
+    with using(resolve(heat_frame)), training_without(root, exclude_session_ids or ()):
         return _build_warmup_table(
             dataset_root,
             rebuild=rebuild,
@@ -289,7 +297,10 @@ def _load_filtered_laps(root: Path) -> pd.DataFrame:
 
     # Inside a holdout's worker the frame but the drift mask is of every
     # session's own files: kept for the run; the mask is the fold's own.
-    kept, drift = of_run(("filtered_laps", str(Path(root).resolve())), but_drift)
+    telemetry = tire_telemetry(root)
+    kept, drift = of_run(
+        ("filtered_laps", str(Path(root).resolve()), telemetry.fingerprint()), but_drift
+    )
     out = mask_corner_sessions(kept, drifting_flags(root)) if drift else kept
     return out.copy() if out is kept else out
 
