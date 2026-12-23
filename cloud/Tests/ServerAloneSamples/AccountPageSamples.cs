@@ -10,7 +10,7 @@ internal sealed class AccountPageSamples : SampleFile
         var later = new DateTimeOffset(world.Later);
         return
         [
-            Reads(SignInSql.AddressOfAccount, new AccountId(a.Owner), new AddressRow(a.OwnerAddress)),
+            Reads(SignInSql.AddressOfAccount, new AccountId(a.Owner), new AddressRow(a.OwnerAddress, false)),
             Reads(SignInSql.EventsOfAccount, new EventsOf(a.Owner, 50), new EventRow("enrolled", world.When, "alpha")),
             Reads(SignInSql.AddressChangesOfAccount, new AddressChangesOf(a.Owner, new DateTimeOffset(world.DayBefore)), new Counted(1)),
             Reads(SignInSql.AddressChanges, new Since(new DateTimeOffset(world.DayBefore)), new Counted(2)),
