@@ -68,6 +68,7 @@ class TestPackagedOutline:
             "motegi_full",
             "okayama_gp",
             "sodegaura",
+            "sugo",
             "suzuka_full",
             "tsukuba_2000",
         ]
@@ -567,7 +568,7 @@ def test_sodegaura_outline_from_survey(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "layout", [c.layout_id for c in (sm.SUZUKA, sm.MOTEGI, sm.TSUKUBA, sm.SODEGAURA)]
+    "layout", [c.layout_id for c in (sm.SUZUKA, sm.MOTEGI, sm.TSUKUBA, sm.SODEGAURA, sm.SUGO)]
 )
 def test_gsi_outline_kerbs_match_the_survey_table(layout):
     circuit = sm.circuit(layout)

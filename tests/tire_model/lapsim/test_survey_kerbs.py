@@ -62,6 +62,7 @@ def test_guided_windows_require_image_evidence():
         ("motegi_full", (18, 13), [(1745, 1825), (4120, 4185)]),
         ("tsukuba_2000", (5, 8), [(0, 145), (890, 1030), (1650, 1770)]),
         ("sodegaura", (7, 6), [(0, 125), (212, 244), (2290, 2400)]),
+        ("sugo", (13, 13), [(0, 250), (2980, 3578)]),
     ],
 )
 def test_kerbs_set_limits_but_leave_unknown_paint_and_heights(name, counts, clear):
@@ -73,8 +74,26 @@ def test_kerbs_set_limits_but_leave_unknown_paint_and_heights(name, counts, clea
         for lo, hi in clear:
             assert not has[(c["s_m"] >= lo) & (c["s_m"] <= hi)].any()
         w = kerb - c[f"{side}_m"]
-        assert np.all((w[has] > 0.6) & (w[has] < 2.6))
-        assert np.nanmax(abs(np.diff(w))) < 0.15
+        # The photo-picked Sugo kerbs include narrow tips, short width
+        # transitions, and narrow final bend kerbs measured from the
+        # higher-resolution Miyagi orthophoto.
+        min_width = np.full_like(w, 0.6)
+        max_step = np.full_like(w[:-1], 0.15)
+        if name == "sugo":
+            ss = c["s_m"]
+            if side == "left":
+                narrow = ((414, 419), (2611, 2615), (2671, 2674))
+                steps = ((427, 431), (448, 452), (866, 870), (889, 893))
+            else:
+                narrow = ((2693, 2874), (2889, 2935))
+                steps = ((769, 778), (906, 909), (932, 936))
+            for lo, hi in narrow:
+                min_width[(ss >= lo) & (ss <= hi)] = 0.26
+            for lo, hi in steps:
+                max_step[(ss[:-1] >= lo) & (ss[:-1] <= hi)] = 0.8
+        assert np.all((w[has] > min_width[has]) & (w[has] < 2.6))
+        delta = np.abs(np.diff(w))
+        assert np.all(delta[np.isfinite(delta)] < max_step[np.isfinite(delta)])
         assert np.array_equal(c[f"{side}_limit_type"], np.where(has, "kerb", "paint"))
         np.testing.assert_allclose(
             c[f"{side}_limit_m"], np.where(has, kerb, c[f"{side}_m"] + 0.26), atol=0.001
