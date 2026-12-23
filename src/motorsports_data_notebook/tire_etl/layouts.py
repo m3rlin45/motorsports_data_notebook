@@ -127,6 +127,12 @@ VENUES: dict[str, Venue] = {
         ),
         default_layout="okayama_gp",
     ),
+    "sugo": Venue(
+        venue_id="sugo",
+        gates={"sf": Gate("sf", 38.14233, 140.77769)},
+        layouts=(Layout("sugo", "sugo", ("sf",), "Sportsland SUGO International Racing Course"),),
+        default_layout="sugo",
+    ),
 }
 
 _LAYOUT_ALIASES: dict[str, str] = {
@@ -156,6 +162,9 @@ _LAYOUT_ALIASES: dict[str, str] = {
     "tiaida": "okayama_gp",
     "ticircuitaida": "okayama_gp",
     "aida": "okayama_gp",
+    "sugo": "sugo",
+    "sportslandsugo": "sugo",
+    "sportslandsugointernationalracingcourse": "sugo",
 }
 
 

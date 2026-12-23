@@ -11,6 +11,7 @@ Circuit surveys from public open data, in one table format (format
 | `suzuka_full.csv` and `suzuka_full_pit.csv` | Suzuka Circuit, full car course and pit lane | `lapsim/survey_suzuka.py` and `survey_suzuka_pit.py` | GSI Oct–Dec 2023 imagery, GSI DEM5A and B2 GPS | 5 m grid, GPS profile on raised spans | image contrast and fitted gaps |
 | `motegi_full.csv` and `motegi_full_pit.csv` | Mobility Resort Motegi, road course and pit lane | `lapsim/survey_motegi.py` and `survey_motegi_pit.py` | GSI May–July 2022 imagery and DEM5A | 5 m grid with fitted underpasses | image contrast and fitted gaps |
 | `tsukuba_2000.csv` and `tsukuba_2000_pit.csv` | Tsukuba Course 2000, four-wheel course and pit lane | `lapsim/survey_tsukuba.py` and `survey_tsukuba_pit.py` | GSI May 2021 imagery and DEM5A | 5 m grid | image contrast and fitted gaps |
+| `sugo.csv` and `sugo_pit.csv` | Sportsland SUGO, four-wheel course and pit lane | `lapsim/survey_sugo.py` and `survey_sugo_pit.py` | GSI July 2022 imagery and DEM1A | 1 m grid | image contrast and fitted gaps |
 
 ## Working on the surveys
 
@@ -285,7 +286,7 @@ one source to a line.
 
 ## GSI photography and kerbs
 
-For the next four circuits keep the table's processed image and height
+For the next five circuits keep the table's processed image and height
 credit in all derived assets.
 
 出典：国土地理院ウェブサイト (https://maps.gsi.go.jp/development/ichiran.html)
@@ -304,11 +305,14 @@ measure image agreement, with no independent ground truth.
   usable samples. Treat all 13 strips as low confidence. Near station
   476 m the same underlying photo processed differently changes the
   fitted width up to 0.67 m.
+- Sugo uses repeating changes in green-channel brightness between
+  stations 250 and 2980 m. Exclude the grid and pit-entry chevrons.
+  The survey resolves 12 strips on the left and 14 on the right.
 
 Build each GSI pair with its module suffix and layout. The example
-builds Sodegaura. Use `suzuka` / `suzuka_full`, `motegi` / `motegi_full`
-or `tsukuba` / `tsukuba_2000` for the other circuits. Motegi and
-Tsukuba also use plane IX. Source tiles stay in
+builds Sodegaura. For Sugo set both variables to `sugo`. For the others
+use `suzuka` / `suzuka_full`, `motegi` / `motegi_full` or `tsukuba` /
+`tsukuba_2000`. Motegi and Tsukuba also use plane IX. Source tiles stay in
 `workspace/lapsim/<suffix>/`. Add `--offline` to reuse cached tiles.
 
 ```sh
@@ -417,6 +421,40 @@ edges affect 1,362 of 2,117 stations. Shadows obscure garages along
 the 575.79 m pit lane. No speed line is known. Relief is 5.13 m and
 the 5 m grid limits pit bank estimates.
 
+## Sportsland SUGO · International Racing Course
+
+The [four-wheel route](https://www.sportsland-sugo.co.jp/assets/docs/course/c-racing/2026_racing-course_layout.pdf)
+continues through the final right-hander without taking the motorcycle
+chicane. The pit lane follows the car exit on the inside of turns 1 and 2
+and rejoins before turn 3. The [operator](https://www.sportsland-sugo.co.jp/course/c-racing/)
+publishes a 3,586 m lap, 10–12.5 m width and 69.83 m of elevation change.
+
+Use JGD2011 plane rectangular X (EPSG:6678). The guide points and
+approximate timing gate at the control tower come from the
+[July 2022 aerial photo](https://maps.gsi.go.jp/xyz/seamlessphoto_spec/11/1824/788.geojson).
+There is no logged B2 line for Sugo. GSI DEM1A supplies the road
+profiles and the heights for the 5 m terrain mesh.
+
+The unscaled reference line measures 3,578.08 m, 7.92 m shorter than
+the published lap. Elevation ranges from 207.27 to 277.88 m, a change
+of 70.61 m. Grade reaches +10.69% on the climb to the main straight.
+The distance between the inside edges of the markings, kerbs or verges
+ranges from 9.07 to 12.52 m. At 1,874 of 3,578 stations at least one
+edge is weak or fitted. Across the chicane openings the fit follows
+the inside arc and assumes a 9.6 m width. Use `--overview PATH` on the
+course builder to inspect the edges against the photo.
+
+The 874.63 m pit shares the right course edge around track stations
+3,212–3,358 m and 529–562 m. Include the working aprons along both
+garage blocks. Interpolate beneath the footbridge and across access
+roads. Treat bank on the narrow tapers as approximate. The smooth
+pit reference can fall outside the pavement near the tips. Use the
+two edges to locate the drivable strip. No speed lines or lane
+divider are identified.
+
+The terrain fills two adjacent gaps totalling 1,600 m² near the
+pond south of SP-Out. Each takes the lowest height on its boundary.
+
 ## The package's circuit maps
 
 `survey-map [LAYOUT]` and `survey-map-3d [LAYOUT] [--terrain]` default
@@ -447,8 +485,10 @@ tiles:
     uv run --with imageio-ffmpeg python scripts/survey_flythrough.py motegi_full
     uv run python scripts/survey_flythrough.py tsukuba_2000 --fetch-photo
     uv run --with imageio-ffmpeg python scripts/survey_flythrough.py tsukuba_2000
+    uv run python scripts/survey_flythrough.py sugo --fetch-photo
+    uv run --with imageio-ffmpeg python scripts/survey_flythrough.py sugo
 
-For Sodegaura, build terrain first if DEM1A tiles are missing.
+For Sodegaura and Sugo, build terrain first if DEM1A tiles are missing.
 `--fetch-photo` caches the wider photo. Default output is
 `workspace/track_map/LAYOUT_flythrough.mp4`. Use `--out` to change it
 or `--at track:S,pit:S,card,closing` for PNGs. Keep the credits and

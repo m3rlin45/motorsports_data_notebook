@@ -79,11 +79,11 @@ gate's report) and are not these.
 
 ## `survey/`
 
-Six course and pit surveys feed map assets. See [survey conventions,
+Seven course and pit surveys feed map assets. See [survey conventions,
 rebuild commands and credits](survey/README.md). Fuji uses processed
 VIRTUAL SHIZUOKA 2019 LiDAR, Shizuoka Prefecture (静岡県), CC BY 4.0.
 Okayama uses edited Okayama iBox orthophotos, Okayama Prefecture,
 CC BY 4.0, and GSI heights. OpenStreetMap contributors (ODbL) provided
-search seeds. Sodegaura, Suzuka, Motegi and Tsukuba use processed GSI
+search seeds. Sodegaura, Suzuka, Motegi, Tsukuba and Sugo use processed GSI
 photos and elevation tiles (出典：国土地理院ウェブサイト, 加工して作成).
 Retain each survey's full attribution on derived outputs.

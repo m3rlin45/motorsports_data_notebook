@@ -77,6 +77,13 @@ _TRACKS: dict[str, TrackInfo] = {
         lon=134.219,
         timezone="Asia/Tokyo",
     ),
+    "sugo": TrackInfo(
+        canonical="sugo",
+        display="Sportsland SUGO",
+        lat=38.142,
+        lon=140.778,
+        timezone="Asia/Tokyo",
+    ),
 }
 
 _ALIASES: dict[str, str] = {
@@ -109,6 +116,9 @@ _ALIASES: dict[str, str] = {
     "tiaida": "okayama",
     "ticircuitaida": "okayama",
     "aida": "okayama",
+    "sugo": "sugo",
+    "sportslandsugo": "sugo",
+    "sportslandsugointernationalracingcourse": "sugo",
 }
 
 

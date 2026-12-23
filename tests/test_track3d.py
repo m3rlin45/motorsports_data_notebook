@@ -387,6 +387,7 @@ class TestPackaged:
             "motegi_full",
             "okayama_gp",
             "sodegaura",
+            "sugo",
             "suzuka_full",
             "tsukuba_2000",
         ]
@@ -824,10 +825,10 @@ def test_motegi_maps_keep_the_road_course_through_both_underpasses(tmp_path):
         np.testing.assert_allclose(projected.z, table["z_m"][use], atol=0.06)
 
 
-def test_tsukuba_maps_follow_the_car_course_and_pit_lane(tmp_path):
+@pytest.mark.parametrize("layout", ["tsukuba_2000", "sugo"])
+def test_maps_follow_the_car_course_and_pit_lane(tmp_path, layout):
     from motorsports_data_notebook.tire_model.lapsim.survey_map import run_survey_map
 
-    layout = "tsukuba_2000"
     path = TABLE.with_name(f"{layout}.csv")
     outline_file, road_file = tmp_path / "outline.json", tmp_path / "track.json"
     assert run_survey_map(path, outline_file, layout=layout).passed
@@ -845,10 +846,14 @@ def test_tsukuba_maps_follow_the_car_course_and_pit_lane(tmp_path):
     mapped = track.map_lap(table["lat"], table["lon"])
     assert mapped.on_asphalt.all()
     np.testing.assert_allclose(mapped.z, table["z_m"], atol=0.07)
+    if layout == "sugo":
+        assert 38.14 < track.gate[0] < 38.15 and 140.77 < track.gate[1] < 140.79
+        assert to.find_outline(table["lat"], table["lon"]).layout_id == "sugo"
+        assert "国土地理院" in track.credit and "国土地理院" in outline.credit
 
 
 @pytest.mark.parametrize(
-    "layout", [c.layout_id for c in (sm.SUZUKA, sm.MOTEGI, sm.TSUKUBA, sm.SODEGAURA)]
+    "layout", [c.layout_id for c in (sm.SUZUKA, sm.MOTEGI, sm.TSUKUBA, sm.SODEGAURA, sm.SUGO)]
 )
 def test_gsi_track_kerbs_match_the_survey_table(layout):
     circuit = sm.circuit(layout)

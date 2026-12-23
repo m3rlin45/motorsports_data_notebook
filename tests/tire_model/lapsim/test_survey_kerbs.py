@@ -61,6 +61,7 @@ def test_guided_windows_require_image_evidence():
         ("motegi_full", (18, 13), [(1745, 1825), (4120, 4185)]),
         ("tsukuba_2000", (5, 8), [(0, 145), (890, 1030), (1650, 1770)]),
         ("sodegaura", (7, 6), [(0, 125), (212, 244), (2290, 2400)]),
+        ("sugo", (12, 14), [(0, 250), (2980, 3578)]),
     ],
 )
 def test_kerbs_set_limits_but_leave_unknown_paint_and_heights(name, counts, clear):

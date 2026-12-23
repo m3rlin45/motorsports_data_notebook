@@ -521,6 +521,7 @@ TERRAIN_SOURCES = {
     "suzuka_full": (DEM5A_TERRAIN_SOURCE, "water", "suzuka"),
     "motegi_full": (DEM5A_TERRAIN_SOURCE, "water", "motegi"),
     "tsukuba_2000": (DEM5A_TERRAIN_SOURCE, "water", "tsukuba"),
+    "sugo": (GSI_TERRAIN_SOURCE, "water", "sugo"),
 }
 
 
@@ -747,7 +748,7 @@ def terrain_surface(layout: str, root: Path, *, fetch: bool = True) -> Any:
         from .survey_tsukuba import GsiSurface as TsukubaSurface
 
         return TsukubaSurface(root, fetch=fetch)
-    if circ.layout_id in ("okayama_gp", "sodegaura"):
+    if circ.layout_id in ("okayama_gp", "sodegaura", "sugo"):
         from .dem import GsiPngTiles
         from .survey_okayama import GSI_LAYER, GSI_ZOOM, GsiSurface
 
