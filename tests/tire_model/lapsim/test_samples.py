@@ -236,7 +236,7 @@ class TestBrakeZones:
 class TestApexRows:
     def _track(self):
         n = 400
-        return trk.TrackModel(
+        return trk.DrivenLine(
             layout_key=LAYOUT_ID,
             track_canonical=LAYOUT_ID,
             length_m=800.0,
@@ -245,7 +245,6 @@ class TestApexRows:
             x_m=np.zeros(n),
             y_m=np.zeros(n),
             alt_m=np.zeros(n),
-            grade=np.zeros(n),
             n_laps=np.ones(n, dtype=int),
             kappa_se=np.zeros(n),
             gate=dict(GATE),

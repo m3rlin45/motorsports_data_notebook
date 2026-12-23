@@ -114,7 +114,7 @@ class TestLoadHeatKinematics:
         kin = _kin()
         seen: dict = {}
         _mock_motion(monkeypatch, kin)
-        monkeypatch.setattr(hf, "session_layout", lambda root, sid: "tsukuba_2000")
+        monkeypatch.setattr(hf, "layout_of_session", lambda root, sid: "tsukuba_2000")
         monkeypatch.setattr(hf, "_GROUND", {})
 
         from motorsports_data_notebook.tire_model.lapsim import geometry as geo
@@ -148,7 +148,7 @@ class TestFallbacks:
     def test_no_layout_is_left_out_with_a_warning(
         self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
-        monkeypatch.setattr(hf, "session_layout", lambda root, sid: None)
+        monkeypatch.setattr(hf, "layout_of_session", lambda root, sid: None)
         with caplog.at_level("WARNING"):
             assert hf.load_heat_kinematics(Path("."), "s") is None
         assert "s has no heat in this frame" in caplog.text
@@ -157,7 +157,7 @@ class TestFallbacks:
     def test_a_layout_unknown_to_the_geometry_is_left_out(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(hf, "session_layout", lambda root, sid: "new_circuit")
+        monkeypatch.setattr(hf, "layout_of_session", lambda root, sid: "new_circuit")
         assert hf.load_heat_kinematics(Path("."), "s") is None
         why = hf.fallbacks()["left_out_sessions"]["s"]
         assert "new_circuit" in why and "geometry" in why
@@ -169,7 +169,7 @@ class TestFallbacks:
         from motorsports_data_notebook.tire_model.lapsim import geometry as geo
         from motorsports_data_notebook.tire_model.lapsim import tyres_frame as tf
 
-        monkeypatch.setattr(hf, "session_layout", lambda root, sid: "tsukuba_2000")
+        monkeypatch.setattr(hf, "layout_of_session", lambda root, sid: "tsukuba_2000")
         monkeypatch.setattr(geo, "load_session_geometry", lambda *a: "geometry")
         monkeypatch.setattr(tf, "laid_kinematics", lambda geom, table: table)
         assert hf.load_heat_kinematics(Path("."), "r") is not None  # surveyed: nothing to say
@@ -196,7 +196,7 @@ class TestFallbacks:
     def test_no_gps_geometry_is_left_out(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from motorsports_data_notebook.tire_model.lapsim import tyres_frame as tf
 
-        monkeypatch.setattr(hf, "session_layout", lambda root, sid: "tsukuba_2000")
+        monkeypatch.setattr(hf, "layout_of_session", lambda root, sid: "tsukuba_2000")
         from motorsports_data_notebook.tire_model.lapsim import geometry as geo
 
         monkeypatch.setattr(geo, "load_session_geometry", lambda *a: None)

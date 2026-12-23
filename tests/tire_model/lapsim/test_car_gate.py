@@ -35,7 +35,7 @@ def _oval_track(key="oval", straight=900.0, radius=60.0, ramp=40.0, ds=2.0):
     )
     kappa = np.concatenate([piece, piece]) / radius
     n = len(kappa)
-    return trk.TrackModel(
+    return trk.DrivenLine(
         layout_key=key,
         track_canonical=key,
         length_m=n * ds,
@@ -44,11 +44,9 @@ def _oval_track(key="oval", straight=900.0, radius=60.0, ramp=40.0, ds=2.0):
         x_m=np.zeros(n),
         y_m=np.zeros(n),
         alt_m=np.zeros(n),
-        grade=np.zeros(n),
         n_laps=np.ones(n, dtype=int),
         kappa_se=np.zeros(n),
         corners=trk.corner_table(kappa, ds),
-        kappa_v=np.zeros(n),
     )
 
 
@@ -682,10 +680,8 @@ class TestRecovery:
             x_m=np.zeros(n),
             y_m=np.zeros(n),
             alt_m=np.zeros(n),
-            grade=np.zeros(n),
             n_laps=np.ones(n, dtype=int),
             kappa_se=np.zeros(n),
-            kappa_v=np.zeros(n),
             corners=trk.corner_table(kappa, ds),
         )
         car = replace(CAR, k_corner_drag=0.04)

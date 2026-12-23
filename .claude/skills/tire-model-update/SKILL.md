@@ -40,20 +40,6 @@ cd "$repo" && sl status && sl log -l 3 --template '{node|short} {desc|firstline}
 cd "$repo" && wc -l data/tire_dataset/MANIFEST.jsonl && ls "$aim_root" | tail -15
 ```
 
-The strict standing holdout in step 5 reads the GSI elevation tiles from
-`workspace/lapsim/gsi/` in this worktree. Copy an existing tile cache there
-or fetch the tiles over the network with B2. Direct its track output to
-a temporary directory.
-
-```bash
-cd "$repo" &&
-    track_scratch=$(mktemp -d) &&
-    uv run python -m motorsports_data_notebook.tire_model.lapsim.cli \
-        --tracks-dir "$track_scratch" check-driven-line
-```
-
-Use the regular B2 recipe in step 5 when the refresh includes a track update.
-
 ## 1. Extract new sessions
 
 ```bash
@@ -324,7 +310,7 @@ otherwise leave the file alone (it has needed no entry so far) and list any
 
 For an ordinary data refresh at existing layouts, use the committed tracks.
 When updating the track models, run B2 (`just tire-lapsim check-driven-line`)
-and review `data/lapsim/tracks/` before exporting. B2 writes that directory
+and review `data/lapsim/driven_lines/` before exporting. B2 writes that directory
 by default. See the [evaluation recipe](../../../docs/calculator_evaluation.md#changing-something-and-measuring-again)
 for the track and car gates.
 
@@ -352,8 +338,7 @@ cd "$repo" && just tire-lapsim check-pressure-holdout
 Lead with the strict `check-pressure-holdout` result for the shipped
 calculator. Report hot-pressure MAE overall, dry and wet, plus unanswered
 sessions. Compare with the saved baseline on matching folds and rows
-([evaluation recipe](../../../docs/calculator_evaluation.md)). If a tile
-is missing, check the elevation cache from preflight in this worktree.
+([evaluation recipe](../../../docs/calculator_evaluation.md)).
 
 The two five-fold runs diagnose the fit. The default uses logged entries
 at the session's pace. The oracle uses measured heat, clock and anchor.

@@ -455,23 +455,6 @@ class TestReusingSessions:
         fresh = pickle.loads((tmp_path / "fresh.pkl").read_bytes())
         _same(fresh, warm)
 
-    def test_a_tracks_identity_is_of_all_it_holds(self) -> None:
-        from motorsports_data_notebook.tire_model.lapsim import tyres_frame
-
-        from tests.tire_model.lapsim.test_car_gate import _oval_track
-
-        assert tyres_frame.track_identity(None) == "none"
-        track = _oval_track()
-        same = _oval_track()
-        assert tyres_frame.track_identity(track) == tyres_frame.track_identity(same)
-        before = tyres_frame.track_identity(same)
-        other = _oval_track()
-        other.grade = other.grade + 1e-9
-        assert tyres_frame.track_identity(track) != tyres_frame.track_identity(other)
-        # made once per track object (a track is not changed once laid on)
-        same.grade = same.grade + 1e-9
-        assert tyres_frame.track_identity(same) == before
-
     def test_of_session_is_kept_in_a_block_only(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

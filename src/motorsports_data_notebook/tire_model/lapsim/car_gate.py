@@ -133,7 +133,7 @@ def as_drive(who: Who) -> Drive | sv.SolverCar:
     return Drive(who) if isinstance(who, cm.CarModel) else who
 
 
-def profile_of(who: Drive | sv.SolverCar, track: trk.TrackModel) -> sv.Profile:
+def profile_of(who: Drive | sv.SolverCar, track: trk.DrivenLine) -> sv.Profile:
     """The track as the laps of ``who`` are driven on it: with its bank,
     unless a :class:`Drive` takes the road as flat."""
     return sv.Profile.from_track(track, bank=who.bank if isinstance(who, Drive) else True)
@@ -167,7 +167,7 @@ def day_best_laps(rows: pd.DataFrame, car: str) -> pd.DataFrame:
 
 def reference_u(
     who: Who,
-    tracks: dict[str, trk.TrackModel],
+    tracks: dict[str, trk.DrivenLine],
     best: pd.DataFrame,
     *,
     guess: float = 1.0,
@@ -207,7 +207,7 @@ def reference_u(
 
 def use_range(
     who: Who,
-    tracks: dict[str, trk.TrackModel],
+    tracks: dict[str, trk.DrivenLine],
     rows: pd.DataFrame,
     car: str,
     basis: str = "dry",
@@ -220,7 +220,7 @@ class UseRanges(Mapping[str, dict]):
     def __init__(
         self,
         who: Who,
-        tracks: dict[str, trk.TrackModel],
+        tracks: dict[str, trk.DrivenLine],
         rows: pd.DataFrame,
         car: str,
         basis: str = "dry",
@@ -342,7 +342,7 @@ class UseLaps:
 
 
 def use_laps(
-    track: trk.TrackModel, frame: pd.DataFrame, v_obs: np.ndarray, *, bank: bool = True
+    track: trk.DrivenLine, frame: pd.DataFrame, v_obs: np.ndarray, *, bank: bool = True
 ) -> UseLaps:
     """:class:`UseLaps` of a car's laps at a layout (``v_obs`` their logged speed at the track's
     nodes, gaps filled here).
@@ -404,7 +404,7 @@ def with_use(model: cm.CarModel, use: dict) -> cm.CarModel:
 
 
 def set_use(
-    who: Drive | cm.CarModel, tracks: dict[str, trk.TrackModel], laps: dict[str, UseLaps]
+    who: Drive | cm.CarModel, tracks: dict[str, trk.DrivenLine], laps: dict[str, UseLaps]
 ) -> tuple[cm.CarModel, dict]:
     """The model with the driver's braking use read from ``laps`` (per layout, :func:`use_laps`) into
     its ``driver``, and the workings.
@@ -460,7 +460,7 @@ def car_use_laps(
     tables: smp.CarTables,
     lap_time: pd.Series,
     car: str,
-    tracks: dict[str, trk.TrackModel],
+    tracks: dict[str, trk.DrivenLine],
     *,
     bank: bool = True,
 ) -> dict[str, UseLaps]:
@@ -479,7 +479,7 @@ def car_use_laps(
 
 
 def recover_use(
-    drive: Drive, tracks: dict[str, trk.TrackModel], laps: dict[str, UseLaps]
+    drive: Drive, tracks: dict[str, trk.DrivenLine], laps: dict[str, UseLaps]
 ) -> dict[str, float]:
     planted = drive.model.driver
     sims: dict[str, UseLaps] = {}
@@ -506,7 +506,7 @@ def recover_use(
 
 def set_convention(
     who: Drive | cm.CarModel,
-    tracks: dict[str, trk.TrackModel],
+    tracks: dict[str, trk.DrivenLine],
     best: pd.DataFrame,
     *,
     hold_use: bool = False,
@@ -564,7 +564,7 @@ def typical_use(who: Who) -> float:
     return float(model.meta.get("use_ref") or 1.0)
 
 
-def fed_use(who: Who, tracks: dict[str, trk.TrackModel], fed: pd.DataFrame) -> dict[str, dict]:
+def fed_use(who: Who, tracks: dict[str, trk.DrivenLine], fed: pd.DataFrame) -> dict[str, dict]:
     """The use of the lap an entry of the pressure model stands for, per raw car (#208's *fed use*)."""
     drive = as_drive(who)
     by_layout: dict[str, dict[str, dict]] = {}
@@ -604,7 +604,7 @@ def fed_use(who: Who, tracks: dict[str, trk.TrackModel], fed: pd.DataFrame) -> d
 
 def set_limit(
     who: Drive | cm.CarModel,
-    tracks: dict[str, trk.TrackModel],
+    tracks: dict[str, trk.DrivenLine],
     best: pd.DataFrame,
     *,
     hold: dict | None = None,
@@ -665,7 +665,7 @@ def _rms(a: np.ndarray) -> float:
 
 
 def lap_scores(
-    who: Who, track: trk.TrackModel, laps: pd.DataFrame, v_obs: np.ndarray
+    who: Who, track: trk.DrivenLine, laps: pd.DataFrame, v_obs: np.ndarray
 ) -> pd.DataFrame:
     drive = as_drive(who)
     profile = profile_of(drive, track)
@@ -792,7 +792,7 @@ def signals_from_sim(
 
 
 def simulated_tables(
-    car: sv.SolverCar, tracks: dict[str, trk.TrackModel], name: str = "sim"
+    car: sv.SolverCar, tracks: dict[str, trk.DrivenLine], name: str = "sim"
 ) -> smp.CarTables:
     """C1's tables from laps of ``car`` simulated on ``tracks``: one lap
     per layout and per u of :data:`RECOVERY_U`, each as a day of its own."""
@@ -825,7 +825,7 @@ def simulated_tables(
     )
 
 
-def recover(car: sv.SolverCar, tracks: dict[str, trk.TrackModel]) -> dict:
+def recover(car: sv.SolverCar, tracks: dict[str, trk.DrivenLine]) -> dict:
     car = replace(car, shift_s=())
     tables = simulated_tables(car, tracks)
     model, work = cm.fit_car(tables, "sim")
@@ -904,7 +904,7 @@ def _smooth_noise(rng: np.random.Generator, n: int, sd: float) -> np.ndarray:
 
 def plant_limit(
     car: sv.SolverCar,
-    track: trk.TrackModel,
+    track: trk.DrivenLine,
     *,
     top: str = "bell",
     use: float = 0.90,
@@ -1031,7 +1031,7 @@ def plant_rows(
     car_name: str,
     model: cm.CarModel,
     limit: lim.Limit,
-    tracks: dict[str, trk.TrackModel],
+    tracks: dict[str, trk.DrivenLine],
     apex: pd.DataFrame | None = None,
 ) -> list[dict]:
     """:func:`plant_limit` for a car as the logs have it: its limit planted, on the layout most of its
@@ -1099,7 +1099,7 @@ def plant_rows(
     return rows
 
 
-def best_segments(track: trk.TrackModel, v: np.ndarray, m: int) -> tuple[float, float]:
+def best_segments(track: trk.DrivenLine, v: np.ndarray, m: int) -> tuple[float, float]:
     """A car's laps at a layout put together from their best parts: ``(stitched, fastest)`` in
     seconds, both from the laps' speed at the track's nodes (``v``, laps × nodes).
     """
@@ -1121,7 +1121,7 @@ def best_segments(track: trk.TrackModel, v: np.ndarray, m: int) -> tuple[float, 
 def max_driver_rows(
     car_name: str,
     drive: Drive,
-    tracks: dict[str, trk.TrackModel],
+    tracks: dict[str, trk.DrivenLine],
     laps: pd.DataFrame,
     levels: dict[str, float],
     stands_on: tuple[str, ...],

@@ -1,10 +1,9 @@
 """CLI of the lap simulation's gates (``just tire-lapsim <command>``).
 
 Reports go to ``workspace/lapsim/reports/`` and the lap index cache to
-``workspace/lapsim/cache/`` (neither is committed). The tracks gate B2
-builds are committed, with their bank: they are read from and written to
-``data/lapsim/tracks/`` (owner, 2026-11-24; the attribution to GSI is in
-``data/lapsim/README.md``). The tracks of gate B3's folds are caches and
+``workspace/lapsim/cache/`` (neither is committed). The driven lines gate
+B2 builds are committed: they are read from and written to
+``data/lapsim/driven_lines/`` (owner, 2026-11-24). The tracks of gate B3's folds are caches and
 stay in ``workspace/lapsim/tracks/folds/``. ``export-entries`` writes the
 committed export of the simulated laps and the car models it is made from
 (``data/lapsim/exports/``, ``data/lapsim/cars/``); gate C2's cars stay in
@@ -27,8 +26,8 @@ def default_workspace() -> Path:
 
 
 def default_tracks() -> Path:
-    """Where the committed tracks are (``data/lapsim/tracks``)."""
-    return repo_root() / "data" / "lapsim" / "tracks"
+    """Where the committed tracks are (``data/lapsim/driven_lines``)."""
+    return repo_root() / "data" / "lapsim" / "driven_lines"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -44,7 +43,7 @@ def main(argv: list[str] | None = None) -> int:
         "--tracks-dir",
         type=Path,
         default=None,
-        help="Where the tracks are read from and saved (default: data/lapsim/tracks, "
+        help="Where the tracks are read from and saved (default: data/lapsim/driven_lines, "
         "which is committed).",
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -52,21 +51,10 @@ def main(argv: list[str] | None = None) -> int:
         "check-geometry",
         help="Gate B1: lap geometry on one clock, the clean laps and the build population.",
     )
-    p_truth = sub.add_parser(
+    sub.add_parser(
         "check-driven-line",
-        help="Gate B2: build every layout's track, check it against the inertial sensors "
-        "and the GSI elevation model, and give it its bank from that model.",
-    )
-    p_truth.add_argument(
-        "--no-dem",
-        action="store_true",
-        help="Skip the altitude check and the bank (they fetch elevation tiles on first "
-        "use); the tracks are then saved without a bank.",
-    )
-    p_truth.add_argument(
-        "--dem-offline",
-        action="store_true",
-        help="Use only the elevation tiles already in workspace/lapsim/gsi/.",
+        help="Gate B2: build every layout's driven line and check it against the inertial sensors, "
+        "the operators' drawings and the surveyed limits.",
     )
     sub.add_parser(
         "check-track-holdout",
@@ -358,18 +346,12 @@ def _run(
     if args.cmd == "check-geometry":
         report = gates.check_geometry(root, cache_dir=workspace / "cache")
     elif args.cmd == "check-driven-line":
-        ground = None
-        if not args.no_dem:
-            from .dem import GsiDem
-
-            ground = GsiDem(workspace / "gsi", fetch=not args.dem_offline)
         from .drawings import DRAWINGS
 
         report = gates.check_driven_line(
             root,
             cache_dir=workspace / "cache",
             tracks_dir=tracks,
-            dem=ground,
             drawings=DRAWINGS,
         )
     elif args.cmd == "check-track-holdout":
@@ -455,7 +437,6 @@ def _run(
             fastest=args.fastest,
             draws=tuple(pressure_gate.holdout_draws(args.draws, args.n_per_bucket)),
             leaks=tuple(args.held_out_leak),
-            ground_dir=workspace / "gsi",
         )
     elif args.cmd == "pressure-pace-margins":
         from . import pressure_gate

@@ -1162,13 +1162,8 @@ class _Track:
     def __init__(self, n, bank):
         self.n, self.ds_m = n, 2.0
         self.kappa_heat = np.full(n, 1 / 50.0)
-        self.grade, self.kappa_v, self.bank = np.zeros(n), np.zeros(n), bank
-        self.surface = (
-            self.kappa_heat,
-            self.grade,
-            self.kappa_v,
-            bank if len(bank) else self.grade,
-        )
+        flat = np.zeros(n)
+        self.surface = (self.kappa_heat, flat, flat, bank if len(bank) else flat)
 
 
 class TestBank:
