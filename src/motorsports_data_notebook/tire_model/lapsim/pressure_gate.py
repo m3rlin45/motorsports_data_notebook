@@ -399,7 +399,7 @@ class Sim:
     rows: pd.DataFrame
     index: pd.DataFrame
     air: pd.DataFrame | None
-    tracks: dict[str, trk.TrackModel]
+    tracks: dict[str, trk.DrivenLine]
     full: dict[str, cg.Drive | None]
     shifts: dict[str, dict[str, float]]
     gears: dict[str, dict[str, tuple[float, ...]]]
@@ -497,7 +497,7 @@ def donor_laps(sim: Sim, raw_car: str, layout_id: str) -> pd.DataFrame:
 
 def donor_track(
     sim: Sim, raw_car: str, layout_id: str, without_date: str = ""
-) -> trk.TrackModel | None:
+) -> trk.DrivenLine | None:
     """The track of ``layout_id`` from other classes' laps, none of them of ``without_date`` (#208,
     finding 9c: a track holds no lap of the day it is scored on), its curvature laid on the own
     track's nodes (:func:`~.heat_match.laid_track`).
@@ -517,7 +517,7 @@ def donor_track(
     signature = geo._index_signature(sim.root)
     other = None
     if path is not None and path.exists():
-        other = trk.TrackModel.load(path)
+        other = trk.DrivenLine.load(path)
         if other.meta.get("dataset_signature") != signature or int(
             (other.meta.get("built_from") or {}).get("n_laps") or 0
         ) != len(left):
@@ -561,11 +561,11 @@ class SimCell:
     donors: dict
     _sim: Sim
     _raw_car: str
-    _tracks: dict[str, trk.TrackModel] = field(default_factory=dict)
+    _tracks: dict[str, trk.DrivenLine] = field(default_factory=dict)
     _sources: dict[tuple, pr.SimSource | None] = field(default_factory=dict)
-    _fixed: trk.TrackModel | None = None
+    _fixed: trk.DrivenLine | None = None
 
-    def track(self, date: str) -> trk.TrackModel:
+    def track(self, date: str) -> trk.DrivenLine:
         """The track a day's lap is driven on: from other classes' laps
         without that date where such a track exists, else the own."""
         if self._fixed is not None:
@@ -683,7 +683,7 @@ def sim_cell(sim: Sim, raw_car: str, layout_id: str, share: ShareParams) -> SimC
     )
 
 
-def track_without(sim: Sim, layout_id: str, held: set[str]) -> trk.TrackModel:
+def track_without(sim: Sim, layout_id: str, held: set[str]) -> trk.DrivenLine:
     """The layout's track with its curvature from the build laps of every
     car but the sessions ``held`` (laid on the own track's nodes; the
     bank and the grade stay the road's)."""
@@ -726,7 +726,7 @@ def without_sessions(tables: smp.CarTables, held: set[str]) -> smp.CarTables:
 
 def fed_uses(
     drive: cg.Drive,
-    tracks: dict[str, trk.TrackModel],
+    tracks: dict[str, trk.DrivenLine],
     dry: pd.DataFrame,
     wet: pd.DataFrame,
     outs: pd.DataFrame | None = None,
@@ -773,7 +773,7 @@ def _fed_left(
     outs: pd.DataFrame,
     family: str,
     held: set[str],
-    tracks: dict[str, trk.TrackModel],
+    tracks: dict[str, trk.DrivenLine],
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """The fed laps of ``family``, dry and wet, and the sessions its
     out-lap use is read from, without the sessions ``held`` (the out-lap
@@ -877,7 +877,7 @@ class FoldSim:
     sessions' fed laps), ``lap_time`` their lap times and ``no_track`` the
     layouts whose own track could not be built."""
 
-    tracks: dict[str, trk.TrackModel]
+    tracks: dict[str, trk.DrivenLine]
     tables: smp.CarTables
     rows: pd.DataFrame
     fed: pd.DataFrame
@@ -889,7 +889,7 @@ class FoldSim:
 def fold_sim(
     sim: Sim,
     held: set[str],
-    fold_tracks: dict[str, trk.TrackModel | None],
+    fold_tracks: dict[str, trk.DrivenLine | None],
     signals: SignalStore,
     families: Iterable[str] | None = None,
 ) -> FoldSim:
@@ -1000,7 +1000,7 @@ def seen_cell(
     layout_id: str,
     share: ShareParams,
     held: set[str],
-    track: trk.TrackModel | None = None,
+    track: trk.DrivenLine | None = None,
     memo: dict | None = None,
     *,
     fold_decides: bool = False,
@@ -1848,7 +1848,7 @@ def check_pressure(
         every = _prepare_fold_laps(prod.root, sorted(prod.trained), model)
         present = prep.full[["car", "track_canonical"]].drop_duplicates()
         out_ids, fold_memo = set(ids), {}  # type: ignore[var-annotated]
-        fold_tracks: dict[str, trk.TrackModel] = {}
+        fold_tracks: dict[str, trk.DrivenLine] = {}
         for pooled, track in zip(present["car"], present["track_canonical"]):
             held = held_of(prod, model, every, str(pooled), str(track), len(ids))
             seen_cells: dict[str, SimCell | None] = {}
@@ -2967,7 +2967,7 @@ def holdout_rows(
     model: dict[str, Any] | None = None,
     timings: dict[str, float] | None = None,
     leaks: tuple[str, ...] | frozenset[str] = (),
-    fold_tracks: dict[str, trk.TrackModel | None] | None = None,
+    fold_tracks: dict[str, trk.DrivenLine | None] | None = None,
     signals: SignalStore | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """One fold of production's holdout scored on one fit by what ships:
@@ -3076,7 +3076,7 @@ def holdout_rows(
         return out
 
     cells: dict[tuple[str, str], SimCell | None] = {}
-    tracks: dict[str, trk.TrackModel] = {}
+    tracks: dict[str, trk.DrivenLine] = {}
     memo: dict = {}
     fold: FoldSim | None = None
     notes = []
@@ -3848,21 +3848,19 @@ def _worker(
     heat_frame: str,
     simulate: bool = False,
     sim_path: str | None = None,
-    ground_dir: Path | None = None,
     store_dir: str | None = None,
 ) -> dict:
     import pickle
 
     from ..heat_frame import using
-    from .fold_tracks import FoldTracks, OfflineGround
+    from .fold_tracks import FoldTracks
 
     split_pooling(tuple(split))
     key: tuple = (str(root), str(cache_dir), str(tracks_dir), str(folds_dir), tuple(split))
-    key += (heat_frame, str(ground_dir), str(store_dir), geo._index_signature(root))
+    key += (heat_frame, str(store_dir), geo._index_signature(root))
     with using(heat_frame, tracks_dir):
         if _WORKER.get("key") != key:
             _WORKER.clear()
-            ground = OfflineGround(ground_dir) if ground_dir is not None else None
             _WORKER.update(
                 key=key,
                 prod=load_production(root),
@@ -3871,7 +3869,6 @@ def _worker(
                 fold_tracks=FoldTracks(
                     root,
                     cache_dir,
-                    ground,
                     store=Path(store_dir) / "fold_tracks" if store_dir else None,
                 ),
                 signals=SignalStore(root, Path(store_dir) / "signals" if store_dir else None),
@@ -3925,8 +3922,8 @@ def _fit_job(job: tuple) -> tuple[int, dict[str, Any], float, dict | None, float
     from ..heat_frame import using
     from ..statespace import reusing_sessions, storing_inputs
 
-    k, root, cache_dir, tracks_dir, folds_dir, ids, split, heat_frame, leaks, ground_dir = job[:10]
-    store_dir = job[10] if len(job) > 10 else None
+    k, root, cache_dir, tracks_dir, folds_dir, ids, split, heat_frame, leaks = job[:9]
+    store_dir = job[9] if len(job) > 9 else None
     with one_blas_thread():
         state = _worker(
             root,
@@ -3935,7 +3932,6 @@ def _fit_job(job: tuple) -> tuple[int, dict[str, Any], float, dict | None, float
             folds_dir,
             split,
             heat_frame,
-            ground_dir=ground_dir,
             store_dir=store_dir,
         )
     t0 = time.perf_counter()
@@ -3966,8 +3962,7 @@ def _score_job(job: tuple) -> tuple[int, pd.DataFrame, pd.DataFrame, dict[str, f
     from ..statespace import reusing_sessions, storing_inputs
 
     k, root, cache_dir, tracks_dir, folds_dir, ids, model, labels = job[:8]
-    split, heat_frame, leaks, ground_dir, store_dir = job[8:13]
-    sim_path, fold_tracks = job[13:15]
+    split, heat_frame, leaks, store_dir, sim_path, fold_tracks = job[8:14]
     timings: dict[str, float] = {}
     with one_blas_thread():
         state = _worker(
@@ -3979,7 +3974,6 @@ def _score_job(job: tuple) -> tuple[int, pd.DataFrame, pd.DataFrame, dict[str, f
             heat_frame,
             True,
             sim_path,
-            ground_dir=ground_dir,
             store_dir=store_dir,
         )
     with (
@@ -4101,12 +4095,10 @@ def _run_folds(
     heat_frame: str,
     workers: int,
     leaks: tuple[str, ...] | frozenset[str] = (),
-    ground_dir: Path | None = None,
 ) -> dict[int, tuple[pd.DataFrame, pd.DataFrame]]:
     """Fit and score every fold of ``fits`` (``k -> (rows, sessions)``) with
     the compound labels ``make_labels()`` makes in this process, once, as
-    strict as ``leaks`` leaves the fold (:func:`holdout_rows`; its own
-    tracks read the elevation tiles in ``ground_dir``).
+    strict as ``leaks`` leaves the fold (:func:`holdout_rows`).
 
     On ``workers`` processes the fits and the scorings are separate jobs:
     the fits start at once, the labels are made here beside them, and a
@@ -4119,13 +4111,7 @@ def _run_folds(
     from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wait
 
     leaks = tuple(sorted(set(leaks)))
-    if "tracks" not in leaks and ground_dir is None:
-        raise ValueError(
-            "a fold's own tracks are banked from the ground elevation tiles: give ground_dir "
-            "(without it they would be flat beside the banked committed ones)"
-        )
-    run: tuple = (root, cache_dir, tracks_dir, folds_dir, tuple(split), heat_frame)
-    run += (leaks, ground_dir)
+    run: tuple = (root, cache_dir, tracks_dir, folds_dir, tuple(split), heat_frame, leaks)
     t0 = time.monotonic()
     out: dict[int, tuple[pd.DataFrame, pd.DataFrame]] = {}
     spent: dict[str, float] = {}
@@ -4424,55 +4410,23 @@ def check_strict_inputs(
     *,
     cache_dir: Path | None,
     tracks_dir: Path | None,
-    ground_dir: Path,
 ) -> None:
-    """Stop a strict run before any work where it could not finish or would
-    leak (:class:`StrictInputError`):
-
-    - a fold's own track is banked from the ground elevation tiles on disk
-      (:class:`.fold_tracks.OfflineGround`): every tile the committed
-      tracks' bank reads (:func:`.bank.road_bank`, the reader the fold
-      tracks use, along the committed lines a fold track follows) must be
-      in ``ground_dir``;
-    - every layout with build laps must have a committed track: the simulation's side builds a missing one from
-      every session, the held-out ones included (:func:`.samples.load_track`).
-    """
+    """Stop a strict run before any work where a layout with build laps has no committed driven line
+    (:class:`StrictInputError`): the simulation's side builds a missing one from every session, the
+    held-out ones included (:func:`.samples.load_track`)."""
     from ..heat_frame import default_tracks_dir
-    from . import bank as bankmod
-    from .fold_tracks import MissingTileError, OfflineGround
 
     base = Path(tracks_dir) if tracks_dir is not None else default_tracks_dir()
-    committed = sorted(base.glob("*.json")) if base.exists() else []
-    ground = OfflineGround(ground_dir)
-    for path in committed:
-        try:
-            bankmod.road_bank(trk.TrackModel.load(path), ground)
-        except MissingTileError as err:
-            raise StrictInputError(
-                f"{err}. A strict holdout banks each fold's own tracks from the ground "
-                f"elevation tiles, and the tiles the committed track {path.name} reads are not "
-                f"in {ground_dir}. Fetch them with `just tire-lapsim check-driven-line` (gate "
-                "B2 downloads the tiles its tracks read into workspace/lapsim/gsi/; it needs the "
-                "network), or measure without them with `--held-out-leak tracks`."
-            ) from None
     index = geo.clean_lap_index(root, cache_dir=cache_dir)
-    have = {p.stem for p in committed}
+    have = {p.stem for p in base.glob("*.json")}
     missing = sorted({str(k) for k in smp.build_laps(index)["layout_id"].unique()} - have)
     if missing:
         raise StrictInputError(
             f"no committed track for {', '.join(missing)} in {base}, where there are build laps: "
             "the simulation's side would build it from every session, the held-out ones "
             "included. Build it with `just tire-lapsim check-driven-line` (gate B2) and commit "
-            "it to data/lapsim/tracks/, or measure with `--held-out-leak tracks`."
+            "it to data/lapsim/driven_lines/, or measure with `--held-out-leak tracks`."
         )
-
-
-def default_ground_dir() -> Path:
-    """Where the ground elevation tiles are read from by default (the
-    CLI's: ``workspace/lapsim/gsi``)."""
-    from ...tire_etl.paths import repo_root
-
-    return repo_root() / "workspace" / "lapsim" / "gsi"
 
 
 def _save_with_options(frame: pd.DataFrame, path: Path, options: dict[str, Any]) -> None:
@@ -4498,7 +4452,6 @@ def check_pressure_holdout(
     fastest: float = 0.0,
     draws: tuple[tuple[int, int], ...] = (),
     leaks: tuple[str, ...] = (),
-    ground_dir: Path | None = None,
 ) -> GateReport:
     """The standing holdout of what ships: MAE over folds of held-out
     sessions (calculator inputs, hot pressure against the TPMS) of the
@@ -4554,8 +4507,7 @@ def check_pressure_holdout(
     **The holdout is strict** (owner, 2026-12-15: a fold's held-out
     sessions are out of everything the prediction for them rests on): each
     layout where a fold holds sessions out has a track of the fold's own
-    (:mod:`.fold_tracks`, its bank read from the elevation tiles in
-    ``ground_dir``) that the simulated entry is driven on; the car is made of the sessions left
+    (:mod:`.fold_tracks`) that the simulated entry is driven on; the car is made of the sessions left
     alone (:func:`fold_sim`); a held-out session's compound is the one
     the driver would type, or none (:func:`holdout_rows`). ``leaks`` (of
     :data:`LEAKS`) put back what the holdout had before, component by
@@ -4572,9 +4524,7 @@ def check_pressure_holdout(
         raise ValueError(f"--held-out-leak takes {', '.join(LEAKS)}; got {', '.join(leaks)}")
     heat_frame = TYRES  # the workers are other processes
     if "tracks" not in leaks:
-        if ground_dir is None:
-            ground_dir = default_ground_dir()  # the CLI's; a missing tile is an error, not flat
-        check_strict_inputs(root, cache_dir=cache_dir, tracks_dir=tracks_dir, ground_dir=ground_dir)
+        check_strict_inputs(root, cache_dir=cache_dir, tracks_dir=tracks_dir)
     draws = tuple(draws) or ((0, n_per_bucket),)
     standing = is_standing(draws, n_per_bucket)
     several = len(draws) > 1
@@ -4654,7 +4604,6 @@ def check_pressure_holdout(
         heat_frame=heat_frame,
         workers=workers,
         leaks=leaks,
-        ground_dir=ground_dir,
     )
     t_report = time.monotonic()
     all_rows, all_notes = [], []

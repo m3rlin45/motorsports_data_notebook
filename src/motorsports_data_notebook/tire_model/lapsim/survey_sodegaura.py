@@ -541,7 +541,7 @@ def build_command(
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--overview", type=Path)
     args = parser.parse_args()
-    seed = repo / f"data/lapsim/tracks/{layout}.json"
+    seed = repo / f"data/lapsim/driven_lines/{layout}.json"
     survey, photo = build(args.cache, seed, fetch=not args.offline)
     print(write(survey, args.out))
     if args.overview:

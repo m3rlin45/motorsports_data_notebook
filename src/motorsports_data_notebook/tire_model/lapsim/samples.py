@@ -213,7 +213,7 @@ def session_signals(
 
 
 def track_position(
-    sig: Signals, track: trk.TrackModel, laps: pd.DataFrame
+    sig: Signals, track: trk.DrivenLine, laps: pd.DataFrame
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """``(s, grade, lap_num)`` per fix: distance along ``track`` (m, within
     ``[0, length)``) and the circuit's grade there, for the fixes inside the
@@ -454,7 +454,7 @@ def _lap_spans(lap_of: np.ndarray) -> list[tuple[int, int, int]]:
 
 
 def apex_rows(
-    sig: Signals, track: trk.TrackModel, s: np.ndarray, lap_of: np.ndarray
+    sig: Signals, track: trk.DrivenLine, s: np.ndarray, lap_of: np.ndarray
 ) -> pd.DataFrame:
     """One row per lap and corner of the track's corner table (:data:`APEX_COLUMNS`), all lateral g
     positive into the corner.
@@ -525,7 +525,7 @@ def apex_rows(
 
 
 def speed_on_track(
-    sig: Signals, track: trk.TrackModel, s: np.ndarray, lap_of: np.ndarray
+    sig: Signals, track: trk.DrivenLine, s: np.ndarray, lap_of: np.ndarray
 ) -> tuple[list[int], np.ndarray]:
     """``(lap_nums, v)``: each lap's speed at the track's nodes (laps ×
     nodes, m/s), linear in distance between its fixes; a lap with fewer
@@ -544,7 +544,7 @@ def speed_on_track(
 
 
 def lateral_on_track(
-    sig: Signals, track: trk.TrackModel, s: np.ndarray, lap_of: np.ndarray, lap_nums: list[int]
+    sig: Signals, track: trk.DrivenLine, s: np.ndarray, lap_of: np.ndarray, lap_nums: list[int]
 ) -> np.ndarray:
     out = np.full((len(lap_nums), track.n), np.nan, dtype=np.float32)
     lat = sig.lat_tyre_g
@@ -559,7 +559,7 @@ def lateral_on_track(
 def session_tables(
     root: Path,
     session_id: str,
-    track: trk.TrackModel,
+    track: trk.DrivenLine,
     laps: pd.DataFrame,
     clean_laps: pd.DataFrame | None = None,
 ) -> dict[str, pd.DataFrame] | None:
@@ -574,7 +574,7 @@ def session_tables(
 
 
 def tables_on(
-    sig: Signals, session_id: str, track: trk.TrackModel, laps: pd.DataFrame
+    sig: Signals, session_id: str, track: trk.DrivenLine, laps: pd.DataFrame
 ) -> dict[str, pd.DataFrame]:
     """:func:`session_tables` from the session's signals (its first step,
     :func:`session_signals`, of the session's own files alone): its laps
@@ -674,12 +674,12 @@ def build_laps(index: pd.DataFrame) -> pd.DataFrame:
 
 def load_track(
     root: Path, layout_key: str, *, tracks_dir: Path | None = None, cache_dir: Path | None = None
-) -> trk.TrackModel:
+) -> trk.DrivenLine:
     """The layout's dry track: the JSON gate B2 saved in ``tracks_dir``
     when there is one, else built now (and saved there)."""
     path = Path(tracks_dir) / f"{layout_key}.json" if tracks_dir is not None else None
     if path is not None and path.exists():
-        model = trk.TrackModel.load(path)
+        model = trk.DrivenLine.load(path)
         signature = model.meta.get("dataset_signature")
         if signature is None or signature == geo._index_signature(root):
             return model

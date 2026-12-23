@@ -18,8 +18,7 @@ draws separately to estimate uncertainty. Reports go under
 `workspace/lapsim/reports/`. Use `just tire-lapsim <command>` for one
 comparison. The first set of about fifty folds took roughly an hour
 on eight cores. `workspace/lapsim/cache/pressure_folds/` stores fits
-keyed by omitted sessions, data and fit source. Strict folds need GSI
-tiles under `workspace/lapsim/gsi/`.
+keyed by omitted sessions, data and fit source.
 
 ## Which measure answers which question
 
@@ -214,7 +213,7 @@ the cost per raw car of pooling.
   `just tire-build-warmup-table`. The warmup build places the existing
   export in `tire_model.json`. An ordinary data refresh at existing
   layouts uses the committed tracks. When updating the tracks, review
-  the B2 output under `data/lapsim/tracks/` before exporting.
+  the B2 output under `data/lapsim/driven_lines/` before exporting.
 - Write the numbers that matter into `docs/tire_model.md` §2.12: the
   reports live in `workspace/`, which is not committed.
 - Compare on the same folds and common rows. Save the baseline under

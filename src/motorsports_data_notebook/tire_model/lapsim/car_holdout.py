@@ -52,12 +52,12 @@ class Layout:
     """What the statistics need of a track: the nodes around each apex and
     the stretches between consecutive apexes."""
 
-    track: trk.TrackModel
+    track: trk.DrivenLine
     apex_nodes: list[np.ndarray]
     stretches: list[np.ndarray]  # node indices from one apex to the next, in driving order
 
     @classmethod
-    def of(cls, track: trk.TrackModel) -> "Layout":
+    def of(cls, track: trk.DrivenLine) -> "Layout":
         n, ds = track.n, track.ds_m
         apex = sorted(int(round(c["s_apex"] / ds)) % n for c in track.corners)
         half = max(int(round(APEX_WINDOW_M / ds)), 1)
@@ -465,7 +465,7 @@ def without(tables: smp.CarTables, layout_id: str, date: str | None = None) -> s
 def fold_car(
     tables: smp.CarTables,
     car: str,
-    tracks: dict[str, trk.TrackModel],
+    tracks: dict[str, trk.DrivenLine],
     best: pd.DataFrame,
     *,
     air: pd.DataFrame | None = None,
@@ -489,7 +489,7 @@ def fold_car(
 
 def convene(
     model: cm.CarModel,
-    tracks: dict[str, trk.TrackModel],
+    tracks: dict[str, trk.DrivenLine],
     best: pd.DataFrame,
     *,
     air: pd.DataFrame | None = None,
@@ -560,7 +560,7 @@ def _pair_floor(
 def run_folds(
     tables: smp.CarTables,
     rows: pd.DataFrame,
-    tracks: dict[str, trk.TrackModel],
+    tracks: dict[str, trk.DrivenLine],
     car: str,
     other: cg.Drive | cm.CarModel | None,
     *,
@@ -1531,7 +1531,7 @@ def check_car_holdout(
                 None,
                 measured,
                 "reported; it is on by the owner's decision of 2026-11-17",
-                "The bank is the track's, from the elevation model at full strength; without it "
+                "The bank is the surveyed circuit's at full strength; without it "
                 "every road is taken as flat (`Profile.from_track(track, bank=False)`). `mu_y` "
                 "is set again by the convention on the layouts that are left, each way. `u`: "
                 "the median over the held-out layout's laps of the pace knob, which is 1 where "

@@ -229,7 +229,6 @@ class TestBuild:
         assert model.corners[0]["turn_angle"] == pytest.approx(180.0, abs=4.0)
         assert np.median(model.n_laps) == 12 and model.n_laps.min() >= 6
         assert model.alt_m == pytest.approx(20.0, abs=1e-3)
-        assert np.abs(model.grade).max() < 1e-6
         assert np.isfinite(model.kappa_se).all() and np.median(model.kappa_se) < 5e-4
         sx, sy, _ = stadium(s)
         assert np.hypot(model.x_m - sx, model.y_m - sy).max() < 1.5
@@ -312,7 +311,7 @@ class TestBuild:
         assert sorted(reads) == ["2026-01-10_s0", "2026-01-11_s1", "2026-01-12_s2"]
         assert all("geom" not in v for v in memo.values())  # the GPS is not kept
         for a, b in zip(plain, kept[::-1]):
-            for name in ("kappa_heat", "x_m", "y_m", "alt_m", "grade", "n_laps"):
+            for name in ("kappa_heat", "x_m", "y_m", "alt_m", "n_laps"):
                 assert np.array_equal(getattr(a, name), getattr(b, name), equal_nan=True)
             assert a.corners == b.corners
             assert {**a.meta, "fit_at_utc": ""} == {**b.meta, "fit_at_utc": ""}  # but the clock
@@ -344,7 +343,7 @@ class TestBuild:
         assert [c for c, _, _ in projected] == [True, True]
         assert [o for _, _, o in projected] == [True, False]
         for a, b in ((whole.model, again), (plain, kept)):
-            for name in ("kappa_heat", "x_m", "y_m", "alt_m", "grade", "n_laps"):
+            for name in ("kappa_heat", "x_m", "y_m", "alt_m", "n_laps"):
                 assert np.array_equal(getattr(a, name), getattr(b, name), equal_nan=True)
             assert a.corners == b.corners
 
@@ -363,7 +362,7 @@ class TestBuild:
         root = _dataset(tmp_path / "data")
         model = trk.build_track_model(root, LAYOUT_ID, inertial=False, n_boot=0).model
         path = model.save(tmp_path / "tracks" / "t.json")
-        back = trk.TrackModel.load(path)
+        back = trk.DrivenLine.load(path)
         assert back.layout_key == LAYOUT_ID and back.track_canonical == model.track_canonical
         assert back.kappa_heat == pytest.approx(model.kappa_heat, abs=1e-7)
         assert back.x_m == pytest.approx(model.x_m, abs=1e-3)
@@ -423,7 +422,7 @@ class TestWetBasis:
         item = {i.name: i for i in report.items}["Wet tracks"]
         assert item.passed is True
         assert "1 of 1 layouts" in item.measured
-        saved = trk.TrackModel.load(tmp_path / "tracks" / f"{LAYOUT_ID}__wet.json")
+        saved = trk.DrivenLine.load(tmp_path / "tracks" / f"{LAYOUT_ID}__wet.json")
         assert saved.meta["basis"] == "wet"
         assert saved.meta["built_from"]["n_days"] == 3
 

@@ -13,7 +13,7 @@ from motorsports_data_notebook.tire_model.lapsim import solver as sv
 from motorsports_data_notebook.tire_model.lapsim.car import CarModel
 from motorsports_data_notebook.tire_model.lapsim.survey_map import CIRCUITS
 from motorsports_data_notebook.tire_model.lapsim.survey_path import write_circuit
-from motorsports_data_notebook.tire_model.lapsim.track import TrackModel, _periodic_mean
+from motorsports_data_notebook.tire_model.lapsim.track import DrivenLine, _periodic_mean
 
 DATA = Path(__file__).resolve().parents[3] / "data" / "lapsim"
 SURVEYED = sorted(CIRCUITS)
@@ -198,10 +198,10 @@ def test_the_suzuka_crossing_stays_on_its_level():
 @pytest.mark.parametrize("layout", ["fuji_gp", "tsukuba_2000", "sodegaura"])
 def test_along_the_driven_line_is_the_committed_track(layout):
     c = circ.load_circuit(layout)
-    track = TrackModel.load(DATA / "tracks" / f"{layout}.json")
+    track = DrivenLine.load(DATA / "driven_lines" / f"{layout}.json")
     s, d = track.place(c)
     here = circ.along(c, circ.to_line(c, s, d))
-    # the track's curvature is its heading's change over 10 m and its grade a 50 m mean
+    # the track's curvature is its heading's change over 10 m
     bend = 0.5 * (here.curvature + np.roll(here.curvature, -1))
     turned = np.r_[0.0, np.cumsum(bend * here.step)]
     end = np.r_[0.0, np.cumsum(here.step)]
@@ -210,8 +210,6 @@ def test_along_the_driven_line_is_the_committed_track(layout):
     whole = np.r_[turned[:-1] - turned[-1], turned, turned[1:] + turned[-1]]
     ahead, behind = np.interp(way + 5.0, lap, whole), np.interp(way - 5.0, lap, whole)
     assert np.sqrt(np.mean(((ahead - behind) / 10.0 - track.kappa_heat) ** 2)) < 1e-4
-    grade = _periodic_mean(np.interp(s, c.s, here.grade, period=c.length), round(25.0 / track.ds_m))
-    assert np.sqrt(np.mean((grade - track.grade) ** 2)) < 2.5e-3
     assert here.step.sum() == pytest.approx(track.length_m, abs=0.15)
 
 
