@@ -1,10 +1,9 @@
 """CLI of the lap simulation's gates (``just tire-lapsim <command>``).
 
 Reports go to ``workspace/lapsim/reports/`` and the lap index cache to
-``workspace/lapsim/cache/`` (neither is committed). The tracks gate B2
-builds are committed, with their bank: they are read from and written to
-``data/lapsim/tracks/`` (owner, 2026-11-24; the attribution to GSI is in
-``data/lapsim/README.md``). The tracks of gate B3's folds are caches and
+``workspace/lapsim/cache/`` (neither is committed). The driven lines gate
+B2 builds are committed: they are read from and written to
+``data/lapsim/driven_lines/`` (owner, 2026-11-24). The tracks of gate B3's folds are caches and
 stay in ``workspace/lapsim/tracks/folds/``. ``export-entries`` writes the
 committed export of the simulated laps and the car models it is made from
 (``data/lapsim/exports/``, ``data/lapsim/cars/``); gate C2's cars stay in
@@ -27,8 +26,8 @@ def default_workspace() -> Path:
 
 
 def default_tracks() -> Path:
-    """Where the committed tracks are (``data/lapsim/tracks``)."""
-    return repo_root() / "data" / "lapsim" / "tracks"
+    """Where the committed tracks are (``data/lapsim/driven_lines``)."""
+    return repo_root() / "data" / "lapsim" / "driven_lines"
 
 
 def _survey_layout(value: str) -> str:
@@ -55,7 +54,7 @@ def main(argv: list[str] | None = None) -> int:
         "--tracks-dir",
         type=Path,
         default=None,
-        help="Where the tracks are read from and saved (default: data/lapsim/tracks, "
+        help="Where the tracks are read from and saved (default: data/lapsim/driven_lines, "
         "which is committed).",
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -63,21 +62,10 @@ def main(argv: list[str] | None = None) -> int:
         "check-geometry",
         help="Gate B1: lap geometry on one clock, the clean laps and the build population.",
     )
-    p_truth = sub.add_parser(
-        "check-track-truth",
-        help="Gate B2: build every layout's track, check it against the inertial sensors "
-        "and the GSI elevation model, and give it its bank from that model.",
-    )
-    p_truth.add_argument(
-        "--no-dem",
-        action="store_true",
-        help="Skip the altitude check and the bank (they fetch elevation tiles on first "
-        "use); the tracks are then saved without a bank.",
-    )
-    p_truth.add_argument(
-        "--dem-offline",
-        action="store_true",
-        help="Use only the elevation tiles already in workspace/lapsim/gsi/.",
+    sub.add_parser(
+        "check-driven-line",
+        help="Gate B2: build every layout's driven line and check it against the inertial sensors, "
+        "the operators' drawings and the surveyed limits.",
     )
     sub.add_parser(
         "check-track-holdout",
@@ -165,13 +153,11 @@ def main(argv: list[str] | None = None) -> int:
         choices=["tracks", "cars", "compounds", "cleaning"],
         help="For measurement only: put back a leak the strict holdout closes, to measure what "
         "it was worth. These exist for nothing else; the holdout is the run without them. "
-        "`tracks`: lay the heat on the committed tracks (built from every session's laps, the "
-        "held-out ones among them) and drive the simulated entry on the old fold track; "
+        "`tracks`: drive the simulated entry on the old fold track, its nodes the committed one's; "
         "`cars`: make the car with the held-out sessions in its lap verdicts, sample tables "
         "and shift points; `compounds`: give a held-out session without a label the compound "
         "the production EM inferred from its own temperatures; `cleaning`: read the threshold "
         "that masks a tyre losing gas over every session's tyres, the held-out ones among them. "
-        "The sensor heat frame is strict in none of this: it runs only with `tracks` leaked. "
         "The rows go to files of their own (`__leak-<name>`).",
     )
     p_holdout.add_argument(
@@ -196,15 +182,6 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Folds scored side by side (default: half the CPUs the process may use; a "
         "fold's fit and the solver use about two each).",
-    )
-    p_holdout.add_argument(
-        "--heat-frame",
-        choices=("tyres", "sensor"),
-        default="tyres",
-        help="tyres (default): every fold fitted on heat rebuilt from GPS and the committed "
-        "track, the simulated laps served with no frame factor (#376). sensor: the pressure "
-        "model fitted on the sensor verdict's series, the simulated laps brought to it by a "
-        "frame factor (for comparison).",
     )
     p_margins = sub.add_parser(
         "pressure-pace-margins",
@@ -329,21 +306,6 @@ def main(argv: list[str] | None = None) -> int:
     p_build.add_argument(
         "--offline", action="store_true", help="Use only the existing source and terrain cache."
     )
-    p_tum = sub.add_parser(
-        "survey-export-tum",
-        help="The surveyed Fuji GP in the TUM racetrack format (x_m, y_m, w_tr_right_m, "
-        "w_tr_left_m along the reference line) from data/lapsim/survey/fuji_gp.csv, written to "
-        "workspace/lapsim/survey/fuji_gp_tum.csv (not committed).",
-    )
-    p_tum.add_argument("--table", type=Path, default=None, help="The survey table to read.")
-    p_tum.add_argument("--out", type=Path, default=None, help="Where the file goes.")
-    p_tum.add_argument(
-        "--bounds",
-        choices=("limit", "edge"),
-        default="limit",
-        help="Widths to the track limits (default) or to the asphalt's edges.",
-    )
-    p_tum.add_argument("--every", type=int, default=1, help="Keep every n-th station.")
     p_compare = sub.add_parser(
         "compare-pressure-holdouts",
         help="Two saved runs of check-pressure-holdout on the same folds, row for row, on the "
@@ -377,7 +339,6 @@ def main(argv: list[str] | None = None) -> int:
         "survey-map",
         "survey-map-3d",
         "survey-build",
-        "survey-export-tum",
     )
     frame = None if own_frame else model_frame(root)
     if frame is not None:
@@ -404,19 +365,13 @@ def _run(
 
     if args.cmd == "check-geometry":
         report = gates.check_geometry(root, cache_dir=workspace / "cache")
-    elif args.cmd == "check-track-truth":
-        ground = None
-        if not args.no_dem:
-            from .dem import GsiDem
-
-            ground = GsiDem(workspace / "gsi", fetch=not args.dem_offline)
+    elif args.cmd == "check-driven-line":
         from .drawings import DRAWINGS
 
-        report = gates.check_track_truth(
+        report = gates.check_driven_line(
             root,
             cache_dir=workspace / "cache",
             tracks_dir=tracks,
-            dem=ground,
             drawings=DRAWINGS,
         )
     elif args.cmd == "check-track-holdout":
@@ -500,10 +455,8 @@ def _run(
             workers=args.workers,
             split=tuple(args.split),
             fastest=args.fastest,
-            heat_frame=args.heat_frame,
             draws=tuple(pressure_gate.holdout_draws(args.draws, args.n_per_bucket)),
             leaks=tuple(args.held_out_leak),
-            ground_dir=workspace / "gsi",
         )
     elif args.cmd == "pressure-pace-margins":
         from . import pressure_gate
@@ -565,18 +518,6 @@ def _run(
             from_source=args.from_source,
             terrain=args.terrain,
             fetch=not args.offline,
-        )
-    elif args.cmd == "survey-export-tum":
-        from . import survey_path
-
-        tr = survey_path.SurveyTrack.load(args.table)
-        out = args.out or workspace / "survey" / "fuji_gp_tum.csv"
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(survey_path.tum_track(tr, bounds=args.bounds, every=args.every))
-        report = gates.GateReport(gate="ST", title="Fuji GP in the TUM racetrack format")
-        report.notes.append(
-            f"Written {out}: {len(tr.s[:: max(1, args.every)])} points, widths to the "
-            f"{args.bounds}s; the table's attribution is in its header."
         )
     elif args.cmd == "compare-pressure-holdouts":
         import pandas as pd

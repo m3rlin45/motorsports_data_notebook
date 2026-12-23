@@ -758,18 +758,11 @@ def terrain_surface(layout: str, root: Path, *, fetch: bool = True) -> Any:
         from .survey_autopolis_ground import GroundSurface
 
         return GroundSurface(root, fetch=fetch)
-    if circ.layout_id == SUZUKA.layout_id:
-        from .survey_suzuka import GsiSurface as SuzukaSurface
+    if circ.layout_id in (SUZUKA.layout_id, MOTEGI.layout_id, TSUKUBA.layout_id):
+        from .survey_sodegaura import Dem5aSurface
 
-        return SuzukaSurface(root, fetch=fetch)
-    if circ.layout_id == MOTEGI.layout_id:
-        from .survey_motegi import GsiSurface as MotegiSurface
-
-        return MotegiSurface(root, fetch=fetch)
-    if circ.layout_id == TSUKUBA.layout_id:
-        from .survey_tsukuba import GsiSurface as TsukubaSurface
-
-        return TsukubaSurface(root, fetch=fetch)
+        strict = circ.layout_id != MOTEGI.layout_id
+        return Dem5aSurface(root, circ.plane, fetch=fetch, strict=strict)
     if circ.layout_id in ("okayama_gp", "sodegaura", "sugo"):
         from .dem import GsiPngTiles
         from .survey_okayama import GSI_LAYER, GSI_ZOOM, GsiSurface

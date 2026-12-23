@@ -179,7 +179,6 @@ def place_simulated(
         if not n.get("made") and n.get("car"):
             notes[("", str(n["car"]))] = str(n.get("why") or "not made")
     served_cells = []
-    ones = np.ones(4)
     for exp in sorted(exports, key=lambda e: (e.raw_car, e.layout_id)):
         track = track_of(exp.layout_id)
         raw = exp.raw_car
@@ -197,7 +196,6 @@ def place_simulated(
         out, why = srv.serve_cell(
             out,
             src,
-            ones,
             track,
             raw,
             use,

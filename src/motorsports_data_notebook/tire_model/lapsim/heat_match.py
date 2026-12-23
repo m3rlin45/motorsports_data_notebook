@@ -29,14 +29,7 @@ SIM_MODELS = ("fit", "low_power", "other_car")
 OTHER_LAYOUTS = "other_layouts"
 
 
-def observed(
-    root: Path,
-    laps: pd.DataFrame,
-    shares: dict[str, ShareParams],
-    *,
-    tracks_dir: Path | None = None,
-    cache_dir: Path | None = None,
-) -> pd.DataFrame:
+def observed(root: Path, laps: pd.DataFrame, shares: dict[str, ShareParams]) -> pd.DataFrame:
     """Per lap of ``laps`` (``car, session_id, lap_num``): production's
     heat (``q_<tyre>``, with ``source`` and ``hole``) and the lap's heat
     in the tyres' frame (``t_<tyre>``)."""
@@ -51,7 +44,7 @@ def observed(
     cols = ["session_id", "lap_num", "source", "hole"] + [f"q_{c}" for c in CORNERS]
     if sensor.empty:
         return pd.DataFrame(columns=cols + [f"t_{c}" for c in CORNERS])
-    frame = hg.tyres_frame_lap_heat(root, keyed, own, tracks_dir=tracks_dir, cache_dir=cache_dir)
+    frame = hg.tyres_frame_lap_heat(root, keyed, own)
     return sensor[cols].merge(frame, on=["session_id", "lap_num"], how="left")
 
 
@@ -259,7 +252,7 @@ def fold_track_name(car: str, layout_id: str) -> str:
     return f"{layout_id}__without_{ho.CLASS_OF.get(car, car).replace(' ', '-')}__rung5"
 
 
-def laid_track(own: trk.TrackModel, other: trk.TrackModel) -> trk.TrackModel:
+def laid_track(own: trk.DrivenLine, other: trk.DrivenLine) -> trk.DrivenLine:
     """``own`` with the curvature of ``other`` (the same layout from other cars' laps) laid on its
     nodes, so that a lap driven on it has its speed where the logged laps have theirs.
     """
@@ -271,8 +264,8 @@ def laid_track(own: trk.TrackModel, other: trk.TrackModel) -> trk.TrackModel:
 def transfer_laps(
     tables: smp.CarTables,
     rows: pd.DataFrame,
-    tracks: dict[str, trk.TrackModel],
-    others: dict[str, trk.TrackModel],
+    tracks: dict[str, trk.DrivenLine],
+    others: dict[str, trk.DrivenLine],
     car: str,
     full: cg.Drive,
     share: ShareParams,
@@ -486,7 +479,7 @@ def band_rows(index: pd.DataFrame, cars: tuple[str, ...]) -> pd.DataFrame:
 
 def band_heat(
     rows: pd.DataFrame,
-    tracks: dict[str, trk.TrackModel],
+    tracks: dict[str, trk.DrivenLine],
     full: dict[str, cg.Drive | None],
     shares: dict[str, ShareParams],
 ) -> pd.DataFrame:
@@ -731,7 +724,7 @@ def transfer_item(
         + "; ".join(f"**{a}** {ARM_NAMES[a]}" for a in ARMS)
         + ". The track from other cars is gate B3's saved track of the layout built without "
         "the car's class, its curvature laid on the own track's nodes (the bank and the grade "
-        "stay the own track's). Everything here is in the tyres' frame (simulated heat over "
+        "are the surveyed circuit's). Everything here is in the tyres' frame (simulated heat over "
         "the logged lap's own heat there, no factor).\n\n**Each arm against real laps.** A "
         "cell is a car at a layout at a level of pace on one tyre, passing when the arm's lap "
         "is no further from the logged lap than a logged lap of another day and like lap time "
@@ -802,7 +795,7 @@ def report_items(
         bands = band_rows(transfer["index"], tuple(transfer["full"]))
     seen_keys = ["car", "session_id", "lap_num"]
     every = pd.concat([laps[seen_keys], bands[seen_keys]] if len(bands) else [laps[seen_keys]])
-    obs = observed(root, every, shares, tracks_dir=tracks_dir, cache_dir=cache_dir)
+    obs = observed(root, every, shares)
     errs = errors(laps, obs)
     yard = cell_yardsticks(laps, obs, lap_time)
     if errs.empty or yard.empty:
@@ -923,7 +916,7 @@ def report_items(
                 if not path.exists():
                     missing_track = True
                     continue
-                donor = trk.TrackModel.load(path)
+                donor = trk.DrivenLine.load(path)
                 if donor.meta.get("dataset_signature") != geo._index_signature(root):
                     missing_track = True
                     continue

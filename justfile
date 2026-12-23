@@ -124,7 +124,7 @@ tire-predict-holdout *ARGS:
     uv run python -m motorsports_data_notebook.tire_model.cli holdout {{ARGS}}
 
 # Lap simulation gates (#202): `just tire-lapsim check-geometry` (B1),
-# `check-track-truth` (B2), `check-track-holdout` (B3), `check-frame` (C0),
+# `check-driven-line` (B2), `check-track-holdout` (B3), `check-frame` (C0),
 # `check-envelope-samples` (C1), `check-car-fit` (C2), `check-car-holdout` (C3), `check-heat-chain` and
 # `check-pace-table` (D1), `check-wet` (D2); each under two minutes, C3 about seven;
 # `survey-fuji` (#251: Fuji GP from the prefecture's LiDAR; the first run fetches 2.1 GB);
@@ -134,8 +134,8 @@ tire-predict-holdout *ARGS:
 # twenty minutes; later runs read the fits from workspace/lapsim/cache/pressure_folds/).
 # `check-pressure-holdout`: the standing holdout of the shipped model (MAE over folds of
 # held-out sessions, each session's cell read as the calculators read it), folds side by side.
-# Reports, caches and gate C2's car JSON go to workspace/lapsim/; the tracks are committed in
-# data/lapsim/tracks/ (with attribution to GSI for the bank), and `export-entries` writes the
+# Reports, caches and gate C2's car JSON go to workspace/lapsim/; the driven lines are committed
+# in data/lapsim/driven_lines/, and `export-entries` writes the
 # committed export and the car models it is made from (data/lapsim/exports/, data/lapsim/cars/).
 tire-lapsim *ARGS:
     uv run python -m motorsports_data_notebook.tire_model.lapsim.cli {{ARGS}}

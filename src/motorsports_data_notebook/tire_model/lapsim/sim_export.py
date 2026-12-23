@@ -35,8 +35,8 @@ run as the export and carry its ``made``, so a car file and the export
 cannot disagree. Gate C2's cars (``workspace/lapsim/cars/``) are that
 gate's own and are not these.
 
-The tracks carry the road's bank from GSI's elevation tiles, so the export
-and every simulated entry made from it carry GSI's attribution
+The laps are driven on the surveyed circuits, so the export and every
+simulated entry made from it carry the surveys' attribution
 (``data/lapsim/README.md``; :data:`ATTRIBUTION`).
 """
 
@@ -60,11 +60,15 @@ logger = logging.getLogger(__name__)
 ATTRIBUTION = {
     "ja": (
         "出典：国土地理院ウェブサイト（地理院タイル：https://maps.gsi.go.jp/development/ichiran.html）"
-        "「地理院タイル（標高タイル（基盤地図情報数値標高モデル））を加工して作成」"
+        "「地理院タイル（全国最新写真（シームレス）、標高タイル（基盤地図情報数値標高モデル））を加工して作成」。"
+        "富士スピードウェイは静岡県「VIRTUAL SHIZUOKA 静岡県 富士山南東部・伊豆東部 点群データ」"
+        "（CC BY 4.0、https://creativecommons.org/licenses/by/4.0/）を加工して作成。"
     ),
     "en": (
-        "Source: GSI Tiles (elevation tiles, Fundamental Geospatial Data digital elevation "
-        "model), Geospatial Information Authority of Japan; processed by this project."
+        "Source: GSI Tiles (seamless aerial photos, and elevation tiles of the Fundamental "
+        "Geospatial Data digital elevation model), Geospatial Information Authority of Japan; "
+        "for Fuji Speedway, VIRTUAL SHIZUOKA 2019 point cloud, (c) Shizuoka Prefecture, CC BY 4.0 "
+        "(https://creativecommons.org/licenses/by/4.0/); processed by this project."
     ),
 }
 INDEX = "index.json"

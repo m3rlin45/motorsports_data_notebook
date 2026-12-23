@@ -38,7 +38,7 @@ OWN_MEASURE = {"B": "brake_g", "C": "S3", "D": "S1"}
 SIGN_LEVEL = 0.05
 
 
-def wet_line(dry: trk.TrackModel, wet_track: trk.TrackModel) -> np.ndarray:
+def wet_line(dry: trk.DrivenLine, wet_track: trk.DrivenLine) -> np.ndarray:
     """The wet track's curvature at the dry track's nodes: each wet node laid on the dry reference
     line (the two share the start/finish gate) and the curvature read across, so that a lap driven
     on it has its speed where the logged laps have theirs.
@@ -71,8 +71,8 @@ def _same_day(pace: pd.DataFrame) -> pd.DataFrame:
 def run_wet(
     tables: smp.CarTables,
     rows: pd.DataFrame,
-    tracks: dict[str, trk.TrackModel],
-    wet_tracks: dict[str, trk.TrackModel],
+    tracks: dict[str, trk.DrivenLine],
+    wet_tracks: dict[str, trk.DrivenLine],
     car: str,
     drive: cg.Drive,
     share: ShareParams | None = None,
@@ -202,7 +202,7 @@ def wet_heat_items(
 ) -> list[GateItem]:
     from . import heat_match as hm
 
-    obs = hm.observed(root, laps, shares, tracks_dir=tracks_dir, cache_dir=cache_dir)
+    obs = hm.observed(root, laps, shares)
     got = wet_heat(laps, obs)
     if got.empty:
         return []
@@ -282,7 +282,7 @@ def check_wet(
     for k in layouts:
         path = Path(tracks_dir) / f"{k}__wet.json" if tracks_dir is not None else None
         if path is not None and path.exists():
-            wet_tracks[k] = trk.TrackModel.load(path)
+            wet_tracks[k] = trk.DrivenLine.load(path)
     lap_parts, yard_parts, term_parts, read_rows, day_parts = [], [], [], [], []
     for car in smp.MODEL_CARS:
         path = Path(cars_dir) / f"{car.replace(' ', '_')}.json" if cars_dir is not None else None

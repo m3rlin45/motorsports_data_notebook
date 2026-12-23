@@ -86,12 +86,9 @@ def build_warmup_table(
     rebuild: bool = False,
     exclude_session_ids: set[str] | None = None,
     write_artifacts: bool = True,
-    heat_frame: str | None = None,
 ) -> dict[str, Any]:
-    from .heat_frame import resolve, using
-
     root = Path(dataset_root) if dataset_root else default_dataset_root()
-    with using(resolve(heat_frame)), training_without(root, exclude_session_ids or ()):
+    with training_without(root, exclude_session_ids or ()):
         return _build_warmup_table(
             dataset_root,
             rebuild=rebuild,

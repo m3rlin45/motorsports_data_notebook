@@ -77,30 +77,6 @@ class TestPitJoin:
         assert pit.pit_exit(root, b) == {"n": 0}
 
 
-class TestVerticalCurvature:
-    def test_second_difference_of_the_altitude(self):
-        n, ds = 600, 2.0
-        s = np.arange(n) * ds
-        alt = 10.0 * np.sin(2 * np.pi * s / (n * ds))
-        grade = (np.roll(alt, -12) - np.roll(alt, 12)) / (24 * ds)
-        kv = trk.vertical_curvature(grade, ds)
-        want = -10.0 * (2 * np.pi / (n * ds)) ** 2 * np.sin(2 * np.pi * s / (n * ds))
-        assert kv == pytest.approx(want, abs=3e-6)
-
-    def test_flat_track_has_none_and_round_trips(self, build, tmp_path):
-        _, b = build
-        assert b.model.kappa_v.shape == b.model.kappa_heat.shape
-        assert np.abs(b.model.kappa_v).max() < 1e-7
-        back = trk.TrackModel.load(b.model.save(tmp_path / "t.json"))
-        assert back.kappa_v == pytest.approx(b.model.kappa_v, abs=1e-7)
-
-    def test_older_json_without_it_still_loads(self, build):
-        _, b = build
-        data = b.model.to_json()
-        del data["kappa_v_1_per_m"]
-        assert trk.TrackModel.from_json(data).kappa_v.size == 0
-
-
 def _percentiles(a, q):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)  # a column with no number

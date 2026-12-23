@@ -80,10 +80,10 @@ def load_models(root: Path, cars_dir: Path) -> dict[str, cm.CarModel]:
     return out
 
 
-def load_tracks(tracks_dir: Path) -> dict[str, trk.TrackModel]:
+def load_tracks(tracks_dir: Path) -> dict[str, trk.DrivenLine]:
     """The dry tracks gate B2 saved, by layout."""
     return {
-        p.stem: trk.TrackModel.load(p)
+        p.stem: trk.DrivenLine.load(p)
         for p in sorted(Path(tracks_dir).glob("*.json"))
         if "__" not in p.stem
     }

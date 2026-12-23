@@ -109,7 +109,7 @@ class TestAgainstDrawing:
         assert "Net turning between long straights" in text
 
     def test_gate_passes_and_fails_on_the_drawing(self, root):
-        good = gates.check_track_truth(
+        good = gates.check_driven_line(
             root, layouts=(LAYOUT_ID,), drawings={LAYOUT_ID: _stadium_drawing()}
         )
         item = {i.name: i for i in good.items}["Against the operators' drawings"]
@@ -118,10 +118,10 @@ class TestAgainstDrawing:
         for el in wide["elements"]:
             el["radius_m"], el["arc_m"] = 80.0, math.pi * 80.0
         for wrong in (_stadium_drawing("L"), wide):
-            bad = gates.check_track_truth(root, layouts=(LAYOUT_ID,), drawings={LAYOUT_ID: wrong})
+            bad = gates.check_driven_line(root, layouts=(LAYOUT_ID,), drawings={LAYOUT_ID: wrong})
             assert {i.name: i for i in bad.items}["Against the operators' drawings"].passed is False
 
     def test_without_drawings_the_check_is_not_measured(self, root):
-        report = gates.check_track_truth(root, layouts=(LAYOUT_ID,))
+        report = gates.check_driven_line(root, layouts=(LAYOUT_ID,))
         item = {i.name: i for i in report.items}["Against the operators' drawings"]
         assert item.passed is None

@@ -12,6 +12,7 @@ from collections import OrderedDict
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from functools import cached_property
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Sequence
@@ -24,6 +25,7 @@ from ...tire_etl.kinematics import G_MS2
 from ...tire_etl.kinematics import IMU_SOURCES as IMU_SOURCES
 from . import _kernel
 from . import geometry as geo
+from .circuit import Circuit, along, load_circuit, to_circuit, to_line
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +34,6 @@ PROJECT_WINDOW_M = 80.0
 USE_COMPILED = _kernel.HAVE_NUMBA
 OFFSET_SMOOTH_M = 20.0
 KAPPA_WINDOW_M = 10.0
-GRADE_WINDOW_M = 50.0
 ALT_SMOOTH_M = 20.0
 INERTIAL_SMOOTH_S = 0.2
 KAPPA_METHOD = "doppler_course_median"
@@ -544,7 +545,7 @@ def corner_table(kappa: np.ndarray, ds: float) -> list[dict]:
 
 
 @dataclass
-class TrackModel:
+class DrivenLine:
     """A layout's curvature profile and line on a closed grid of ``n`` bins
     (bin ``i`` is at ``s = i · ds_m``; ``n · ds_m = length_m``)."""
 
@@ -556,26 +557,37 @@ class TrackModel:
     x_m: np.ndarray  # east of the start/finish gate
     y_m: np.ndarray  # north of it
     alt_m: np.ndarray
-    grade: np.ndarray  # d alt / ds
     n_laps: np.ndarray
     kappa_se: np.ndarray
     corners: list[dict] = field(default_factory=list)
     fills: list[dict] = field(default_factory=list)
     gate: dict = field(default_factory=dict)
     meta: dict = field(default_factory=dict)
-    #: Vertical curvature d(grade)/ds (1/m): positive in a compression,
-    #: negative over a crest. The normal load goes with 1 + V²·kappa_v / g.
-    kappa_v: np.ndarray = field(default_factory=lambda: np.zeros(0))
-    #: The road's bank (rad) from the ground elevation model, positive
-    #: where the left side of the direction of travel is higher
-    #: (:mod:`.bank`); empty where the track has none. ``bank_flag`` says
-    #: per node how it was read (:data:`.bank.FLAGS`).
-    bank: np.ndarray = field(default_factory=lambda: np.zeros(0))
-    bank_flag: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int64))
 
     @property
     def n(self) -> int:
         return int(len(self.kappa_heat))
+
+    def place(self, circuit: Circuit) -> tuple[np.ndarray, np.ndarray]:
+        """Where the nodes are on ``circuit``: ``(s, d)``."""
+        lat, lon = geo.local_lat_lon(self.x_m, self.y_m, self.gate["lat"], self.gate["lon"])
+        ahead = (np.roll(a, -1) - np.roll(a, 1) for a in (self.x_m, self.y_m))
+        return to_circuit(circuit, lat, lon, np.arctan2(*ahead))[:2]
+
+    @cached_property
+    def surface(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Curvature, and the surveyed circuit's grade, vertical curvature and bank under the line,
+        at the nodes; zeros where there is no survey."""
+        curvature, circuit = np.nan_to_num(self.kappa_heat), load_circuit(self.layout_key)
+        if circuit is None:
+            return curvature, np.zeros(self.n), np.zeros(self.n), np.zeros(self.n)
+        s, d = self.place(circuit)
+        here = along(circuit, to_line(circuit, s, d))
+        grade, vertical, bank = (
+            np.interp(s, circuit.s, np.asarray(a), period=circuit.length)
+            for a in (here.grade, here.vertical_curvature, here.bank)
+        )
+        return curvature, grade, vertical, bank
 
     @property
     def s_m(self) -> np.ndarray:
@@ -595,11 +607,6 @@ class TrackModel:
         def _list(a: np.ndarray, nd: int) -> list:
             return [None if not np.isfinite(v) else round(float(v), nd) for v in a]
 
-        banked = (
-            {"bank_rad": _list(self.bank, 5), "bank_flag": [int(v) for v in self.bank_flag]}
-            if len(self.bank)
-            else {}
-        )
         return {
             "layout_key": self.layout_key,
             "track_canonical": self.track_canonical,
@@ -611,18 +618,15 @@ class TrackModel:
             "x_m": _list(self.x_m, 3),
             "y_m": _list(self.y_m, 3),
             "alt_m": _list(self.alt_m, 3),
-            "grade": _list(self.grade, 5),
-            "kappa_v_1_per_m": _list(self.kappa_v, 7),
             "n_laps": [int(v) for v in self.n_laps],
             "kappa_se": _list(self.kappa_se, 7),
             "corners": self.corners,
             "fills": self.fills,
             "meta": self.meta,
-            **banked,
         }
 
     @classmethod
-    def from_json(cls, data: dict) -> "TrackModel":
+    def from_json(cls, data: dict) -> "DrivenLine":
         def _arr(key: str) -> np.ndarray:
             return np.array([np.nan if v is None else v for v in data[key]], dtype=float)
 
@@ -635,16 +639,12 @@ class TrackModel:
             x_m=_arr("x_m"),
             y_m=_arr("y_m"),
             alt_m=_arr("alt_m"),
-            grade=_arr("grade"),
             n_laps=np.asarray(data["n_laps"], dtype=int),
             kappa_se=_arr("kappa_se"),
             corners=list(data.get("corners", [])),
             fills=list(data.get("fills", [])),
             gate=dict(data.get("sf_gate", {})),
             meta=dict(data.get("meta", {})),
-            kappa_v=_arr("kappa_v_1_per_m") if "kappa_v_1_per_m" in data else np.zeros(0),
-            bank=_arr("bank_rad") if "bank_rad" in data else np.zeros(0),
-            bank_flag=np.asarray(data.get("bank_flag", []), dtype=np.int64),
         )
 
     def save(self, path: Path) -> Path:
@@ -654,7 +654,7 @@ class TrackModel:
         return path
 
     @classmethod
-    def load(cls, path: Path) -> "TrackModel":
+    def load(cls, path: Path) -> "DrivenLine":
         return cls.from_json(json.loads(Path(path).read_text()))
 
 
@@ -662,7 +662,7 @@ class TrackModel:
 class TrackBuild:
     """A built track with what it was built from, bin by bin."""
 
-    model: TrackModel
+    model: DrivenLine
     laps: list[LapRecord]
     proj: Projection  # on the final reference line; bins 0..n (the last is the first again)
     psi: np.ndarray  # the closed median course at bins 0..n
@@ -720,9 +720,7 @@ def _rereference(
     return resample_line(x, y, ds_m)
 
 
-def _altitude(
-    proj: Projection, laps: Sequence[LapRecord], ds: float
-) -> tuple[np.ndarray, np.ndarray]:
+def _altitude(proj: Projection, laps: Sequence[LapRecord], ds: float) -> np.ndarray:
     alt = proj.alt[:, :-1].copy()
     sessions = np.array([lap.session_id for lap in laps])
     with np.errstate(invalid="ignore"):
@@ -734,18 +732,7 @@ def _altitude(
                 alt[m] -= off
         profile = geo.nan_median(alt, 0)
     profile = _fill_nan_periodic(profile)
-    profile = _periodic_mean(profile, int(round(ALT_SMOOTH_M / 2.0 / ds)))
-    half = max(int(round(GRADE_WINDOW_M / 2.0 / ds)), 1)
-    grade = (np.roll(profile, -half) - np.roll(profile, half)) / (2 * half * ds)
-    return profile, grade
-
-
-def vertical_curvature(grade: np.ndarray, ds: float) -> np.ndarray:
-    """``d(grade)/ds`` of a closed profile over :data:`GRADE_WINDOW_M`
-    (the grade is itself a difference over that window, so this is the
-    altitude's second difference over twice it)."""
-    half = max(int(round(GRADE_WINDOW_M / 2.0 / ds)), 1)
-    return np.asarray((np.roll(grade, -half) - np.roll(grade, half)) / (2 * half * ds))
+    return _periodic_mean(profile, int(round(ALT_SMOOTH_M / 2.0 / ds)))
 
 
 def _kappa_from_course(course: np.ndarray, ds: float) -> tuple[np.ndarray, np.ndarray, int, float]:
@@ -855,9 +842,8 @@ def build_from_laps(
     xl, yl, gap = integrate_line(psi, ds)
     xl = xl + (float(np.mean(xr[:-1])) - float(np.mean(xl)))
     yl = yl + (float(np.mean(yr[:-1])) - float(np.mean(yl)))
-    alt, grade = _altitude(proj, laps, ds)
     days = [lap.date for lap in laps]
-    model = TrackModel(
+    model = DrivenLine(
         layout_key=layout_key,
         track_canonical=layout.track_canonical,
         length_m=float(proj.grid[-1]),
@@ -865,8 +851,7 @@ def build_from_laps(
         kappa_heat=kappa,
         x_m=xl,
         y_m=yl,
-        alt_m=alt,
-        grade=grade,
+        alt_m=_altitude(proj, laps, ds),
         n_laps=np.isfinite(proj.course[:, :-1]).sum(axis=0),
         kappa_se=(
             bootstrap_kappa_se(proj.course, days, ds, n_boot=n_boot)
@@ -875,7 +860,6 @@ def build_from_laps(
         ),
         corners=corner_table(kappa, ds),
         fills=fills,
-        kappa_v=vertical_curvature(grade, ds),
         gate={"lat": gate.lat, "lon": gate.lon},
         meta={
             "venue_id": venue.venue_id,
@@ -936,7 +920,7 @@ def build_track_model(
 
 
 def project_lap(
-    track: TrackModel, x: np.ndarray, y: np.ndarray, *, s_prev: np.ndarray | None = None
+    track: DrivenLine, x: np.ndarray, y: np.ndarray, *, s_prev: np.ndarray | None = None
 ) -> np.ndarray:
     """Distance along ``track`` of the points ``(x, y)`` (metres east and north of the layout's gate,
     in driving order).
@@ -1049,24 +1033,11 @@ def fill_from_inertial(
     return out, fills
 
 
-def model_summary(model: TrackModel) -> dict:
-    """The few numbers that identify a build (for logs)."""
-    return {
-        "layout": model.layout_key,
-        "length_m": round(model.length_m, 1),
-        "n": model.n,
-        "turns": model.turns,
-        "basis": model.meta.get("basis", "dry"),
-        "corners": len(model.corners),
-        "built_from": model.meta.get("built_from"),
-    }
-
-
 __all__ = [
     "LapRecord",
     "Projection",
     "TrackBuild",
-    "TrackModel",
+    "DrivenLine",
     "accel_delay",
     "bootstrap_kappa_se",
     "build_from_laps",
@@ -1086,5 +1057,4 @@ __all__ = [
     "project_laps",
     "project_onto",
     "resample_line",
-    "vertical_curvature",
 ]

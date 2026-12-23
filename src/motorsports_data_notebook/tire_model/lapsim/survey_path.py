@@ -29,53 +29,6 @@ def _read_csv(path: Path) -> dict[str, np.ndarray]:
     return out
 
 
-def unwrap_s(s: Any, length: float) -> np.ndarray:
-    """Arc lengths round a closed line made continuous (no jump of a lap
-    between neighbours)."""
-    s = np.asarray(s, float)
-    return np.asarray(np.unwrap(s * (2 * np.pi / length)) * (length / (2 * np.pi)))
-
-
-@dataclass
-class PathSample:
-    """A path along the track at the caller's stations (arrays)."""
-
-    s: np.ndarray
-    d: np.ndarray
-    x: np.ndarray
-    y: np.ndarray
-    z: np.ndarray
-    sigma: np.ndarray
-    stretch: np.ndarray
-    heading: np.ndarray
-    kappa: np.ndarray
-    grade: np.ndarray
-    kappa_v: np.ndarray
-    bank: np.ndarray
-    to_left_edge: np.ndarray
-    to_right_edge: np.ndarray
-    to_left_limit: np.ndarray
-    to_right_limit: np.ndarray
-    left_limit_type: np.ndarray
-    right_limit_type: np.ndarray
-    #: The surface's residual off the plane at each sample (m; NaN where the
-    #: grid has none), given only for ``path(..., surface="residual")``.
-    residual: np.ndarray | None = None
-
-    def curvature_over(self, window_m: float = 10.0) -> np.ndarray:
-        """The path's curvature as :mod:`.track` reads it (``kappa_heat``: the heading's change over a
-        centred window of ``window_m`` of the path's own length, over that length), positive
-        turning right.
-        """
-        sig, hd = self.sigma, self.heading
-        lo = np.interp(sig - window_m / 2, sig, hd)
-        hi = np.interp(sig + window_m / 2, sig, hd)
-        span = np.clip(sig + window_m / 2, sig[0], sig[-1]) - np.clip(
-            sig - window_m / 2, sig[0], sig[-1]
-        )
-        return np.asarray(-(hi - lo) / np.maximum(span, 1e-9))
-
-
 LIMIT_DEFINITION = (
     "a track limit is the outer side of what borders the asphalt and is still driven: the "
     "painted edge line (its width measured on the points, the median of the run of stations "
@@ -386,137 +339,6 @@ class SurveyTrack:
             return np.asarray((np.roll(v, -1) - np.roll(v, 1)) / (2 * self.h))
         return np.asarray(np.gradient(v, self.h))
 
-    def path(
-        self,
-        s: Any,
-        d: Any,
-        *,
-        d1: Any = None,
-        d2: Any = None,
-        surface: str = "plane",
-    ) -> PathSample:
-        """A line at offset ``d`` (m, positive left) from the reference at stations ``s`` (arrays of
-        one length; ``s`` increasing, continuous round a closed line: see :func:`unwrap_s`).
-        """
-        if surface not in ("plane", "residual"):
-            raise ValueError(f"surface must be 'plane' or 'residual', not {surface!r}")
-        s = np.atleast_1d(np.asarray(s, float))
-        d = np.broadcast_to(np.asarray(d, float), s.shape).astype(float)
-        if d1 is None:
-            d1 = np.gradient(d, s) if len(s) > 1 else np.zeros_like(s)
-        if d2 is None:
-            d2 = np.gradient(np.asarray(d1, float), s) if len(s) > 1 else np.zeros_like(s)
-        d1 = np.broadcast_to(np.asarray(d1, float), s.shape)
-        d2 = np.broadcast_to(np.asarray(d2, float), s.shape)
-        r = self.reference(s)
-        km = -r["kappa"]  # mathematical: positive turning left
-        dkm = -r["dkappa"]
-        q = 1.0 - km * d
-        dq = -dkm * d - km * d1
-        w2 = q**2 + d1**2
-        w = np.sqrt(w2)
-        heading = r["heading"] + np.arctan2(d1, q)
-        kappa_m = (km + (q * d2 - d1 * dq) / w2) / w
-        nx, ny = -np.sin(r["heading"]), np.cos(r["heading"])
-        x = r["x"] + nx * d
-        y = r["y"] + ny * d
-        c = r["cross"]
-        z = r["z"] + c * d
-        dz = r["grade"] + r["dcross"] * d + c * d1
-        ddz = r["kappa_v"] + r["ddcross"] * d + 2 * r["dcross"] * d1 + c * d2
-        dw = (q * dq + d1 * d2) / w
-        grade = dz / w
-        kappa_v = (ddz * w - dz * dw) / w**3
-        sin_a, cos_a = d1 / w, q / w
-        bank = np.arctan(c * cos_a - (r["grade"] + r["dcross"] * d) / np.maximum(q, 1e-9) * sin_a)
-        if len(s) > 1:
-            sigma = np.r_[0.0, np.cumsum(0.5 * (w[1:] + w[:-1]) * np.diff(s))]
-        else:
-            sigma = np.zeros_like(s)
-        k = r["station"]
-        resid = None
-        if surface == "residual":
-            resid = self.residual(s, d)
-            z = z + np.nan_to_num(resid)
-        return PathSample(
-            s=s,
-            d=d,
-            x=x,
-            y=y,
-            z=z,
-            sigma=sigma,
-            stretch=w,
-            heading=heading,
-            kappa=-kappa_m,
-            grade=grade,
-            kappa_v=kappa_v,
-            bank=bank,
-            to_left_edge=r["left_m"] - d,
-            to_right_edge=r["right_m"] + d,
-            to_left_limit=r["left_limit_m"] - d,
-            to_right_limit=r["right_limit_m"] + d,
-            left_limit_type=self.left_limit_type[k],
-            right_limit_type=self.right_limit_type[k],
-            residual=resid,
-        )
-
-    def locate(self, x: Any, y: Any, *, chunk: int = 512) -> tuple[np.ndarray, np.ndarray]:
-        px = np.atleast_1d(np.asarray(x, float))
-        py = np.atleast_1d(np.asarray(y, float))
-        lx, ly = self.x, self.y
-        if self.closed:
-            sx, sy = np.roll(lx, -1) - lx, np.roll(ly, -1) - ly
-        else:
-            sx, sy = np.r_[np.diff(lx), 0.0], np.r_[np.diff(ly), 0.0]
-        seg2 = np.maximum(sx**2 + sy**2, 1e-12)
-        s0 = np.empty(len(px))
-        for a in range(0, len(px), chunk):
-            qx, qy = px[a : a + chunk, None], py[a : a + chunk, None]
-            t = np.clip(((qx - lx) * sx + (qy - ly) * sy) / seg2, 0.0, 1.0)
-            dist2 = (qx - lx - t * sx) ** 2 + (qy - ly - t * sy) ** 2
-            if not self.closed:
-                dist2[:, -1] = np.inf
-            k = np.argmin(dist2, axis=1)
-            s0[a : a + chunk] = self.s[k] + t[np.arange(len(k)), k] * self.h
-        s = s0
-        for _ in range(3):
-            r = self.reference(s)
-            tx, ty = np.cos(r["heading"]), np.sin(r["heading"])
-            ex, ey = px - r["x"], py - r["y"]
-            along = ex * tx + ey * ty
-            d = -ex * ty + ey * tx
-            s = s + along / np.maximum(1.0 + r["kappa"] * d, 1e-3)
-            if not self.closed:
-                s = np.clip(s, 0.0, self.length_m)
-        r = self.reference(s)
-        d = -(px - r["x"]) * np.sin(r["heading"]) + (py - r["y"]) * np.cos(r["heading"])
-        if self.closed:
-            s = np.mod(s, self.length_m)
-        return s, d
-
-
-def tum_track(track: SurveyTrack, *, bounds: str = "limit", every: int = 1) -> str:
-    if bounds not in ("limit", "edge"):
-        raise ValueError(f"bounds must be 'limit' or 'edge', not {bounds!r}")
-    left = track.left_limit_m if bounds == "limit" else track.left_m
-    right = track.right_limit_m if bounds == "limit" else track.right_m
-    keep = np.arange(0, len(track.s), max(1, int(every)))
-    attribution = [
-        r[1:].strip()
-        for r in track.columns.get("__header__", [])  # type: ignore[union-attr]
-        if r.startswith("#")
-    ][:1]
-    lines = [
-        "# Fuji Speedway GP course, from data/lapsim/survey/fuji_gp.csv (#251): the reference "
-        f"line and the widths to the {'track limits' if bounds == 'limit' else 'asphalt edges'}, "
-        f"every {track.h * max(1, int(every)):.3f} m, EPSG:6676, closed, clockwise",
-        *(f"# {a}" for a in attribution),
-        "# x_m,y_m,w_tr_right_m,w_tr_left_m",
-    ]
-    for i in keep:
-        lines.append(f"{track.x[i]:.4f},{track.y[i]:.4f},{right[i]:.4f},{left[i]:.4f}")
-    return "\n".join(lines) + "\n"
-
 
 _GL_X, _GL_W = np.polynomial.legendre.leggauss(6)
 
@@ -536,3 +358,28 @@ def _types(v: Any, n: int) -> np.ndarray:
     if v is None:
         return np.full(n, "edge", dtype=object)
     return np.asarray(v, dtype=object)
+
+
+def write_circuit(table: Path, plane: tuple[float, float], out: Path | None = None) -> Path:
+    """The circuit file the sims read (:mod:`.circuit`), from a closed survey table whose map
+    coordinates are in ``plane``: written beside it unless ``out`` says where."""
+    from .geometry import local_xy
+    from .survey import jpc_to_latlon
+
+    t = SurveyTrack.load(table, residuals=False)
+    cross = np.tan(t.bank)
+    surface = [t.kappa, t.grade, t.kappa_v, cross, t.left_limit_m, t.right_limit_m]
+    surface += [t._derivative(t.kappa), t._derivative(cross)]
+    left = np.array([-np.sin(t.heading), np.cos(t.heading)])
+    reach = 5.0
+    a, up, down = (
+        np.array(jpc_to_latlon(t.x + d * left[0], t.y + d * left[1], plane))
+        for d in (0.0, reach, -reach)
+    )
+    gps = np.stack([np.vstack([a, t.z]), np.vstack([(up - down) / (2.0 * reach), cross])], -1)
+    out = Path(table).with_suffix(".npz") if out is None else Path(out)
+    ground = np.diff(local_xy(a[0], a[1], *a.mean(1)), axis=0, append=np.nan)[:-1]
+    scale = np.hypot(*ground.T).sum() / np.hypot(np.diff(t.x), np.diff(t.y)).sum()
+    gps = np.moveaxis(gps, 1, 0)
+    np.savez_compressed(out, surface=np.stack(surface, -1), gps=gps, ds=t.h, scale=scale)
+    return out

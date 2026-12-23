@@ -13,11 +13,12 @@ import pandas as pd
 
 from ...telemetry import SIM
 from ...tire_etl.kinematics import G_MS2
-from . import bank as bankmod
+from . import circuit as circ
 from . import frame as frm
 from . import geometry as geo
 from . import track as trk
 from .gates import GateItem, GateReport, md_table
+from .tyres_frame import under_fixes
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +105,7 @@ class Signals:
     #: The accelerometer's longitudinal, as ``lat_acc``; None: not read.
     long_acc: np.ndarray | None = None
     lat_tyre: np.ndarray | None = None
+    grade: np.ndarray | None = None  # the circuit's at each fix, NaN off it
 
     @property
     def lat_tyre_g(self) -> np.ndarray:
@@ -191,6 +193,8 @@ def session_signals(
         frame_lat_zero_g=record.lat_zero_g if record.fitted else np.nan,
         frame_long_zero_g=record.long_zero_g if record.fitted else np.nan,
     )
+    bank, grade, on = under_fixes(geom)
+    grade[~on & on.any()] = np.nan
     return Signals(
         geom=geom,
         lat_g=lat_g,
@@ -203,22 +207,16 @@ def session_signals(
         lat_acc=lat_acc,
         info=info,
         long_acc=long_acc,
+        lat_tyre=circ.tire_lateral_g(lat_g, bank),
+        grade=grade,
     )
 
 
-def in_tyres_frame(sig: Signals, track: trk.TrackModel, s: np.ndarray) -> np.ndarray:
-    left = bankmod.road_arrays(track)[0]
-    at = np.zeros(len(s))
-    ok = np.isfinite(s)
-    at[ok] = np.interp(s[ok], track.s_m, left, period=track.length_m)
-    return bankmod.to_tyres_frame(sig.lat_g, at)
-
-
 def track_position(
-    sig: Signals, track: trk.TrackModel, laps: pd.DataFrame
+    sig: Signals, track: trk.DrivenLine, laps: pd.DataFrame
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """``(s, grade, lap_num)`` per fix: distance along ``track`` (m, within
-    ``[0, length)``) and the track's grade there, for the fixes inside the
+    ``[0, length)``) and the circuit's grade there, for the fixes inside the
     laps of ``laps`` (``lap_num, t_start_s, t_end_s``); NaN and −1 elsewhere."""
     geom = sig.geom
     n = len(geom)
@@ -237,10 +235,8 @@ def track_position(
         along, _ = trk.project_onto(xr, yr, x, y, guess, closed=True)
         s[i0:i1] = np.mod(along, length)
         lap_of[i0:i1] = int(lap_num)
-    grade = np.full(n, np.nan)
-    ok = np.isfinite(s)
-    grade[ok] = np.interp(s[ok], track.s_m, track.grade, period=length)
-    return s, grade, lap_of
+    grade = np.zeros(n) if sig.grade is None else sig.grade
+    return s, np.where(np.isfinite(s), grade, np.nan), lap_of
 
 
 def _f32(a: np.ndarray) -> np.ndarray:
@@ -300,7 +296,7 @@ def _sample_frame(
             "t_s": sig.geom.t[pick],
             "s_m": _f32(s[pick]),
             "v_ms": _f32(sig.geom.speed[pick]),
-            "a_g": _f32(sig.long_g[pick] + grade[pick]),
+            "a_g": _f32(circ.tire_long_g(sig.long_g[pick], grade[pick])),
             "lat_g": _f32(sig.lat_g[pick]),
             "grade": _f32(grade[pick]),
             "gear": _f32(sig.gear[pick]),
@@ -356,7 +352,7 @@ def brake_zones(sig: Signals, s: np.ndarray, grade: np.ndarray, lap_of: np.ndarr
     source = "pressure" if sig.info["brake_channel"] else "decel"
     full = np.nan_to_num(sig.throttle, nan=0.0) >= FULL_THROTTLE
     with np.errstate(invalid="ignore"):
-        decel = -(sig.long_g + grade)
+        decel = -circ.tire_long_g(sig.long_g, grade)
         lat_abs = np.abs(sig.lat_g)
         tyre_abs = np.abs(sig.lat_tyre_g)
     long_acc = sig.long_acc if sig.long_acc is not None else np.full(len(t), np.nan)
@@ -458,19 +454,20 @@ def _lap_spans(lap_of: np.ndarray) -> list[tuple[int, int, int]]:
 
 
 def apex_rows(
-    sig: Signals, track: trk.TrackModel, s: np.ndarray, lap_of: np.ndarray
+    sig: Signals, track: trk.DrivenLine, s: np.ndarray, lap_of: np.ndarray
 ) -> pd.DataFrame:
     """One row per lap and corner of the track's corner table (:data:`APEX_COLUMNS`), all lateral g
     positive into the corner.
     """
     length = track.length_m
     v = sig.geom.speed
-    left, cos, kv = bankmod.road_arrays(track)
+    left = track.surface[3]
+    fixed, per_v2 = circ.load_terms(*track.surface)
     reach = max(int(round(APEX_ROAD_M / track.ds_m)), 0)
     road: list[tuple[float, np.ndarray, np.ndarray]] = []
     for corner in track.corners:
         near = (int(round(corner["s_apex"] / track.ds_m)) + np.arange(-reach, reach + 1)) % track.n
-        road.append((float(np.median(left[near])), cos[near], kv[near]))
+        road.append((float(np.median(left[near])), fixed[near], per_v2[near]))
     rows: list[dict] = []
     usable = np.isfinite(v) & np.isfinite(sig.lat_g)
     for lap_num, first, last in _lap_spans(lap_of):
@@ -494,10 +491,10 @@ def apex_rows(
             acc = sign * sig.lat_acc[idx]
             own = sign * sig.lat_g[idx]
             doppler = float(np.max(own))
-            bank_left, cos_near, kv_near = road[k]
+            bank_left, fixed_near, per_v2_near = road[k]
             both = bool(np.isfinite(acc).all())
             tyre_cross = (
-                float(bankmod.to_tyres_frame(own[int(np.argmax(acc))], sign * bank_left))
+                float(circ.tire_lateral_g(own[int(np.argmax(acc))], sign * bank_left))
                 if both
                 else np.nan
             )
@@ -513,12 +510,12 @@ def apex_rows(
                     "lat_doppler_g": doppler,
                     "lat_accel_g": float(np.max(acc)) if both else np.nan,
                     # positive into the corner, so the lean into it
-                    "lat_tyre_g": float(bankmod.to_tyres_frame(doppler, sign * bank_left)),
-                    "load": float(np.median(cos_near + v[at] ** 2 * kv_near / G_MS2)),
+                    "lat_tyre_g": float(circ.tire_lateral_g(doppler, sign * bank_left)),
+                    "load": float(np.median(fixed_near + v[at] ** 2 * per_v2_near / G_MS2)),
                     "lat_tyre_cross_g": tyre_cross,
                     "lat_accel_cross_g": float(acc[int(np.argmax(own))]) if both else np.nan,
                     "lat_track_tyre_g": float(
-                        bankmod.to_tyres_frame(
+                        circ.tire_lateral_g(
                             v[at] ** 2 * abs(corner["kappa_apex"]) / G_MS2, sign * bank_left
                         )
                     ),
@@ -528,7 +525,7 @@ def apex_rows(
 
 
 def speed_on_track(
-    sig: Signals, track: trk.TrackModel, s: np.ndarray, lap_of: np.ndarray
+    sig: Signals, track: trk.DrivenLine, s: np.ndarray, lap_of: np.ndarray
 ) -> tuple[list[int], np.ndarray]:
     """``(lap_nums, v)``: each lap's speed at the track's nodes (laps ×
     nodes, m/s), linear in distance between its fixes; a lap with fewer
@@ -547,7 +544,7 @@ def speed_on_track(
 
 
 def lateral_on_track(
-    sig: Signals, track: trk.TrackModel, s: np.ndarray, lap_of: np.ndarray, lap_nums: list[int]
+    sig: Signals, track: trk.DrivenLine, s: np.ndarray, lap_of: np.ndarray, lap_nums: list[int]
 ) -> np.ndarray:
     out = np.full((len(lap_nums), track.n), np.nan, dtype=np.float32)
     lat = sig.lat_tyre_g
@@ -562,7 +559,7 @@ def lateral_on_track(
 def session_tables(
     root: Path,
     session_id: str,
-    track: trk.TrackModel,
+    track: trk.DrivenLine,
     laps: pd.DataFrame,
     clean_laps: pd.DataFrame | None = None,
 ) -> dict[str, pd.DataFrame] | None:
@@ -577,17 +574,13 @@ def session_tables(
 
 
 def tables_on(
-    sig: Signals, session_id: str, track: trk.TrackModel, laps: pd.DataFrame
+    sig: Signals, session_id: str, track: trk.DrivenLine, laps: pd.DataFrame
 ) -> dict[str, pd.DataFrame]:
     """:func:`session_tables` from the session's signals (its first step,
     :func:`session_signals`, of the session's own files alone): its laps
     placed on ``track``, the grade read there and the samples taken.
     ``sig`` is left as it is."""
-    from copy import copy
-
-    sig = copy(sig)
     s, grade, lap_of = track_position(sig, track, laps)
-    sig.lat_tyre = in_tyres_frame(sig, track, s)
     basis = dict(zip(laps["lap_num"].astype(int), laps["basis"]))
     out = {
         "throttle": throttle_samples(sig, s, grade, lap_of),
@@ -681,12 +674,12 @@ def build_laps(index: pd.DataFrame) -> pd.DataFrame:
 
 def load_track(
     root: Path, layout_key: str, *, tracks_dir: Path | None = None, cache_dir: Path | None = None
-) -> trk.TrackModel:
+) -> trk.DrivenLine:
     """The layout's dry track: the JSON gate B2 saved in ``tracks_dir``
     when there is one, else built now (and saved there)."""
     path = Path(tracks_dir) / f"{layout_key}.json" if tracks_dir is not None else None
     if path is not None and path.exists():
-        model = trk.TrackModel.load(path)
+        model = trk.DrivenLine.load(path)
         signature = model.meta.get("dataset_signature")
         if signature is None or signature == geo._index_signature(root):
             return model
@@ -706,6 +699,8 @@ def _tables_signature(root: Path, tracks_dir: Path | None, layouts: list[str]) -
         if f is not None and f.exists():
             st = f.stat()
             h.update(f"{f.name}:{st.st_mtime_ns}:{st.st_size};".encode())
+        circuit = circ.load_circuit(key)
+        h.update(circuit.fingerprint.encode() if circuit is not None else b"no survey")
     return h.hexdigest()
 
 
@@ -1128,7 +1123,6 @@ __all__ = [
     "coast_samples",
     "held_after",
     "held_for",
-    "in_tyres_frame",
     "lateral_level",
     "load_track",
     "runs",

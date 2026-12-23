@@ -12,9 +12,9 @@ import pandas as pd
 
 from ...tire_etl.kinematics import G_MS2
 from ..heat_input import CarFacts, ShareParams, share_heat_rate
-from . import bank as bankmod
 from . import geometry as geo
 from . import track as trk
+from .circuit import tire_lateral_g
 from .gates import TRACK_LAYOUTS, GateItem, GateReport, md_table
 
 logger = logging.getLogger(__name__)
@@ -95,7 +95,7 @@ def tyre_heat(
     """Lap-mean heat rate per tyre (``fl, fr, rl, rr``; G·m/s) of a lap on the profile ``kappa`` at
     the speed trace ``speed``.
     """
-    lat = bankmod.tyre_lateral_g(kappa, speed, bank)
+    lat = tire_lateral_g(speed**2 * kappa / G_MS2, 0.0 if bank is None else bank)
     long = longitudinal_g(speed, ds)
     dt = ds / np.maximum(speed, 1.0)
     parts = (np.maximum(lat, 0), np.maximum(-lat, 0), np.maximum(long, 0), np.maximum(-long, 0))
@@ -255,7 +255,7 @@ def strict_comparison(
     laps_held: list[trk.LapRecord],
     layout: str,
     share: ShareParams,
-) -> tuple[dict, trk.TrackModel, np.ndarray]:
+) -> tuple[dict, trk.DrivenLine, np.ndarray]:
     """The same comparison with each side built on its own reference line:
     the result of :func:`compare_profiles`, the donor's track and the
     held-out group's speed trace (on its own track's bins)."""

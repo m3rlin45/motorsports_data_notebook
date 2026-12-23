@@ -3329,7 +3329,7 @@ def check_survey(
                 f"{'left' if m['in_left'][worst] < m['in_right'][worst] else 'right'} edge); "
                 f"outside the pit straight {np.min(m['margin'][~pit_b2]):+.2f} m",
                 "every bin inside",
-                "The B2 line (data/lapsim/tracks/fuji_gp.json, built from the logs' GPS) is placed "
+                "The B2 line (data/lapsim/driven_lines/fuji_gp.json, built from the logs' GPS) is placed "
                 "by its own start/finish gate with WGS84 taken as JGD2011; the logged GPS and the "
                 "frames' difference (crustal motion since 2011) together are good to perhaps "
                 "0.5–1 m, so a margin under about 1 m is not resolved. Margin = distance inside "
@@ -3386,28 +3386,6 @@ def check_survey(
                 + md_table(pd.DataFrame(rows2), floats="{:.2f}"),
             )
         )
-        bank = np.asarray(b2_track.get("bank_rad") or [], float)
-        if bank.size == len(be):
-            ext = np.r_[s - survey.length_m, s, s + survey.length_m]
-            xs = np.interp(m["s"], ext, np.tile(c["cross_slope"], 3))
-            gsi = np.tan(bank)
-            ok = np.isfinite(xs) & np.isfinite(gsi)
-            diff = xs[ok] - gsi[ok]
-            slope_fit, icpt = np.polyfit(xs[ok], gsi[ok], 1)
-            report.items.append(
-                GateItem(
-                    "cross-slope against the B2 bank (GSI 5 m model)",
-                    None,
-                    f"rms difference {np.sqrt(np.mean(diff**2)) * 100:.2f} points; GSI = "
-                    f"{slope_fit:.3f} × survey {icpt * 100:+.2f} points; "
-                    f"r {np.corrcoef(xs[ok], gsi[ok])[0, 1]:.3f}",
-                    "reported",
-                    "At the B2 line's bins: the B2 track's `bank_rad` (GSI 5 m mesh, ± 5 m across "
-                    "the driven line, ± 10 m mean along it) against the surveyed cross-slope (a "
-                    "line across the whole asphalt at the nearest station, no smoothing along). "
-                    "The footprints differ, so this is a comparison, not a calibration.",
-                )
-            )
 
     reference_items(survey, report)
     if "photo_shift" in survey.meta:  # Fuji's run (#572)

@@ -5,19 +5,13 @@ carry and the normal load available.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pyarrow as pa
 
-from . import bank as bankmod
+from . import circuit as circ
 from . import frame as frm
 from . import geometry as geo
-from . import track as trk
-
-if TYPE_CHECKING:
-    from .track import TrackModel
 
 OFF_LINE_M = 15.0
 STILL_SPEED_MS = 5.0 / 3.6
@@ -35,56 +29,34 @@ class TyresSeries:
     seg: np.ndarray
     lat_g: np.ndarray
     long_g: np.ndarray
-    on_line: np.ndarray  # bool: laid on the track's line (bank and grade applied)
+    on_line: np.ndarray  # bool: on the surveyed circuit (bank and grade applied)
     hard: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=bool))
 
 
-def project_session(
-    track: "TrackModel", x: np.ndarray, y: np.ndarray
-) -> tuple[np.ndarray, np.ndarray]:
-    """``(s, offset)`` of every fix on ``track``'s closed reference line, with no lap needed: the
-    nearest node is the guess and :func:`.track.project_onto` drops the fix onto the line near it.
-    """
-    from scipy.spatial import cKDTree
-
-    n = len(x)
-    s = np.full(n, np.nan)
-    off = np.full(n, np.nan)
-    ok = np.isfinite(x) & np.isfinite(y)
-    if not ok.any() or track.n < 3:
-        return s, off
-    tree = cKDTree(np.c_[track.x_m, track.y_m])
-    _, near = tree.query(np.c_[x[ok], y[ok]])
-    guess = np.asarray(near, float) * track.ds_m
-    xr = np.concatenate([track.x_m, track.x_m[:1]])
-    yr = np.concatenate([track.y_m, track.y_m[:1]])
-    along, lateral = trk.project_onto(xr, yr, x[ok], y[ok], guess, closed=True)
-    s[ok] = np.mod(along, track.length_m)
-    off[ok] = lateral
-    return s, off
+def under_fixes(geom: geo.SessionGeometry) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """``(bank, grade, on_line)`` of the surveyed circuit at every fix; bank and grade are zero off it."""
+    bank, grade, on = np.zeros(len(geom)), np.zeros(len(geom)), np.zeros(len(geom), dtype=bool)
+    circuit = circ.load_circuit(geom.layout_id)
+    if circuit is not None:
+        gate = geo.layout_gate(geom.layout_id)
+        fixes = geo.local_lat_lon(geom.x, geom.y, gate.lat, gate.lon)
+        s, d, angle = circ.to_circuit(circuit, *fixes, geom.course)
+        on = np.abs(np.nan_to_num(d, nan=np.inf)) <= OFF_LINE_M
+        here = circ.at(circuit, s[on], d[on], angle[on])
+        bank[on], grade[on] = here.bank, here.grade
+    return bank, grade, on
 
 
-def session_series(geom: geo.SessionGeometry, track: "TrackModel | None") -> TyresSeries:
-    """:class:`TyresSeries` of one session's geometry, laid on ``track``
-    (the ground frame everywhere when it is None)."""
+def session_series(geom: geo.SessionGeometry) -> TyresSeries:
+    """:class:`TyresSeries` of one session's geometry (the ground frame where there is no survey)."""
     lat, lng = frm.ground_series(geom)
     lat = np.asarray(lat, float).copy()
     lng = np.asarray(lng, float).copy()
     still = np.nan_to_num(geom.speed, nan=0.0) < STILL_SPEED_MS
     lat[still & ~np.isfinite(lat)] = 0.0
     lng[still & ~np.isfinite(lng)] = 0.0
-    on_line = np.zeros(len(geom), dtype=bool)
-    if track is not None and len(geom):
-        s, off = project_session(track, geom.x, geom.y)
-        on_line = np.isfinite(s) & (np.abs(np.nan_to_num(off, nan=np.inf)) <= OFF_LINE_M)
-        if on_line.any():
-            nodes = track.s_m
-            left = bankmod.road_arrays(track)[0]
-            grade = np.nan_to_num(np.asarray(track.grade, float))
-            at = np.interp(s[on_line], nodes, left, period=track.length_m)
-            up = np.interp(s[on_line], nodes, grade, period=track.length_m)
-            lat[on_line] = bankmod.to_tyres_frame(lat[on_line], at)
-            lng[on_line] = lng[on_line] + up
+    bank, grade, on_line = under_fixes(geom)
+    lat, lng = circ.tire_lateral_g(lat, bank), circ.tire_long_g(lng, grade)
     disc = (
         np.asarray(geom.discard, bool)
         if len(geom.discard) == len(geom)
@@ -132,33 +104,21 @@ def on_clock(series: TyresSeries, t: np.ndarray) -> tuple[np.ndarray, np.ndarray
     return lat, lng, on
 
 
-def tyres_kinematics(
-    root: Path,
-    session_id: str,
-    kin: pa.Table,
-    layout_id: str,
-    track: "TrackModel | None",
-) -> pa.Table | None:
-    return laid_kinematics(geo.load_session_geometry(root, session_id, layout_id), kin, track)
-
-
-def laid_kinematics(
-    geom: geo.SessionGeometry | None, kin: pa.Table, track: "TrackModel | None"
-) -> pa.Table | None:
-    got = laid_columns(geom, kin, track)
+def laid_kinematics(geom: geo.SessionGeometry | None, kin: pa.Table) -> pa.Table | None:
+    got = laid_columns(geom, kin)
     return None if got is None else with_laid(kin, got)
 
 
 def laid_columns(
-    geom: geo.SessionGeometry | None, kin: pa.Table, track: "TrackModel | None"
+    geom: geo.SessionGeometry | None, kin: pa.Table
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None:
-    """What :func:`laid_kinematics` makes of a session on ``track``, before
+    """What :func:`laid_kinematics` makes of a session, before
     it is put in the kinematics' table (:func:`with_laid`): per row of
     ``kin`` the lateral and longitudinal g in the tyres' frame, whether the
     fix is on the line and whether it is discarded."""
     if geom is None or len(geom) < 2:
         return None
-    series = session_series(geom, track)
+    series = session_series(geom)
     t = np.asarray(kin.column("t_session_s").to_numpy(zero_copy_only=False), float)
     lat, lng, on = on_clock(series, t)
     names = kin.schema.names
@@ -209,35 +169,3 @@ def with_laid(
         else:
             out = out.append_column(name, col)
     return out
-
-
-_IDENTITIES: dict[int, tuple[Any, str]] = {}
-
-
-def track_identity(track: "TrackModel | None") -> str:
-    """A digest of everything of ``track`` (every array's bytes, every other field's repr): what a
-    session laid on it is keyed by, so that a session laid on another track (one built without some
-    sessions, say) is never taken for it. ``"none"`` for no track (the ground frame).
-    """
-    import hashlib
-    import weakref
-    from dataclasses import fields
-
-    if track is None:
-        return "none"
-    got = _IDENTITIES.get(id(track))
-    if got is not None and got[0]() is track:
-        return got[1]
-    h = hashlib.sha256(type(track).__name__.encode())
-    for f in fields(track):
-        value = getattr(track, f.name)
-        h.update(f.name.encode())
-        if isinstance(value, np.ndarray):
-            h.update(f"{value.dtype}{value.shape}".encode())
-            h.update(np.ascontiguousarray(value).tobytes())
-        else:
-            h.update(repr(value).encode())
-    digest = h.hexdigest()
-    _IDENTITIES[id(track)] = (weakref.ref(track), digest)
-    weakref.finalize(track, _IDENTITIES.pop, id(track), None)
-    return digest

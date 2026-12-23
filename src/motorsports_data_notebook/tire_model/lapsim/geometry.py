@@ -1150,20 +1150,6 @@ def _build_index(root: Path) -> pd.DataFrame:
     return out
 
 
-def index_summary_json(index: pd.DataFrame) -> str:
-    """Counts of the index's verdicts (for logs and reports)."""
-    return json.dumps(
-        {
-            "laps": int(len(index)),
-            "clean": int(index["clean"].sum()),
-            "flagged_clean": int((index["clean"] & index["flagged"]).sum()),
-            "in_build": int(index["in_build"].sum()),
-            "clean_reasons": index["clean_reason"].value_counts().to_dict(),
-            "build_reasons": index["build_reason"].value_counts().to_dict(),
-        }
-    )
-
-
 __all__ = [
     "LAYOUTS",
     "LagFit",

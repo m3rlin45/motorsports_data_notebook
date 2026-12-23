@@ -4,6 +4,9 @@ import numpy as np
 
 from motorsports_data_notebook.tire_model.lapsim import survey_pit as sp
 from motorsports_data_notebook.tire_model.lapsim import survey_autopolis_pit as builder
+from motorsports_data_notebook.tire_model.lapsim.circuit import load_circuit, to_circuit
+from motorsports_data_notebook.tire_model.lapsim.survey import jpc_to_latlon
+from motorsports_data_notebook.tire_model.lapsim.survey_autopolis import PLANE
 from motorsports_data_notebook.tire_model.lapsim.survey_path import SurveyTrack
 
 SURVEY = Path(__file__).resolve().parents[3] / "data/lapsim/survey"
@@ -60,7 +63,10 @@ def test_left_side_pit_shares_both_track_tapers_in_plan_and_height():
     )
     assert np.max(np.hypot(dx, dy)) < 0.002
     assert np.max(abs(dz)) < 0.01
-    ts, offset = track.locate(c["right_x_m"], c["right_y_m"])
+    circuit = load_circuit("autopolis")
+    assert circuit is not None
+    edge = jpc_to_latlon(c["right_x_m"], c["right_y_m"], PLANE)
+    ts, offset, _ = to_circuit(circuit, *edge, np.pi / 2 - pit.heading)
     gap = offset - np.interp(ts, track.s, track.columns["left_m"], period=track.length_m)
     assert gap.min() > -0.002 and gap[~joined].min() > 0
     assert np.max(abs(c["grade"])) < 0.03 and np.max(abs(pit.bank)) < 0.04

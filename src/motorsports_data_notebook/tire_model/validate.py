@@ -159,7 +159,6 @@ def _collect_holdout_frame(
     n_folds: int,
     inputs: str = "calculator",
     quiet: bool = False,
-    heat_frame: str | None = None,
 ) -> tuple[pd.DataFrame | None, int]:
     """Run the k-fold holdout and return ``(residual rows, n session×fold
     holdouts)``. ``None`` rows means no bucket could be held out."""
@@ -197,7 +196,6 @@ def _collect_holdout_frame(
             holdout_ids,
             inputs=inputs,
             inferred_labels=inferred_labels,
-            heat_frame=heat_frame,
         )
         if not fold_df.empty:
             fold_df["fold"] = fold
@@ -413,19 +411,10 @@ class FoldLaps:
 LapInputsFn = Callable[..., tuple[float, float, float, float, float]]
 
 
-def _fit_fold(
-    root: Path, holdout_ids: Iterable[str], heat_frame: str | None = None
-) -> dict[str, Any]:
+def _fit_fold(root: Path, holdout_ids: Iterable[str]) -> dict[str, Any]:
     """The model fitted without ``holdout_ids``, nothing written, on heat in
-    ``heat_frame`` (:mod:`.heat_frame`; None: the frame in force)."""
-    from .heat_frame import resolve
-
-    return build_warmup_table(
-        root,
-        exclude_session_ids=set(holdout_ids),
-        write_artifacts=False,
-        heat_frame=resolve(heat_frame),
-    )
+    the frame in force (:mod:`.heat_frame`)."""
+    return build_warmup_table(root, exclude_session_ids=set(holdout_ids), write_artifacts=False)
 
 
 def _fold_constants(
@@ -482,7 +471,6 @@ def _evaluate_fold(
     inferred_labels: dict[str, str] | None = None,
     model: dict[str, Any] | None = None,
     lap_inputs_fn: LapInputsFn | None = None,
-    heat_frame: str | None = None,
 ) -> pd.DataFrame:
     """Train a model excluding ``holdout_ids`` and return per-(lap, corner) residual rows for the
     held-out sessions.
@@ -490,7 +478,7 @@ def _evaluate_fold(
     if inputs not in INPUT_MODES:
         raise ValueError(f"inputs must be one of {INPUT_MODES}; got {inputs!r}")
     if model is None:
-        model = _fit_fold(root, holdout_ids, heat_frame=heat_frame)
+        model = _fit_fold(root, holdout_ids)
     prep = _prepare_fold_laps(root, holdout_ids, model, inferred_labels=inferred_labels)
     if prep is None:
         return pd.DataFrame()
@@ -858,7 +846,6 @@ def run_holdout_validation(
     min_bucket_size: int = 10,
     n_folds: int = 1,
     inputs: str = "calculator",
-    heat_frame: str | None = None,
 ) -> int:
     """Held-out diagnostic of the logged entries or the measured thermal inputs.
 
@@ -871,7 +858,6 @@ def run_holdout_validation(
         min_bucket_size=min_bucket_size,
         n_folds=n_folds,
         inputs=inputs,
-        heat_frame=heat_frame,
     )
     if df is None:
         return 1

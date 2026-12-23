@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from motorsports_data_notebook.tire_model.lapsim import _kernel
-from motorsports_data_notebook.tire_model.lapsim import bank as bankmod
+from motorsports_data_notebook.tire_model.lapsim import circuit as circ
 from motorsports_data_notebook.tire_model.lapsim import solver as sv
 from motorsports_data_notebook.tire_model.lapsim.car import CarModel
 
@@ -1162,7 +1162,8 @@ class _Track:
     def __init__(self, n, bank):
         self.n, self.ds_m = n, 2.0
         self.kappa_heat = np.full(n, 1 / 50.0)
-        self.grade, self.kappa_v, self.bank = np.zeros(n), np.zeros(n), bank
+        flat = np.zeros(n)
+        self.surface = (self.kappa_heat, flat, flat, bank if len(bank) else flat)
 
 
 class TestBank:
@@ -1222,7 +1223,7 @@ class TestBank:
         mirror = sv.simulate_lap(prof.mirrored(), CAR, 0.97)
         assert np.array_equal(mirror.v_node_ms, lap.v_node_ms)
         assert np.array_equal(mirror.lat_tyre_g, -lap.lat_tyre_g)
-        nodes = bankmod.tyre_lateral_g(prof.kappa, lap.v_node_ms, prof.bank)
+        nodes = circ.tire_lateral_g(lap.v_node_ms**2 * prof.kappa / sv.G_MS2, prof.bank)
         assert lap.lat_tyre_g == pytest.approx(0.5 * (nodes + np.roll(nodes, -1)), abs=1e-12)
         rolled = sv.simulate_lap(prof.rolled(37), CAR, 0.97)
         assert np.roll(rolled.v_node_ms, 37) == pytest.approx(lap.v_node_ms, abs=1e-6)
@@ -1269,7 +1270,6 @@ class TestBank:
         got = sv.Profile.from_track(banked)
         assert got.bank == pytest.approx(0.05) and got.lean == pytest.approx(0.05)
         assert sv.Profile.from_track(banked, bank=False).bank is None
-        assert sv.Profile.from_track(bare).bank is None
         assert sv.Profile.from_track(bare).lean == pytest.approx(0.0)
         flat = sv.lap_time(sv.Profile.from_track(banked, bank=False), self.FREE, 1.0)
         assert sv.lap_time(banked, self.FREE, 1.0) < flat - 0.05

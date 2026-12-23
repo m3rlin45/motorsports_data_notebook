@@ -539,7 +539,7 @@ The historical path-length failure concentrated at Motegi. Position
 wanders through the underpasses near 1,750–2,000 and 4,000–4,250 m.
 Use integrated speed there and check curvature against inertial data.
 
-#### B2. Track profile — `check-track-truth`
+#### B2. Track profile — `check-driven-line`
 
 `track.py` projects within 80 m of the expected position along the
 line to avoid jumping branches at Suzuka. Start with an open fastest
@@ -556,8 +556,6 @@ each car against its own inertial profile where 30 IMU laps exist.
 | Against the inertial profile | rms ≤ 0.06 g; no 20 m over 0.25 g | per layout 0.027 (Sodegaura), 0.039, 0.042, 0.050, 0.055 g (Motegi); per car 0.027–0.059 g on 7 cells | pass |
 | Apexes not flattened | loss to the window: mean ≤ 0.03, any corner ≤ 0.06 | mean 0.006–0.008, worst corner 0.029 | pass |
 | Apex κ against the accelerometer | mean log ratio within ± 0.05 | −0.002 to −0.011; Motegi −0.025 | pass |
-| Grade between cars | ≤ 1 % rms | 0.18–0.63 % | pass |
-| Altitude against the GSI elevation model | grade over 50 m within 1 % rms; relief within 3 m | grade 0.17–0.36 % rms; relief within 1.0 m | pass |
 | Against the operators' drawings | left/right order exact; turning between long straights within 5°; no apex under 0.95 × the inside edge | order matches at 4 of 4; turning within 3.3° (Sodegaura); tightest apex 0.98 × | pass |
 | Peak retention | reported | profile apex over the laps' own: median 0.93–0.96 per layout, lowest corner 0.88 | |
 | Share of lateral heat under 0.004 /m | reported | Tsukuba 0.093, Sodegaura 0.105, Motegi 0.109, Fuji 0.139, Suzuka 0.229; day-split floor 0.0004–0.010 | |
@@ -572,15 +570,17 @@ disjoint. At least 30 wet laps over three days support a separate
 `<layout>__wet.json`. Only Tsukuba qualified in the first experiment.
 See D2 for whether to use it.
 
-#### B2b. Bank
+#### B2b. Road surface — `circuit.py`
 
-`bank.road_bank` takes direction over ±6 m at each 2 m node and fits
-a line to eleven heights at 1 m spacing across the road, interpolated
-from GSI's 5 m mesh. Positive slope means left high. Fill missing,
-bridge or nonplanar sections (RMS >0.15 m or absolute slope >0.12)
-from neighbors. Average over ±10 m and take arctan. Preserve flags.
-No DEM means flat. Keep tiles in `workspace/lapsim/gsi/` and carry
-[the GSI attribution](../data/lapsim/README.md) through derived outputs.
+Bank, grade, vertical curvature and the track limits come from the
+surveyed circuit, one [`<layout_id>.npz`][survey] per layout. A fix or a
+line is placed on it once, as `s` along the reference line and `d` to
+its left, and everything is looked up by those two. Logged laps, the car
+fit and the solver use the same lookup and the same formulas. The
+driven line (B2) keeps its own curvature, from logged laps. A layout with
+no survey is flat. A car more than 15 m from the reference line is taken
+in the ground frame. Carry [the attribution](../data/lapsim/README.md)
+through derived outputs.
 
 The owner enabled bank wherever available. With b the lean into the
 turn, θ grade angle, κ_v vertical curvature and μ effective grip,
@@ -924,18 +924,21 @@ needed a logger verdict unknown before driving. With logs and simulated
 laps on the road plane, the served factor is 1 for every tire.
 The source survives as a reporting label.
 
-- In `tyres_frame.py` project fixes to the nearest line, use Doppler
-  V·Δψ/Δt/g with bank correction and ΔV/Δt/g plus grade. Include the
-  pit lane and out- and in-laps. Set vehicle acceleration to zero at
-  standstill. Beyond 15 m from the line or on a layout lacking a track,
-  use ground coordinates with zero grade and bank.
+- In `tyres_frame.py` place fixes on the surveyed circuit (B2b), use
+  Doppler V·Δψ/Δt/g with bank correction and ΔV/Δt/g plus grade. Include
+  the pit lane and out- and in-laps. Set vehicle acceleration to zero at
+  standstill. Beyond 15 m from the reference line or on a layout lacking
+  a survey, use ground coordinates with zero grade and bank.
+- A session's heat does not depend on the fold: each is converted once
+  per run.
 - Interpolate gaps ≤1 s and hold edges for ≤1 s. Longer gaps and marked
   GPS spikes remain holes. No layout or GPS geometry excludes a session
   from this fit. Record `heat_input.frame_fallbacks`. A missing sessions
   table raises `HeatFrameError`.
-- Keep `--heat-frame sensor` for comparisons. An absent model frame
-  means sensor. `attach_lap_heat` reads the supplied model. Cache by
-  frame, track bytes and implementation. Do not score mismatched folds.
+- An absent model frame means sensor (a model fitted before #376); the
+  fits and the holdout are in the tyres' frame alone. `attach_lap_heat`
+  reads the supplied model. Cache by
+  frame, survey bytes and implementation. Do not score mismatched folds.
   See [switch, checks and effects][frame].
 
 #### Cutover and shipping rules
@@ -965,6 +968,33 @@ The [cutover test][cutover] on 5,651 common rows (2026-11-27) gave
 36.15 logged and 36.08 shipped mbar versus 42.40 before the fix series.
 Most improvement came from the anchor and clock. Seven pairs had only
 simulation coverage. Use strict folds for subsequent decisions.
+
+#### Surveyed circuits (#789)
+
+Both sims moved from a bank and grade estimated from elevation tiles and
+logged laps to the surveys (B2b), with the tire and car models refitted
+in every fold. The rows are the same before and after.
+
+| Hot-pressure MAE (mbar) | Rows | Standing before | After | By date before | After |
+|---|---:|---:|---:|---:|---:|
+| All | 5,927 | 35.680 | 35.764 | 37.010 | 37.106 |
+| FJ, Fuji | 117 | 31.95 | 31.99 | 32.24 | 32.27 |
+| FJ, Suzuka | 324 | 34.57 | 34.39 | 33.49 | 33.45 |
+| FJ, Tsukuba 2000 | 2,882 | 28.54 | 28.56 | 28.87 | 28.92 |
+| Inferno 86, Fuji | 740 | 44.98 | 45.03 | 48.92 | 49.10 |
+| Inferno 86, Sodegaura | 1,536 | 42.82 | 43.11 | 42.44 | 42.60 |
+| Inferno 86, Tsukuba 2000 | 328 | 46.41 | 46.46 | 61.37 | 61.55 |
+
+C6 attainment fell from 62 to 56 of 88 cells, seven of them at Tsukuba.
+With the old bank, grade and vertical curvature put back in the new code
+it is 63, and with only one of them 60, 59 and 60. The survey has about
+1° more bank at Tsukuba's two hairpins, where the simulated cars were
+already too fast. `mu_y` fell to 1.251 / 1.481 / 1.477 (Inferno 86,
+KK-SII, KK-F).
+
+The limit was +0.5 mbar on both splits. The change was made to have one
+circuit for logged and simulated laps, and circuits without laps, not to
+lower the error.
 
 #### Simulation-only calculator (#547)
 
@@ -1022,10 +1052,9 @@ This tests thermal response and need not give lower error.
 Since the owner's 2026-12-15 ruling, remove held-out sessions from all
 of the following in each fold.
 
-- Rebuild affected tracks from remaining verdicts and laps including
-  line, curvature, grade, pit join and GSI bank. Project training and
-  held-out sessions onto the fold track. If insufficient laps remain,
-  use ground coordinates with no simulated entry.
+- Rebuild affected driven lines from remaining verdicts and laps
+  including curvature and pit join. If insufficient laps remain, there is
+  no simulated entry. The surveyed circuit is a fixed input.
 - Rebuild sample tables, limits, use, shift point and gear sets without
   held-out logs. Preserve the driver's inputs including air and powertrain.
 - Compute the drift threshold over training tires only. Use a human or

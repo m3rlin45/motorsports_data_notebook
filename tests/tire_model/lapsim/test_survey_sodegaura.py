@@ -6,6 +6,8 @@ from motorsports_data_notebook.tire_model.lapsim import survey as sv
 from motorsports_data_notebook.tire_model.lapsim import survey_sodegaura as ss
 from motorsports_data_notebook.tire_model.lapsim.survey_path import SurveyTrack
 
+from .test_survey_path import place
+
 TABLE = Path(__file__).resolve().parents[3] / "data/lapsim/survey/sodegaura.csv"
 
 
@@ -95,10 +97,8 @@ def test_sodegaura_table_closes_and_supports_driving_offsets():
         assert np.isnan(c[f"{side}_line_m"]).all()
         assert np.isfinite(c[f"{side}_kerb_m"]).any()
 
-    samples = track.path([0.0, track.length_m], 2.0)
-    np.testing.assert_allclose(samples.x[0], samples.x[1], atol=1e-6)
-    np.testing.assert_allclose(samples.y[0], samples.y[1], atol=1e-6)
-    np.testing.assert_allclose(samples.z[0], samples.z[1], atol=1e-6)
+    for v in place(track, np.array([0.0, track.length_m]), 2.0):
+        np.testing.assert_allclose(v[0], v[1], atol=1e-6)
 
     east, north = sv.latlon_to_jpc(c["lat"], c["lon"], ss.PLANE)
     np.testing.assert_allclose(east, track.x, rtol=0.0, atol=0.002)

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -10,13 +11,14 @@ import pytest
 
 from motorsports_data_notebook.tire_model.lapsim import car as cm
 from motorsports_data_notebook.tire_model.lapsim import car_gate as cg
+from motorsports_data_notebook.tire_model.lapsim import circuit as circ
 from motorsports_data_notebook.tire_model.lapsim import geometry as geo
 from motorsports_data_notebook.tire_model.lapsim import limits as lim
 from motorsports_data_notebook.tire_model.lapsim import samples as smp
 from motorsports_data_notebook.tire_model.lapsim import solver as sv
 from motorsports_data_notebook.tire_model.lapsim import track as trk
 
-from ._synthetic import write_dataset, write_model_json
+from ._synthetic import no_survey, write_dataset, write_model_json  # noqa: F401
 
 CAR = sv.SolverCar(mu_y=1.2, mu_b=1.0, p_specific=100.0, c_drag=3.36e-4)
 
@@ -33,7 +35,7 @@ def _oval_track(key="oval", straight=900.0, radius=60.0, ramp=40.0, ds=2.0):
     )
     kappa = np.concatenate([piece, piece]) / radius
     n = len(kappa)
-    return trk.TrackModel(
+    return trk.DrivenLine(
         layout_key=key,
         track_canonical=key,
         length_m=n * ds,
@@ -42,11 +44,9 @@ def _oval_track(key="oval", straight=900.0, radius=60.0, ramp=40.0, ds=2.0):
         x_m=np.zeros(n),
         y_m=np.zeros(n),
         alt_m=np.zeros(n),
-        grade=np.zeros(n),
         n_laps=np.ones(n, dtype=int),
         kappa_se=np.zeros(n),
         corners=trk.corner_table(kappa, ds),
-        kappa_v=np.zeros(n),
     )
 
 
@@ -121,9 +121,11 @@ class TestDrive:
 
     def test_the_tracks_bank_is_a_setting_of_the_lap(self):
         track = _oval_track()
-        track.bank = 0.05 * np.sign(track.kappa_heat)
+        curvature, level_road, vertical, _ = track.surface
+        left = 0.05 * np.sign(track.kappa_heat)
+        track.surface = (curvature, level_road, vertical, left)
         drive = cg.Drive(_two_engine_model())
-        assert cg.profile_of(drive, track).bank == pytest.approx(track.bank)
+        assert cg.profile_of(drive, track).bank == pytest.approx(left)
         assert cg.profile_of(CAR, track).bank is not None  # a bare car too
         level = drive.but(bank=False)
         assert level.bank is False and level.but(power_scale=0.9).bank is False
@@ -678,10 +680,8 @@ class TestRecovery:
             x_m=np.zeros(n),
             y_m=np.zeros(n),
             alt_m=np.zeros(n),
-            grade=np.zeros(n),
             n_laps=np.ones(n, dtype=int),
             kappa_se=np.zeros(n),
-            kappa_v=np.zeros(n),
             corners=trk.corner_table(kappa, ds),
         )
         car = replace(CAR, k_corner_drag=0.04)
@@ -781,6 +781,7 @@ class TestPlantedLimit:
 
 
 class TestGate:
+    @pytest.mark.usefixtures("no_survey")
     def test_report_on_a_synthetic_dataset(self, tmp_path, monkeypatch):
         geo._INDEX_CACHE.clear()
         sessions = {
@@ -839,6 +840,12 @@ class TestGate:
         )
         assert not empty.passed
 
+        car_json = tmp_path / "cars" / "car.json"
+        assert cm.load_saved_car(tmp_path, car_json) is not None
+        with monkeypatch.context() as other:
+            other.setattr(circ, "load_circuit", lambda k: SimpleNamespace(fingerprint="new"))
+            assert cm.load_saved_car(tmp_path, car_json) is None
+
         import pyarrow as pa
         import pyarrow.parquet as pq
 
@@ -850,7 +857,7 @@ class TestGate:
             stored.set_column(stored.schema.get_field_index("verdict"), "verdict", pa.array(rows)),
             verdicts,
         )
-        assert cm.load_saved_car(tmp_path, tmp_path / "cars" / "car.json") is None
+        assert cm.load_saved_car(tmp_path, car_json) is None
 
 
 class TestFedUse:

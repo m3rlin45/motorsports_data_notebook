@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -101,6 +103,133 @@ GUIDE: list[tuple[float, float]] = [
 ]
 
 
+def edge_point(
+    track: sp._Track, origin: complex, direction: complex, s: float
+) -> tuple[float, float]:
+    """The track's right edge at s, in metres forward and right of origin."""
+    local = (complex(*track.right_edge_at(s)) - origin) / direction
+    return local.real, -local.imag
+
+
+def spline_curve(
+    origin: complex, direction: complex, knots: list[tuple[float, float]]
+) -> np.ndarray:
+    """A natural spline through knots given forward and right of origin, every 0.25 m."""
+    from scipy.interpolate import CubicSpline
+
+    z = np.array([x - 1j * y for x, y in knots])
+    s = np.r_[0.0, np.cumsum(np.abs(np.diff(z)))]
+    spline = CubicSpline(s, z, bc_type="natural")
+    return np.asarray(origin + direction * spline(np.arange(0, s[-1], 0.25)))
+
+
+def lane_walk(guide: np.ndarray, left: np.ndarray, right: np.ndarray) -> sp.LaneWalk:
+    """Stations along the guide, which only sets the section normals, with both edge curves'
+    distances along them. The caller marks wall_left."""
+    e, n, _ = sp.resample_open(guide.real, guide.imag)
+    te, tn = sp.tangents_open(e, n)
+
+    def offsets(edge: np.ndarray, sign: int) -> np.ndarray:
+        t, _ = sp._cross(e, n, -tn, te, edge.real, edge.imag)
+        return sign * sp._fill(t)
+
+    lo, ro = offsets(left, 1), offsets(right, -1)
+    walk = sv.Walk(e, n, te, tn, lo, ro, lo, ro, [], 0, (0.0, 0.0))
+    none = np.zeros(len(e), bool)
+    return sp.LaneWalk(
+        walk, np.array([]), np.empty((len(e), 0)), np.full_like(e, np.nan), none, none.copy()
+    )
+
+
+def derive(
+    dem: sv.Surface,
+    photo: sv.Ortho,
+    lane: sp.LaneWalk,
+    t: dict[str, np.ndarray],
+    joins: tuple[sp.Join, sp.Join],
+    plane: tuple[float, float] = ss.PLANE,
+) -> sp.PitSurvey:
+    """An open lane sharing an edge with the track at both joins, with no covered sections or
+    speed lines read from the photo."""
+    return sp.derive_pit_table(
+        dem,
+        sop.Luminance(photo),
+        lane,
+        t,
+        joins,
+        plane=plane,
+        covered_of=lambda x, y: np.zeros(len(x), bool),
+        speed_lines=False,
+        cross_ratio=np.inf,
+        join_line_m=0.5,
+        centre_on_join=True,
+        join_pins=True,
+        join_bridged=True,
+    )
+
+
+def fit_profiles(
+    pit: sp.PitSurvey, t: dict[str, np.ndarray], dem: str = "DEM5A", **mu: float
+) -> None:
+    """Fit the lane's profiles, tied to the track at the joins, and require both joins."""
+    c = pit.columns
+    prof, err = sp.pit_profiles(
+        c["z_section_m"],
+        c["cross_slope"],
+        float(c["s_m"][1]),
+        c["left_m"],
+        c["join_track_s_m"],
+        t,
+        **mu,
+    )
+    c.update(
+        z_m=prof.z,
+        grade=prof.grade,
+        kappa_v_1_per_m=prof.kappa_v,
+        bank_rad=prof.bank,
+        twist_rad_per_m=prof.twist,
+    )
+    if not np.isfinite(prof.z).all() or not np.isfinite(c["z_section_m"]).all():
+        raise ValueError(f"Incomplete {dem} coverage on the pit lane")
+    if len(sp.open_runs(c["left_join"] > 0)) != 2 or err["after_max_m"] > 0.01:
+        raise ValueError("Pit lane must join the track at both ends within 1 cm vertically")
+    pit.meta["mouth_dz"] = err
+
+
+# Every GSI pit lane's, in plane IX; the two flags are new columns, written last in this order.
+PIT_COLUMNS = {
+    **sop.PIT_TABLE_COLUMNS,
+    "x_m": ("reference line easting in JGD2011 plane rectangular IX (EPSG:6677), m", 6),
+    "y_m": ("reference line northing in EPSG:6677, m", 6),
+    "lane_line_m": ("empty, lane divider not surveyed", 3),
+    "left_wall": ("1 alongside the pit wall", 0),
+    "working_lane": ("1 alongside the garage block, including the exposed working lane", 0),
+    "line_s_m": ("empty, no lines across the pit lane surveyed", 3),
+    "line_kind": ("0 throughout, no line classifications", 0),
+    "left_edge_weak": ("1 for photo controls, interpolations and inferred joins", 0),
+    "right_edge_weak": ("1 for photo controls, interpolations and inferred joins", 0),
+}
+
+
+def build_command(
+    doc: str | None,
+    build: Callable[..., tuple[sp.PitSurvey, sv.Ortho]],
+    write: Callable[[sp.PitSurvey, Path], Path],
+    cache: str,
+    layout: str,
+) -> None:
+    """A GSI pit lane builder's command line: the lane of the committed table of layout."""
+    tables = repo_root() / "data/lapsim/survey"
+    parser = argparse.ArgumentParser(description=doc)
+    parser.add_argument("--cache", type=Path, default=repo_root() / "workspace/lapsim" / cache)
+    parser.add_argument("--out", type=Path, default=tables / f"{layout}_pit.csv")
+    parser.add_argument("--offline", action="store_true")
+    args = parser.parse_args()
+    pit, _ = build(tables / f"{layout}.csv", args.cache, fetch=not args.offline)
+    print(write(pit, args.out))
+    print(pit.meta["joins"], pit.meta["mouth_dz"])
+
+
 def _garage_edges(
     photo: sv.Ortho, origin: complex, direction: complex
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -127,17 +256,8 @@ def _lane(
     origin: complex,
     direction: complex,
 ) -> sp.LaneWalk:
-    from scipy.interpolate import CubicSpline
-
-    def point(s: float) -> tuple[float, float]:
-        local = (complex(*track.right_edge_at(s)) - origin) / direction
-        return local.real, -local.imag
-
-    def curve(knots: list[tuple[float, float]]) -> np.ndarray:
-        z = np.array([x - 1j * y for x, y in knots])
-        s = np.r_[0.0, np.cumsum(np.abs(np.diff(z)))]
-        spline = CubicSpline(s, z, bc_type="natural")
-        return np.asarray(origin + direction * spline(np.arange(0, s[-1], 0.25)))
+    point = partial(edge_point, track, origin, direction)
+    curve = partial(spline_curve, origin, direction)
 
     def straight(fit: np.ndarray) -> list[tuple[float, float]]:
         return [(x, float(np.polyval(fit, x))) for x in (-236, -220, -180, -130, -90, -55, -40)]
@@ -157,26 +277,10 @@ def _lane(
         + EXIT_RIGHT
         + [point(50), (70, 7)]
     )
-    guide = curve([point(2018), point(2038)] + GUIDE)
-    e, n, _ = sp.resample_open(guide.real, guide.imag)
-    te, tn = sp.tangents_open(e, n)
-    local = (e + 1j * n - origin) / direction
-
-    def offsets(edge: np.ndarray, sign: int) -> np.ndarray:
-        t, _ = sp._cross(e, n, -tn, te, edge.real, edge.imag)
-        return sign * sp._fill(t)
-
-    lo, ro = offsets(left, 1), offsets(right, -1)
-    walk = sv.Walk(e, n, te, tn, lo, ro, lo, ro, [], 0, (0.0, 0.0))
-    wall_left = (local.real >= -242) & (local.real <= -19)
-    return sp.LaneWalk(
-        walk,
-        np.array([]),
-        np.empty((len(e), 0)),
-        np.full_like(e, np.nan),
-        wall_left,
-        np.zeros(len(e), bool),
-    )
+    lane = lane_walk(curve([point(2018), point(2038)] + GUIDE), left, right)
+    along = ((lane.walk.east + 1j * lane.walk.north - origin) / direction).real
+    lane.wall_left = (along >= -242) & (along <= -19)
+    return lane
 
 
 def build_pit(
@@ -194,21 +298,7 @@ def build_pit(
     dem = so.GsiSurface(GsiPngTiles(root / "gsi", fetch=fetch), ss.PLANE)
     joins = (sp.Join("entry", 2038, 2061), sp.Join("exit", track.length - 1, 50))
     lane = _lane(photo, track, origin, direction)
-    pit = sp.derive_pit_table(
-        dem,
-        sop.Luminance(photo),
-        lane,
-        t,
-        joins,
-        plane=ss.PLANE,
-        covered_of=lambda x, y: np.zeros(len(x), bool),
-        speed_lines=False,
-        cross_ratio=np.inf,
-        join_line_m=0.5,
-        centre_on_join=True,
-        join_pins=True,
-        join_bridged=True,
-    )
+    pit = derive(dem, photo, lane, t, joins)
     c = pit.columns
     along = ((c["x_m"] + 1j * c["y_m"] - origin) / direction).real
     c["working_lane"] = ((along >= -240) & (along <= -32)).astype(int)
@@ -220,44 +310,12 @@ def build_pit(
     c["right_edge_weak"] = ((along < -240) | (along > -32)).astype(int)
     # The narrow sections use only a few 1 m elevation pixels. Smooth
     # their noisy transverse slopes before tying the two surfaces together.
-    prof, err = sp.pit_profiles(
-        c["z_section_m"],
-        c["cross_slope"],
-        float(c["s_m"][1]),
-        c["left_m"],
-        c["join_track_s_m"],
-        t,
-        cs_mu=2.0,
-    )
-    c.update(
-        z_m=prof.z,
-        grade=prof.grade,
-        kappa_v_1_per_m=prof.kappa_v,
-        bank_rad=prof.bank,
-        twist_rad_per_m=prof.twist,
-    )
-    if not np.isfinite(prof.z).all() or not np.isfinite(c["z_section_m"]).all():
-        raise ValueError("Incomplete DEM1A coverage on the pit lane")
-    if len(sp.open_runs(c["left_join"] > 0)) != 2 or err["after_max_m"] > 0.01:
-        raise ValueError("Pit lane must join the track at both ends within 1 cm vertically")
-    pit.meta["mouth_dz"] = err
+    fit_profiles(pit, t, "DEM1A", cs_mu=2.0)
     return pit, photo
 
 
 def write_pit_table(pit: sp.PitSurvey, path: Path) -> Path:
-    columns = dict(sop.PIT_TABLE_COLUMNS)
-    columns.update(
-        x_m=("reference line easting in JGD2011 plane rectangular IX (EPSG:6677), m", 6),
-        y_m=("reference line northing in EPSG:6677, m", 6),
-        lane_line_m=("empty, lane divider not surveyed", 3),
-        covered=("1 at the footbridge", 0),
-        left_wall=("1 alongside the pit wall", 0),
-        working_lane=("1 alongside the garage block, including the exposed working lane", 0),
-        line_s_m=("empty, no lines across the pit lane surveyed", 3),
-        line_kind=("0 throughout, no line classifications", 0),
-        left_edge_weak=("1 for photo controls, interpolations and inferred joins", 0),
-        right_edge_weak=("1 for photo controls, interpolations and inferred joins", 0),
-    )
+    columns = {**PIT_COLUMNS, "covered": ("1 at the footbridge", 0)}
     header = [
         "Sodegaura Forest Raceway, pit lane from entry to exit. See sodegaura.csv for the main course.",
         f"format: 3. Open line, {len(pit.columns['s_m'])} stations {pit.columns['s_m'][1]:.9f} m apart, length {pit.length_m:.6f} m.",
@@ -276,17 +334,7 @@ def write_pit_table(pit: sp.PitSurvey, path: Path) -> Path:
 
 
 def main() -> None:
-    repo = repo_root()
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cache", type=Path, default=repo / "workspace/lapsim/sodegaura")
-    parser.add_argument("--out", type=Path, default=repo / "data/lapsim/survey/sodegaura_pit.csv")
-    parser.add_argument("--offline", action="store_true")
-    args = parser.parse_args()
-    pit, _ = build_pit(
-        repo / "data/lapsim/survey/sodegaura.csv", args.cache, fetch=not args.offline
-    )
-    print(write_pit_table(pit, args.out))
-    print(pit.meta["joins"], pit.meta["mouth_dz"])
+    build_command(__doc__, build_pit, write_pit_table, "sodegaura", "sodegaura")
 
 
 if __name__ == "__main__":

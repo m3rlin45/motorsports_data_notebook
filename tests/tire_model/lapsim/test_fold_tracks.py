@@ -9,13 +9,13 @@ import pytest
 
 from motorsports_data_notebook.tire_model import heat_frame as hf
 from motorsports_data_notebook.tire_model.lapsim import car as cm
+from motorsports_data_notebook.tire_model.lapsim import circuit as circ
 from motorsports_data_notebook.tire_model.lapsim import fold_tracks as ft
 from motorsports_data_notebook.tire_model.lapsim import frame as frm
 from motorsports_data_notebook.tire_model.lapsim import geometry as geo
 from motorsports_data_notebook.tire_model.lapsim import pressure_gate as pg
 from motorsports_data_notebook.tire_model.lapsim import samples as smp
 from motorsports_data_notebook.tire_model.lapsim import track as trk
-from motorsports_data_notebook.tire_model.lapsim.tyres_frame import track_identity
 
 from ._synthetic import LAYOUT_ID, write_dataset, write_model_json
 
@@ -54,45 +54,48 @@ def pair(tmp_path: Path) -> tuple[Path, Path]:
 
 
 def _tracks(root: Path) -> dict:
-    return ft.FoldTracks(root, None, None).of_fold({HELD})
+    return ft.FoldTracks(root, None).of_fold({HELD})
 
 
 def test_the_fold_track_is_of_the_sessions_left(pair: tuple[Path, Path]) -> None:
     a, b = pair
     own_a, own_b = _tracks(a)[LAYOUT_ID], _tracks(b)[LAYOUT_ID]
     assert own_a is not None and own_b is not None
-    assert track_identity(own_a) == track_identity(own_b)
-    whole_a = ft.fold_track(a, LAYOUT_ID, geo.clean_lap_index(a), (), None)
-    whole_b = ft.fold_track(b, LAYOUT_ID, geo.clean_lap_index(b), (), None)
+    assert own_a.to_json() == own_b.to_json()
+    whole_a = ft.fold_track(a, LAYOUT_ID, geo.clean_lap_index(a), ())
+    whole_b = ft.fold_track(b, LAYOUT_ID, geo.clean_lap_index(b), ())
     assert whole_a is not None and whole_b is not None
-    assert track_identity(whole_a) != track_identity(whole_b)
+    assert whole_a.to_json() != whole_b.to_json()
     # identical sets of sessions left share one track
-    tracks = ft.FoldTracks(a, None, None)
+    tracks = ft.FoldTracks(a, None)
     assert tracks.of_fold({HELD})[LAYOUT_ID] is tracks.of_fold([HELD])[LAYOUT_ID]
 
 
-def test_a_session_left_is_laid_on_the_fold_track(pair: tuple[Path, Path]) -> None:
-    a, b = pair
-    laid = []
-    for root in (a, b):
-        own = _tracks(root)
-        with hf.using(hf.TYRES), hf.laid_on(own):
-            assert hf.heat_track(root, KEPT) is own[LAYOUT_ID]
-            laid.append(hf.load_heat_kinematics(root, KEPT))
-            again = hf.load_heat_kinematics(root, KEPT)  # laid once in the block
-        plain = hf.lay_heat(hf.heat_inputs(root, KEPT, hf.TYRES), own[LAYOUT_ID])
-        assert again is not None and plain is not None and again.equals(plain)
-    assert laid[0] is not None and laid[0].equals(laid[1])
-
-
-def test_a_layout_the_sessions_left_cannot_build_is_in_the_ground_frame(
-    pair: tuple[Path, Path],
+def test_a_changed_survey_is_not_read_from_the_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    a, _ = pair
-    with hf.using(hf.TYRES), hf.laid_on({LAYOUT_ID: None}):
-        assert hf.heat_track(a, KEPT) is None
-        assert KEPT in hf.fallbacks({KEPT})["ground_frame_layouts"][LAYOUT_ID]
-    assert KEPT not in hf.fallbacks({KEPT})["ground_frame_layouts"].get(LAYOUT_ID, [])
+    root = _dataset(tmp_path / "a", False)
+
+    def held(cache: str) -> np.ndarray:
+        tables = smp.car_tables(root, cache_dir=tmp_path / cache, tracks_dir=tmp_path / "tracks")
+        return np.asarray(tables.lateral[LAYOUT_ID])
+
+    before, load = held("kept"), circ.load_circuit
+    survey = Path(__file__).parents[3] / "data" / "lapsim" / "survey" / f"{LAYOUT_ID}.npz"
+    with np.load(survey) as kept:
+        arrays = dict(kept)
+    arrays["surface"][:, 3] += 0.05  # the tangent of the bank
+    np.savez(tmp_path / f"{LAYOUT_ID}.npz", **arrays)
+    for module in (circ, trk):
+        monkeypatch.setattr(module, "load_circuit", lambda layout: load(layout, tmp_path))
+    after = held("kept")
+    assert np.nanmax(np.abs(after - before)) > 0.01
+    np.testing.assert_array_equal(after, held("clean"))
+
+
+def test_a_sessions_heat_is_its_own(pair: tuple[Path, Path]) -> None:
+    a, b = (hf.load_heat_kinematics(root, KEPT) for root in pair)
+    assert a is not None and b is not None and a.equals(b)
 
 
 def test_the_lap_verdicts_are_made_without_the_held_out_session(
@@ -130,8 +133,6 @@ def _sim(root: Path, tracks: dict) -> pg.Sim:
         gears={},
         use_laps={},
         fed=cm.as_family(pg.fed_laps(index)),
-        sensor={},
-        tyres={},
     )
 
 
@@ -151,7 +152,7 @@ def test_the_car_is_made_of_the_sessions_left(pair: tuple[Path, Path]) -> None:
     np.testing.assert_array_equal(fa.tables.speed[LAYOUT_ID], fb.tables.speed[LAYOUT_ID])
     pd.testing.assert_frame_equal(fa.rows, fb.rows)
     pd.testing.assert_frame_equal(fa.fed, fb.fed)
-    assert track_identity(fa.tracks[LAYOUT_ID]) == track_identity(fb.tracks[LAYOUT_ID])
+    assert fa.tracks[LAYOUT_ID].to_json() == fb.tracks[LAYOUT_ID].to_json()
     sim_a = _sim(a, {LAYOUT_ID: smp.load_track(a, LAYOUT_ID, tracks_dir=a / "tracks")})
     sim_b = _sim(b, {LAYOUT_ID: smp.load_track(b, LAYOUT_ID, tracks_dir=b / "tracks")})
     left_a = pg.without_sessions(sim_a.tables, {HELD}).throttle
@@ -305,7 +306,7 @@ def test_the_mae_with_and_without_an_unknown_compound() -> None:
 
 
 def _laps_of(root: Path, sid: str) -> list[int]:
-    kin = hf.heat_inputs(root, sid, hf.TYRES).kin
+    kin = hf.load_heat_kinematics(root, sid)
     assert kin is not None
     return sorted({int(n) for n in kin.column("lap_num").to_pylist() if n is not None and n > 0})
 
@@ -316,20 +317,14 @@ def test_a_stints_clock_is_its_own_sessions(pair: tuple[Path, Path], tmp_path: P
     clocks, bins = [], []
     for root in pair:
         laps = _laps_of(root, KEPT)
-        own = _tracks(root)
         inputs = ss._read_inputs(str(root), KEPT, hf.TYRES)
-        kin = inputs.heat.kin.select(["t_session_s", "lap_num", "speed_ms"]).to_pandas()
+        kin = inputs.kin.select(["t_session_s", "lap_num", "speed_ms"]).to_pandas()
         clocks.append(ss._stint_clock(kin, inputs.tpms, inputs.surf, laps))
-        with (
-            hf.using(hf.TYRES),
-            hf.laid_on(own),
-            ss.reusing_sessions({}),
-            ss.storing_inputs(tmp_path / root.name),
-        ):
+        with ss.reusing_sessions({}), ss.storing_inputs(tmp_path / root.name):
             session = ss._SessionBins(root, KEPT)
-            assert session._on_fold() and session.has_series()
+            assert session.has_series()
             kept = session.bins(laps)
-        series = ss._laid_series(inputs, own[LAYOUT_ID])
+        series = ss._series(inputs)
         assert series is not None and kept is not None
         plain = ss._bin_stint(series, laps)
         assert plain is not None
@@ -348,41 +343,6 @@ def test_a_stints_clock_is_its_own_sessions(pair: tuple[Path, Path], tmp_path: P
             np.testing.assert_array_equal(bins[0][k], bins[1][k])
 
 
-def test_a_stints_speeds_are_read_off_its_clock_on_any_track(
-    pair: tuple[Path, Path], tmp_path: Path
-) -> None:
-    from motorsports_data_notebook.tire_model import statespace as ss
-
-    root = pair[1]
-    laps = _laps_of(root, KEPT)
-    inputs = ss._read_inputs(str(root), KEPT, hf.TYRES)
-    without = _tracks(root)
-    every = ft.FoldTracks(root, None, None).of_fold({"2026-01-11_s1"})  # HELD in it
-    assert track_identity(without[LAYOUT_ID]) != track_identity(every[LAYOUT_ID])
-    kept: dict = {}
-    got = []
-    for own in (without, every):
-        with (
-            hf.using(hf.TYRES),
-            hf.laid_on(own),
-            ss.reusing_sessions(kept),
-            ss.storing_inputs(tmp_path / "store"),
-        ):
-            session = ss._SessionBins(root, KEPT)
-            assert session._on_fold() and session.has_series()
-            speeds = session.speeds(laps)
-        series = ss._laid_series(inputs, own[LAYOUT_ID])
-        assert series is not None and speeds is not None
-        plain = ss._bin_stint(series, laps)
-        assert plain is not None
-        for k in ("v", "lap_end"):
-            np.testing.assert_array_equal(speeds[k], plain[k])
-        got.append(speeds)
-    assert any(k[0] == "speeds" for k in kept)
-    for k in ("v", "lap_end"):
-        np.testing.assert_array_equal(got[0][k], got[1][k])
-
-
 def test_pace_samples_of_the_laps_asked_are_those_of_every_lap(
     pair: tuple[Path, Path], tmp_path: Path
 ) -> None:
@@ -391,12 +351,7 @@ def test_pace_samples_of_the_laps_asked_are_those_of_every_lap(
 
     got = []
     for root in pair:
-        own = _tracks(root)
-        with (
-            hf.using(hf.TYRES),
-            hf.laid_on(own),
-            ss.storing_inputs(tmp_path / root.name),
-        ):
+        with ss.storing_inputs(tmp_path / root.name):
             ps._LAP_CACHE.clear()
             every = ps.load_lap_samples(root)
             asked = ps.LapSamplesOf(root)
@@ -529,13 +484,14 @@ def test_a_folds_fit_reads_the_drift_threshold_without_its_sessions(
 
     seen: list[frozenset[str]] = []
 
-    def fit(root, ids, frame):  # type: ignore[no-untyped-def]
+    def fit(root, ids):  # type: ignore[no-untyped-def]
         seen.append(cl._HELD_OUT["ids"])
         return {}
 
     monkeypatch.setattr(va, "_fit_fold", fit)
-    pg.fold_model(Path("."), ["x", "y"], heat_frame=hf.SENSOR)
-    pg.fold_model(Path("."), ["x", "y"], heat_frame=hf.SENSOR, leaks=("cleaning",))
+    with hf.using(hf.SENSOR):
+        pg.fold_model(Path("."), ["x", "y"])
+        pg.fold_model(Path("."), ["x", "y"], leaks=("cleaning",))
     assert seen == [frozenset({"x", "y"}), frozenset()]
     assert cl._HELD_OUT["ids"] == frozenset()
 
@@ -653,7 +609,6 @@ def served_fold(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):  # type: ignor
         return pd.DataFrame({"session_id": ["x"], "lap_num": [2], "resid_bar": [0.01]})
 
     cell = SimpleNamespace(
-        factors={},
         source=lambda *a: SimpleNamespace(status=lambda typed: "ok"),
         use=lambda kind, raw, cond="dry": 0.9,
         out_uses=lambda kind, raw: {"dry": 0.5},
@@ -760,24 +715,24 @@ def test_a_fold_track_another_worker_built_is_read_from_the_runs_store(
         return real(*args, **kwargs)
 
     monkeypatch.setattr(ft, "fold_track", counting)
-    first = ft.FoldTracks(root, None, None, store=store).of_fold({HELD})
-    again = ft.FoldTracks(root, None, None, store=store).of_fold({HELD})
+    first = ft.FoldTracks(root, None, store=store).of_fold({HELD})
+    again = ft.FoldTracks(root, None, store=store).of_fold({HELD})
     assert built == [LAYOUT_ID]
     assert _same_track(first[LAYOUT_ID], again[LAYOUT_ID])
-    assert track_identity(first[LAYOUT_ID]) == track_identity(again[LAYOUT_ID])
-    alone = ft.FoldTracks(root, None, None).of_fold({HELD})
+    assert first[LAYOUT_ID].to_json() == again[LAYOUT_ID].to_json()
+    alone = ft.FoldTracks(root, None).of_fold({HELD})
     assert _same_track(alone[LAYOUT_ID], first[LAYOUT_ID])
-    other = ft.FoldTracks(root, None, None, store=store).of_fold({KEPT})
+    other = ft.FoldTracks(root, None, store=store).of_fold({KEPT})
     assert built == [LAYOUT_ID] * 3  # the one without a store, and the other fold's
-    assert track_identity(other[LAYOUT_ID]) != track_identity(first[LAYOUT_ID])
+    assert other[LAYOUT_ID].to_json() != first[LAYOUT_ID].to_json()
     key = (LAYOUT_ID, ft.sessions_left(geo.clean_lap_index(root, without={HELD}), LAYOUT_ID))
-    racer = ft.FoldTracks(root, None, None, store=store)
+    racer = ft.FoldTracks(root, None, store=store)
     racer.store = tmp_path / "elsewhere"  # it did not see the file
     racer._stored(key, lambda: alone[LAYOUT_ID])
     (written,) = list((tmp_path / "elsewhere").iterdir())
     (kept,) = [p for p in store.iterdir() if p.name == written.name]
     written.replace(kept)
-    late = ft.FoldTracks(root, None, None, store=store).of_fold({HELD})
+    late = ft.FoldTracks(root, None, store=store).of_fold({HELD})
     assert built == [LAYOUT_ID] * 3
     assert _same_track(late[LAYOUT_ID], first[LAYOUT_ID])
     assert not list(store.glob("*.part"))
@@ -789,7 +744,7 @@ def test_the_traces_read_at_a_runs_start_are_those_a_fold_reads(
     from motorsports_data_notebook.tire_model.lapsim import track as trk
 
     root = pair[1]
-    plain = ft.FoldTracks(root, None, None).of_fold({HELD})
+    plain = ft.FoldTracks(root, None).of_fold({HELD})
     store = tmp_path / "traces"
     reads: list[str] = []
     real = geo.load_session_geometry
@@ -806,14 +761,14 @@ def test_the_traces_read_at_a_runs_start_are_those_a_fold_reads(
     reads.clear()
     assert sum(ft.fill_traces(root, None, store) for _ in range(2)) == 8 and not reads
     with trk.keeping_traces({}, store=store):
-        kept = ft.FoldTracks(root, None, None).of_fold({HELD})
-        whole = ft.FoldTracks(root, None, None).of_fold({KEPT})
+        kept = ft.FoldTracks(root, None).of_fold({HELD})
+        whole = ft.FoldTracks(root, None).of_fold({KEPT})
     assert not reads
     assert _same_track(plain[LAYOUT_ID], kept[LAYOUT_ID])
-    assert _same_track(ft.FoldTracks(root, None, None).of_fold({KEPT})[LAYOUT_ID], whole[LAYOUT_ID])
+    assert _same_track(ft.FoldTracks(root, None).of_fold({KEPT})[LAYOUT_ID], whole[LAYOUT_ID])
     files = sorted(store.glob("*.pickle"))
     held = [f.read_bytes() for f in files]
     for f, other in zip(files, held[1:] + held[:1]):
         f.write_bytes(other)
     with trk.keeping_traces({}, store=store), pytest.raises(RuntimeError, match="trace store"):
-        ft.FoldTracks(root, None, None).of_fold({HELD})
+        ft.FoldTracks(root, None).of_fold({HELD})

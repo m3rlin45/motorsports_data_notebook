@@ -14,7 +14,6 @@ import pandas as pd
 
 from ...tire_etl.kinematics import G_MS2
 from ..heat_input import ShareParams
-from . import bank as bankmod
 from . import car as cm
 from . import car_gate as cg
 from . import geometry as geo
@@ -22,6 +21,7 @@ from . import holdout as ho
 from . import samples as smp
 from . import solver as sv
 from . import track as trk
+from .circuit import tire_lateral_g
 from .gates import GateItem, GateReport, md_table
 from .heat import CORNERS as HEAT_TYRES
 from .heat import sim_heat
@@ -52,12 +52,12 @@ class Layout:
     """What the statistics need of a track: the nodes around each apex and
     the stretches between consecutive apexes."""
 
-    track: trk.TrackModel
+    track: trk.DrivenLine
     apex_nodes: list[np.ndarray]
     stretches: list[np.ndarray]  # node indices from one apex to the next, in driving order
 
     @classmethod
-    def of(cls, track: trk.TrackModel) -> "Layout":
+    def of(cls, track: trk.DrivenLine) -> "Layout":
         n, ds = track.n, track.ds_m
         apex = sorted(int(round(c["s_apex"] / ds)) % n for c in track.corners)
         half = max(int(round(APEX_WINDOW_M / ds)), 1)
@@ -217,12 +217,8 @@ def lap_stats(
         track = layout.track
         held = lat_sim
         if held is None:
-            banked = len(track.bank) == track.n
-            held = bankmod.tyre_lateral_g(
-                np.nan_to_num(np.asarray(track.kappa_heat, float)),
-                v_sim,
-                np.nan_to_num(np.asarray(track.bank, float)) if banked else None,
-            )
+            curvature, _, _, bank = track.surface
+            held = tire_lateral_g(v_sim**2 * curvature / G_MS2, bank)
         logged_v = trk._fill_nan_periodic(np.asarray(v_obs, float))
         logged_lat = trk._fill_nan_periodic(np.asarray(lat_obs, float))
         other_lat = trk._fill_nan_periodic(np.asarray(held, float))
@@ -469,7 +465,7 @@ def without(tables: smp.CarTables, layout_id: str, date: str | None = None) -> s
 def fold_car(
     tables: smp.CarTables,
     car: str,
-    tracks: dict[str, trk.TrackModel],
+    tracks: dict[str, trk.DrivenLine],
     best: pd.DataFrame,
     *,
     air: pd.DataFrame | None = None,
@@ -493,7 +489,7 @@ def fold_car(
 
 def convene(
     model: cm.CarModel,
-    tracks: dict[str, trk.TrackModel],
+    tracks: dict[str, trk.DrivenLine],
     best: pd.DataFrame,
     *,
     air: pd.DataFrame | None = None,
@@ -564,7 +560,7 @@ def _pair_floor(
 def run_folds(
     tables: smp.CarTables,
     rows: pd.DataFrame,
-    tracks: dict[str, trk.TrackModel],
+    tracks: dict[str, trk.DrivenLine],
     car: str,
     other: cg.Drive | cm.CarModel | None,
     *,
@@ -579,7 +575,7 @@ def run_folds(
     lap_time = rows.set_index(["session_id", "lap_num"])["lap_time_s"]
     layouts = {k: Layout.of(v) for k, v in tracks.items() if k in set(best_all["layout_id"])}
     other_car = cg.Drive(other, air=air) if isinstance(other, cm.CarModel) else other
-    any_bank = any(len(t.bank) for t in tracks.values())
+    any_bank = any(t.surface[3].any() for t in tracks.values())
     use_tracks = {k: v.track for k, v in layouts.items()}
     use_laps = cg.car_use_laps(own, lap_time, car, use_tracks)
     use_flat = cg.car_use_laps(own, lap_time, car, use_tracks, bank=False) if any_bank else {}
@@ -1535,7 +1531,7 @@ def check_car_holdout(
                 None,
                 measured,
                 "reported; it is on by the owner's decision of 2026-11-17",
-                "The bank is the track's, from the elevation model at full strength; without it "
+                "The bank is the surveyed circuit's at full strength; without it "
                 "every road is taken as flat (`Profile.from_track(track, bank=False)`). `mu_y` "
                 "is set again by the convention on the layouts that are left, each way. `u`: "
                 "the median over the held-out layout's laps of the pace knob, which is 1 where "
