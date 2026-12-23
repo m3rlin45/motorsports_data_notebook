@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
 # A throwaway PostgreSQL for the tests that need a real one (the roles script, the migration
-# runner): `just cloud-test` starts it, runs the tests and stops it. CI uses a container instead
-# (build-cloud.yml); either way the tests find it by INFERNO_TEST_POSTGRES.
+# runner): `just cloud-test` starts one for each shard (run-suite.sh) and stops it. CI uses containers
+# instead (build-cloud.yml); either way the tests find it by INFERNO_TEST_POSTGRES.
 #
 #   postgres.sh start    start it on 127.0.0.1 and print the connection string
 #   postgres.sh stop     stop it and delete its data
 #
-# Set INFERNO_TEST_POSTGRES_PORT to use a different port from the default, 54518.
+# Set INFERNO_TEST_POSTGRES_PORT to use a different port from the default, 54518, or
+# INFERNO_TEST_POSTGRES_DATA to an absolute path to keep its data there and listen on a socket in it alone.
 # It needs PostgreSQL 18's own programs (initdb, pg_ctl), from the PATH or where Debian and Ubuntu
 # put them. It listens on the loopback address only and trusts every connection: it holds nothing.
 set -euo pipefail
 
-data="$(cd "$(dirname "$0")" && pwd)/.postgres"
+data="${INFERNO_TEST_POSTGRES_DATA:-$(cd "$(dirname "$0")" && pwd)/.postgres}"
+host=127.0.0.1 address=127.0.0.1 socket=""
+if [ -n "${INFERNO_TEST_POSTGRES_DATA:-}" ]; then host=$data address="" socket=$data; fi
 
 bin=""
 for candidate in "$(dirname "$(command -v initdb 2>/dev/null || true)")" /usr/lib/postgresql/18/bin; do
@@ -43,10 +46,10 @@ case "${1:-}" in
       fi
     else
       "$bin/pg_ctl" -D "$data" -l "$data/server.log" -w \
-        -o "-p $port -c listen_addresses=127.0.0.1 -c unix_socket_directories='' -c max_connections=25" \
-        start > /dev/null
+        -o "-p $port -c listen_addresses='$address' -c unix_socket_directories='$socket' -c max_connections=25 -c fsync=off" \
+        start > /dev/null || { cat "$data/server.log" >&2; exit 1; }
     fi
-    echo "Host=127.0.0.1;Port=$port;Username=postgres;Database=postgres"
+    echo "Host=$host;Port=$port;Username=postgres;Database=postgres"
     ;;
   stop)
     if [ -d "$data" ]; then

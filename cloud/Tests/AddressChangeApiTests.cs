@@ -120,6 +120,7 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
         Assert.Equal(["kind", "at", "detail"], latest.EnumerateObject().Select(member => member.Name));
         Assert.Equal(TimeSpan.Zero, latest.GetProperty("at").GetDateTimeOffset().Offset);
 
+        var askedAt = clock.GetUtcNow();
         var asked = await PostAskAsync(site, clock, SignInApi.AskAddressPath, AskBody(pass, "Grace@Example.COM"));
         Assert.Equal((HttpStatusCode.OK, "{}", true, "application/json"), (asked.Status, asked.Body, asked.NoStore, asked.MediaType));
         var linkMail = Assert.Single(mail.Sent);
@@ -127,9 +128,10 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
         var token = LinkInText().Match(linkMail.Text).Groups[1].Value;
         Assert.Contains($"https://auth.staging.inferno.racing/address#{token}\n", linkMail.Text, StringComparison.Ordinal);
         Assert.Equal(
-            $"{account} {NewAddress} {Convert.ToHexStringLower(SHA256.HashData(Base64Url.DecodeFromChars(token)))}, 30 minutes",
+            $"{account} {NewAddress} {Convert.ToHexStringLower(SHA256.HashData(Base64Url.DecodeFromChars(token)))}, 00:30:00",
             await Look<string>(
-                "select format('%s %s %s, %s minutes', user_id, new_email, encode(token_hash, 'hex'), extract(epoch from expires_at - created_at)::int / 60) from account.address_change"
+                "select format('%s %s %s, %s', user_id, new_email, encode(token_hash, 'hex'), expires_at - @asked) from account.address_change",
+                ("asked", askedAt)
             )
         );
 

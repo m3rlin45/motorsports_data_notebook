@@ -25,7 +25,12 @@ internal sealed class RecordingMail : IMailSender
             throw Fails;
         }
 
-        Sent.Add(mail);
+        // Two commands at once may send with it, and a list loses one of two adds at once.
+        lock (Sent)
+        {
+            Sent.Add(mail);
+        }
+
         return Id;
     }
 }
