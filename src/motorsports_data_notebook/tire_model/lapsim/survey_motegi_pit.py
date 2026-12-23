@@ -238,7 +238,6 @@ def build_pit(
         join_line_m=0.5,
         centre_on_join=True,
         join_pins=True,
-        bridges_by_walk_s=True,
         join_bridged=True,
     )
     c = pit.columns

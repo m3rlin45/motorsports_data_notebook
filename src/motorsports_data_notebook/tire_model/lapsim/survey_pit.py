@@ -618,15 +618,15 @@ def pit_profiles(
 
 
 def bridged_stations(
-    bridges: list[Any], ws: np.ndarray, s: np.ndarray, ds: float, by_walk_s: bool
+    bridges: list[Any], ws: np.ndarray, s: np.ndarray, ds: float
 ) -> dict[str, np.ndarray]:
+    """Per side, which of the lane's stations ``s`` lie in a bridge. A bridge's bounds are in the
+    walk's own arc length (``ds`` a station), whose zero is not the lane's; ``ws`` is the lane's
+    arc length at each of the walk's stations."""
     out = {"left": np.zeros(len(s), bool), "right": np.zeros(len(s), bool)}
     walk_s = np.arange(len(ws)) * ds
     for b in bridges:
-        if by_walk_s:
-            sl = (walk_s >= b.s_from_m - 1e-6) & (walk_s < b.s_to_m - 1e-6)
-        else:
-            sl = (ws >= b.s_from_m - 0.5) & (ws <= b.s_to_m - 0.5)
+        sl = (walk_s >= b.s_from_m - 1e-6) & (walk_s < b.s_to_m - 1e-6)
         hit = np.unique(np.clip(np.searchsorted(s, ws[sl]), 0, len(s) - 1))
         out[b.side][hit] = True
     return out
@@ -674,7 +674,6 @@ def derive_pit_table(
     centre_on_join: bool = False,
     join_pins: bool = False,
     control_tol_m: float | None = None,
-    bridges_by_walk_s: bool = False,
     join_bridged: bool = False,
     join_shared: tuple[bool, bool] = (True, True),
 ) -> PitSurvey:
@@ -766,7 +765,7 @@ def derive_pit_table(
     apron_here = has_apron[nearest]
     lane_line = np.where(apron_here, lane_line, np.nan)
     bridged = {"left": np.zeros(m, bool), "right": np.zeros(m, bool)}
-    for side, rows in bridged_stations(walk.bridges, ws, s, ds, bridges_by_walk_s).items():
+    for side, rows in bridged_stations(walk.bridges, ws, s, ds).items():
         bridged[side] |= rows
     bridged["right"] |= np.asarray(lane.apron_bridged, bool)[nearest]
     # the ends: the right edge through the mouths' outer ends exactly
