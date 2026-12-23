@@ -565,6 +565,7 @@ def write_report(report: GateReport, out_dir: Path) -> Path:
         "EX": "export_entries",
         "SV": "survey_fuji",
         "SVO": "survey_okayama",
+        "SB": "survey_build",
         "SM": "survey_map",
         "SM3": "survey_map_3d",
         "SMO": "survey_map_okayama",

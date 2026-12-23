@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,22 @@ import numpy as np
 
 from ...track_outline import FORMAT, encode_path, outline_from_dict
 from . import survey as sv
+from . import (
+    survey_autopolis,
+    survey_autopolis_pit,
+    survey_motegi,
+    survey_motegi_pit,
+    survey_okayama,
+    survey_pit,
+    survey_sodegaura,
+    survey_sodegaura_pit,
+    survey_sugo,
+    survey_sugo_pit,
+    survey_suzuka,
+    survey_suzuka_pit,
+    survey_tsukuba,
+    survey_tsukuba_pit,
+)
 from .gates import GateItem, GateReport
 from .survey_autopolis import ATTRIBUTION as AUTOPOLIS_ATTRIBUTION
 from .survey_autopolis import PHOTO_DATE as AUTOPOLIS_PHOTO_DATE
@@ -53,6 +70,25 @@ _OKAYAMA_IBOX = "Okayama iBox (c) Okayama Prefecture (岡山県), CC BY 4.0, pro
 
 
 @dataclass(frozen=True)
+class CombinedSource:
+    """A builder that writes both survey tables and returns a gate report."""
+
+    build: Callable[..., GateReport]
+    uses_tracks: bool = False
+
+
+@dataclass(frozen=True)
+class PhotoSource:
+    """Existing road and pit builders that run separately on the same raster cache."""
+
+    build_track: Callable[..., tuple[sv.Survey, sv.Ortho]]
+    write_track: Callable[[sv.Survey, Path], Path]
+    build_pit: Callable[..., tuple[survey_pit.PitSurvey, sv.Ortho]]
+    write_pit: Callable[[survey_pit.PitSurvey, Path], Path]
+    seed_from_tracks: bool = False
+
+
+@dataclass(frozen=True)
 class Circuit:
 
     layout_id: str
@@ -73,6 +109,7 @@ class Circuit:
     contents: str
     heights: str
     report: str
+    source: CombinedSource | PhotoSource
     pit_seed: str | None = None
     paint_note: str | None = None
     kerbs_from_gsi: bool = False
@@ -105,6 +142,7 @@ FUJI = Circuit(
     "the pit lanes' blend lines",
     heights="m, JGD2011 vertical (the LiDAR's orthometric heights)",
     report="",
+    source=CombinedSource(sv.run_survey, uses_tracks=True),
     pit_seed=f"OpenStreetMap way {PIT_OSM_WAY} v{PIT_OSM_WAY_VERSION}, (c) OpenStreetMap "
     "contributors, ODbL",
 )
@@ -140,6 +178,7 @@ OKAYAMA = Circuit(
     heights="m, GSI's heights as served since 2026-03-31 (the 2024 revision: 測地成果2024, "
     "ジオイド2024), from its 1 m model (dem1a)",
     report="O",
+    source=CombinedSource(survey_okayama.run_survey_okayama),
     paint_note=OKAYAMA_PAINT,
 )
 
@@ -167,6 +206,13 @@ SODEGAURA = Circuit(
     contents="the table's edges and limits, with a marker across the road at the B2 timing gate",
     heights="m, GSI's 2024 height revision (測地成果2024, ジオイド2024), from its 1 m model (dem1a)",
     report="S",
+    source=PhotoSource(
+        survey_sodegaura.build_survey,
+        survey_sodegaura.write_table,
+        survey_sodegaura_pit.build_pit,
+        survey_sodegaura_pit.write_pit_table,
+        seed_from_tracks=True,
+    ),
     paint_note="painted edge widths are unresolved; every displayed limit assumes 0.26 m of paint",
     kerbs_from_gsi=True,
 )
@@ -192,6 +238,13 @@ SUZUKA = Circuit(
     heights="m, GSI's 2024 height revision (測地成果2024, ジオイド2024), from its bare-earth "
     "5 m model (DEM5A); on elevated road, fitted GPS heights with bank interpolated along the lap",
     report="Z",
+    source=PhotoSource(
+        survey_suzuka.build_survey,
+        survey_suzuka.write_table,
+        survey_suzuka_pit.build_pit,
+        survey_suzuka_pit.write_pit_table,
+        seed_from_tracks=True,
+    ),
     paint_note="painted edge widths are unresolved; nominal paint allowance is an estimate",
     kerbs_from_gsi=True,
 )
@@ -217,6 +270,13 @@ MOTEGI = Circuit(
     heights="m, GSI's 2024 height revision (測地成果2024, ジオイド2024), from its bare-earth "
     "5 m model (DEM5A); height and bank are fitted through the two oval underpasses",
     report="M",
+    source=PhotoSource(
+        survey_motegi.build_survey,
+        survey_motegi.write_table,
+        survey_motegi_pit.build_pit,
+        survey_motegi_pit.write_pit_table,
+        seed_from_tracks=True,
+    ),
     paint_note="painted edge widths are unresolved; every displayed limit assumes 0.26 m of paint",
     kerbs_from_gsi=True,
 )
@@ -242,6 +302,13 @@ TSUKUBA = Circuit(
     heights="m, GSI's 2024 height revision (測地成果2024, ジオイド2024), from its bare-earth "
     "5 m model (DEM5A); height and bank are fitted along the road",
     report="T",
+    source=PhotoSource(
+        survey_tsukuba.build_survey,
+        survey_tsukuba.write_table,
+        survey_tsukuba_pit.build_pit,
+        survey_tsukuba_pit.write_pit_table,
+        seed_from_tracks=True,
+    ),
     paint_note="painted edge widths are unresolved; every displayed limit assumes 0.26 m of paint",
     kerbs_from_gsi=True,
 )
@@ -268,6 +335,12 @@ AUTOPOLIS = Circuit(
     heights="m, as supplied by the Forestry Agency's 2016 airborne LiDAR ground points "
     "(vertical datum unspecified); height and bank fitted along the road",
     report="A",
+    source=PhotoSource(
+        survey_autopolis.build_survey,
+        survey_autopolis.write_table,
+        survey_autopolis_pit.build_pit,
+        survey_autopolis_pit.write_pit_table,
+    ),
     paint_note="painted edge widths are unresolved; nominal paint allowance is an estimate",
     kerbs_from_gsi=True,
 )
@@ -294,6 +367,12 @@ SUGO = Circuit(
     "control line",
     heights="m, GSI's 2024 height revision (測地成果2024, ジオイド2024), from its 1 m model (dem1a)",
     report="G",
+    source=PhotoSource(
+        survey_sugo.build_survey,
+        survey_sugo.write_table,
+        survey_sugo_pit.build_pit,
+        survey_sugo_pit.write_pit_table,
+    ),
     paint_note="painted edge widths are unresolved; nominal paint allowance is an estimate",
     kerbs_from_gsi=True,
     kerb_source="GSI seamless imagery and Miyagi Prefecture orthophotos",

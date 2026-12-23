@@ -7,7 +7,6 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
-from scipy.interpolate import PchipInterpolator
 
 from ...tire_etl.paths import repo_root
 from . import survey as sv
@@ -151,6 +150,8 @@ def lane_walk(track: sp._Track) -> tuple[sp.LaneWalk, tuple[sp.Join, sp.Join]]:
     """The two edge curves in the reflected plane; both tips are pinned
     to the completed track's edge. The guide is their approximate midpoint.
     """
+    from scipy.interpolate import PchipInterpolator
+
     params, pe, pn = np.asarray(JOIN_POINTS).T
     stations, _ = track.foot(pe, -pn)
     entry, exit_ = sp.Join("entry", *stations[:2]), sp.Join("exit", *stations[2:])
