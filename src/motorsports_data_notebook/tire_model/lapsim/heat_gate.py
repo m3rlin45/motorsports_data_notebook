@@ -146,7 +146,9 @@ def simulated_smoothing(
         path = Path(cars_dir) / f"{car_name.replace(' ', '_')}.json"
         if not path.exists():
             continue
-        model = cm.CarModel.load(path)
+        model = cm.load_saved_car(root, path)
+        if model is None:
+            continue
         try:
             share = ho.share_for(car_name, shares)
         except KeyError:

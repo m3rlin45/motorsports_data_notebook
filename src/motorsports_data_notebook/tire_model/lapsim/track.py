@@ -19,7 +19,8 @@ from typing import Any, Callable, Iterable, Sequence
 import numpy as np
 import pandas as pd
 
-from ...tire_etl.kinematics import G_MS2, load_kinematics
+from ...telemetry import SIM
+from ...tire_etl.kinematics import G_MS2
 from ...tire_etl.kinematics import IMU_SOURCES as IMU_SOURCES
 from . import _kernel
 from . import geometry as geo
@@ -84,16 +85,12 @@ def _session_slopes(sessions: pd.DataFrame) -> dict[str, float]:
 
 
 def _session_inertial(root: Path, session_id: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    kin = load_kinematics(root, session_id)
-    if kin is None or "lat_source" not in kin.schema.names:
+    from .frame import load_inertial
+
+    kin = load_inertial(root, session_id)
+    if kin is None:
         return np.zeros(0), np.zeros(0), np.zeros(0, dtype=bool)
-    t = np.asarray(kin.column("t_session_s").to_numpy(zero_copy_only=False), float)
-    lat = np.asarray(kin.column("lat_g").to_numpy(zero_copy_only=False), float)
-    src = np.asarray(kin.column("lat_source").to_numpy(zero_copy_only=False), dtype=object)
-    order = np.argsort(t, kind="stable")
-    t, lat, src = t[order], lat[order], src[order]
-    smooth = geo.nan_window_mean(lat, t, INERTIAL_SMOOTH_S / 2.0)
-    return t, smooth, np.isin(src, IMU_SOURCES)
+    return kin.t, geo.nan_window_mean(kin.lat_g, kin.t, INERTIAL_SMOOTH_S / 2.0), kin.is_imu
 
 
 def accel_delay(
@@ -219,6 +216,10 @@ def whole_session(
     return _lap_traces(root, sid, geom, sorted(geo.match_laps(geom)), slope)
 
 
+def session_signature(root: Path, sid: str) -> str:
+    return geo.session_telemetry(root).only([sid]).using(SIM).fingerprint()
+
+
 def _session_laps(
     root: Path,
     sid: str,
@@ -226,7 +227,7 @@ def _session_laps(
     lap_nums: list[int],
     slope: float | None,
 ) -> dict[int, tuple[Any, np.ndarray | None, float]]:
-    key = (str(Path(root).resolve()), sid, str(layout_key), slope)
+    key = (str(Path(root).resolve()), sid, str(layout_key), slope, session_signature(root, sid))
     if _TRACES is None:
         geom = geo.load_session_geometry(root, sid, layout_key)
         return {} if geom is None else _lap_traces(root, sid, geom, lap_nums, slope)[0]

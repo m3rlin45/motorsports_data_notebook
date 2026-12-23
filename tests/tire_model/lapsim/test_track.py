@@ -266,15 +266,17 @@ class TestBuild:
         plain = trk.load_layout_laps(root, LAYOUT_ID, rows, sessions=sessions)
         assert len(plain) == 4 and all(lap.lat_g is not None for lap in plain)
 
-        load = trk.load_kinematics
+        from motorsports_data_notebook.tire_model.lapsim import frame as frm
+
+        load = frm.load_inertial
 
         def load_rotated(root, sid):
             kin = load(root, sid)
             assert kin is not None
-            src = kin.schema.get_field_index("lat_source")
-            return kin.set_column(src, "lat_source", pa.array(["imu_rotated"] * len(kin)))
+            kin.source[:] = "imu_rotated"
+            return kin
 
-        monkeypatch.setattr(trk, "load_kinematics", load_rotated)
+        monkeypatch.setattr(frm, "load_inertial", load_rotated)
         sessions["accel_source"] = "imu_rotated"
         sessions["kin_imu_rot_lat_slope"] = 0.95
         rotated = trk.load_layout_laps(root, LAYOUT_ID, rows, sessions=sessions)

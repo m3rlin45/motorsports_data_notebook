@@ -248,11 +248,14 @@ class TestTransfers:
         assert hm.fold_track_name("Inferno 86", "fuji_gp") == "fuji_gp__without_Inferno-86__rung5"
 
     def test_the_report_says_when_tracks_from_other_cars_are_missing(self, tmp_path, monkeypatch):
+        from tests._timeseries_fixture import empty_telemetry
+        from motorsports_data_notebook.tire_model.lapsim import geometry as geo
         from motorsports_data_notebook.tire_model.lapsim.gates import GateReport
 
         from .test_car_gate import _oval_track
         from .test_holdout import SHARE
 
+        empty_telemetry(tmp_path)
         rng = np.random.default_rng(7)
         obs = pd.concat([_obs(rng, "a", f"d{k}", 10) for k in range(3)], ignore_index=True)
         laps = _laps(obs, "day")
@@ -275,6 +278,7 @@ class TestTransfers:
         assert "not run: no saved tracks from other cars" in report
         assert "`lapsim check-track-holdout`" in report
 
+        track.meta["dataset_signature"] = geo._index_signature(tmp_path)
         track.save(tmp_path / "folds" / f"{hm.fold_track_name('car', 'a')}.json")
         no_fit = hm.report_items(
             tmp_path,
