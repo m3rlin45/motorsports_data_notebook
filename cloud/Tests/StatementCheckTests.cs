@@ -101,12 +101,14 @@ public sealed class StatementCheckTests(TestCluster cluster)
                 "role | SignInDatabase | signin_role",
                 "role | SystemDatabase | system_role",
                 "role | TeamDatabase | team_role",
+                "role | WorkerDatabase | worker_role",
                 "way in | DeviceDatabase | select * from guard.device_attach(@Hash, @Device, @Id, @Url)",
                 "way in | DeviceDatabase | select * from guard.device_close(@Hash, @Device, @Id)",
                 "way in | DeviceDatabase | select * from guard.device_contact(@Hash)",
                 "way in | DeviceDatabase | select * from guard.device_lookup(@Hash, @Device, @Id)",
                 "way in | DeviceDatabase | select * from guard.device_reserve(@Hash, @Device, @Id, @Sha256, @Size, @Name, @ModifiedMs, @Quota)",
                 "way in | DeviceDatabase | select * from guard.device_store(@Hash, @Device, @Id)",
+                "way in | SystemDatabase | select * from guard.import_overdue(@Limit)",
                 "way in | SystemDatabase | select * from guard.raw_stored_batch(@Limit)",
                 """
                 way in | SystemDatabase | select coalesce(array_agg(team_id order by team_id, id), array[]::uuid[]) as team_ids,
@@ -125,6 +127,9 @@ public sealed class StatementCheckTests(TestCluster cluster)
                 "way in | SystemDatabase | select guard.support_forget() as deleted",
                 "way in | TeamDatabase | select guard.team_id() as team_id, guard.team_name() as team_name",
                 "way in | TeamDatabase | select person_id, role, scoped, fresh from guard.enter(@Hash)",
+                "way in | WorkerDatabase | select * from guard.import_start(@Team, @File)",
+                "way in | WorkerDatabase | select guard.import_end(@Team, @File, @Outcome, @Reason)",
+                "way in | WorkerDatabase | select guard.import_parsed(@Team, @File, @Parsed::jsonb)",
             ],
             doors.Select(door => door.ToString())
         );

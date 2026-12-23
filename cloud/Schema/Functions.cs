@@ -823,6 +823,7 @@ public sealed record Function(
         ),
         .. DeviceFunctions.All,
         .. RawFunctions.All,
+        .. ImportFunctions.All,
     ];
 }
 
