@@ -22,6 +22,31 @@ Keep generated tables and assets reproducible byte for byte. Never
 edit them by hand. Leave raw inputs under `workspace/lapsim/`. Preserve
 source and processing credits in headers, assets, figures and exports.
 
+Use `survey-build` for a complete local asset build, for example:
+
+~~~sh
+just tire-lapsim survey-build sugo --offline
+just tire-lapsim survey-build sugo --from-source --terrain --offline
+~~~
+
+The first command builds both maps from the committed course and pit
+surveys. The second rebuilds both survey tables before building the maps,
+including the terrain. The layout is the table's stem, such as `fuji_gp`
+or `suzuka_full`. Omit `--offline` to fetch missing source tiles. The
+source cache is the same one used by the individual builders described
+below. Cache and report locations follow the global `--workspace` option.
+The global `--tracks-dir` option selects the B2 seeds used by the
+applicable source builders.
+
+The default output is `workspace/lapsim/survey-build/LAYOUT/`, with the
+2D `LAYOUT.json` and `3d/LAYOUT.json`. With `--terrain` it includes
+`3d/LAYOUT_terrain.npz`, and with `--from-source` it includes the CSV
+pair and Fuji's surface residual grids. Use `--out-dir PATH` to choose
+another directory. The build preserves the committed tables and assets by
+default. It reports the source checks (where provided) and the 2D and 3D
+checks together in `workspace/lapsim/reports/SB_survey_build_LAYOUT.md`.
+The individual commands below are also available.
+
 Column definitions, precision, flags and reference systems belong in the
 CSV headers. Keep readers NumPy-only for Pyodide. SciPy belongs in the
 builders. Label laps shifted with `fit_to_outline` as aligned to the survey.

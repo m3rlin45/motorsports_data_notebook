@@ -31,6 +31,17 @@ def default_tracks() -> Path:
     return repo_root() / "data" / "lapsim" / "tracks"
 
 
+def _survey_layout(value: str) -> str:
+    """Validate against the circuit registry when a survey command is parsed."""
+    from .survey_map import CIRCUITS
+
+    if value not in CIRCUITS:
+        raise argparse.ArgumentTypeError(
+            f"unknown surveyed circuit {value!r}; choose from " + ", ".join(sorted(CIRCUITS))
+        )
+    return value
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="lapsim", description=__doc__)
     parser.add_argument("--dataset-root", type=Path, default=None)
@@ -263,16 +274,8 @@ def main(argv: list[str] | None = None) -> int:
         "layout",
         nargs="?",
         default="fuji_gp",
-        choices=(
-            "autopolis",
-            "fuji_gp",
-            "motegi_full",
-            "okayama_gp",
-            "sodegaura",
-            "sugo",
-            "suzuka_full",
-            "tsukuba_2000",
-        ),
+        type=_survey_layout,
+        metavar="LAYOUT",
         help="The circuit (fuji_gp).",
     )
     p_map.add_argument("--table", type=Path, default=None, help="The survey table to read.")
@@ -289,16 +292,8 @@ def main(argv: list[str] | None = None) -> int:
         "layout",
         nargs="?",
         default="fuji_gp",
-        choices=(
-            "autopolis",
-            "fuji_gp",
-            "motegi_full",
-            "okayama_gp",
-            "sodegaura",
-            "sugo",
-            "suzuka_full",
-            "tsukuba_2000",
-        ),
+        type=_survey_layout,
+        metavar="LAYOUT",
         help="The circuit (fuji_gp).",
     )
     p_map3.add_argument("--table", type=Path, default=None, help="The survey table to read.")
@@ -311,6 +306,28 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_map3.add_argument(
         "--offline", action="store_true", help="Read GSI terrain tiles only from the cache."
+    )
+    p_build = sub.add_parser(
+        "survey-build",
+        help="Build a circuit's 2D and 3D survey assets, optionally regenerate the road and pit tables and terrain.",
+    )
+    p_build.add_argument("layout", type=_survey_layout, metavar="LAYOUT")
+    p_build.add_argument(
+        "--out-dir",
+        type=Path,
+        default=None,
+        help="Output folder (default: workspace/lapsim/survey-build/LAYOUT).",
+    )
+    p_build.add_argument(
+        "--from-source",
+        action="store_true",
+        help="Regenerate both survey tables from the cached or downloaded source data first.",
+    )
+    p_build.add_argument(
+        "--terrain", action="store_true", help="Also build the terrain (needs the rasters)."
+    )
+    p_build.add_argument(
+        "--offline", action="store_true", help="Use only the existing source and terrain cache."
     )
     p_tum = sub.add_parser(
         "survey-export-tum",
@@ -359,6 +376,7 @@ def main(argv: list[str] | None = None) -> int:
         "survey-okayama",
         "survey-map",
         "survey-map-3d",
+        "survey-build",
         "survey-export-tum",
     )
     frame = None if own_frame else model_frame(root)
@@ -534,6 +552,18 @@ def _run(
             raster_root=workspace / survey_map3d.terrain_cache(args.layout),
             terrain_out=args.terrain_out,
             layout=args.layout,
+            fetch=not args.offline,
+        )
+    elif args.cmd == "survey-build":
+        from .survey_pipeline import run_survey_build
+
+        report = run_survey_build(
+            args.layout,
+            workspace,
+            tracks_dir=tracks,
+            out_dir=args.out_dir,
+            from_source=args.from_source,
+            terrain=args.terrain,
             fetch=not args.offline,
         )
     elif args.cmd == "survey-export-tum":
