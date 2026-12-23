@@ -241,21 +241,6 @@ def tyres_frame_lap_heat(
     return pd.DataFrame(rows, columns=["session_id", "lap_num"] + [f"t_{c}" for c in CORNERS])
 
 
-def tyres_frame_lap_bins(
-    root: Path,
-    laps: pd.DataFrame,
-    *,
-    tracks_dir: Path | None = None,
-    cache_dir: Path | None = None,
-) -> dict[tuple[str, int], LapBins]:
-    return {
-        (str(sid), n): bin_1s(t, v, lat, along, a, b)
-        for sid, _car, n, t, v, lat, along, a, b in _tyres_frame_laps(
-            root, laps, tracks_dir=tracks_dir, cache_dir=cache_dir
-        )
-    }
-
-
 def frame_factor(both: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     """``(factors, left)``: what brings a heat in the simulated lap's frame to production's (#206's
     frame clause).
@@ -509,6 +494,5 @@ __all__ = [
     "production_lap_heat",
     "sensor_lap_bins",
     "simulated_smoothing",
-    "tyres_frame_lap_bins",
     "tyres_frame_lap_heat",
 ]

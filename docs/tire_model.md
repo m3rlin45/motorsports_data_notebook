@@ -933,8 +933,9 @@ The source survives as a reporting label.
   GPS spikes remain holes. No layout or GPS geometry excludes a session
   from this fit. Record `heat_input.frame_fallbacks`. A missing sessions
   table raises `HeatFrameError`.
-- Keep `--heat-frame sensor` for comparisons. An absent model frame
-  means sensor. `attach_lap_heat` reads the supplied model. Cache by
+- An absent model frame means sensor (a model fitted before #376); the
+  fits and the holdout are in the tyres' frame alone. `attach_lap_heat`
+  reads the supplied model. Cache by
   frame, track bytes and implementation. Do not score mismatched folds.
   See [switch, checks and effects][frame].
 

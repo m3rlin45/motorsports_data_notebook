@@ -17,7 +17,7 @@ from ..heat_input import ShareParams
 from ..predict import RAW_CAR_TABLES
 from ..validate import FoldLaps, _calculator_lap_inputs, _fold_constants
 from .export import TableExport
-from .heat import CORNERS, LapBins, lap_heat
+from .heat import CORNERS
 
 FLYING_LAP_N = 5
 FLYING_LAPS = (5, 10)
@@ -25,7 +25,6 @@ ORDINARY_FROM_LAP = 4
 COOL_DOWN = 1.12
 MIN_ORDINARY_LAPS = 3
 NEAR_LAPS = 5
-FACTOR_MIN_LAPS = 8
 
 OK = "ok"
 OUTSIDE_SUPPORT = "outside_support"
@@ -431,44 +430,6 @@ def near_heat(laps: pd.DataFrame, lap_time_s: float) -> tuple[np.ndarray, float]
     return q, float(near["on_track_s"].median())
 
 
-def heats_frame(
-    keys: pd.DataFrame,
-    sensor: dict[tuple[str, int], tuple[LapBins, str, bool]],
-    tyres: dict[tuple[str, int], LapBins],
-    share: ShareParams,
-) -> pd.DataFrame:
-    rows = []
-    for rec in keys.to_dict("records"):
-        key = (str(rec["session_id"]), int(rec["lap_num"]))
-        if key not in sensor:
-            continue
-        bins, source, hole = sensor[key]
-        q = lap_heat(bins, share)
-        t = lap_heat(tyres[key], share) if key in tyres else np.full(len(CORNERS), np.nan)
-        row: dict[str, Any] = {str(k): v for k, v in rec.items()}
-        row.update(source=source, hole=bool(hole))
-        row.update({f"q_{c}": float(q[k]) for k, c in enumerate(CORNERS)})
-        row.update({f"t_{c}": float(t[k]) for k, c in enumerate(CORNERS)})
-        rows.append(row)
-    return pd.DataFrame(rows)
-
-
-def frame_factors(heats: pd.DataFrame) -> dict[str, np.ndarray]:
-    out: dict[str, np.ndarray] = {}
-    if heats.empty:
-        return out
-    ok = (~heats["hole"].astype(bool)) & heats["source"].isin(["imu", "gps"])
-    for source, pool in heats[ok].groupby("source"):
-        q = pool[[f"q_{c}" for c in CORNERS]].to_numpy(float)
-        t = pool[[f"t_{c}" for c in CORNERS]].to_numpy(float)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            r = np.log(q / t)
-        r = r[np.isfinite(r).all(axis=1)]
-        if len(r) >= FACTOR_MIN_LAPS:
-            out[str(source)] = np.asarray(np.exp(np.median(r, axis=0)))
-    return out
-
-
 @dataclass
 class SimSource:
     """A pace table's export split through one fit's shares: what a
@@ -511,7 +472,6 @@ class SimSource:
 
     def entry(
         self,
-        factor: np.ndarray,
         *,
         use: float | None = None,
         lap_time_s: float | None = None,
@@ -519,8 +479,7 @@ class SimSource:
         source: str = "sim",
         warm_up: str | None = None,
     ) -> Entry | None:
-        """The entry a simulated lap writes, in production's frame
-        (``factor`` per tyre, :func:`frame_factors`).
+        """The entry a simulated lap writes.
 
         Its typical lap is the lap of ``use`` (the car's fed use: the
         entry supplies its own lap time) or of ``lap_time_s``; its heat
@@ -534,15 +493,12 @@ class SimSource:
         line: read between the knots at the typical lap (the flying
         lap's use), or with ``warm_up`` (a condition) the part driven at
         that condition's out-lap use, where the export has one (#377).
-        None where the table has no lap for the use, or the factor is
-        not known."""
+        None where the table has no lap for the use."""
         exp = self.export
-        if not np.isfinite(factor).all():
-            return None
         typ = exp.lap_time_at(float(use)) if lap_time_s is None and use is not None else lap_time_s
         if typ is None or not np.isfinite(typ):
             return None
-        hot = self.heat * factor
+        hot = self.heat
         status = self.status(float(typ))
         read = max(float(typ), float(exp.lap_time_s[-1]))
         q = exp.at(read, hot)
@@ -558,11 +514,11 @@ class SimSource:
         if warm_up is not None and warm_up in self.warm_up:
             part, heat = self.warm_up[warm_up]
             out_s = float(exp.rolling_s) + part
-            out_q = heat * factor * part / out_s
+            out_q = heat * part / out_s
         elif self.out_part_s is not None and self.out_heat is not None:
             part = float(exp.at(read, self.out_part_s))
             out_s = float(exp.rolling_s) + part
-            out_q = exp.at(read, self.out_heat * factor) * part / out_s
+            out_q = exp.at(read, self.out_heat) * part / out_s
         return Entry(
             lap_time_s=float(typ),
             q=np.asarray(q, float),
@@ -574,11 +530,11 @@ class SimSource:
             status=status,
         )
 
-    def direct(self, factor: np.ndarray, lap_time_s: float) -> Entry | None:
+    def direct(self, lap_time_s: float) -> Entry | None:
         """The table read log-log at ``lap_time_s`` and nothing else: an
         entry with that heat at that lap time and no curve. What the
         linear read of an entry's curve is held against."""
-        got = self.entry(factor, lap_time_s=lap_time_s)
+        got = self.entry(lap_time_s=lap_time_s)
         return (
             None if got is None else replace(got, curve_t=None, curve_q=None, source="sim_direct")
         )
@@ -676,8 +632,6 @@ __all__ = [
     "SimSource",
     "day_entry",
     "entry_of",
-    "frame_factors",
-    "heats_frame",
     "logged_entry",
     "mark_laps",
     "near_heat",

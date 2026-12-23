@@ -1049,19 +1049,6 @@ def fill_from_inertial(
     return out, fills
 
 
-def model_summary(model: TrackModel) -> dict:
-    """The few numbers that identify a build (for logs)."""
-    return {
-        "layout": model.layout_key,
-        "length_m": round(model.length_m, 1),
-        "n": model.n,
-        "turns": model.turns,
-        "basis": model.meta.get("basis", "dry"),
-        "corners": len(model.corners),
-        "built_from": model.meta.get("built_from"),
-    }
-
-
 __all__ = [
     "LapRecord",
     "Projection",

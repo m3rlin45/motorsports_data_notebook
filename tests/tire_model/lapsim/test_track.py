@@ -415,7 +415,6 @@ class TestWetBasis:
         assert len(wet.laps) == 36
         assert wet.model.length_m == pytest.approx(dry.model.length_m, rel=2e-3)
         assert np.median(wet.speed_median / dry.speed_median) == pytest.approx(1 / 1.1, rel=0.01)
-        assert trk.model_summary(wet.model)["basis"] == "wet"
 
     def test_gate_builds_and_compares_the_wet_track(self, root, tmp_path):
         from motorsports_data_notebook.tire_model.lapsim import gates

@@ -130,8 +130,6 @@ def _sim(root: Path, tracks: dict) -> pg.Sim:
         gears={},
         use_laps={},
         fed=cm.as_family(pg.fed_laps(index)),
-        sensor={},
-        tyres={},
     )
 
 
@@ -529,13 +527,14 @@ def test_a_folds_fit_reads_the_drift_threshold_without_its_sessions(
 
     seen: list[frozenset[str]] = []
 
-    def fit(root, ids, frame):  # type: ignore[no-untyped-def]
+    def fit(root, ids):  # type: ignore[no-untyped-def]
         seen.append(cl._HELD_OUT["ids"])
         return {}
 
     monkeypatch.setattr(va, "_fit_fold", fit)
-    pg.fold_model(Path("."), ["x", "y"], heat_frame=hf.SENSOR)
-    pg.fold_model(Path("."), ["x", "y"], heat_frame=hf.SENSOR, leaks=("cleaning",))
+    with hf.using(hf.SENSOR):
+        pg.fold_model(Path("."), ["x", "y"])
+        pg.fold_model(Path("."), ["x", "y"], leaks=("cleaning",))
     assert seen == [frozenset({"x", "y"}), frozenset()]
     assert cl._HELD_OUT["ids"] == frozenset()
 
@@ -653,7 +652,6 @@ def served_fold(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):  # type: ignor
         return pd.DataFrame({"session_id": ["x"], "lap_num": [2], "resid_bar": [0.01]})
 
     cell = SimpleNamespace(
-        factors={},
         source=lambda *a: SimpleNamespace(status=lambda typed: "ok"),
         use=lambda kind, raw, cond="dry": 0.9,
         out_uses=lambda kind, raw: {"dry": 0.5},
