@@ -42,6 +42,9 @@ tire-model = [
     "scipy>=1.13.0,<2.0.0",
     "threadpoolctl>=3.5.0,<4.0.0",
 ]
+cloud-etl = [
+    "google-cloud-bigquery>=3.38.0,<4.0.0",
+]
 
 [dependency-groups]
 dev = [
@@ -100,6 +103,7 @@ module = [
     "tkinterdnd2.*",
     "yaml.*",
     "duckdb.*",
+    "google.*",
     "respx.*",
     "scipy.*",
 ]
