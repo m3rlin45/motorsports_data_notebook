@@ -452,6 +452,17 @@ class TestBridgedStations:
         assert np.flatnonzero(got["left"]).tolist() == list(range(7, 17))
         assert not got["right"].any()
 
+    def test_a_gap_outside_the_lane_flags_no_station(self):
+        s = np.arange(0.0, 70.0)
+        # as project_closed gives it: held at the lane's ends, the far one a little short
+        ws = np.clip(np.arange(-12.5, 87.0), 0.0, 68.997)
+        gaps = [(2.0, 8.0), (79.0, 90.0), (92.0, 95.0)]  # before, across the end, past it
+        br = [sv.Bridge("left", *gaps[0], "test", 0.0), sv.Bridge("left", *gaps[2], "test", 0.0)]
+        br.append(sv.Bridge("right", *gaps[1], "test", 0.0))
+        got = sp.bridged_stations(br, ws, s, 1.0)
+        assert not got["left"].any()
+        assert np.flatnonzero(got["right"]).tolist() == [67, 68, 69]
+
 
 class TestWallAlong:
     def test_a_station_alone_is_no_pit_wall(self):

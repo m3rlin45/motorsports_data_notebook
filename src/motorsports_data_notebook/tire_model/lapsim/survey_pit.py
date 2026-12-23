@@ -622,11 +622,14 @@ def bridged_stations(
 ) -> dict[str, np.ndarray]:
     """Per side, which of the lane's stations ``s`` lie in a bridge. A bridge's bounds are in the
     walk's own arc length (``ds`` a station), whose zero is not the lane's; ``ws`` is the lane's
-    arc length at each of the walk's stations."""
+    arc length at each of the walk's stations. The walk runs on past the lane's ends, where ``ws``
+    stays at the end (up to a few mm short of it: chords, not arcs): those stations flag nothing.
+    """
     out = {"left": np.zeros(len(s), bool), "right": np.zeros(len(s), bool)}
     walk_s = np.arange(len(ws)) * ds
+    in_lane = (ws > s[0]) & (ws < s[-1] - 0.01)
     for b in bridges:
-        sl = (walk_s >= b.s_from_m - 1e-6) & (walk_s < b.s_to_m - 1e-6)
+        sl = in_lane & (walk_s >= b.s_from_m - 1e-6) & (walk_s < b.s_to_m - 1e-6)
         hit = np.unique(np.clip(np.searchsorted(s, ws[sl]), 0, len(s) - 1))
         out[b.side][hit] = True
     return out
