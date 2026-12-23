@@ -292,7 +292,6 @@ def survey_pit_lane(
         centre_on_join=True,
         join_pins=True,
         control_tol_m=CONTROL_TOL_M,
-        bridges_by_walk_s=True,
         join_bridged=True,
         join_shared=(True, False),
     )
