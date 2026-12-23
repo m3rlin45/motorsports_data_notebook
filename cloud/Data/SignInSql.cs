@@ -265,8 +265,13 @@ internal static class SignInSql
         "select count(*) as count from account.recovery where user_id = @User and created_at > @Since"
     );
 
+    // Every account's but the test accounts', whose links are held and not mailed (#977).
     internal static readonly Statement<Since, Counted> Recoveries = Statement<Since, Counted>.Of(
-        "select count(*) as count from account.recovery where created_at >= @From"
+        $"""
+        select count(*) as count from account.recovery r
+        where r.created_at >= @From
+            and not exists (select from account.user_account u where u.id = r.user_id and u.email like '%@{TestAddresses.Domain}')
+        """
     );
 
     internal static readonly Statement<AccountId, None> EndRecoveries = Statement<AccountId, None>.Of(
@@ -352,8 +357,13 @@ internal static class SignInSql
         "select count(*) as count from account.address_change where user_id = @User and created_at > @Since"
     );
 
+    // Every account's but the test accounts', as Recoveries counts them.
     internal static readonly Statement<Since, Counted> AddressChanges = Statement<Since, Counted>.Of(
-        "select count(*) as count from account.address_change where created_at >= @From"
+        $"""
+        select count(*) as count from account.address_change c
+        where c.created_at >= @From
+            and not exists (select from account.user_account u where u.id = c.user_id and u.email like '%@{TestAddresses.Domain}')
+        """
     );
 
     internal static readonly Statement<AccountId, None> EndAddressChanges = Statement<AccountId, None>.Of(
@@ -1037,6 +1047,10 @@ internal static class SignInSql
         "select is_test = @IsTest as is_taken from operator.team where id = @team"
     );
 
+    internal static readonly Statement<MailToHold, None> HoldMail = Statement<MailToHold, None>.Of(
+        "insert into operator.held_mail (id, kind, address, link) values (@Id, @Kind, @Address, @Link)"
+    );
+
     internal static readonly Statement<TeamAt, RegisteredTeamRow> TeamInRegistry = Statement<TeamAt, RegisteredTeamRow>.Of(
         "select name, status from operator.team where id = @team"
     );
@@ -1505,6 +1519,8 @@ internal sealed record PasskeyOf(Guid User, Guid Passkey);
 internal sealed record PasskeyListed(Guid Id, string? Label, DateTime CreatedAt, DateTime? LastUsedAt);
 
 internal sealed record TeamOfKind(Guid Team, bool IsTest);
+
+internal sealed record MailToHold(Guid Id, string Kind, string Address, string Link);
 
 internal sealed record RegisteredTeamRow(string Name, string Status);
 

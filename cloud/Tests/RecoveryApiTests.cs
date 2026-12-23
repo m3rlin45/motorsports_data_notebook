@@ -230,6 +230,8 @@ public sealed partial class RecoveryApiTests(TestCluster cluster)
         {
             ("an address no account has", "nobody@example.com", new RecordingMail(), true, "Warning: A recovery was asked for an address that no account has"),
             ("an account's address", World.OwnerAddress("alpha"), new RecordingMail(), true, "Information: Recovery "),
+            // Its link is held and not mailed (#977).
+            ("a test account's address", TestTeamTests.TestOwner, new RecordingMail(), true, "Information: Recovery "),
             ("an account at its cap", World.OwnerAddress("bravo"), new RecordingMail(), true, "Warning: A recovery was asked for an account that has been mailed 3 within 24 hours"),
             (
                 "the environment at its most, for an address's first link",
@@ -284,6 +286,9 @@ public sealed partial class RecoveryApiTests(TestCluster cluster)
             var bravo = await World.MakeTeamAsync(cluster, "bravo", Cancel);
             switch (what)
             {
+                case "a test account's address":
+                    await TestTeamTests.MakeTestTeamAsync(cluster);
+                    break;
                 case "an account at its cap":
                     await Plant(bravo.User, SignIn.Recovery.PerAddress);
                     break;

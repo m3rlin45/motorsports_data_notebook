@@ -301,6 +301,15 @@ The UTC daily quotas live in `cloud/SignIn/MailDay.cs`. Production has 40 recove
 including break-glass mail. Staging has 10 (five), two with notices and six. Both environments
 share Resend's 100-per-day and 3,000-per-month allowance. A refused send is not queued.
 
+On staging alone, mail to an address under `inferno.invalid` is held and never sent. The sign-in
+service writes an invitation's, a recovery's or an address change's link to `operator.held_mail`,
+with its kind, address and time, and cannot read it back. A message without a link is dropped.
+An operator reads the newest link for an address and a kind through the master tool's
+`/held-link` route, which no page uses. The link is in clear: it lives a day in the table, as the
+route refuses an older one and `guard.operator_forget()` deletes it, and seven days in the backups.
+Held mail does not count against staging's daily quotas. It does not exercise real delivery:
+Resend, its key and the messages' text are left out. Production has the table and never writes it.
+
 ### Sign-in, invitation and recovery contracts
 
 - The browser begins with a discoverable passkey ceremony. Active invitations are single

@@ -14,7 +14,7 @@ public sealed class TestTeamTests(TestCluster cluster)
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    private const string TestOwner = "owner@inferno.invalid";
+    internal const string TestOwner = "owner@inferno.invalid";
 
     private const string Reason = "The lap times of Sunday's race";
 
@@ -50,7 +50,7 @@ public sealed class TestTeamTests(TestCluster cluster)
     private Task<string> AsSignInAsync(string sql, params (string, object)[] parameters) => TryAsync(Roles.SignIn, sql, parameters);
 
     /// <summary>A test team, its owner enrolled by the service's own steps from an invitation under the domain.</summary>
-    private async Task<TeamOf> MakeTestTeamAsync()
+    internal static async Task<TeamOf> MakeTestTeamAsync(TestCluster cluster)
     {
         var (team, person, invitation, link, credential) = (Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7(), World.MadeUp(), RandomNumberGenerator.GetBytes(16));
         await World.AsSignInAsync(
@@ -103,7 +103,7 @@ public sealed class TestTeamTests(TestCluster cluster)
     private async Task<(TeamOf Alpha, TeamOf Tango)> BothAsync()
     {
         await World.DeployAsync(cluster, Cancel);
-        return (await World.MakeTeamAsync(cluster, "alpha", Cancel), await MakeTestTeamAsync());
+        return (await World.MakeTeamAsync(cluster, "alpha", Cancel), await MakeTestTeamAsync(cluster));
     }
 
     private async Task<Guid> AccountAsync(string address)
@@ -264,7 +264,7 @@ public sealed class TestTeamTests(TestCluster cluster)
                         100,
                         100
                     ),
-                    _ => Task.CompletedTask,
+                    _ => Task.FromResult<string?>(null),
                     Cancel
                 );
 

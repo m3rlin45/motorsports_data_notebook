@@ -159,6 +159,7 @@ public static partial class SignInApi
         var clock = app.Services.GetService<TimeProvider>() ?? TimeProvider.System;
         var passkeys = new Passkeys(deployment, logger);
         var signIn = new SignInDatabase(database);
+        var holding = MailHolding.For(deployment);
         var asks = new InHand(Asks.AtOnce);
         var begins = new BeginBucket(clock, Begins.PerSecond, Begins.Burst);
 
@@ -449,7 +450,7 @@ public static partial class SignInApi
         api.MapPost(
             AskRecoveryRoute,
             (HttpContext http, CancellationToken cancel) =>
-                InHandAsync(asks, AskKind.Recovery, logger, () => AskRecoveryAsync(http, signIn, mail, deployment, clock, logger, cancel))
+                InHandAsync(asks, AskKind.Recovery, logger, () => AskRecoveryAsync(http, signIn, mail, holding, deployment, clock, logger, cancel))
         );
 
         api.MapPost(
@@ -586,7 +587,7 @@ public static partial class SignInApi
         api.MapPost(
             AskAddressRoute,
             (HttpContext http, CancellationToken cancel) =>
-                InHandAsync(asks, AskKind.AddressChange, logger, () => AskAddressChangeAsync(http, signIn, mail, deployment, clock, logger, cancel))
+                InHandAsync(asks, AskKind.AddressChange, logger, () => AskAddressChangeAsync(http, signIn, mail, holding, deployment, clock, logger, cancel))
         );
 
         api.MapPost(
@@ -616,6 +617,17 @@ public static partial class SignInApi
                         link,
                         async changed =>
                         {
+                            // A notice has no link, so for a test address there is nothing to hold.
+                            if (holding?.Takes(changed.OldAddress) == true)
+                            {
+                                logger.LogInformation(
+                                    "The notice of change of address {Change} is to account {Account}'s old address, a test address: it is not sent.",
+                                    changed.Change,
+                                    changed.Account
+                                );
+                                return;
+                            }
+
                             // The notice is sent before the change commits: a notice that cannot
                             // be sent, or not within its budget, leaves the address as it was.
                             // From here the asker's going away cuts nothing (the transaction no
@@ -985,6 +997,17 @@ public static partial class SignInApi
                         ),
                         async made =>
                         {
+                            var link = new InvitationLink(made.Team, token);
+                            if (holding?.Takes(address) == true)
+                            {
+                                logger.LogInformation(
+                                    "Invitation {Invitation} of team {Team} is to a test address: it is not mailed.",
+                                    made.Invitation,
+                                    made.Team
+                                );
+                                return link.At(deployment.WebOrigin);
+                            }
+
                             // Before the commit: a message that cannot be sent, or not within its
                             // budget, leaves nothing. From here the asker's going away cuts nothing:
                             // the budget alone bounds the send, so that a message sent has its
@@ -996,7 +1019,7 @@ public static partial class SignInApi
                                 made.PersonName,
                                 made.InviterName,
                                 made.Role,
-                                new InvitationLink(made.Team, token)
+                                link
                             );
                             if (MemberInvitationMail.LeftOut(made.TeamName, made.PersonName, made.InviterName) is { Count: > 0 } leftOut)
                             {
@@ -1028,6 +1051,7 @@ public static partial class SignInApi
                                 (long)clock.GetElapsedTime(sent).TotalMilliseconds,
                                 id ?? "none"
                             );
+                            return null;
                         },
                         cancel
                     );
@@ -1629,6 +1653,7 @@ public static partial class SignInApi
         HttpContext http,
         SignInDatabase signIn,
         IMailSender mail,
+        MailHolding? holding,
         Deployment deployment,
         TimeProvider clock,
         ILogger logger,
@@ -1651,7 +1676,7 @@ public static partial class SignInApi
             read,
             clock,
             logger,
-            (progress, budget) => DoRecoveryAskAsync(signIn, mail, deployment, address, read, clock, logger, progress, budget),
+            (progress, budget) => DoRecoveryAskAsync(signIn, mail, holding, deployment, address, read, clock, logger, progress, budget),
             cancel
         );
     }
@@ -1659,6 +1684,7 @@ public static partial class SignInApi
     private static async Task DoRecoveryAskAsync(
         SignInDatabase signIn,
         IMailSender mail,
+        MailHolding? holding,
         Deployment deployment,
         string address,
         DateTimeOffset read,
@@ -1712,6 +1738,11 @@ public static partial class SignInApi
                         Recovery.Window.TotalHours
                     );
                     return;
+                // Held where it would be sent, after the recovery's commit, in a transaction of its own.
+                case RecoveryAsking.Made made when holding?.Takes(address) == true:
+                    await signIn.HoldMailAsync(HeldMail.Recovery, address, Recovery.Link(deployment.SignInOrigin, token.Text), budget);
+                    logger.LogInformation("Recovery {Recovery} is of a test account: its link is held and not mailed.", made.Recovery);
+                    return;
                 case RecoveryAsking.Made made:
                     progress.MoveTo(AskStep.Send);
                     var sent = clock.GetTimestamp();
@@ -1741,6 +1772,7 @@ public static partial class SignInApi
         HttpContext http,
         SignInDatabase signIn,
         IMailSender mail,
+        MailHolding? holding,
         Deployment deployment,
         TimeProvider clock,
         ILogger logger,
@@ -1780,7 +1812,7 @@ public static partial class SignInApi
             read,
             clock,
             logger,
-            (progress, budget) => DoAddressAskAsync(signIn, mail, deployment, pass, address, read, clock, logger, progress, budget),
+            (progress, budget) => DoAddressAskAsync(signIn, mail, holding, deployment, pass, address, read, clock, logger, progress, budget),
             cancel
         );
     }
@@ -1788,6 +1820,7 @@ public static partial class SignInApi
     private static async Task DoAddressAskAsync(
         SignInDatabase signIn,
         IMailSender mail,
+        MailHolding? holding,
         Deployment deployment,
         byte[] pass,
         string address,
@@ -1839,6 +1872,11 @@ public static partial class SignInApi
                         unavailable.Change,
                         unavailable.Account
                     );
+                    return;
+                // Held where it would be sent, after the change's commit, in a transaction of its own.
+                case AddressAsking.Made made when holding?.Takes(address) == true:
+                    await signIn.HoldMailAsync(HeldMail.AddressChange, address, AddressChange.Link(deployment.SignInOrigin, token.Text), budget);
+                    logger.LogInformation("Change of address {Change} of account {Account} is to a test address: its link is held and not mailed.", made.Change, made.Account);
                     return;
                 case AddressAsking.Made made:
                     progress.MoveTo(AskStep.Send);

@@ -18,9 +18,12 @@ internal static class SignInAcrossTeamsSql
         """
     );
 
+    // A test team's are left out, since they are held and not mailed (#977): by the team's flag, as an invitation
+    // accepted has no address.
     internal static readonly Statement<Since, Counted> Invitations = Statement<Since, Counted>.Of(
         """
-        select (select count(*) from team.invitation where created_at >= @From)
+        select (select count(*) from team.invitation i where i.created_at >= @From
+                and not exists (select from operator.team t where t.id = i.team_id and t.is_test))
             + (select count(*) from account.user_security_event where kind = 'told of a break-glass' and at >= @From) as count
         """
     );

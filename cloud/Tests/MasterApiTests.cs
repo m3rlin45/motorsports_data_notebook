@@ -148,8 +148,12 @@ public sealed class MasterApiTests(TestCluster cluster)
         Assert.Equal(pages, Routes(Deployment.Local, database));
 #endif
         Assert.Equal(
-            [.. pages.Concat(MasterApi.Routes.Select(route => ApiRoutes.PagesPrefix + route)).Order(StringComparer.Ordinal)],
+            [.. pages.Concat(MasterApi.Routes.Concat(MasterApi.StagingRoutes).Select(route => ApiRoutes.PagesPrefix + route)).Order(StringComparer.Ordinal)],
             Routes(Deployment.Staging, database)
+        );
+        Assert.Equal(
+            [.. pages.Concat(MasterApi.Routes.Select(route => ApiRoutes.PagesPrefix + route)).Order(StringComparer.Ordinal)],
+            Routes(Deployment.Production, database)
         );
     }
 
@@ -315,7 +319,7 @@ public sealed class MasterApiTests(TestCluster cluster)
     {
         await using var site = new MasterSite(cluster, signedIn: false);
 
-        foreach (var route in MasterApi.Routes)
+        foreach (var route in MasterApi.Routes.Concat(MasterApi.StagingRoutes))
         {
             var answer = await site.PostAsync(route, origin: origin, header: header);
             Assert.Equal((HttpStatusCode.Forbidden, Forbidden), Said(answer));

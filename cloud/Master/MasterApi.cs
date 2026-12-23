@@ -31,6 +31,7 @@ public static partial class MasterApi
     public const string BreakGlassEndRoute = "/actions/break-glass/end";
     public const string ActionApproveRoute = "/actions/approve";
     public const string ActionRunRoute = "/actions/run";
+    public const string HeldLinkRoute = "/held-link";
 
     public static IReadOnlyList<string> Routes { get; } =
         [
@@ -46,6 +47,9 @@ public static partial class MasterApi
             ActionApproveRoute,
             ActionRunRoute,
         ];
+
+    /// <summary>Mapped on staging alone.</summary>
+    public static IReadOnlyList<string> StagingRoutes { get; } = [HeldLinkRoute];
 
     internal static void MapMasterApi(this WebApplication app, Deployment deployment, MainDatabase database)
     {
@@ -141,6 +145,10 @@ public static partial class MasterApi
         );
 
         MapActions(api, logger, master, job);
+        if (deployment == Deployment.Staging)
+        {
+            MapHeldLink(api, logger, master);
+        }
     }
 
     private static IapCaller CallerOf(HttpContext http) =>

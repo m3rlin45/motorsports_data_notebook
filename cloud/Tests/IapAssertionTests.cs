@@ -269,7 +269,7 @@ public sealed class IapAssertionSiteTests(TestCluster cluster)
         Assert.Equal(HttpStatusCode.OK, (await AskAsync(site, HttpMethod.Get, "/health", pipeline)).Status);
         Assert.Equal(HttpStatusCode.OK, (await AskAsync(site, HttpMethod.Get, "/version", pipeline)).Status);
         Assert.Equal(HttpStatusCode.Forbidden, (await AskAsync(site, HttpMethod.Get, "/", pipeline)).Status);
-        foreach (var route in MasterApi.Routes)
+        foreach (var route in MasterApi.Routes.Concat(MasterApi.StagingRoutes))
         {
             Assert.Equal(HttpStatusCode.Forbidden, (await AskAsync(site, HttpMethod.Post, ApiRoutes.PagesPrefix + route, pipeline)).Status);
         }

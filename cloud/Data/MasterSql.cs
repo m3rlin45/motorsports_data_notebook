@@ -53,6 +53,16 @@ internal static class MasterSql
         "select id, name from operator.support_person where removed_at is null order by name, id"
     );
 
+    // The newest link held for a test address (#977), refused here once a day old: the job runner that deletes it is hourly.
+    internal static readonly Statement<HeldMailOf, HeldLink> NewestHeldLink = Statement<HeldMailOf, HeldLink>.Of(
+        """
+        select link from operator.held_mail
+        where address = @Address and kind = @Kind and now() - created_at < interval '1 day'
+        order by created_at desc, id desc
+        limit 1
+        """
+    );
+
     internal static readonly Statement<NewAction, None> AskAction = Statement<NewAction, None>.Of(
         """
         insert into operator.operator_action
@@ -132,6 +142,10 @@ internal sealed record SessionRow(Guid Id, Guid OperatorId, string Name);
 internal sealed record SupportPersonOnList(Guid Person);
 
 internal sealed record ListedName(string Name);
+
+internal sealed record HeldMailOf(string Address, string Kind);
+
+internal sealed record HeldLink(string Link);
 
 internal sealed record NewAction(
     Guid Id,

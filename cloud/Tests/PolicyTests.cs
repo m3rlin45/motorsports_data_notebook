@@ -18,8 +18,8 @@ public sealed class PolicyTests(TestCluster cluster)
     private const string PoliciesChanged = "The policy script has changed since the last run: the migrate step applies it.";
     private const string PutBack = "The grants and policies were not as the last run left them, and the policy script has not changed: ";
     private const string DisableTeamRowSecurity = "alter table team.person disable row level security";
-    private const string CurrentVersionReached = "The database is at version 18.";
-    private const string CurrentVersionUnchanged = "The database is at version 18, as the files are.";
+    private const string CurrentVersionReached = "The database is at version 19.";
+    private const string CurrentVersionUnchanged = "The database is at version 19, as the files are.";
     private const string ApplyingSessionViews = "Applying 0013_session_views.";
     private const string ApplyingOperatorIap = "Applying 0014_operator_iap.";
     private const string ApplyingRawUploads = "Applying 0015_raw_uploads.";
@@ -27,6 +27,7 @@ public sealed class PolicyTests(TestCluster cluster)
 
     private const string ApplyingFileLifecycle = "Applying 0017_raw_file_lifecycle.";
     private const string ApplyingTestTeam = "Applying 0018_test_team.";
+    private const string ApplyingHeldMail = "Applying 0019_held_mail.";
 
     private static readonly string[] UploadTables = ["device", "device_upload", "raw_file", "raw_purge"];
     private static readonly string[] RawPoliciesTaken =
@@ -307,6 +308,16 @@ public sealed class PolicyTests(TestCluster cluster)
                 ? $"{grant.Item1} may {grant.Item2[..open]} the column {grant.Item2[(open + 2)..^1]} on operator.{grant.Item3}: grant {grant.Item2} on operator.{grant.Item3} to {grant.Item1}"
                 : $"{grant.Item1} may {grant.Item2} on operator.{grant.Item3}: grant {grant.Item2} on operator.{grant.Item3} to {grant.Item1}"
         ),
+    ];
+
+    private static readonly string[] HeldMailGrantsTaken =
+    [
+        .. new[] { "id", "kind", "address", "link" }.Select(column =>
+            $"signin_role may insert the column {column} on operator.held_mail: grant insert ({column}) on operator.held_mail to signin_role"
+        ),
+        "master_role may select on operator.held_mail: grant select on operator.held_mail to master_role",
+        "guard_owner may select the column created_at on operator.held_mail: grant select (created_at) on operator.held_mail to guard_owner",
+        "guard_owner may delete on operator.held_mail: grant delete on operator.held_mail to guard_owner",
     ];
 
     private static string OperatorAccountsAside(string rows) =>
@@ -1114,6 +1125,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingDevices,
                 ApplyingFileLifecycle,
                 ApplyingTestTeam,
+                ApplyingHeldMail,
                 .. RawPoliciesTaken,
                 "team.invitation has the policy system_read, as written: create policy system_read on team.invitation for select to system_role "
                     + "using (accepted_at is null and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours')",
@@ -1144,6 +1156,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 RawSupportGrantTaken,
                 "system_role may select the column revoked_at on team.invitation: grant select (revoked_at) on team.invitation to system_role",
                 .. OperatorAccountsTaken[2..],
+                .. HeldMailGrantsTaken,
                 .. DeviceStatsTaken,
                 .. new[] { ("invitation", "invited_by"), ("invitation", "revoked_at"), ("invitation", "scoped"), ("invitation", "guardian_consent_at"),
                     ("membership", "guardian_consent_at"), ("membership", "guardian_consent_by"), ("person", "support_person_id") }.Select(column =>
@@ -1152,7 +1165,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. RawStatsTaken,
                 $"team.raw_purge has the trigger raw_forget, as written: {Trigger.All.Single(trigger => trigger.Name == "raw_forget").Create}",
                 .. TestTeamTriggersGiven,
-                "The policy script made 204 change(s).",
+                "The policy script made 213 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -1291,7 +1304,7 @@ public sealed class PolicyTests(TestCluster cluster)
         var lines = await Migrate(MigrationFile.Shipped());
 
         Assert.Equal([.. BirthDateAndCountryTakenBack, .. TheSupportListTaken], lines);
-        Assert.Equal(rows, OperatorAccountsAside(await EveryRowAsync(look, "operator.support_person", "team.raw_file", "team.device", "team.device_upload", "team.raw_purge", "operator.raw_scan")));
+        Assert.Equal(rows, OperatorAccountsAside(await EveryRowAsync(look, "operator.support_person", "team.raw_file", "team.device", "team.device_upload", "team.raw_purge", "operator.raw_scan", "operator.held_mail")));
         Assert.Equal(
             "0 on the list, 0 people of one",
             await look.ScalarAsync<string>(
@@ -1328,6 +1341,7 @@ public sealed class PolicyTests(TestCluster cluster)
         ApplyingDevices,
         ApplyingFileLifecycle,
         ApplyingTestTeam,
+        ApplyingHeldMail,
         .. RawPoliciesTaken,
         RawPurgeReadTaken,
         .. RawTeamGrantsTaken,
@@ -1343,12 +1357,13 @@ public sealed class PolicyTests(TestCluster cluster)
         RawPurgeSupportTaken,
         RawSupportGrantTaken,
         .. OperatorAccountsTaken[2..],
+        .. HeldMailGrantsTaken,
         .. DeviceStatsTaken,
         "no statistics are gathered on a column of a team table: alter table team.person alter column support_person_id set statistics 0",
         .. RawStatsTaken,
                 $"team.raw_purge has the trigger raw_forget, as written: {Trigger.All.Single(trigger => trigger.Name == "raw_forget").Create}",
                 .. TestTeamTriggersGiven,
-        "The policy script made 178 change(s).",
+        "The policy script made 186 change(s).",
         "The catalog test passed.",
         CurrentVersionReached,
     ];
@@ -1991,6 +2006,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingDevices,
                 ApplyingFileLifecycle,
                 ApplyingTestTeam,
+                ApplyingHeldMail,
                 .. RawPoliciesTaken,
                 RawPurgeReadTaken,
                 .. RawTeamGrantsTaken,
@@ -2001,11 +2017,12 @@ public sealed class PolicyTests(TestCluster cluster)
                 RawPurgeSupportTaken,
                 RawSupportGrantTaken,
                 .. OperatorAccountsTaken[2..].Where(line => line != MasterReadsSupportList),
+                .. HeldMailGrantsTaken,
                 .. DeviceStatsTaken,
                 .. RawStatsTaken,
                 $"team.raw_purge has the trigger raw_forget, as written: {Trigger.All.Single(trigger => trigger.Name == "raw_forget").Create}",
                 .. TestTeamTriggersGiven,
-                "The policy script made 181 change(s).",
+                "The policy script made 190 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -2083,6 +2100,8 @@ public sealed class PolicyTests(TestCluster cluster)
         drop function team.invitation_test_address() cascade;
         drop function team.membership_test_account() cascade;
         drop function account.user_account_test_address() cascade;
+        drop table operator.held_mail;
+        drop function operator.held_mail_test_address();
         alter table operator.team drop column deleted_at, drop column purge_after, drop column deleted_by, drop column is_test;
         revoke update (status) on operator.team from {Roles.SignIn};
         """;
@@ -2119,14 +2138,14 @@ public sealed class PolicyTests(TestCluster cluster)
             .. new[] { "team_status_moves", "team_mark_audit" }.Select(name =>
                 $"the function operator.{name} is as written: {Function.All.Single(function => function.Name == name).Create}"
             ),
-            .. new[] { "team.invitation_test_address", "team.membership_test_account", "account.user_account_test_address" }.Select(name =>
+            .. new[] { "team.invitation_test_address", "team.membership_test_account", "account.user_account_test_address", "operator.held_mail_test_address" }.Select(name =>
                 $"the function {name} is as written: {Function.All.Single(function => $"{function.Schema}.{function.Name}" == name).Create}"
             ),
         ];
 
     private static string[] TestTeamTriggersGiven =>
         [
-            .. new[] { "team.membership_test_account", "team.invitation_test_address", "account.user_account_test_address" }.Select(name =>
+            .. new[] { "team.membership_test_account", "team.invitation_test_address", "account.user_account_test_address", "operator.held_mail_test_address" }.Select(name =>
             {
                 var trigger = Trigger.All.Single(trigger => $"{trigger.Schema}.{trigger.Name}" == name);
                 return $"{trigger.Schema}.{trigger.Table} has the trigger {trigger.Name}, as written: {trigger.Create}";
@@ -2201,6 +2220,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingDevices,
                 ApplyingFileLifecycle,
                 ApplyingTestTeam,
+                ApplyingHeldMail,
                 .. RawPoliciesTaken,
                 RawPurgeReadTaken,
                 .. RawTeamGrantsTaken,
@@ -2210,11 +2230,12 @@ public sealed class PolicyTests(TestCluster cluster)
                 RawPurgeSupportTaken,
                 RawSupportGrantTaken,
                 .. OperatorAccountsTaken[2..].Where(line => line != MasterReadsSupportList),
+                .. HeldMailGrantsTaken,
                 .. DeviceStatsTaken,
                 .. RawStatsTaken,
                 $"team.raw_purge has the trigger raw_forget, as written: {Trigger.All.Single(trigger => trigger.Name == "raw_forget").Create}",
                 .. TestTeamTriggersGiven,
-                "The policy script made 180 change(s).",
+                "The policy script made 189 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],

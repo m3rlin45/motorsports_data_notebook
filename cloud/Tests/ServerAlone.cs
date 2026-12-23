@@ -41,6 +41,11 @@ internal sealed record OperatorSide(
 
     /// <summary>The address of that team's owner, and of the account the started action puts on the support list.</summary>
     public string Address => $"{Name.Replace(' ', '-')}@operators.example";
+
+    /// <summary>A test address, with a link held for it.</summary>
+    public string HeldAddress => $"{Name.Replace(' ', '-')}@inferno.invalid";
+
+    public string HeldLink => $"the link of {Name}";
 }
 
 // One side of the planted world (`TwoTeams`): a team, its owner's account with what a way in rests on, and an
@@ -364,6 +369,7 @@ internal sealed record TwoTeams(
                     @when - interval '3 minutes', @when - interval '2 minutes', @confirmationHash, 'planted execution', @when - interval '1 minute');
                 insert into operator.operator_action_address (action_id, email, owner_name)
                 values (@action, @address, 'Owner of the team'), (@running, @address, null);
+                insert into operator.held_mail (kind, address, link) values ('recovery', @heldAddress, @heldLink);
                 """,
                 cancel,
                 ("account", side.Account),
@@ -378,6 +384,8 @@ internal sealed record TwoTeams(
                 ("running", side.Running),
                 ("teamName", side.TeamName),
                 ("address", side.Address),
+                ("heldAddress", side.HeldAddress),
+                ("heldLink", side.HeldLink),
                 ("supportPerson", SupportPerson),
                 ("later", Later),
                 // The first operator's approval the older: the command takes it first.

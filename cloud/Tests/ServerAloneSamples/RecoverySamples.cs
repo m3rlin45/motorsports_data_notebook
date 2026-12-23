@@ -15,6 +15,7 @@ internal sealed class RecoverySamples : SampleFile
             Reads(SignInSql.Recoveries, new Since(new DateTimeOffset(world.DayBefore)), new Counted(2)),
             Writes(SignInSql.EndRecoveries, new AccountId(a.Owner), 1),
             Writes(SignInSql.MakeRecovery, new NewRecovery(Guid.CreateVersion7(), a.Owner, World.MadeUp(), later), 1),
+            Writes(SignInSql.HoldMail, new MailToHold(Guid.CreateVersion7(), HeldMail.Recovery, "owner@inferno.invalid", "a link"), 1),
             Reads(SignInSql.RecoveryToUse, new RecoveryAt(a.RecoveryHash), new UsableRecovery(a.Recovery, a.Owner, a.OwnerAddress)),
             Writes(SignInSql.BeginRecovery, new NewRecoveryCeremony(Guid.CreateVersion7(), "{}", a.Recovery, later), 1),
             Reads(SignInSql.SpendRecoveryCeremony, new CeremonyId(a.RecoveryCeremony), new SpentRecoveryCeremony("recovery of alpha", a.Recovery)),
