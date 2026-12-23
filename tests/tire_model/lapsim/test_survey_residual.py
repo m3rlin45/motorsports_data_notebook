@@ -8,7 +8,7 @@ import pytest
 
 from motorsports_data_notebook.tire_model.lapsim import survey_path as spth
 from motorsports_data_notebook.tire_model.lapsim import survey_residual as sr
-from .test_survey_path import PIT, TABLE, ring, straight
+from .test_survey_path import PIT, TABLE, place, ring, straight
 
 HALF = 7.0
 
@@ -30,14 +30,14 @@ def surface_points(track, *, s0, density=30.0, seed=3):
     n = int(density * track.length_m * 2 * HALF)
     s = np.sort(rng.uniform(0.0, track.length_m, n))
     d = rng.uniform(-HALF, HALF, n)
-    p = track.path(s, d, d1=0.0, d2=0.0)
+    x, y, plane = place(track, s, d)
     truth = crown(d) + dip(s, d, s0, track.length_m if track.closed else 0.0)
     left = d > -3.0
     right = d < 3.0
     both = left & right
     src = np.where(both, rng.integers(1, 3, n), np.where(left, 1, 2))
-    z = p.z + truth + np.where(src == 1, 0.015, -0.015) + rng.normal(0.0, 0.005, n)
-    pts = sr.GroundPoints(p.x, p.y, z, src.astype(int), np.zeros(n, int))
+    z = plane + truth + np.where(src == 1, 0.015, -0.015) + rng.normal(0.0, 0.005, n)
+    pts = sr.GroundPoints(x, y, z, src.astype(int), np.zeros(n, int))
     return pts, s, d, truth
 
 
@@ -173,7 +173,6 @@ class TestReader:
 class TestLayering:
     def test_tables_stand_alone(self, tmp_path):
         # the base geometry does not need the grid: a table with none beside it loads
-        # and every path is the plane
         t = tmp_path / TABLE.name
         shutil.copy(TABLE, t)
         assert not sr.residual_path(t).exists()
@@ -181,25 +180,13 @@ class TestLayering:
         assert tr.residuals is None and not tr.has_residuals
         s = np.linspace(100.0, 200.0, 51)
         assert np.isnan(tr.residual(s, 0.0)).all()
-        plane = tr.path(s, 1.0)
-        res = tr.path(s, 1.0, surface="residual")
-        assert np.array_equal(plane.z, res.z) and plane.residual is None
-        assert np.isnan(res.residual).all()
 
-    def test_plane_is_the_default(self):
+    def test_the_grid_is_read_unless_told_not_to(self):
         with_grid = spth.SurveyTrack.load()
         without = spth.SurveyTrack.load(residuals=False)
         assert with_grid.has_residuals and not without.has_residuals
         s = np.linspace(10.0, 4000.0, 400)
-        d = 3.0 * np.sin(s / 50.0)
-        a, b = with_grid.path(s, d), without.path(s, d)
-        for k in ("x", "y", "z", "kappa", "bank", "grade"):
-            assert np.array_equal(getattr(a, k), getattr(b, k))
-        r = with_grid.path(s, d, surface="residual")
-        assert np.allclose(r.z, a.z + np.nan_to_num(r.residual), atol=1e-12)
-        assert np.isfinite(r.residual).mean() > 0.95
-        with pytest.raises(ValueError):
-            with_grid.path(s, d, surface="mesh")
+        assert np.isfinite(with_grid.residual(s, 3.0 * np.sin(s / 50.0))).mean() > 0.95
 
 
 class TestCommitted:

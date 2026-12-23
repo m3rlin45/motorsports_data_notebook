@@ -27,6 +27,7 @@ STINT_MAX = 0.003
 PHASE_MAX = 0.02
 PHASE_S = 0.5
 SMOOTH_HALF_S = 0.25
+TYRES_HEAT = tuple(f"t_{c}" for c in CORNERS)
 
 
 def production_lap_heat(root: Path) -> pd.DataFrame:
@@ -178,67 +179,18 @@ def simulated_smoothing(
     return pd.DataFrame(rows)
 
 
-def _tyres_frame_laps(  # type: ignore[no-untyped-def]
-    root: Path,
-    laps: pd.DataFrame,
-    cars: Iterable[str] | None = None,
-    *,
-    tracks_dir: Path | None = None,
-    cache_dir: Path | None = None,
-):
-    index = geo.clean_lap_index(root, cache_dir=cache_dir)
-    spans = index.set_index(["session_id", "lap_num"])[["t_start_s", "t_end_s", "layout_id"]]
-    known = None if cars is None else set(cars)
-    tracks: dict[str, object] = {}
-    for sid, grp in laps.groupby("session_id", sort=True):
-        car = str(grp["car"].iloc[0])
-        keys = [(sid, int(n)) for n in grp["lap_num"] if (sid, int(n)) in spans.index]
-        if not keys or (known is not None and car not in known):
-            continue
-        own = spans.loc[keys].reset_index()
-        own = own[np.isfinite(own["t_start_s"]) & np.isfinite(own["t_end_s"])]
-        if own.empty:
-            continue
-        layout = str(own["layout_id"].iloc[0])
-        if layout not in tracks:
-            try:
-                tracks[layout] = smp.load_track(
-                    root, layout, tracks_dir=tracks_dir, cache_dir=cache_dir
-                )
-            except (ValueError, FileNotFoundError, KeyError):
-                tracks[layout] = None
-        track = tracks[layout]
-        sig = smp.session_signals(root, str(sid), layout) if track is not None else None
-        if sig is None or track is None:
-            continue
-        s, grade, _ = smp.track_position(sig, track, own)  # type: ignore[arg-type]
-        lat = smp.in_tyres_frame(sig, track, s)  # type: ignore[arg-type]
-        along = sig.long_g + np.nan_to_num(grade)
-        t, v = sig.geom.t, np.nan_to_num(sig.geom.speed, nan=0.0)
-        for n, a, b in zip(own["lap_num"], own["t_start_s"], own["t_end_s"]):
-            i0, i1 = np.searchsorted(t, [a, b])
-            yield sid, car, int(n), t[i0:i1], v[i0:i1], lat[i0:i1], along[i0:i1], a, b
-
-
 def tyres_frame_lap_heat(
-    root: Path,
-    laps: pd.DataFrame,
-    shares: dict[str, ShareParams],
-    *,
-    tracks_dir: Path | None = None,
-    cache_dir: Path | None = None,
+    root: Path, laps: pd.DataFrame, shares: dict[str, ShareParams]
 ) -> pd.DataFrame:
-    from .heat import series_heat
+    """Each lap's heat on the series the tire model reads in the tires' frame."""
+    from ..heat_frame import TYRES, using
 
     rows: list[dict] = []
-    for sid, car, n, t, v, lat, along, a, b in _tyres_frame_laps(
-        root, laps, shares, tracks_dir=tracks_dir, cache_dir=cache_dir
-    ):
-        q = series_heat(t, v, lat, along, shares[car], a, b)
-        rows.append(
-            {"session_id": sid, "lap_num": n, **{f"t_{c}": q[k] for k, c in enumerate(CORNERS)}}
-        )
-    return pd.DataFrame(rows, columns=["session_id", "lap_num"] + [f"t_{c}" for c in CORNERS])
+    with using(TYRES):
+        for sid, car, n, _, _, t, v, lat, lng, _, _, a, b in _sensor_laps(root, laps, shares):
+            q = lap_heat(bin_1s(t, v, lat, lng, a, b), shares[car])
+            rows.append({"session_id": sid, "lap_num": n, **dict(zip(TYRES_HEAT, q))})
+    return pd.DataFrame(rows, columns=["session_id", "lap_num", *TYRES_HEAT])
 
 
 def frame_factor(both: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -442,7 +394,7 @@ def check_heat_chain(
         )
     )
 
-    in_frame = tyres_frame_lap_heat(root, own, shares, tracks_dir=tracks_dir, cache_dir=cache_dir)
+    in_frame = tyres_frame_lap_heat(root, own, shares)
     if len(in_frame):
         index = geo.clean_lap_index(root, cache_dir=cache_dir)
         where = index[["session_id", "lap_num", "layout_id"]].drop_duplicates()

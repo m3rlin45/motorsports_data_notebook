@@ -188,7 +188,7 @@ class TestCheckTrackTruth:
         return tmp_path / "data"
 
     def test_gate_on_a_sound_track(self, inertial_root, tmp_path):
-        report = gates.check_track_truth(
+        report = gates.check_driven_line(
             inertial_root, tracks_dir=tmp_path / "tracks", layouts=(LAYOUT_ID,)
         )
         items = {i.name: i for i in report.items}
@@ -201,7 +201,7 @@ class TestCheckTrackTruth:
         assert items["Grade between cars"].passed is None  # one car
         assert report.passed
         assert (tmp_path / "tracks" / f"{LAYOUT_ID}.json").exists()
-        assert gates.write_report(report, tmp_path / "reports").name == "B2_track_truth.md"
+        assert gates.write_report(report, tmp_path / "reports").name == "B2_driven_line.md"
 
     def test_corner_apexes_and_lap_curvature(self):
         ds = 2.0

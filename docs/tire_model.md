@@ -539,7 +539,7 @@ The historical path-length failure concentrated at Motegi. Position
 wanders through the underpasses near 1,750–2,000 and 4,000–4,250 m.
 Use integrated speed there and check curvature against inertial data.
 
-#### B2. Track profile — `check-track-truth`
+#### B2. Track profile — `check-driven-line`
 
 `track.py` projects within 80 m of the expected position along the
 line to avoid jumping branches at Suzuka. Start with an open fastest

@@ -1,12 +1,9 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 import numpy as np
 import pyarrow as pa
-import pytest
 
-from motorsports_data_notebook.tire_model.lapsim import bank as bankmod
+from motorsports_data_notebook.tire_model.lapsim import circuit as circ
 from motorsports_data_notebook.tire_model.lapsim import geometry as geo
 from motorsports_data_notebook.tire_model.lapsim import track as trk
 from motorsports_data_notebook.tire_model.lapsim import tyres_frame as tf
@@ -84,7 +81,7 @@ class TestSessionSeries:
         t = np.arange(0.0, 20.0, 0.04)
         series = tf.session_series(_geometry(t), _track())
         inner = slice(25, -25)
-        expect = bankmod.to_tyres_frame(V * V / R / G, BANK)
+        expect = circ.tire_lateral_g(V * V / R / G, BANK)
         assert series.on_line[inner].all()
         assert np.allclose(series.lat_g[inner], expect, rtol=1e-3)
         assert np.allclose(series.long_g[inner], GRADE, atol=1e-6)
@@ -111,7 +108,7 @@ class TestSessionSeries:
         geom.course[:100] = np.nan  # the course is undefined at a standstill
         geom.discard[300] = True
         series = tf.session_series(geom, _track())
-        assert np.allclose(series.lat_g[:90], bankmod.to_tyres_frame(0.0, BANK))
+        assert np.allclose(series.lat_g[:90], circ.tire_lateral_g(0.0, BANK))
         assert np.allclose(series.long_g[:90], GRADE)
         assert np.isnan(series.lat_g[300]) and np.isnan(series.long_g[300])
 
@@ -166,12 +163,9 @@ class TestOnClock:
 
 
 class TestTyresKinematics:
-    def test_the_kinematics_clock_with_the_tyres_frame_series(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_the_kinematics_clock_with_the_tyres_frame_series(self) -> None:
         t_gps = np.arange(0.0, 20.0, 0.04)
         geom = _geometry(t_gps)
-        monkeypatch.setattr(geo, "load_session_geometry", lambda root, sid, lay: geom)
         t = np.arange(1.0, 25.0, 0.01)  # an IMU clock, running past the GPS's end
         speed = np.full(len(t), V)
         speed[t > 22.0] = 0.0  # standing in the pit after the GPS stopped
@@ -186,14 +180,14 @@ class TestTyresKinematics:
                 "long_source": ["imu"] * len(t),
             }
         )
-        out = tf.tyres_kinematics(Path("."), "s", kin, "circle", _track())
+        out = tf.laid_kinematics(geom, kin, _track())
         assert out is not None
         assert out.schema.names[: len(kin.schema.names)] == kin.schema.names
         lat = np.asarray(out.column("lat_g").to_numpy(zero_copy_only=False), float)
         src = np.asarray(out.column("lat_source").to_numpy(zero_copy_only=False)).astype(str)
         on = np.asarray(out.column("on_line").to_numpy(zero_copy_only=False), bool)
         inside = t < 19.0
-        assert np.allclose(lat[inside], bankmod.to_tyres_frame(V * V / R / G, BANK), rtol=1e-3)
+        assert np.allclose(lat[inside], circ.tire_lateral_g(V * V / R / G, BANK), rtol=1e-3)
         assert (src[inside] == tf.TYRES).all() and on[inside].all()
         # the sensor verdict stays beside, as a label only
         kind = np.asarray(out.column("sensor_source").to_numpy(zero_copy_only=False)).astype(str)
@@ -207,7 +201,6 @@ class TestTyresKinematics:
         assert (src[standing] == tf.TYRES).all() and (lat[standing] == 0.0).all()
         assert not on[standing].any()
 
-    def test_no_geometry_is_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(geo, "load_session_geometry", lambda root, sid, lay: None)
+    def test_no_geometry_is_none(self) -> None:
         kin = pa.table({"t_session_s": [0.0], "speed_ms": [0.0]})
-        assert tf.tyres_kinematics(Path("."), "s", kin, "circle", None) is None
+        assert tf.laid_kinematics(None, kin, None) is None

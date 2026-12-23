@@ -201,7 +201,7 @@ the cost per raw car of pooling.
   depend on it). A change to the lap simulation or to the scoring does
   not refit.
 - When changing a track or car model, run the lap simulation's gates
-  (`check-track-truth` for tracks, `check-car-fit` and
+  (`check-driven-line` for tracks, `check-car-fit` and
   `check-car-holdout` for cars), then `just tire-sim-compare`.
   Run `check-track-holdout` before `check-car-holdout` to save the
   tracks built from other cars' laps for the E2 heat comparison (#590).
