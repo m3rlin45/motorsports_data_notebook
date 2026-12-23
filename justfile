@@ -252,8 +252,10 @@ cloud-test: cloud-build
 cloud-snapshot:
     #!/usr/bin/env bash
     set -euo pipefail
+    run="$(mktemp -d /tmp/cloud-snapshot.XXXXXX)"
+    export INFERNO_TEST_POSTGRES_DATA="$run/postgres"
+    trap 'cloud/Tests/postgres.sh stop; rm -rf "$run"' EXIT
     INFERNO_TEST_POSTGRES="$(cloud/Tests/postgres.sh start)"
-    trap 'cloud/Tests/postgres.sh stop' EXIT
     export INFERNO_TEST_POSTGRES
     (cd cloud && INFERNO_WRITE_SNAPSHOT=1 dotnet run --project Tests -- -class InfernoCloud.Tests.SnapshotTests)
 
@@ -299,7 +301,7 @@ cloud-run:
     set -euo pipefail
     cd cloud
     if [ -z "${DATABASE_HOST:-}" ]; then
-        export DATABASE_HOST=127.0.0.1 DATABASE_PORT="${INFERNO_TEST_POSTGRES_PORT:-54518}" \
+        export DATABASE_HOST=127.0.0.1 DATABASE_PORT="${INFERNO_TEST_POSTGRES_PORT:-24518}" \
             DATABASE_NAME=inferno_test DATABASE_USER=server@example.iam
     fi
     INFERNO_ENVIRONMENT=local INFERNO_RAW_BUCKET=inferno-racing-staging-raw INFERNO_PAGES="$PWD/web" PORT=8080 \
@@ -339,7 +341,7 @@ cloud-local-make-team TEAM OWNER ADDRESS *TEST:
     cd cloud
     # The defaults are the throwaway server's (cloud/Tests/postgres.sh), as cloud-run-signin deploys it.
     INFERNO_ENVIRONMENT=local DATABASE_HOST="${DATABASE_HOST:-127.0.0.1}" \
-        DATABASE_PORT="${DATABASE_PORT:-${INFERNO_TEST_POSTGRES_PORT:-54518}}" \
+        DATABASE_PORT="${DATABASE_PORT:-${INFERNO_TEST_POSTGRES_PORT:-24518}}" \
         DATABASE_NAME="${DATABASE_NAME:-inferno_test}" DATABASE_USER="${DATABASE_USER:-signin@example.iam}" \
         dotnet run --project SignIn/InfernoCloud.SignIn.csproj -- make-team {{quote(TEAM)}} {{quote(OWNER)}} {{quote(ADDRESS)}} {{TEST}}
 
