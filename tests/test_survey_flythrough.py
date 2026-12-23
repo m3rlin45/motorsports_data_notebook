@@ -186,7 +186,9 @@ class TestPitLaneAcrossTheLapLine:
 
 
 class TestWhatTheTablesDecide:
-    @pytest.mark.parametrize("layout", ["suzuka_full", "motegi_full", "tsukuba_2000", "sodegaura"])
+    @pytest.mark.parametrize(
+        "layout", ["suzuka_full", "motegi_full", "tsukuba_2000", "sodegaura", "autopolis"]
+    )
     def test_photo_kerbs_use_banked_road_plane_and_no_nominal_paint_surface(
         self, layout: str
     ) -> None:
@@ -247,6 +249,32 @@ class TestWhatTheTablesDecide:
             "pit",
             "closing",
         ]
+
+    def test_autopolis_left_blend_and_right_wall(self) -> None:
+        fly.setup("autopolis", rasters=False)
+        state = fly.S
+        assert state.approximate_gate and not state.show_paint_surface
+        assert state.pit is not None
+        assert state.imagery.photo == "GSI May 2021 aerial imagery"
+        assert "2016 LiDAR" in state.imagery.ground
+
+        t = state.t.copy()
+        rows = slice(50, 80)
+        t["right_blend_m"] = np.full(len(t["s_m"]), np.nan)
+        t["left_blend_m"] = np.full(len(t["s_m"]), np.nan)
+        t["left_blend_m"][rows] = t["left_m"][rows] - 1.5
+        state.traits = fly.table_traits(t, state.p)
+        _, quads, colours, _, _ = fly.build_scene(t, state.p, state.circuit.sf_s_m, True)
+        merge = quads[np.all(colours == fly.C_MERGE, axis=1)]
+        assert len(merge) == 29
+        np.testing.assert_allclose(merge[:, 0], fly.offset_points(t, t["left_blend_m"])[50:79])
+        np.testing.assert_allclose(merge[:, 3], fly.offset_points(t, t["left_m"])[50:79])
+
+        p = state.p.copy()
+        p["right_wall"] = np.ones(len(p["s_m"]))
+        k = int(np.flatnonzero(p["right_join"])[0])
+        assert ("JOIN (edge = track's)", True) in fly.flags_of(p, k, True)
+        assert ("PIT WALL right", True) in fly.flags_of(p, k, True)
 
     def test_motegi_flags_both_underpasses_in_a_clockwise_lap(self) -> None:
         fly.setup("motegi_full", rasters=False)

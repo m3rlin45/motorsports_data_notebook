@@ -20,6 +20,7 @@ from ...track_outline import encode_path
 from . import survey as sv
 from .gates import GateItem, GateReport
 from .survey_map import (
+    AUTOPOLIS,
     CROSSING_HALF_M,
     FUJI,
     GSI_KERB_NOTE,
@@ -34,6 +35,7 @@ from .survey_map import (
     circuit,
     crossing_stations,
     default_table_path,
+    pit_join_side,
     pit_joins,
     pit_lane_runs,
     pit_seed_of,
@@ -53,6 +55,7 @@ CROP_M = 150.0
 GAP_M = 1.0
 RING_M = 2.0
 HOLE_M = 60.0
+AUTOPOLIS_HOLE_M = 100.0
 GSI_TERRAIN_SOURCE = (
     "GSI's 1 m elevation model (dem1a_png, zoom 17: the tiles the table's heights come from)"
 )
@@ -169,7 +172,7 @@ def select_pit_stations(
     pit: dict[str, np.ndarray], tol: float = TOLERANCE_M
 ) -> tuple[np.ndarray, float, float]:
     """:func:`select_stations` for the pit lane's open line (both ends
-    kept, and every station where the lane's left edge starts or stops
+    kept, and every station where the lane's joining edge starts or stops
     being the track's edge)."""
     t = pit
     s = t["s_m"].astype(float)
@@ -184,7 +187,7 @@ def select_pit_stations(
     heights = [t["z_m"], zl, zr]
     keep = np.zeros(n, bool)
     keep[[0, n - 1]] = True
-    join = t["left_join"] > 0
+    join = t[f"{pit_join_side(t)}_join"] > 0
     keep[1:] |= join[1:] != join[:-1]
     keep[:-1] |= join[1:] != join[:-1]
 
@@ -521,6 +524,7 @@ TERRAIN_SOURCES = {
     "suzuka_full": (DEM5A_TERRAIN_SOURCE, "water", "suzuka"),
     "motegi_full": (DEM5A_TERRAIN_SOURCE, "water", "motegi"),
     "tsukuba_2000": (DEM5A_TERRAIN_SOURCE, "water", "tsukuba"),
+    "autopolis": ("the 0.5 m grid of Forestry Agency 2016 ground points", "fill", "autopolis"),
 }
 
 
@@ -560,7 +564,8 @@ def build_terrain(
                     seeds.append((row, col))
         mz, hole_id = fill_water(dem.sample(pe, pn), seeds=seeds)
     else:
-        mz = fill_holes(dem.sample(pe, pn), int(round(HOLE_M / grid_m)))
+        reach = AUTOPOLIS_HOLE_M if circ.layout_id == AUTOPOLIS.layout_id else HOLE_M
+        mz = fill_holes(dem.sample(pe, pn), int(round(reach / grid_m)))
         hole_id = np.zeros(mz.shape, np.int32)
     gx, gy, gz, gh = mx.ravel(), my.ravel(), mz.ravel(), hole_id.ravel()
     ss = np.arange(0.0, lap, 1.0)
@@ -629,18 +634,19 @@ def build_terrain(
         add(rs, edge - sign * 0.2, -UNDER_M, 2)
     add(rs, 0.0 * rs, -UNDER_M, 2)
     if pit is not None:
-        # the pit lane's edges the same way (its left edge across a mouth is
-        # the track's right edge, which has its ring already)
+        # The track's ring already includes the pit lane's shared edge.
         ps = np.arange(0.0, pit.length_m, RING_M)
         sec_p = pit.section(ps)
-        on_join = np.zeros(len(ps), bool)
+        on_join = {side: np.zeros(len(ps), bool) for side in ("left", "right")}
         for jn in pit.joins:
-            on_join |= (ps >= float(jn["s_from_m"])) & (ps <= float(jn["s_to_m"]))
+            on_join[jn.get("side", "left")] |= (ps >= float(jn["s_from_m"])) & (
+                ps <= float(jn["s_to_m"])
+            )
         for d, lift, k, use in (
-            (sec_p["left"], -LIMIT_UNDER_M, 1, ~on_join),
-            (-sec_p["right"], -LIMIT_UNDER_M, 1, np.ones(len(ps), bool)),
-            (sec_p["left"] - 0.2, -UNDER_M, 2, ~on_join),
-            (-sec_p["right"] + 0.2, -UNDER_M, 2, np.ones(len(ps), bool)),
+            (sec_p["left"], -LIMIT_UNDER_M, 1, ~on_join["left"]),
+            (-sec_p["right"], -LIMIT_UNDER_M, 1, ~on_join["right"]),
+            (sec_p["left"] - 0.2, -UNDER_M, 2, ~on_join["left"]),
+            (-sec_p["right"] + 0.2, -UNDER_M, 2, ~on_join["right"]),
             (0.5 * (sec_p["left"] - sec_p["right"]), -UNDER_M, 2, np.ones(len(ps), bool)),
         ):
             x, y, z = pit.point(ps[use], d[use], lift)
@@ -715,6 +721,9 @@ def build_terrain(
                 "only DEM5A voids connected to pond locations checked in the orthophoto are "
                 "filled, flat at the lowest height on the DEM rim"
             )
+    elif circ.layout_id == AUTOPOLIS.layout_id:
+        meta["holes_rule"] = f"interior ground gaps filled within {AUTOPOLIS_HOLE_M:g} m"
+        meta["unfilled_points"] = unfilled
     return {
         "meta": np.frombuffer(json.dumps(meta, sort_keys=True).encode("utf-8"), dtype=np.uint8),
         "x": qx[used],
@@ -731,10 +740,13 @@ def terrain_cache(layout: str = LAYOUT_ID) -> str:
 
 def terrain_surface(layout: str, root: Path, *, fetch: bool = True) -> Any:
     """The height model the terrain of ``layout`` is sampled on, from its
-    cache ``root``: Fuji's ground model (the survey's mosaics, never
-    fetched here) or GSI's tiles (missing ones fetched unless ``fetch`` is
-    False)."""
+    cache ``root``. Fuji requires cached mosaics. For Autopolis ground
+    points and GSI tiles, ``fetch=False`` disables downloads."""
     circ = circuit(layout)
+    if circ.layout_id == AUTOPOLIS.layout_id:
+        from .survey_autopolis_ground import GroundSurface
+
+        return GroundSurface(root, fetch=fetch)
     if circ.layout_id == SUZUKA.layout_id:
         from .survey_suzuka import GsiSurface as SuzukaSurface
 
@@ -882,6 +894,15 @@ def run_survey_map3d(
                         )
                         + f"); {ter.meta['unfilled_points']} points left without a height"
                     ),
+                    passed=ter.meta["unfilled_points"] == 0,
+                )
+            )
+        elif "unfilled_points" in ter.meta:
+            report.items.append(
+                GateItem(
+                    name="terrain coverage",
+                    threshold="every grid point within the crop has a height",
+                    measured=f"{ter.meta['unfilled_points']} points left without a height",
                     passed=ter.meta["unfilled_points"] == 0,
                 )
             )

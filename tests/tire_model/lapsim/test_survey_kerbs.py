@@ -57,6 +57,7 @@ def test_guided_windows_require_image_evidence():
 @pytest.mark.parametrize(
     "name,counts,clear",
     [
+        ("autopolis", (18, 21), [(0, 680), (3926, 3942), (4510, 4660)]),
         ("suzuka_full", (14, 15), [(0, 300), (2545, 2590), (3178, 3270), (5750, 5800)]),
         ("motegi_full", (18, 13), [(1745, 1825), (4120, 4185)]),
         ("tsukuba_2000", (5, 8), [(0, 145), (890, 1030), (1650, 1770)]),

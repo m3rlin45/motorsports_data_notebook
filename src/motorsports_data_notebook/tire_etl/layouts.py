@@ -61,6 +61,14 @@ class Venue:
 
 
 VENUES: dict[str, Venue] = {
+    "autopolis": Venue(
+        venue_id="autopolis",
+        gates={"sf": Gate("sf", 33.03870086, 130.97324349)},
+        layouts=(
+            Layout("autopolis", "autopolis", ("sf",), "Autopolis International Racing Course"),
+        ),
+        default_layout="autopolis",
+    ),
     "tsukuba_2000": Venue(
         venue_id="tsukuba_2000",
         gates={"sf": Gate("sf", 36.15010, 139.91944)},
@@ -130,6 +138,9 @@ VENUES: dict[str, Venue] = {
 }
 
 _LAYOUT_ALIASES: dict[str, str] = {
+    "autopolis": "autopolis",
+    "autopoliscircuit": "autopolis",
+    "autopolisinternationalracingcourse": "autopolis",
     "tsukuba": "tsukuba_2000",
     "tsukuba2000": "tsukuba_2000",
     "tc2000": "tsukuba_2000",
