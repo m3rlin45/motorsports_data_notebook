@@ -44,19 +44,18 @@ public sealed class TestToolTests(TestCluster cluster) : HttpMessageHandler, IUp
         return (exit, said.ToString());
     }
 
-    private async Task BrowseAsync(TestUser user, string name, byte[] content)
+    private async Task BrowseAsync(Services services, TestUser user, string name, byte[] content)
     {
         if (Environment.GetEnvironmentVariable("INFERNO_TEST_CHROME") is { Length: > 0 } chrome)
         {
-            await Browser.UploadAsync(user, name, content, chrome, page => page.Context.RouteAsync("**/*", ServeAsync));
+            await Browser.UploadAsync(services.Site, user, name, content, chrome, page => page.Context.RouteAsync("**/*", ServeAsync));
             return;
         }
 
-        var services = new Services(Site.Staging, this, () => throw new InvalidOperationException(), MakeAsync, folder.FullName);
         var session = await services.SignInAsync(user);
         var file = new { name, size = content.Length, sha256 = Convert.ToHexStringLower(SHA256.HashData(content)), modifiedMs = 0 };
-        var begun = await services.PostAsync(Site.Staging.Web, "/api/upload/init", file, session);
-        await services.PostAsync(Site.Staging.Web, "/api/upload/commit", new { id = begun.GetProperty("id") }, session);
+        var begun = await services.PostAsync(services.Site.Web, "/api/upload/init", file, session);
+        await services.PostAsync(services.Site.Web, "/api/upload/commit", new { id = begun.GetProperty("id") }, session);
     }
 
     // To Chrome: the pages from their folders, as Hosting serves them, and the rest as the tool is answered.
@@ -66,19 +65,11 @@ public sealed class TestToolTests(TestCluster cluster) : HttpMessageHandler, IUp
         if (route.Request.Method == "GET")
         {
             var page = url.AbsolutePath == "/" ? "/index.html" : Path.HasExtension(url.AbsolutePath) ? url.AbsolutePath : $"{url.AbsolutePath}.html";
-            await route.FulfillAsync(new() { Path = $"{AppContext.BaseDirectory}/cloud/{(url.Host.StartsWith("auth.", StringComparison.Ordinal) ? "signin_web" : "web")}{page}" });
+            await route.FulfillAsync(new() { Path = $"{AppContext.BaseDirectory}/cloud/{(url.GetLeftPart(UriPartial.Authority) == here.SignInOrigin ? "signin_web" : "web")}{page}" });
             return;
         }
 
-        using var request = new HttpRequestMessage(new HttpMethod(route.Request.Method), url) { Content = new ByteArrayContent(route.Request.PostDataBuffer ?? []) };
-        foreach (var (name, value) in route.Request.Headers)
-        {
-            _ = request.Headers.TryAddWithoutValidation(name, value) || request.Content.Headers.TryAddWithoutValidation(name, value);
-        }
-
-        using var answer = await SendAsync(request, Cancel);
-        var headers = answer.Headers.Append(new("Access-Control-Allow-Origin", [Site.Staging.Web])).ToDictionary(each => each.Key, each => each.Value.First());
-        await route.FulfillAsync(new() { Status = (int)answer.StatusCode, Headers = headers, ContentType = "application/json", BodyBytes = await answer.Content.ReadAsByteArrayAsync(Cancel) });
+        await Browser.ForwardAsync(route, this, here.WebOrigin);
     }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
@@ -87,7 +78,7 @@ public sealed class TestToolTests(TestCluster cluster) : HttpMessageHandler, IUp
         return refuseUploader && url.AbsolutePath == "/api/upload/init" && request.Headers.Authorization is not null ? new(HttpStatusCode.Forbidden)
             : url.GetLeftPart(UriPartial.Authority) == here.SignInOrigin ? await new HttpMessageInvoker(signIn.Handler()).SendAsync(request, cancel)
             : url.GetLeftPart(UriPartial.Authority) == here.WebOrigin ? await new HttpMessageInvoker(web.Handler()).SendAsync(request, cancel)
-            : url.Host == "storage.googleapis.com" ? new(request.Content!.Headers.ContentRange!.HasRange ? HttpStatusCode.OK : HttpStatusCode.PermanentRedirect)
+            : url.Host is "storage.googleapis.com" or "127.0.0.1" ? new(request.Content!.Headers.ContentRange is { HasRange: false } ? HttpStatusCode.PermanentRedirect : HttpStatusCode.OK)
             : new(HttpStatusCode.OK) { Content = JsonContent.Create(await RunJobAsync(request)) };
     }
 
@@ -145,12 +136,17 @@ public sealed class TestToolTests(TestCluster cluster) : HttpMessageHandler, IUp
         }
     }
 
-    [Fact]
-    public async Task TheAcceptanceRunPassesTwiceInARow()
+    [Theory]
+    [InlineData("staging")]
+#if DEBUG
+    [InlineData("local", "--local")]
+#endif
+    public async Task TheAcceptanceRunPassesTwiceInARow(string environment, params string[] option)
     {
+        here = Deployment.From(_ => environment)!;
         foreach (var _ in new[] { 1, 2 })
         {
-            var (exit, said) = await RunAsync("acceptance");
+            var (exit, said) = await RunAsync([.. option, "acceptance"]);
             Assert.True(exit == 0, said);
             Assert.Equal("teams page-upload uploader other-team revoke clean-up purge purge clean-up", string.Join(' ', Regex.Matches(said, "(?m)^passed ([a-z-]+): ").Select(line => line.Groups[1])));
             await CheckCleanAsync(said);

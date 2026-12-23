@@ -13,12 +13,12 @@ public sealed class WebServer
 
         builder.Services.AddSingleton<ISignInService>(services => new SignInClient(services.GetRequiredService<Deployment>()));
 
-        if (Deployment.FromEnvironment() == Deployment.Staging && builder.Configuration[UploadStorage.Variable] is { Length: > 0 } bucket)
+        if (Deployment.FromEnvironment() is { TakesUploads: true } here && builder.Configuration[UploadStorage.Variable] is { Length: > 0 } bucket)
         {
             // Do not let an HTTP logging handler record a resumable session URL.
-            builder.Services.AddSingleton(_ => new HttpClient(SignInClient.Handler()) { Timeout = TimeSpan.FromSeconds(45) });
+            builder.Services.AddSingleton(_ => new HttpClient(StorageHandler(here)) { Timeout = TimeSpan.FromSeconds(45) });
             builder.Services.AddSingleton<IUploadStorage>(services =>
-                new UploadStorage(services.GetRequiredService<HttpClient>(), bucket, Deployment.Staging.WebOrigin)
+                new UploadStorage(services.GetRequiredService<HttpClient>(), bucket, here.WebOrigin)
             );
         }
 
@@ -41,4 +41,10 @@ public sealed class WebServer
 
         app.Run();
     }
+
+    public static HttpMessageHandler StorageHandler(Deployment here) =>
+#if DEBUG
+        here == Deployment.Local ? new LocalStorage() :
+#endif
+        SignInClient.Handler();
 }

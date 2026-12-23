@@ -76,7 +76,7 @@ public static partial class WebApi
         app.UseApiChecks(deployment.WebOrigin);
 
         var api = app.MapPagesGroup();
-        var uploads = deployment == Deployment.Staging ? app.Services.GetService<IUploadStorage>() : null;
+        var uploads = deployment.TakesUploads ? app.Services.GetService<IUploadStorage>() : null;
         if (uploads is not null)
         {
             MapUploads(api, teams, new DeviceDatabase(database), uploads, logger);

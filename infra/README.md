@@ -1019,8 +1019,10 @@ although a storage URL can still accept incoming bytes until cancellation or pro
 `cloud/TestTool` acts as test users on staging: `just cloud-test-tool new-team NAME`,
 `sign-in ADDRESS` or `acceptance`. It starts the `make-team` job with `--test`, as gcloud's account
 or the build's, then uses the product's own routes with a software passkey. Each user is kept in
-their own file under `~/.local/share/inferno/`. With `--local` first, `new-team` and `sign-in` use
+their own file under `~/.local/share/inferno/`. With `--local` first, each does the same against
 `just cloud-run-signin` and `just cloud-run`, both running, without gcloud; files go in `local/` there.
+`--local acceptance` also needs `uploader/Testbench/start.sh`, where the local web server keeps its
+uploads. It proves nothing of Google Cloud, such as IAM or storage's CORS answers.
 
 The acceptance run makes two teams, uploads a file from the page in a headless Chrome and one
 with the uploader's transport, and checks that the second team reaches neither. After a failure
