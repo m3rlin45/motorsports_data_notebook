@@ -11,7 +11,7 @@ import pytest
 
 from motorsports_data_notebook.tire_model.lapsim import car_gate as cg
 from motorsports_data_notebook.tire_model.lapsim import outlap as ol
-from motorsports_data_notebook.tire_model.lapsim import pit
+from motorsports_data_notebook.tire_model.lapsim import pace, pit
 from motorsports_data_notebook.tire_model.lapsim import solver as sv
 
 from .test_car_gate import CAR, _model, _oval_track
@@ -50,8 +50,13 @@ class TestPartTime:
 class TestUseOf:
     def test_the_part_is_slower_at_a_lower_use_and_read_between_the_uses(self):
         track = _track()
-        times = ol.part_times(sv.Profile.from_track(track), CAR, track.meta["pit"])
+        profile = sv.Profile.from_track(track)
+        times = ol.part_times(profile, CAR, track.meta["pit"])
         assert times is not None and (np.diff(times) < 0).all()
+        speeds = pace.out_laps(profile, CAR, ol.USES, track.meta["pit"])
+        assert speeds is not None
+        row_times = np.array([np.sum(profile.ds_m[0] / (0.5 * (v[:-1] + v[1:]))) for v in speeds])
+        np.testing.assert_array_equal(times, row_times)
         assert ol.use_of(float(times[5]), times) == pytest.approx(ol.USES[5])
         mid = math.sqrt(times[5] * times[6])
         assert ol.USES[5] < ol.use_of(mid, times) < ol.USES[6]

@@ -58,7 +58,7 @@ there.
 gate B2: where an out-lap joins the driven line, how fast it is going
 there and how long it had been rolling) each knot also has the part of a
 lap from the join to the line, begun at the join speed and driven at the
-knot's use: :meth:`PaceTable.out_lap`, its time and its heat. The car is
+knot's use: :meth:`PaceTable.out_steps`, its time and its heat. The car is
 driven on round the lap past the line, so that it arrives at the line as
 a lap that goes on, not one that ends there. The rolling time before the
 join is the track's and carries no heat here. A real out-lap is driven
@@ -95,7 +95,7 @@ OK = "ok"
 OUTSIDE_SUPPORT = "outside_support"
 NO_SOLUTION = "no_solution"
 
-Chain = Callable[[sv.SimLap, ShareParams], np.ndarray]
+Chain = Callable[[sv.Steps, ShareParams], np.ndarray]
 
 
 @dataclass(frozen=True)
@@ -142,21 +142,18 @@ class PaceTable:
         1 for a car without a cap)."""
         return float(self.lap_time_s[-1])
 
-    def lap(self, knot: int) -> sv.SimLap:
-        """The simulated lap of one knot."""
-        return sv.lap_from_nodes(
-            self.profile, self.driven, self.v_node_ms[knot], float(self.use[knot])
-        )
+    def steps(self) -> sv.Steps:
+        """All flying knots' steps, from the cached speeds."""
+        return sv.Steps.from_nodes(self.profile, sv.Cars.of([self.driven]), self.v_node_ms)
 
-    def out_lap(self, knot: int) -> sv.SimLap | None:
-        """The out-lap of one knot: the simulated part of a lap from the
-        pit exit's join to the line (None without a pit exit)."""
+    def out_steps(self) -> sv.Steps | None:
+        """All out-lap knots' steps, from the pit exit's join to the line."""
         if self.v_out_ms is None:
             return None
         part = _out_profile(self.profile, _join_node(self.profile, self.pit), whole=False)
-        return sv.lap_from_nodes(part, self.driven, self.v_out_ms[knot], float(self.use[knot]))
+        return sv.Steps.from_nodes(part, sv.Cars.of([self.driven]), self.v_out_ms)
 
-    def warm_up(self, uses: dict[str, float]) -> dict[str, tuple[float, sv.SimLap]]:
+    def warm_up(self, uses: dict[str, float]) -> dict[str, tuple[float, sv.Steps]]:
         """The out-lap driven at an out-lap use (#377, :mod:`.outlap`)
         instead of a knot's: per key of ``uses`` (a condition) ``(use,
         lap)``, the part from the pit exit's join to the line begun at the
@@ -168,10 +165,8 @@ class PaceTable:
         if v is None:
             return {}
         part = _out_profile(self.profile, _join_node(self.profile, self.pit), whole=False)
-        return {
-            key: (float(use), sv.lap_from_nodes(part, self.driven, v[i], float(use)))
-            for i, (key, use) in enumerate(uses.items())
-        }
+        steps = sv.Steps.from_nodes(part, sv.Cars.of([self.driven]), v)
+        return {key: (float(use), steps.row(i)) for i, (key, use) in enumerate(uses.items())}
 
     def out_knots(
         self, share: ShareParams, chain: Chain = sim_heat
@@ -179,11 +174,12 @@ class PaceTable:
         """``(part_s, heat)`` of the out-lap at each knot: how long the part
         from the join to the line takes (knots) and its mean heat rate per
         tyre over that time (knots × 4); None without a pit exit."""
-        if self.v_out_ms is None:
+        steps = self.out_steps()
+        if steps is None:
             return None
-        laps = [self.out_lap(k) for k in range(len(self.use))]
-        part = np.array([lap.lap_time_s for lap in laps if lap is not None])
-        return part, np.vstack([chain(lap, share) for lap in laps if lap is not None])
+        return steps.lap_time_s, np.vstack(
+            [chain(steps.row(k), share) for k in range(len(self.use))]
+        )
 
     def read_out(
         self, lap_time_s: float, share: ShareParams, *, chain: Chain = sim_heat
@@ -201,7 +197,8 @@ class PaceTable:
     def heat_knots(self, share: ShareParams, chain: Chain = sim_heat) -> np.ndarray:
         """Lap-mean heat rate per tyre at each knot (knots × 4) through
         ``share`` and ``chain``."""
-        return np.vstack([chain(self.lap(k), share) for k in range(len(self.use))])
+        steps = self.steps()
+        return np.vstack([chain(steps.row(k), share) for k in range(len(self.use))])
 
     def _at(self, lap_time_s: float, values: np.ndarray) -> np.ndarray:
         x = np.log(self.lap_time_s[::-1])  # rising
@@ -320,19 +317,19 @@ class PaceTable:
         commit. ``warm_up`` (a condition's out-lap use each) adds the
         out-lap driven at those uses (:meth:`warm_up`), binned the same."""
 
-        def _bins(lap: sv.SimLap):  # type: ignore[no-untyped-def]
-            return bin_1s(*sim_series(lap), 0.0, lap.lap_time_s)
+        def _bins(lap: sv.Steps):  # type: ignore[no-untyped-def]
+            return bin_1s(*sim_series(lap), 0.0, float(lap.lap_time_s))
 
         knots = range(len(self.use))
-        out = None
-        if self.v_out_ms is not None:
-            out = [_bins(lap) for lap in (self.out_lap(k) for k in knots) if lap is not None]
+        flying = self.steps()
+        out_steps = self.out_steps()
+        out = None if out_steps is None else [_bins(out_steps.row(k)) for k in knots]
         return TableExport(
             layout_id=self.layout_id,
             car=self.car,
             use=np.array(self.use, float),
             lap_time_s=np.array(self.lap_time_s, float),
-            flying=[_bins(self.lap(k)) for k in knots],
+            flying=[_bins(flying.row(k)) for k in knots],
             out=out,
             rolling_s=float(self.pit.get("rolling_s") or 0.0) if out is not None else 0.0,
             support=dict(self.support),
@@ -371,7 +368,7 @@ class PaceTable:
 
 
 def _join_node(profile: sv.Profile, pit: dict) -> int:
-    return int(round(float(pit["s_join_m"]) / profile.ds_m)) % profile.n
+    return int(round(float(pit["s_join_m"]) / float(profile.ds_m[0]))) % profile.n
 
 
 def _out_profile(profile: sv.Profile, join: int, *, whole: bool) -> sv.Profile:
@@ -379,11 +376,11 @@ def _out_profile(profile: sv.Profile, join: int, *, whole: bool) -> sv.Profile:
     idx = (np.arange(join, join + n) % n) if whole else (np.arange(join, n + 1) % n)
     return sv.Profile(
         ds_m=profile.ds_m,
-        kappa=np.ascontiguousarray(profile.kappa[idx]),
-        grade=np.ascontiguousarray(profile.grade[idx]),
-        kappa_v=np.ascontiguousarray(profile.kappa_v[idx]),
+        curvature=np.ascontiguousarray(profile.curvature[:, idx]),
+        grade=np.ascontiguousarray(profile.grade[:, idx]),
+        vertical_curvature=np.ascontiguousarray(profile.vertical_curvature[:, idx]),
         closed=False,
-        bank=None if profile.bank is None else np.ascontiguousarray(profile.bank[idx]),
+        bank=None if profile.bank is None else np.ascontiguousarray(profile.bank[:, idx]),
     )
 
 
@@ -402,9 +399,7 @@ def out_laps(
     road = _out_profile(profile, join, whole=True)
     keep = profile.n - join + 1
     v_join = float(pit["v_join_ms"])
-    return np.vstack(
-        [sv.simulate_lap(road, driven, float(u), v_start=v_join).v_node_ms[:keep] for u in use]
-    )
+    return sv.drive_laps(road, sv.Cars.of([driven]), use, v_start=v_join).v_node_ms[:, :keep]
 
 
 def assumed_car(
@@ -511,12 +506,14 @@ def build_table(
         free = np.exp(np.linspace(0.0, math.log(use_fast), KNOTS_FREE + 1)[1:])
         free[-1] = use_fast
         use = np.concatenate([use, free])
-    got = sv.drive_laps(profile, driven, use)
+    got = sv.drive_laps(profile, sv.Cars.of([driven]), use)
     assumes = {**assumes, "bank": bool(bank and profile.bank is not None)}
     pit = dict(track.meta.get("pit") or {})
     v_out = out_laps(profile, driven, use, pit)
     limit_car, _ = assumed_car(model, powertrain, habits=False, power_scale=power_scale)
-    max_driver = float(sv.drive_laps(profile, limit_car, np.ones(1)).lap_time_s[0])
+    max_driver = float(
+        sv.drive_laps(profile, sv.Cars.of([limit_car]), np.ones(1), nodes=False).lap_time_s[0]
+    )
     return PaceTable(
         layout_id=track.layout_key,
         car=model.car,
@@ -559,18 +556,8 @@ def from_dict(data: dict, model: cm.CarModel, track: trk.DrivenLine) -> PaceTabl
     )
 
 
-def direct(table: PaceTable, lap_time_s: np.ndarray) -> tuple[np.ndarray, list[sv.SimLap | None]]:
-    """The laps of ``lap_time_s`` solved directly with the table's car,
-    one batch: ``(use, laps)`` (None where a lap time has no solution)."""
-    got = sv.solve_laps(
-        table.profile, table.driven, lap_time_s, guess=table.use_at_many(lap_time_s)
+def direct(table: PaceTable, lap_time_s: np.ndarray) -> sv.Laps:
+    """The laps of ``lap_time_s`` solved directly with the table's car."""
+    return sv.solve_laps(
+        table.profile, sv.Cars.of([table.driven]), lap_time_s, guess=table.use_at_many(lap_time_s)
     )
-    laps: list[sv.SimLap | None] = [
-        (
-            sv.lap_from_nodes(table.profile, table.driven, got.v_node_ms[i], float(got.u[i]))
-            if got.ok[i]
-            else None
-        )
-        for i in range(len(got.u))
-    ]
-    return np.where(got.ok, got.u, np.nan), laps

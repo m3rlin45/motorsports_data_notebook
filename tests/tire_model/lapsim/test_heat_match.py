@@ -331,7 +331,12 @@ class TestTransferLaps:
         assert set(got["arm"]) == set(hm.ARMS) | set(hm.CARRIED)
         assert set(got["layout_id"]) == {"a"} and got.groupby("arm").size().eq(3).all()
         by = got.set_index(["arm", "session_id"])
-        truth = heat.sim_heat(sv.simulate_lap(tracks["a"], CAR, 1.0), SHARE)
+        truth = heat.sim_heat(
+            sv.drive_laps(sv.Profile.from_track(tracks["a"]), sv.Cars.of([CAR]), [1.0])
+            .steps()
+            .row(0),
+            SHARE,
+        )
         assert by.loc["A", "sim_q_fl"].median() == pytest.approx(truth[0], rel=0.01)
         assert by.loc["B", "sim_q_fl"].median() == pytest.approx(truth[0], rel=0.03)
         assert abs(by.loc["C", "sim_q_fl"].median() / by.loc["A", "sim_q_fl"].median() - 1) > 0.003
@@ -403,6 +408,8 @@ class TestPaceBands:
 
         track = _oval_track()
         uses = (1.0, 0.9, 0.8)
+        driven = sv.drive_laps(sv.Profile.from_track(track), sv.Cars.of([CAR]), uses)
+        steps = driven.steps()
         rows = pd.DataFrame(
             {
                 "car": "car",
@@ -412,13 +419,13 @@ class TestPaceBands:
                 "lap_num": range(3),
                 "date": "d",
                 "band": ["fast", "mid", "slow"],
-                "lap_time_s": [sv.lap_time(track, CAR, u) for u in uses],
+                "lap_time_s": driven.lap_time_s,
             }
         )
         got = hm.band_heat(rows, {"oval": track}, {"car": cg.Drive(_model())}, {"car": SHARE})
         assert list(got["band"]) == ["fast", "mid", "slow"]
         for i, u in enumerate(uses):
-            want = heat.sim_heat(sv.simulate_lap(track, CAR, u), SHARE)
+            want = heat.sim_heat(steps.row(i), SHARE)
             assert got["use"].iloc[i] == pytest.approx(u, abs=1e-4)
             assert got["sim_q_fl"].iloc[i] == pytest.approx(want[0], rel=1e-3)
         assert got["sim_q_fl"].is_monotonic_decreasing  # a slower lap is a cooler one

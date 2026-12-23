@@ -125,7 +125,7 @@ class TestDrive:
         left = 0.05 * np.sign(track.kappa_heat)
         track.surface = (curvature, level_road, vertical, left)
         drive = cg.Drive(_two_engine_model())
-        assert cg.profile_of(drive, track).bank == pytest.approx(left)
+        assert cg.profile_of(drive, track).bank == pytest.approx(left[None, :])
         assert cg.profile_of(CAR, track).bank is not None  # a bare car too
         level = drive.but(bank=False)
         assert level.bank is False and level.but(power_scale=0.9).bank is False
@@ -146,26 +146,16 @@ class TestDrive:
         assert isinstance(cg.as_drive(_model()), cg.Drive)
 
 
-class TestPaceCurve:
-    def test_solves_like_the_bisection(self):
-        track = _oval_track()
-        curve = sv.PaceCurve.build(track, CAR)
-        assert (np.diff(curve.t) < 0).all()
-        want = sv.lap_time(track, CAR, 0.93)
-        u, status = curve.solve(want)
-        assert status == "ok" and u == pytest.approx(0.93, abs=1e-6)
-        assert curve.solve(want / 3.0)[1] == "no_root"
-
-
 class TestConvention:
     def test_mu_y_goes_where_the_reference_laps_u_is_one(self):
         tracks = {"a": _oval_track("a"), "b": _oval_track("b", straight=500.0, radius=40.0)}
         rows = []
         for layout, track in tracks.items():
-            for day, u in (("2026-01-10", 0.98), ("2026-01-11", 1.0), ("2026-01-12", 1.02)):
-                rows.append(
-                    {"layout_id": layout, "date": day, "lap_time_s": sv.lap_time(track, CAR, u)}
-                )
+            times = sv.drive_laps(
+                sv.Profile.from_track(track), sv.Cars.of([CAR]), [0.98, 1.0, 1.02]
+            ).lap_time_s
+            for day, t in zip(("2026-01-10", "2026-01-11", "2026-01-12"), times):
+                rows.append({"layout_id": layout, "date": day, "lap_time_s": t})
         best = pd.DataFrame(rows)
         model, refs = cg.set_convention(_model(mu_y=1.35), tracks, best)
         assert model.grip["mu_y"] == pytest.approx(1.2, abs=0.005)
@@ -184,7 +174,9 @@ class TestConvention:
             {
                 "layout_id": "a",
                 "date": ["d1", "d2"],
-                "lap_time_s": [sv.lap_time(track, early, 1.0), sv.lap_time(track, late, 1.0)],
+                "lap_time_s": sv.drive_laps(
+                    sv.Profile.from_track(track), sv.Cars.of([early, late]), [1.0, 1.0]
+                ).lap_time_s,
                 "raw_car": "car",
                 "session_id": ["s1", "s2"],
             }
@@ -230,10 +222,9 @@ class TestSetLimit:
     def _best(self, tracks, car, us=(0.98, 1.0, 1.02)):
         rows = []
         for layout, track in tracks.items():
-            for k, u in enumerate(us):
-                rows.append(
-                    {"layout_id": layout, "date": f"d{k}", "lap_time_s": sv.lap_time(track, car, u)}
-                )
+            times = sv.drive_laps(sv.Profile.from_track(track), sv.Cars.of([car]), us).lap_time_s
+            for k, t in enumerate(times):
+                rows.append({"layout_id": layout, "date": f"d{k}", "lap_time_s": t})
         return pd.DataFrame(rows)
 
     def test_mu_y_goes_to_the_limit_and_the_knob_is_the_use(self):
@@ -259,9 +250,13 @@ class TestSetLimit:
         model.driver = dict(self.USE)
         car = sv.SolverCar.from_model(model)
         best = self._best({"a": track}, car)
-        times = [sv.lap_time(track, car, u) for u in (0.93, 1.0, 1.04)]
+        times = sv.drive_laps(
+            sv.Profile.from_track(track), sv.Cars.of([car]), (0.93, 1.0, 1.04)
+        ).lap_time_s
         was, _ = cg.set_convention(model, {"a": track}, best)
-        base = sv.solve_laps(track, sv.SolverCar.from_model(was), times)
+        base = sv.solve_laps(
+            sv.Profile.from_track(track), sv.Cars.of([sv.SolverCar.from_model(was)]), times
+        )
         for limit in (1.3, 1.5, 1.65):
             raised = _model()
             raised.driver = dict(self.USE)
@@ -269,10 +264,12 @@ class TestSetLimit:
             got, _ = cg.set_limit(raised, {"a": track}, best)
             assert got.driver["brake_use"] == pytest.approx(0.8 * limit / 1.2)
             assert got.driver["brake_use_ellipse"] == 0.5
-            solved = sv.solve_laps(track, sv.SolverCar.from_model(got), times)
+            solved = sv.solve_laps(
+                sv.Profile.from_track(track), sv.Cars.of([sv.SolverCar.from_model(got)]), times
+            )
             assert solved.v_node_ms == pytest.approx(base.v_node_ms, rel=1e-6)
-            assert solved.u * limit == pytest.approx(base.u * was.grip["mu_y"], rel=1e-6)
-            assert (solved.u < 1.0).all() and got.driver["use_ref"] == got.meta["use_ref"]
+            assert solved.use * limit == pytest.approx(base.use * was.grip["mu_y"], rel=1e-6)
+            assert (solved.use < 1.0).all() and got.driver["use_ref"] == got.meta["use_ref"]
 
     def test_a_wrong_car_keeps_the_fitted_drivers_braking_level(self):
         track = _oval_track()
@@ -314,7 +311,15 @@ class TestAtLimitAndMaxDriver:
         assert raised.grip["mu_y"] == 1.5 and raised.meta["mu_y_apex_table"] == 1.35
         track = _oval_track()
         best = pd.DataFrame(
-            {"layout_id": "a", "date": ["d1"], "lap_time_s": [sv.lap_time(track, CAR, 1.0)]}
+            {
+                "layout_id": "a",
+                "date": ["d1"],
+                "lap_time_s": [
+                    sv.drive_laps(
+                        sv.Profile.from_track(track), sv.Cars.of([CAR]), [1.0]
+                    ).lap_time_s[0]
+                ],
+            }
         )
         got, _ = cg.set_limit(raised, {"a": track}, best)
         assert got.grip["mu_y"] == 1.5 and got.meta["mu_y_apex_table"] == 1.35  # still the table's
@@ -329,7 +334,9 @@ class TestAtLimitAndMaxDriver:
             {
                 "layout_id": ["a", "a", "b"],
                 "date": ["d1", "d2", "d1"],
-                "lap_time_s": [sv.lap_time(track, car, u) for u in (0.9, 0.95, 0.9)],
+                "lap_time_s": sv.drive_laps(
+                    sv.Profile.from_track(track), sv.Cars.of([car]), (0.9, 0.95, 0.9)
+                ).lap_time_s,
             }
         )
         levels = {"m20": 1.2, "low": 1.0, "none": float("nan")}
@@ -338,7 +345,11 @@ class TestAtLimitAndMaxDriver:
         row = rows[0]
         assert row["best_lap_s"] == pytest.approx(laps["lap_time_s"][1]) and row["date"] == "d2"
         assert row["borrowed"] and "none" not in row
-        at_limit = sv.lap_time(track, sv.SolverCar.from_model(model, brake_use=False), 1.0)
+        at_limit = sv.drive_laps(
+            sv.Profile.from_track(track),
+            sv.Cars.of([sv.SolverCar.from_model(model, brake_use=False)]),
+            [1.0],
+        ).lap_time_s[0]
         assert row["m20"] == pytest.approx(at_limit / row["best_lap_s"] - 1.0, abs=1e-9)
         assert row["m20"] < 0.0 < row["low"]  # a limit under what the lap used is slower
         assert (
@@ -352,7 +363,7 @@ class TestAtLimitAndMaxDriver:
 class TestBestSegments:
     def test_a_lap_stitched_from_the_expected_best_of_its_parts(self):
         track = _oval_track()
-        fast = sv.simulate_lap(track, CAR, 1.0).v_node_ms
+        fast = sv.drive_laps(sv.Profile.from_track(track), sv.Cars.of([CAR]), [1.0]).v_node_ms[0]
         nodes = np.arange(track.n)
         apexes = [int(round(c["s_apex"] / track.ds_m)) for c in track.corners]
         laps = []
@@ -374,9 +385,26 @@ class TestBestSegments:
         model = _model()
         car = sv.SolverCar.from_model(model)
         laps = pd.DataFrame(
-            {"layout_id": "a", "date": ["d1"], "lap_time_s": [sv.lap_time(track, car, 0.95)]}
+            {
+                "layout_id": "a",
+                "date": ["d1"],
+                "lap_time_s": [
+                    sv.drive_laps(
+                        sv.Profile.from_track(track), sv.Cars.of([car]), [0.95]
+                    ).lap_time_s[0]
+                ],
+            }
         )
-        traces = {"a": np.vstack([sv.simulate_lap(track, car, 0.95).v_node_ms] * 25)}
+        traces = {
+            "a": np.vstack(
+                [
+                    sv.drive_laps(
+                        sv.Profile.from_track(track), sv.Cars.of([car]), [0.95]
+                    ).v_node_ms[0]
+                ]
+                * 25
+            )
+        }
         rows = cg.max_driver_rows(
             "car", cg.Drive(model), {"a": track}, laps, {"m20": 1.2}, ("a",), traces=traces
         )
@@ -398,7 +426,9 @@ class TestBrakingUse:
         car = cg.Drive(model).car()
         laps = {}
         for key, track in tracks.items():
-            got = sv.drive_laps(track, car, np.linspace(0.94, 1.06, 13))
+            got = sv.drive_laps(
+                sv.Profile.from_track(track), sv.Cars.of([car]), np.linspace(0.94, 1.06, 13)
+            )
             frame = pd.DataFrame(
                 {
                     "session_id": [f"s{k}" for k in range(13)],
@@ -469,8 +499,20 @@ class TestBrakingUse:
         model.driver = dict(self.USE)
         moved = cg._with_mu_y(model, 1.26)  # mu_y × 1.05
         assert moved.driver["brake_use"] == pytest.approx(0.84)
-        a = sv.simulate_lap(track, sv.SolverCar.from_model(model), 1.05)
-        b = sv.simulate_lap(track, sv.SolverCar.from_model(moved), 1.0)
+        a = (
+            sv.drive_laps(
+                sv.Profile.from_track(track), sv.Cars.of([sv.SolverCar.from_model(model)]), [1.05]
+            )
+            .steps()
+            .row(0)
+        )
+        b = (
+            sv.drive_laps(
+                sv.Profile.from_track(track), sv.Cars.of([sv.SolverCar.from_model(moved)]), [1.0]
+            )
+            .steps()
+            .row(0)
+        )
         assert a.v_node_ms == pytest.approx(b.v_node_ms, rel=1e-9)
         assert cg._with_mu_y(model, 1.26, hold_use=True).driver["brake_use"] == 0.8
         car = sv.SolverCar.from_model(model)
@@ -478,7 +520,9 @@ class TestBrakingUse:
             {
                 "layout_id": "a",
                 "date": ["d1", "d2", "d3"],
-                "lap_time_s": [sv.lap_time(track, car, u) for u in (0.98, 1.0, 1.02)],
+                "lap_time_s": sv.drive_laps(
+                    sv.Profile.from_track(track), sv.Cars.of([car]), (0.98, 1.0, 1.02)
+                ).lap_time_s,
             }
         )
         start = cg._with_mu_y(model, 1.35)
@@ -608,16 +652,16 @@ class TestClassLap:
 class TestInSample:
     def test_a_lap_the_model_drove_scores_zero_at_its_own_u(self):
         track = _oval_track()
-        sims = [sv.simulate_lap(track, CAR, u) for u in (0.93, 1.0)]
-        laps = pd.DataFrame({"lap_time_s": [s.lap_time_s for s in sims], "date": ["d1", "d2"]})
-        got = cg.lap_scores(CAR, track, laps, np.vstack([s.v_node_ms for s in sims]))
+        sims = sv.drive_laps(sv.Profile.from_track(track), sv.Cars.of([CAR]), [0.93, 1.0])
+        laps = pd.DataFrame({"lap_time_s": sims.lap_time_s, "date": ["d1", "d2"]})
+        got = cg.lap_scores(CAR, track, laps, sims.v_node_ms)
         assert got["u"].to_numpy() == pytest.approx([0.93, 1.0], abs=1e-5)
         assert got["speed_rmse"].max() < 1e-3
         assert list(got["status"]) == ["ok", "ok"]
 
     def test_a_wrong_car_does_not(self):
         track = _oval_track()
-        sim = sv.simulate_lap(track, CAR, 1.0)
+        sim = sv.drive_laps(sv.Profile.from_track(track), sv.Cars.of([CAR]), [1.0]).steps().row(0)
         laps = pd.DataFrame({"lap_time_s": [sim.lap_time_s], "date": ["d1"]})
         wrong = replace(CAR, p_specific=85.0)
         got = cg.lap_scores(wrong, track, laps, sim.v_node_ms[None, :])
@@ -639,7 +683,7 @@ class TestRecovery:
     def test_a_simulated_lap_as_a_session(self):
         track = _oval_track()
         profile = sv.Profile.from_track(track)
-        sim = sv.simulate_lap(profile, CAR, 1.0)
+        sim = sv.drive_laps(profile, sv.Cars.of([CAR]), [1.0]).steps().row(0)
         sig, s, grade, lap_of = cg.signals_from_sim(sim, profile, CAR)
         in_lap = lap_of == 1
         assert in_lap.sum() == pytest.approx(sim.lap_time_s * 25.0, abs=2)
@@ -693,7 +737,9 @@ class TestRecovery:
 
     def test_a_geared_car_comes_back_with_its_curve_gears_and_shift_point(self):
         track = _oval_track("a")
-        sim = sv.simulate_lap(track, GEARED, 1.0)
+        sim = (
+            sv.drive_laps(sv.Profile.from_track(track), sv.Cars.of([GEARED]), [1.0]).steps().row(0)
+        )
         sig, *_ = cg.signals_from_sim(sim, sv.Profile.from_track(track), GEARED)
         assert set(np.unique(sig.gear)) <= {3.0, 4.0, 5.0, 6.0} and np.nanmax(sig.rpm) < 7300.0
         got = cg.recover(GEARED, {"a": track})
@@ -865,7 +911,11 @@ class TestFedUse:
     def _fed(self, tracks, uses):
         rows = []
         for (raw_car, layout, date), use in uses.items():
-            lap = sv.simulate_lap(tracks[layout], CAR, use)
+            lap = (
+                sv.drive_laps(sv.Profile.from_track(tracks[layout]), sv.Cars.of([CAR]), [use])
+                .steps()
+                .row(0)
+            )
             rows.append(
                 {
                     "raw_car": raw_car,

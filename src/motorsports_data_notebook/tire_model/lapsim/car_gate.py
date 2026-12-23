@@ -184,13 +184,13 @@ def reference_u(
         recs = _records(grp)
         got = sv.solve_laps(
             profile,
-            [_lap_car(drive, row) for row in recs],
+            sv.Cars.of([_lap_car(drive, row) for row in recs]),
             [float(row["lap_time_s"]) for row in recs],
             guess=guess,
             nodes=False,
         )
         us: dict[str, float] = {}
-        for row, u in zip(recs, got.u):
+        for row, u in zip(recs, got.use):
             us[str(row.get("date", len(us)))] = float(u)
         vals = np.array([v for v in us.values() if np.isfinite(v)])
         median = float(np.median(vals)) if vals.size else float("nan")
@@ -235,7 +235,7 @@ class UseRanges(Mapping[str, dict]):
             recs = _records(grp)
             self._laps[str(layout)] = (
                 profile_of(drive, tracks[str(layout)]),
-                [_lap_car(drive, row) for row in recs],
+                sv.Cars.of([_lap_car(drive, row) for row in recs]),
                 [float(row["lap_time_s"]) for row in recs],
                 guess,
                 int(grp["date"].nunique()) if "date" in grp.columns else 0,
@@ -246,7 +246,7 @@ class UseRanges(Mapping[str, dict]):
         if layout not in self._solved:
             profile, cars, times, guess, days = self._laps[layout]
             got = sv.solve_laps(profile, cars, times, guess=guess, nodes=False)
-            use = np.asarray(got.u, float)[np.asarray(got.ok, bool)]
+            use = np.asarray(got.use, float)[np.asarray(got.ok, bool)]
             use = use[np.isfinite(use)]
             if use.size == 0:
                 self._solved[layout] = None
@@ -353,8 +353,8 @@ def use_laps(
         none = np.zeros(0)
         return UseLaps(frame.reset_index(drop=True), np.zeros(0, int), none, none, none, bank)
     v = np.vstack([trk._fill_nan_periodic(np.asarray(row, float)) for row in v_obs])
-    decel = deceleration_g(v, profile.ds_m)
-    since = time_into_stop(decel >= USE_MIN_G, v, profile.ds_m)
+    decel = deceleration_g(v, float(profile.ds_m[0]))
+    since = time_into_stop(decel >= USE_MIN_G, v, float(profile.ds_m[0]))
     load = G_MS2 * cos + v * v * kv
     lap, node = np.nonzero(since >= USE_BUILD_S)
     at = (lap, node)
@@ -424,7 +424,7 @@ def set_use(
             if layout not in tracks or not len(own.frame):
                 continue
             recs = _records(own.frame)
-            cars = [_lap_car(driven, rec) for rec in recs]
+            cars = sv.Cars.of([_lap_car(driven, rec) for rec in recs])
             got = sv.solve_laps(
                 sv.Profile.from_track(tracks[layout], bank=own.bank),
                 cars,
@@ -432,12 +432,12 @@ def set_use(
                 guess=guess.get(layout, 1.0),
                 nodes=False,
             )
-            guess[layout] = np.where(got.ok, got.u, 1.0)
+            guess[layout] = np.where(got.ok, got.use, 1.0)
             good = got.ok[own.lap]
             at = own.lap[good]
-            drag = np.array([car.c_drag for car in cars])[at]
-            limit_b = (np.array([car.mu_b for car in cars]) * got.u)[at]
-            limit_y = (np.array([car.mu_y for car in cars]) * got.u)[at]
+            drag = cars.c_drag[at]
+            limit_b = (cars.mu_b * got.use)[at]
+            limit_y = (cars.mu_y * got.use)[at]
             braking.append((own.slowing[good] - drag * own.v2[good]) / limit_b)
             lateral.append(own.lat[good] / limit_y)
             count["laps"] += int(got.ok.sum())
@@ -489,7 +489,7 @@ def recover_use(
         recs = _records(own.frame)
         got = sv.solve_laps(
             sv.Profile.from_track(tracks[layout], bank=own.bank),
-            [_lap_car(drive, rec) for rec in recs],
+            sv.Cars.of([_lap_car(drive, rec) for rec in recs]),
             [float(rec["lap_time_s"]) for rec in recs],
         )
         sims[layout] = use_laps(
@@ -574,13 +574,13 @@ def fed_use(who: Who, tracks: dict[str, trk.DrivenLine], fed: pd.DataFrame) -> d
         recs = _records(grp)
         got = sv.solve_laps(
             profile_of(drive, tracks[str(layout)]),
-            [_lap_car(drive, row) for row in recs],
+            sv.Cars.of([_lap_car(drive, row) for row in recs]),
             [float(row["lap_time_s"]) for row in recs],
             guess=typical_use(who),
             nodes=False,
         )
         solved = grp.assign(
-            use=np.where(np.asarray(got.ok, bool), np.asarray(got.u, float), np.nan)
+            use=np.where(np.asarray(got.ok, bool), np.asarray(got.use, float), np.nan)
         )
         solved = solved[np.isfinite(solved["use"])]
         for raw_car, own in solved.groupby("raw_car", sort=True):
@@ -673,7 +673,7 @@ def lap_scores(
     recs = _records(laps)
     got = sv.solve_laps(
         profile,
-        [_lap_car(drive, row) for row in recs],
+        sv.Cars.of([_lap_car(drive, row) for row in recs]),
         [float(row["lap_time_s"]) for row in recs],
     )
     rows = [
@@ -683,7 +683,7 @@ def lap_scores(
             "status": status,
             "speed_rmse": _rms(got.v_node_ms[i] - v_obs[i]) if status == "ok" else float("nan"),
         }
-        for i, (u, status) in enumerate(zip(got.u, got.status))
+        for i, (u, status) in enumerate(zip(got.use, got.status))
     ]
     return pd.concat([laps.reset_index(drop=True), pd.DataFrame(rows)], axis=1)
 
@@ -709,22 +709,23 @@ def day_floor(laps: pd.DataFrame, v_obs: np.ndarray) -> dict:
 
 
 def signals_from_sim(
-    sim: sv.SimLap, profile: sv.Profile, car: sv.SolverCar
+    sim: sv.Steps, profile: sv.Profile, car: sv.SolverCar
 ) -> tuple[smp.Signals, np.ndarray, np.ndarray, np.ndarray]:
     """A simulated lap as a logged session would look: ``(signals, s, grade, lap_of)`` for
     :mod:`.samples`.
     """
     n = len(sim.dt_s)
-    lap = sim.lap_time_s
-    length = profile.length_m
+    lap = float(sim.lap_time_s)
+    length = float(profile.length_m[0])
+    ds = float(profile.ds_m[0])
     t_node = np.concatenate([[0.0], np.cumsum(sim.dt_s)])
     t3 = np.concatenate([t_node[:-1] - lap, t_node[:-1], t_node + lap])
     v3 = np.concatenate([sim.v_node_ms, sim.v_node_ms, sim.v_node_ms, sim.v_node_ms[:1]])
     s3 = np.concatenate(
         [
-            np.arange(n) * profile.ds_m - length,
-            np.arange(n) * profile.ds_m,
-            np.arange(n + 1) * profile.ds_m + length,
+            np.arange(n) * ds - length,
+            np.arange(n) * ds,
+            np.arange(n + 1) * ds + length,
         ]
     )
     t = np.arange(-lap + 1.0, 2.0 * lap - 1.0, 1.0 / SIM_HZ)
@@ -733,8 +734,8 @@ def signals_from_sim(
     s_abs = np.interp(t, t3, s3)
     s = np.mod(s_abs, length)
     long_g = (np.interp(t + h, t3, v3) - np.interp(t - h, t3, v3)) / (2.0 * h) / G_MS2
-    psi3 = np.concatenate([[0.0], np.cumsum(np.tile(profile.kappa, 3) * profile.ds_m)])
-    psi_s = np.arange(3 * n + 1) * profile.ds_m - length
+    psi3 = np.concatenate([[0.0], np.cumsum(np.tile(profile.curvature[0], 3) * ds)])
+    psi_s = np.arange(3 * n + 1) * ds - length
 
     def _psi(at: np.ndarray) -> np.ndarray:
         return np.asarray(np.interp(np.interp(at, t3, s3), psi_s, psi3))
@@ -743,8 +744,7 @@ def signals_from_sim(
     step = np.clip(np.searchsorted(t_node, np.mod(t, lap), side="right") - 1, 0, n - 1)
     tyre = sim.long_tyre_g[step] * G_MS2
     engine = car.power_at(sim.v_ms[step]) / sim.v_ms[step]
-    held = sim.lat_g if sim.lat_tyre_g is None else sim.lat_tyre_g  # as the solver costs it
-    engine = engine - car.k_corner_drag * held[step] ** 2 * G_MS2
+    engine = engine - car.k_corner_drag * sim.lat_tyre_g[step] ** 2 * G_MS2
     full = tyre >= SIM_FULL_SHARE * engine
     brake = np.maximum(-sim.long_tyre_g[step], 0.0)
     nan = np.full(len(t), np.nan)
@@ -780,13 +780,13 @@ def signals_from_sim(
         info=info,
     )
     if profile.bank is not None:
-        bank = np.interp(s, np.arange(n) * profile.ds_m, profile.bank, period=length)
+        bank = np.interp(s, np.arange(n) * ds, profile.bank[0], period=length)
         sig.lat_tyre = tire_lateral_g(lat_g, bank)
     if car.geared:  # the channels a logged car with an ECU would have
         gear, rpm = car.gear_and_rpm(speed)
         sig.gear = np.asarray(car.gear_numbers, float)[gear]
         sig.rpm = rpm
-    grade = np.interp(s, np.arange(n) * profile.ds_m, profile.grade, period=length)
+    grade = np.interp(s, np.arange(n) * ds, profile.grade[0], period=length)
     lap_of = np.where((t >= 0.0) & (t < lap), 1, -1).astype(np.int64)
     return sig, s, grade, lap_of
 
@@ -799,9 +799,9 @@ def simulated_tables(
     parts: dict[str, list[pd.DataFrame]] = {"throttle": [], "coast": [], "brake": [], "apex": []}
     for layout, track in tracks.items():
         profile = sv.Profile.from_track(track)
-        for k, u in enumerate(RECOVERY_U):
-            sim = sv.simulate_lap(profile, car, u)
-            sig, s, grade, lap_of = signals_from_sim(sim, profile, car)
+        steps = sv.drive_laps(profile, sv.Cars.of([car]), RECOVERY_U).steps()
+        for k in range(len(RECOVERY_U)):
+            sig, s, grade, lap_of = signals_from_sim(steps.row(k), profile, car)
             got = {
                 "throttle": smp.throttle_samples(sig, s, grade, lap_of),
                 "coast": smp.coast_samples(sig, s, grade, lap_of),
@@ -923,7 +923,7 @@ def plant_limit(
     rng = np.random.default_rng(seed)
     profile = sv.Profile.from_track(track)
     n = profile.n
-    s_node = np.arange(n) * profile.ds_m
+    s_node = np.arange(n) * profile.ds_m[0]
     spans = []
     for corner in track.corners:
         a, b = float(corner["s_in"]), float(corner["s_out"])
@@ -941,10 +941,14 @@ def plant_limit(
             elif top == "mistakes":
                 logw -= PLANT_MISTAKE_SDS * sd_pass * (rng.random(k_corners) < PLANT_MISTAKE_SHARE)
             w = np.exp(logw)
-            kappa = profile.kappa.copy()
+            kappa = profile.curvature.copy()
             for k, span in enumerate(spans):
-                kappa[span] = profile.kappa[span] / w[k]
-            sim = sv.simulate_lap(replace(profile, kappa=kappa), car, 1.0)
+                kappa[:, span] = profile.curvature[:, span] / w[k]
+            sim = (
+                sv.drive_laps(replace(profile, curvature=kappa), sv.Cars.of([car]), [1.0])
+                .steps()
+                .row(0)
+            )
             sig, s, _, lap_of = signals_from_sim(sim, profile, car)
             tyre = sig.lat_tyre_g
             for name in ("clean", "noisy"):
@@ -1139,8 +1143,8 @@ def max_driver_rows(
         names = [k for k, v in levels.items() if v is not None and np.isfinite(v)]
         if not names:
             continue
-        cars = [replace(base, mu_y=float(levels[k])) for k in names]
-        got = sv.drive_laps(profile_of(drive, track), cars, np.ones(len(cars)))
+        cars = replace(sv.Cars.of([base]), mu_y=np.array([levels[k] for k in names], float))
+        got = sv.drive_laps(profile_of(drive, track), cars, np.ones(len(names)), nodes=False)
         row = {
             "car": car_name,
             "layout_id": layout,

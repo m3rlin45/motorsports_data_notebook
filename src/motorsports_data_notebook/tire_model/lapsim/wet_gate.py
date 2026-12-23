@@ -109,7 +109,7 @@ def run_wet(
         dry_road = cg.profile_of(drive, track)
         roads = {"A": dry_road, "B": dry_road}
         if layout_id in wet_tracks:
-            on_wet = replace(dry_road, kappa=wet_line(track, wet_tracks[layout_id]))
+            on_wet = replace(dry_road, curvature=wet_line(track, wet_tracks[layout_id]))
             roads.update({"C": on_wet, "D": on_wet})
         for date in sorted(cell["date"].unique()):
             held_mask = (cell["date"] == date).to_numpy()
@@ -121,15 +121,16 @@ def run_wet(
                 {"car": car, "layout_id": layout_id, "date": str(date), **terms.to_dict()}
             )
             recs = cg._records(held)
-            base = [cg._lap_car(drive, row) for row in recs]
+            base = sv.Cars.of([cg._lap_car(drive, row) for row in recs])
             target = [float(row["lap_time_s"]) for row in recs]
             for arm, road in roads.items():
                 if arm in ("B", "D") and not np.isfinite(term):
                     continue
                 cars = (
-                    [replace(c, wet_brake=float(term)) for c in base] if arm in ("B", "D") else base
+                    replace(base, wet_brake=np.full(len(recs), term)) if arm in ("B", "D") else base
                 )
                 got = sv.solve_laps(road, cars, target, guess=cg.typical_use(drive), wet=True)
+                steps = got.steps() if share is not None else None
                 for i in range(len(held)):
                     row = {
                         "car": car,
@@ -139,16 +140,13 @@ def run_wet(
                         "date": str(date),
                         "arm": arm,
                         "lap_time_s": target[i],
-                        "use": float(got.u[i]) if got.ok[i] else np.nan,
+                        "use": float(got.use[i]) if got.ok[i] else np.nan,
                         "term": float(term) if np.isfinite(term) else np.nan,
                     }
                     if got.ok[i]:
                         row.update(ch.lap_stats(layout, got.v_node_ms[i], v_held[i]))
-                        if share is not None:
-                            sim = sv.lap_from_nodes(
-                                road, cars[i], got.v_node_ms[i], float(got.u[i])
-                            )
-                            for tyre, q in zip(CORNERS, sim_heat(sim, share)):
+                        if share is not None and steps is not None:
+                            for tyre, q in zip(CORNERS, sim_heat(steps.row(i), share)):
                                 row[f"sim_q_{tyre}"] = float(q)
                     lap_rows.append(row)
     laps = pd.DataFrame(lap_rows)

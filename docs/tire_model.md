@@ -590,7 +590,7 @@ turn, θ grade angle, κ_v vertical curvature and μ effective grip,
     V² (|κ| cos b − μ (κ_v + |κ| sin b)) = g (μ cos θ cos b + sin b)
 
 For signed heat use V²κ cos b/g − sin b with left-high b. Keep
-`SimLap.lat_g` in ground coordinates and `lat_tyre_g` in the road plane.
+`Steps.lat_g` in ground coordinates and `lat_tyre_g` in the road plane.
 Compare with flat via `Drive.bank = False`. The cross-slope transferred
 between classes more reliably than per-corner speed corrections (C5).
 
@@ -821,8 +821,22 @@ layout heat error fell 3.0 → 2.6%. Max driver beat best logged laps in
 
 #### D1. Solver — `check-heat-chain` and `check-pace-table`
 
-`simulate_lap` and `solve_u` apply B2b and C4–C9. Starting at the
-slowest apex, run forward drive and backward braking passes in V²
+`drive_laps(profile, cars, use)` drives at the given use.
+`solve_laps(profile, cars, lap_time_s)` finds the use for each target
+time. Both return `Laps` with one row per lap. A line, car or input
+with one row applies to the whole batch. Check `laps.ok` before reading
+`laps.use` or `laps.lap_time_s`. Pass `nodes=False` to skip storing
+node speeds when no step data is needed.
+
+`Profile.from_circuit` samples lines from `circuit.along` at equal
+intervals along each line. `Profile.from_track` takes a driven line.
+`Cars.of` collects the car parameters in arrays and lets laps share
+engine curves and gears. `laps.steps()` gives speed, time and g at
+each step. An out-lap starts at the pit join speed on an open line.
+Keep the steps up to the finish line for heat.
+
+The solver applies B2b and C4–C9. Starting at the slowest apex on a
+closed line, run forward drive and backward braking passes in V²
 over 2 m steps. Pick the lowest gear below the shift point. Limit
 drive by grip and P/V − k·lat². Subtract cV² and g·grade. Use
 trapezoidal steps and bisect if four fixed-point iterations fail to
