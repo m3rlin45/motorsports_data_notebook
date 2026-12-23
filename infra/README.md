@@ -1038,3 +1038,15 @@ the sign-up page in a browser, or the Windows uploader above its transport. With
 The optional [uploader test](../uploader/README.md#storage-testbench) uses a local PostgreSQL cluster
 and Google Storage Testbench. Only the test build with `UploaderTestbench=true` references
 the desktop client. Service binaries and ordinary test runs have no dependency on the emulator.
+
+## Independent production recovery vault
+
+The [vault runbook](envs/vault/README.md) and [staging checklist](envs/staging-vault/README.md)
+describe the shared Osaka backup and monitoring module (#435). Run
+`just cloud-infra-check` locally before the rollout. Complete the staging project,
+state, role and channel setup before the first infrastructure merge. Each staging
+deployment looks up the owner channel, applies the staging vault, applies the staging
+platform and requires clean repeat plans for both. The
+production vault has its own state, billing and independently reachable mailbox.
+The production vault root is applied manually under the dormant
+account and has no pipeline identity.
