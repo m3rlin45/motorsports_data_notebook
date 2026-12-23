@@ -618,21 +618,46 @@ function roleButton(item, member, reader) {
   const actions = document.createElement("span");
   actions.className = "actions change-role";
   const was = roles[member.role] ?? member.role;
-  const offer = () => actions.replaceChildren(stepButton("Change role", choose));
-  const choose = () =>
-    actions.replaceChildren(
-      ...rolesToGive
-        .filter((role) => role !== member.role)
-        .map((role) =>
-          stepButton("Make them " + roles[role], () => {
-            offer();
-            ask(item, words(role), "Confirm role change", (pass) =>
-              change(pass, "/api/members/role", { membership: member.membership, role }, member.name + " is now " + roles[role] + ".")
-            );
-          })
-        ),
-      stepButton("Cancel", offer, true)
+  const offer = (refocus = false) => {
+    const begin = stepButton("Change role", choose);
+    actions.replaceChildren(begin);
+    if (refocus) {
+      begin.focus();
+    }
+  };
+  // Picking a role only fills the select; the review opens from its own button.
+  const choose = () => {
+    const picker = document.createElement("select");
+    const option = (label, value) => {
+      const element = document.createElement("option");
+      element.textContent = label;
+      element.value = value;
+      return element;
+    };
+    picker.append(
+      option("Choose a role", ""),
+      ...rolesToGive.filter((role) => role !== member.role).map((role) => option(roles[role], role))
     );
+    picker.value = "";
+    const field = document.createElement("label");
+    field.append("New role for " + member.name, picker);
+    const review = stepButton("Review change", () => {
+      const role = picker.value;
+      if (!rolesToGive.includes(role) || role === member.role) {
+        return;
+      }
+      offer();
+      ask(item, words(role), "Verify identity and change role", (pass) =>
+        change(pass, "/api/members/role", { membership: member.membership, role }, member.name + " is now " + roles[role] + ".")
+      );
+    });
+    review.disabled = true;
+    picker.addEventListener("change", () => {
+      review.disabled = picker.value === "";
+    });
+    actions.replaceChildren(field, review, stepButton("Cancel", () => offer(true), true));
+    picker.focus();
+  };
   const unscoped = (role) =>
     member.scoped && role === "admin" ? " Their access restrictions will be removed and they will be able to see all team data." : "";
   const uninvited = (role) => {
