@@ -2,7 +2,7 @@ namespace InfernoCloud.Data;
 
 /// <summary>The master tool's IAP-bound sessions and operator registry. Each step is one transaction.</summary>
 /// <remarks>
-/// The caller passes the subject of the signed human IAP assertion. A subject owns one immutable
+/// The caller passes the subject of the operator's signed IAP assertion. A subject owns one immutable
 /// operator identity, including after removal. An existing local account is never selected by name.
 /// Session changes and action requests take the operator account lock first, then the session
 /// and action locks, so sign-out and removal serialize with approval.

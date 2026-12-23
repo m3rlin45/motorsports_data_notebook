@@ -20,13 +20,14 @@ internal sealed class MasterSite : IAsyncDisposable
     private readonly WebApplicationFactory<MasterService> factory;
     private readonly MainDatabase database;
 
-    public MasterSite(TestCluster cluster, IOperatorActionJob? job = null, bool signedIn = true)
+    public MasterSite(TestCluster cluster, IOperatorActionJob? job = null, bool signedIn = true, Deployment? deployment = null)
     {
+        Deployment = deployment ?? Deployment.Staging;
         database = cluster.Service(TestCluster.Logins.Master, pool: ConnectionBudget.MasterPool, signedIn: signedIn);
         factory = new WebApplicationFactory<MasterService>().WithWebHostBuilder(host =>
             host.ConfigureTestServices(services =>
             {
-                services.AddSingleton(Deployment.Staging);
+                services.AddSingleton(Deployment);
                 services.AddSingleton(database);
                 services.AddSingleton<ILoggerProvider>(Log);
                 services.AddSingleton(IapSigner.Shared.Keys);
@@ -40,7 +41,18 @@ internal sealed class MasterSite : IAsyncDisposable
         Client = factory.CreateDefaultClient(new ThroughIap(IapSigner.Shared));
     }
 
+    public Deployment Deployment { get; }
+
     public HttpClient Client { get; }
+
+    /// <summary>Every route the service maps, by its method.</summary>
+    public IReadOnlyList<(HttpMethod Method, string Path)> Mapped =>
+        [
+            .. factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
+                .SelectMany(route =>
+                    route.Metadata.GetRequiredMetadata<HttpMethodMetadata>().HttpMethods.Select(method => (new HttpMethod(method), route.RoutePattern.RawText!))
+                ),
+        ];
 
     public CapturedLog Log { get; } = new();
 

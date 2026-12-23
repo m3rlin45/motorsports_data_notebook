@@ -14,11 +14,14 @@ public sealed record IapCaller(string Email, string Subject)
         Email.EndsWith(".gserviceaccount.com", StringComparison.OrdinalIgnoreCase)
         || Email.EndsWith("@gserviceaccount.com", StringComparison.OrdinalIgnoreCase);
 
+    // Who may operate the master tool: a person, and on staging alone a service account too (#976). Asked as
+    // "is this staging", so that production, a desk and an environment that is not named refuse it.
+    public bool MayOperate(Deployment? here) => IsGoogleIdentity && (!IsServiceAccount || here == Deployment.Staging);
+
     // The managed IAP client admits Google accounts. Other signed subject realms, such as
     // Workforce Identity Federation and Identity Platform, must not acquire operator access.
-    public bool IsHuman =>
-        !IsServiceAccount
-        && Subject.StartsWith(GoogleSubjectPrefix, StringComparison.Ordinal)
+    private bool IsGoogleIdentity =>
+        Subject.StartsWith(GoogleSubjectPrefix, StringComparison.Ordinal)
         && Subject.Length > GoogleSubjectPrefix.Length
         && Subject.AsSpan(GoogleSubjectPrefix.Length).IndexOfAnyExceptInRange('0', '9') < 0
         && MailAddresses.IsPlain(Email);
@@ -31,8 +34,9 @@ public sealed record IapCaller(string Email, string Subject)
 // Google's page on signed headers says (`iap/docs/signed-headers-howto`): the header names ES256 and a key of
 // IAP's published set; the signature is that key's; the issuer is IAP; the audience is the service's own
 // (`Deployment.MasterIapAudience`); it was issued no later than now and has not expired, 30 seconds of skew
-// allowed either way; and it lasts no longer than IAP's ten minutes and the skew. A service account (the
-// pipeline's, which passes IAP for the deploy's check) is let through to `/health` and `/version` alone.
+// allowed either way; and it lasts no longer than IAP's ten minutes and the skew. A service account is an operator on
+// staging (`IapCaller.MayOperate`); elsewhere it (the pipeline's, which passes IAP for the deploy's check) is let
+// through to `/health` and `/version` alone.
 public static class IapAssertion
 {
     public const string Header = "x-goog-iap-jwt-assertion";
@@ -140,7 +144,7 @@ public static class IapAssertion
         return (new IapCaller(email, subject), "");
     }
 
-    public static void UseIapAssertion(this WebApplication app, string audience)
+    public static void UseIapAssertion(this WebApplication app, Deployment deployment, string audience)
     {
         var keys = app.Services.GetRequiredService<IIapKeys>();
         var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(IapAssertion));
@@ -170,9 +174,9 @@ public static class IapAssertion
                 var pipelineProbe = caller.IsServiceAccount
                     && HttpMethods.IsGet(http.Request.Method)
                     && PipelineRoutes.Contains(http.Request.Path.Value ?? "", StringComparer.Ordinal);
-                if (!caller.IsHuman && !pipelineProbe)
+                if (!caller.MayOperate(deployment) && !pipelineProbe)
                 {
-                    logger.LogWarning("An IAP request without a human Google identity was refused.");
+                    logger.LogWarning("An IAP request whose identity may not operate the master tool was refused.");
                     Refuse(http, StatusCodes.Status403Forbidden);
                     return;
                 }

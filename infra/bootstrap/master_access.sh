@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Lets a person through Identity-Aware Proxy to an environment's master tool, or stops letting them
-# (#434 B9; slice 8). Run from the operator's machine under the owner's Google login:
+# Lets a person, or on staging a service account, through IAP to an environment's master tool, or
+# stops letting them (#434 B9; slice 8). Run from the operator's machine under the owner's login:
 #
 #   infra/bootstrap/master_access.sh grant  staging|production [ADDRESS|ask]
 #   infra/bootstrap/master_access.sh revoke staging|production [ADDRESS|ask]
@@ -18,12 +18,18 @@
 # OpenTofu's (infra/modules/platform/master.tf). With Google's managed OAuth client, IAP admits
 # only an identity of the project's organization. This service's IAP grant gives a
 # person full operator access to the master tool.
+#
+# On staging the tool takes a service account as an operator too (#976), so there its address is
+# accepted: it gets the same IAP grant and the right to sign as itself (token creator on itself),
+# since it passes IAP with a token it signs. Production refuses one. Both grants are asked for even
+# when one fails, so that a run that did half can be run again.
 
 set -euo pipefail
 
 readonly REGION="asia-northeast1"
 readonly SERVICE="master"
 readonly ROLE="roles/iap.httpsResourceAccessor"
+readonly SIGNS="roles/iam.serviceAccountTokenCreator"
 
 usage() {
   sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'
@@ -49,7 +55,7 @@ ADDRESS=""
 masked() {
   local text="$1"
   if [[ -n "$ADDRESS" ]]; then
-    text="${text//"$ADDRESS"/the person\'s address}"
+    text="${text//"$ADDRESS"/$WHO\'s address}"
   fi
   printf '%s\n' "$text"
 }
@@ -57,7 +63,7 @@ masked() {
 address() {
   local given="$1" address=""
   if [[ "$given" == ask ]]; then
-    read -r -p "The person's Google address: " address || true
+    read -r -p "The Google address: " address || true
   elif [[ -n "$given" ]]; then
     address="$given"
   else
@@ -68,8 +74,12 @@ address() {
     echo "no address: gcloud is signed in as nobody, and none was given" >&2
     exit 1
   fi
-  if [[ "$address" != *@* || "$address" == *.gserviceaccount.com || "$address" == *[[:space:]]* ]]; then
-    echo "not a person's Google address: the grant is a person's" >&2
+  if [[ "$address" != *@* || "$address" == *[[:space:]]* ]]; then
+    echo "not a Google address" >&2
+    exit 1
+  fi
+  if [[ "$address" == *.gserviceaccount.com && "$ENVIRONMENT" != staging ]]; then
+    echo "not a person's Google address: outside staging the grant is a person's" >&2
     exit 1
   fi
   printf '%s\n' "$address"
@@ -77,15 +87,28 @@ address() {
 
 ADDRESS="$(address "$ARGUMENT")"
 
-said=""
-if ! said="$(gcloud iap web "$VERB" --project="$PROJECT_ID" --resource-type=cloud-run \
-  --service="$SERVICE" --region="$REGION" --member="user:$ADDRESS" --role="$ROLE" \
-  --condition=None --quiet 2>&1)"; then
-  masked "$said" >&2
-  exit 1
+case "$ADDRESS" in
+  *.gserviceaccount.com) readonly WHO="the service account" MEMBER="serviceAccount:$ADDRESS" ;;
+  *) readonly WHO="the person" MEMBER="user:$ADDRESS" ;;
+esac
+
+failed=""
+binding() {
+  local said
+  if ! said="$(gcloud "$@" --condition=None --quiet 2>&1)"; then
+    masked "$said" >&2
+    failed=yes
+  fi
+}
+
+binding iap web "$VERB" --project="$PROJECT_ID" --resource-type=cloud-run \
+  --service="$SERVICE" --region="$REGION" --member="$MEMBER" --role="$ROLE"
+if [[ "$MEMBER" == serviceAccount:* ]]; then
+  binding iam service-accounts "$VERB" "$ADDRESS" --project="$PROJECT_ID" --member="$MEMBER" --role="$SIGNS"
 fi
+[[ -z "$failed" ]] || exit 1
 
 case "$ACTION" in
-  grant) echo "${PROJECT_ID}: the person may pass IAP to the master tool" ;;
-  revoke) echo "${PROJECT_ID}: the person may no longer pass IAP to the master tool" ;;
+  grant) echo "${PROJECT_ID}: $WHO may pass IAP to the master tool" ;;
+  revoke) echo "${PROJECT_ID}: $WHO may no longer pass IAP to the master tool" ;;
 esac

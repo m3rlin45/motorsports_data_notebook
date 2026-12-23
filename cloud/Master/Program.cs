@@ -34,7 +34,7 @@ public sealed class MasterService
         var deployment = app.Services.GetService<Deployment>();
         if (deployment?.MasterIapAudience is { } audience)
         {
-            app.UseIapAssertion(audience);
+            app.UseIapAssertion(deployment, audience);
         }
 
         app.MapPipelineRoutes("master");

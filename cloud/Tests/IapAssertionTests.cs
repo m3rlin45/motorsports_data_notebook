@@ -21,16 +21,23 @@ public sealed class IapAssertionTests
         var (caller, _) = await Verify(Iap.Assertion());
 
         Assert.Equal(new IapCaller(IapSigner.Operator, "accounts.google.com:1234567890"), caller);
-        Assert.True(caller!.IsHuman);
     }
 
     [Fact]
-    public async Task ThePipelinesIsAServiceAccounts()
+    public void APersonMayOperateAnywhereAndAServiceAccountOnStagingAlone()
     {
-        var (caller, _) = await Verify(Iap.Assertion(email: IapSigner.Pipeline));
+        var person = new IapCaller(IapSigner.Operator, IapSigner.Subject);
+        var account = new IapCaller(IapSigner.Pipeline, IapSigner.PipelineSubject);
 
-        Assert.True(caller!.IsServiceAccount);
-        Assert.False(caller.IsHuman);
+        Assert.True(person.MayOperate(Deployment.Staging));
+        Assert.True(person.MayOperate(Deployment.Production));
+        Assert.True(account.MayOperate(Deployment.Staging));
+        Assert.False(account.MayOperate(Deployment.Production));
+        Assert.False(account.MayOperate(Deployment.Staging with { MasterOrigin = "https://master.example" }));
+        Assert.False(account.MayOperate(null));
+#if DEBUG
+        Assert.False(account.MayOperate(Deployment.Local));
+#endif
     }
 
     [Fact]
@@ -209,7 +216,7 @@ public sealed class IapAssertionSiteTests(TestCluster cluster)
         if (method == HttpMethod.Post)
         {
             request.Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json");
-            request.Headers.TryAddWithoutValidation("Origin", MasterSite.Origin);
+            request.Headers.TryAddWithoutValidation("Origin", site.Deployment.MasterOrigin);
             request.Headers.TryAddWithoutValidation(ApiRoutes.WriteHeader, ApiRoutes.WriteHeaderValue);
         }
 
@@ -259,23 +266,52 @@ public sealed class IapAssertionSiteTests(TestCluster cluster)
         );
     }
 
+    // Every route the service maps, so that one added later is held to it too. The person's answer shows that the
+    // refusal is the service account's, and not the request's.
     [Fact]
-    public async Task ThePipelinesAssertionReachesHealthAndVersionAlone()
+    public async Task InProductionAServiceAccountReachesHealthAndVersionAlone()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await using var site = new MasterSite(cluster, deployment: Deployment.Production);
+        var audience = Deployment.Production.MasterIapAudience;
+        var person = IapSigner.Shared.Assertion(audience);
+        var account = IapSigner.Shared.Assertion(audience, IapSigner.Pipeline, subject: IapSigner.PipelineSubject);
+
+        Assert.Superset(MasterApi.Routes.Select(route => ApiRoutes.PagesPrefix + route).ToHashSet(), site.Mapped.Select(route => route.Path).ToHashSet());
+        foreach (var (method, path) in site.Mapped)
+        {
+            var asPerson = (await AskAsync(site, method, path, person)).Status;
+            var asAccount = (await AskAsync(site, method, path, account)).Status;
+            if (path is "/health" or "/version")
+            {
+                Assert.Equal((path, HttpStatusCode.OK), (path, asAccount));
+            }
+            else
+            {
+                Assert.NotEqual((path, HttpStatusCode.Forbidden), (path, asPerson));
+                Assert.Equal((path, HttpStatusCode.Forbidden), (path, asAccount));
+            }
+        }
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await AskAsync(site, HttpMethod.Post, "/health", account)).Status);
+        Assert.Contains(site.Log.Lines, line => line.Contains("An IAP request whose identity may not operate the master tool was refused", StringComparison.Ordinal));
+        Assert.DoesNotContain(site.Log.Lines, line => line.Contains(IapSigner.Pipeline, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task OnStagingAServiceAccountReachesEveryRouteAsAPersonDoes()
     {
         await World.DeployAsync(cluster, Cancel);
         await using var site = new MasterSite(cluster);
-        var pipeline = IapSigner.Shared.Assertion(email: IapSigner.Pipeline);
+        var account = IapSigner.Shared.Assertion(email: IapSigner.Pipeline, subject: IapSigner.PipelineSubject);
 
-        Assert.Equal(HttpStatusCode.OK, (await AskAsync(site, HttpMethod.Get, "/health", pipeline)).Status);
-        Assert.Equal(HttpStatusCode.OK, (await AskAsync(site, HttpMethod.Get, "/version", pipeline)).Status);
-        Assert.Equal(HttpStatusCode.Forbidden, (await AskAsync(site, HttpMethod.Get, "/", pipeline)).Status);
-        foreach (var route in MasterApi.Routes.Concat(MasterApi.StagingRoutes))
+        foreach (var (method, path) in site.Mapped)
         {
-            Assert.Equal(HttpStatusCode.Forbidden, (await AskAsync(site, HttpMethod.Post, ApiRoutes.PagesPrefix + route, pipeline)).Status);
+            var asPerson = (await AskAsync(site, method, path)).Status;
+            Assert.NotEqual((path, HttpStatusCode.Forbidden), (path, asPerson));
+            Assert.Equal((path, asPerson), (path, (await AskAsync(site, method, path, account)).Status));
         }
 
-        Assert.Equal(HttpStatusCode.Forbidden, (await AskAsync(site, HttpMethod.Post, "/health", pipeline)).Status);
-        Assert.Contains(site.Log.Lines, line => line.Contains("An IAP request without a human Google identity was refused", StringComparison.Ordinal));
         Assert.DoesNotContain(site.Log.Lines, line => line.Contains(IapSigner.Pipeline, StringComparison.Ordinal));
     }
 
@@ -310,10 +346,13 @@ public sealed class IapAssertionSiteTests(TestCluster cluster)
     [InlineData("sts.google.com:workforce-identity")]
     [InlineData("securetoken.google.com/project/tenant:1234567890")]
     [InlineData("accounts.google.com:unrecognized")]
-    public async Task AVerifiedAssertionForAnUnrecognizedIdentityDoesNotReachTheOperatorTool(string subject)
+    [InlineData("sts.google.com:1234567890", IapSigner.Pipeline)]
+    [InlineData("accounts.google.com:unrecognized", IapSigner.Pipeline)]
+    [InlineData(IapSigner.Pipeline, IapSigner.Pipeline)]
+    public async Task AVerifiedAssertionForAnUnrecognizedIdentityDoesNotReachTheOperatorTool(string subject, string email = IapSigner.Operator)
     {
         await using var site = new MasterSite(cluster, signedIn: false);
-        var assertion = IapSigner.Shared.Assertion(subject: subject);
+        var assertion = IapSigner.Shared.Assertion(email: email, subject: subject);
 
         Assert.Equal(HttpStatusCode.Forbidden, (await AskAsync(site, HttpMethod.Get, "/", assertion)).Status);
         Assert.Equal(HttpStatusCode.Forbidden, (await AskAsync(site, HttpMethod.Post, ApiRoutes.PagesPrefix + MasterApi.SignInRoute, assertion)).Status);

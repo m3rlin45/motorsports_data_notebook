@@ -687,6 +687,21 @@ Every operator request requires the matching IAP identity. Legacy master keys an
 cannot grant live access. Signing out ends the application session. Revoke the IAP grant
 to prevent further operator requests once the IAM change takes effect.
 
+On staging, and only there, a service account that passes IAP is an operator too, with everything
+a person can do, approving its own requests included (#976). IAP's assertion must give it a
+service account's address and a subject of Google's own realm (`accounts.google.com:` and digits).
+It sends what the page sends (`Origin`, `X-Inferno` and the session cookie), with the token it
+signs for IAP in `Authorization`. Everywhere else a service account reaches `/health` and
+`/version` alone.
+
+OpenTofu declares one for the tests, `test-operator`, in staging only and used for nothing else,
+with the IAP grant and the right to sign as itself. `master_access.sh` gives and takes the same
+two grants for another service account, on staging only.
+
+The costs: whatever can act as an admitted service account can add a support person, make real
+teams and open a break-glass into a real staging team. Staging's pipeline account passes IAP
+for its check, so it is an operator there too.
+
 The pipeline first checks that IAP refuses an unauthenticated request, then signs a JWT with
 the pipeline identity for the candidate's address and uses it for its check. A bare Cloud
 Run 403 is insufficient proof of IAP. The token stays in a private file. Keep the pipeline's

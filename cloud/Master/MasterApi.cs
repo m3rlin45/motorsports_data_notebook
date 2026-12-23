@@ -9,7 +9,8 @@ using Microsoft.Extensions.Logging;
 namespace InfernoCloud.Master;
 
 /// <summary>
-/// The master tool's JSON API. A verified human IAP caller opens a ten-minute operator session.
+/// The master tool's JSON API. A verified IAP caller that may operate the tool
+/// (<see cref="IapCaller.MayOperate"/>) opens a ten-minute operator session.
 /// Each subsequent request must present both a verified assertion for the same subject and the
 /// session cookie. The database keeps only the cookie token's SHA-256. All routes require the
 /// master origin and write header through <see cref="ApiRoutes"/>.
@@ -60,7 +61,7 @@ public static partial class MasterApi
         app.UseApiChecks(deployment.MasterOrigin);
         var api = app.MapPagesGroup();
         api.AddEndpointFilter((context, next) =>
-            IapAssertion.CallerOf(context.HttpContext) is { IsHuman: true }
+            IapAssertion.CallerOf(context.HttpContext) is { } caller && caller.MayOperate(deployment)
                 ? next(context)
                 : ValueTask.FromResult<object?>(Results.StatusCode(StatusCodes.Status403Forbidden))
         );
