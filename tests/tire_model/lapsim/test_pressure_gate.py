@@ -170,7 +170,9 @@ class TestFedUses:
 
         rows = []
         for (raw_car, date), use in uses.items():
-            lap = sv.simulate_lap(track, CAR, use)
+            lap = (
+                sv.drive_laps(sv.Profile.from_track(track), sv.Cars.of([CAR]), [use]).steps().row(0)
+            )
             rows.append(
                 {
                     "raw_car": raw_car,

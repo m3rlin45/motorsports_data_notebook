@@ -137,7 +137,7 @@ class TestSimulatedLap:
 
     def test_a_steady_circle_is_the_share_model(self):
         prof = sv.Profile.flat(np.full(300, 1 / 60.0), 2.0)
-        sim = sv.simulate_lap(prof, CAR, 1.0)
+        sim = sv.drive_laps(prof, sv.Cars.of([CAR]), [1.0]).steps().row(0)
         v = float(sim.v_ms.mean())
         lat = v * v / 60.0 / sv.G_MS2
         one = np.array([1.0])
@@ -149,20 +149,24 @@ class TestSimulatedLap:
 
     def test_a_right_hand_lap_heats_the_left_tyres_and_the_mirror_swaps_them(self):
         prof = _oval()
-        right = heat.sim_heat(sv.simulate_lap(prof, CAR, 1.0), SHARE)
-        left = heat.sim_heat(sv.simulate_lap(prof.mirrored(), CAR, 1.0), SHARE)
+        right = heat.sim_heat(sv.drive_laps(prof, sv.Cars.of([CAR]), [1.0]).steps().row(0), SHARE)
+        left = heat.sim_heat(
+            sv.drive_laps(prof.mirrored(), sv.Cars.of([CAR]), [1.0]).steps().row(0), SHARE
+        )
         fl, fr, rl, rr = right
         assert fl > fr and rl > rr  # κ is positive in a right turn
         assert left == pytest.approx(right[[1, 0, 3, 2]], rel=1e-12)
 
     def test_halving_the_step_moves_the_heat_by_under_a_thousandth(self):
         prof = _oval()
-        coarse = heat.sim_heat(sv.simulate_lap(prof, CAR, 0.95), SHARE)
-        fine = heat.sim_heat(sv.simulate_lap(prof.refined(2), CAR, 0.95), SHARE)
+        coarse = heat.sim_heat(sv.drive_laps(prof, sv.Cars.of([CAR]), [0.95]).steps().row(0), SHARE)
+        fine = heat.sim_heat(
+            sv.drive_laps(prof.refined(2), sv.Cars.of([CAR]), [0.95]).steps().row(0), SHARE
+        )
         assert fine == pytest.approx(coarse, rel=1e-3)
 
     def test_the_clock_it_is_put_on_does_not_matter(self):
-        sim = sv.simulate_lap(_oval(), CAR, 1.0)
+        sim = sv.drive_laps(_oval(), sv.Cars.of([CAR]), [1.0]).steps().row(0)
         assert heat.sim_heat(sim, SHARE, hz=25.0) == pytest.approx(
             heat.sim_heat(sim, SHARE), rel=5e-3
         )
@@ -172,13 +176,13 @@ class TestSimulatedLap:
         prof = sv.Profile(
             2.0, np.full(n, 1 / 80.0), np.full(n, 0.04), np.zeros(n), bank=np.full(n, 0.06)
         )
-        sim = sv.simulate_lap(prof, CAR, 1.0)
+        sim = sv.drive_laps(prof, sv.Cars.of([CAR]), [1.0]).steps().row(0)
         t, v, lat, lng = heat.sim_series(sim)
         assert t[-1] < sim.lap_time_s and np.diff(t) == pytest.approx(0.01)
         assert lng == pytest.approx(0.04, abs=1e-3)  # a steady climb: no dV/dt, the grade
         assert lat == pytest.approx(sim.lat_tyre_g[0], rel=1e-6)  # what the tyres hold
         assert sim.lat_tyre_g[0] < sim.lat_g[0]  # the bank carries the rest
-        both = sv.simulate_lap(_oval(), CAR, 1.0)
+        both = sv.drive_laps(_oval(), sv.Cars.of([CAR]), [1.0]).steps().row(0)
         _, v, _, _ = heat.sim_series(both)
         by_time = float(np.sum(both.v_ms * both.dt_s) / both.dt_s.sum())
         assert v.mean() == pytest.approx(by_time, rel=1e-3)

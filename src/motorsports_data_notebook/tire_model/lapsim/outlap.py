@@ -90,9 +90,7 @@ def part_times(
     if v is None:
         return None
     part = pace._out_profile(profile, pace._join_node(profile, pit), whole=False)
-    return np.array(
-        [sv.lap_from_nodes(part, car, v[i], float(u)).lap_time_s for i, u in enumerate(uses)]
-    )
+    return sv.Steps.from_nodes(part, sv.Cars.of([car]), v).lap_time_s
 
 
 def use_of(part_s: float, times: np.ndarray, uses: np.ndarray = USES) -> float:

@@ -79,7 +79,11 @@ class TestCounts:
 def _wet_cell(track, logged_car, uses=(0.80, 0.81, 0.79, 0.80)):
     keys, traces, rows = [], [], []
     for k, u in enumerate(uses):
-        sim = sv.simulate_lap(track, logged_car, u, wet=True)
+        sim = (
+            sv.drive_laps(sv.Profile.from_track(track), sv.Cars.of([logged_car]), [u], wet=True)
+            .steps()
+            .row(0)
+        )
         key = {
             "session_id": f"s{k // 2}",
             "car": "car",

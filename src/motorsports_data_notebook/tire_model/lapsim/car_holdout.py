@@ -277,17 +277,18 @@ def score_laps(
     profile = cg.profile_of(drive, layout.track)
     typical = cg.typical_use(drive)
     recs = cg._records(laps)
-    cars = [cg._lap_car(drive, rec) for rec in recs]
+    cars = sv.Cars.of([cg._lap_car(drive, rec) for rec in recs])
     got = sv.solve_laps(
         profile,
         cars,
         [float(rec["lap_time_s"]) for rec in recs],
     )
+    steps = got.steps() if share is not None else None
     rows = []
     for i in range(len(recs)):
         row = {
-            "u": float(got.u[i]) / typical,
-            "use": float(got.u[i]),
+            "u": float(got.use[i]) / typical,
+            "use": float(got.use[i]),
             "S1": np.nan,
             "S2": np.nan,
             "S3": np.nan,
@@ -303,9 +304,8 @@ def score_laps(
                     lat_obs=None if lat_obs is None else lat_obs[i],
                 )
             )
-            if share is not None:
-                sim = sv.lap_from_nodes(profile, cars[i], got.v_node_ms[i], float(got.u[i]))
-                for tyre, q in zip(HEAT_TYRES, sim_heat(sim, share)):
+            if share is not None and steps is not None:
+                for tyre, q in zip(HEAT_TYRES, sim_heat(steps.row(i), share)):
                     row[f"sim_q_{tyre}"] = float(q)
             if corners and layout.apex_nodes:
                 err, low = apex_errors(layout, got.v_node_ms[i], v_obs[i])
@@ -383,26 +383,29 @@ def heat_errors(
     track = layout.track
     profile = cg.profile_of(drive, track)
     recs = cg._records(laps)
-    cars = [cg._lap_car(drive, rec) for rec in recs]
+    cars = sv.Cars.of([cg._lap_car(drive, rec) for rec in recs])
     got = sv.solve_laps(profile, cars, [float(rec["lap_time_s"]) for rec in recs])
     ref = cg.reference_u(drive, {track.layout_key: track}, best).get(track.layout_key, {})
     u_ref = float(ref.get("u_ref", float("nan")))
     typical = cg.typical_use(drive)
-    carried = sv.drive_laps(profile, cars, np.where(got.ok, got.u / u_ref * typical, typical))
+    carried = sv.drive_laps(profile, cars, np.where(got.ok, got.use / u_ref * typical, typical))
+    bank = None if profile.bank is None else profile.bank[0]
+    ds = float(profile.ds_m[0])
+    kappa = profile.curvature[0]
     out = np.full((len(recs), 2 * len(ho.CORNERS)), np.nan)
     for i in range(len(recs)):
         if not got.ok[i]:
             continue
         logged = ho.tyre_heat(
             share,
-            profile.kappa,
+            kappa,
             trk._fill_nan_periodic(np.asarray(v_obs[i], float)),
-            profile.ds_m,
-            profile.bank,
+            ds,
+            bank,
         )
         for k, sim in enumerate((got.v_node_ms[i], carried.v_node_ms[i])):
             if np.isfinite(sim).all():
-                heat = ho.tyre_heat(share, profile.kappa, sim, profile.ds_m, profile.bank)
+                heat = ho.tyre_heat(share, kappa, sim, ds, bank)
                 out[i, k * len(ho.CORNERS) : (k + 1) * len(ho.CORNERS)] = np.log(heat / logged)
     cols = [f"{kind}_{c}" for kind in ("h", "hc") for c in ho.CORNERS]
     return pd.DataFrame(out, columns=cols)

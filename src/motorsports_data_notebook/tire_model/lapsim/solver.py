@@ -8,8 +8,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
-from functools import lru_cache
+from dataclasses import dataclass, fields, replace
 
 import numpy as np
 
@@ -35,7 +34,7 @@ SHIFT_LOSS_DEFAULT = True
 #: Apply an upshift's drive loss in a band just above shift speed, at this fraction of engine
 #: power.
 SHIFT_BAND_SHARE = 0.25
-#: Thread startup costs about 10 ms. Parallelize only above this many lap-node pairs.
+#: Avoid starting extra threads for small batches.
 PARALLEL_MIN_NODES = 8000
 U_RANGE = (0.3, 2.5)
 U_TOL = 1e-7
@@ -49,17 +48,29 @@ POWER_TABLE_DV = 0.25
 
 @dataclass(frozen=True)
 class Profile:
-    """Equally spaced nodes with right-positive horizontal curvature, sag-positive vertical curvature,
-    and bank in radians positive with the left edge higher. On a closed track the last node wraps
-    to the first.
+    """Lines of equally spaced nodes with right-positive horizontal curvature, sag-positive vertical
+    curvature and bank in radians positive with the left edge higher. Each line has its own spacing.
+    On a closed track the last node wraps to the first.
     """
 
-    ds_m: float
-    kappa: np.ndarray
+    ds_m: np.ndarray
+    curvature: np.ndarray
     grade: np.ndarray
-    kappa_v: np.ndarray
+    vertical_curvature: np.ndarray
     closed: bool = True
     bank: np.ndarray | None = None
+
+    def __post_init__(self) -> None:
+        arrays = [
+            np.atleast_2d(np.asarray(a, float))
+            for a in (self.curvature, self.grade, self.vertical_curvature)
+        ]
+        if self.bank is not None:
+            arrays.append(np.atleast_2d(np.asarray(self.bank, float)))
+        shape = np.broadcast_shapes(*(a.shape for a in arrays), (np.size(self.ds_m), 1))
+        for name, a in zip(("curvature", "grade", "vertical_curvature", "bank"), arrays):
+            object.__setattr__(self, name, a if a.shape == shape else np.broadcast_to(a, shape))
+        object.__setattr__(self, "ds_m", np.broadcast_to(np.asarray(self.ds_m, float), (shape[0],)))
 
     @classmethod
     def from_track(cls, track: DrivenLine, *, bank: bool = True) -> "Profile":
@@ -67,39 +78,51 @@ class Profile:
         flat."""
         curvature, grade, vertical, left = track.surface
         return cls(
-            ds_m=float(track.ds_m),
-            kappa=curvature,
+            ds_m=np.array([track.ds_m]),
+            curvature=curvature,
             grade=grade,
-            kappa_v=vertical,
+            vertical_curvature=vertical,
             bank=left if bank else None,
         )
 
     @classmethod
     def from_circuit(cls, here: circ.Here, *, ds_m: float = 2.0) -> "Profile":
-        """A lap of one line of :func:`.circuit.along` at equal steps of about ``ds_m``, the interval
-        from the last station to the first included once."""
+        """Lines of :func:`.circuit.along` at equal steps of about ``ds_m``. They share a node count
+        and each keeps its own length, including the interval from the last station to the first."""
         assert here.step is not None and here.vertical_curvature is not None
-        end = np.concatenate([[0.0], np.cumsum(here.step)])
-        n = int(round(end[-1] / ds_m))
-        kappa, grade, vertical, bank = (
-            np.interp(np.arange(n) * (end[-1] / n), end, np.append(a, a[0]))
+        step = np.atleast_2d(here.step)
+        end = np.concatenate([np.zeros((len(step), 1)), np.cumsum(step, axis=1)], axis=1)
+        lengths = end[:, -1]
+        n = max(2, int(round(float(lengths.mean()) / ds_m)))
+        ds = lengths / n
+        curvature, grade, vertical, bank = (
+            np.array(
+                [
+                    np.interp(np.arange(n) * d, e, np.append(row, row[0]))
+                    for row, d, e in zip(np.atleast_2d(a), ds, end)
+                ]
+            )
             for a in (here.curvature, here.grade, here.vertical_curvature, here.bank)
         )
-        return cls(ds_m=float(end[-1] / n), kappa=kappa, grade=grade, kappa_v=vertical, bank=bank)
+        return cls(ds, curvature, grade, vertical, bank=bank)
 
     @classmethod
-    def flat(cls, kappa: np.ndarray, ds_m: float, *, closed: bool = True) -> "Profile":
-        k = np.asarray(kappa, float)
+    def flat(cls, curvature: np.ndarray, ds_m: float, *, closed: bool = True) -> "Profile":
+        k = np.asarray(curvature, float)
         return cls(
-            ds_m=ds_m, kappa=k, grade=np.zeros_like(k), kappa_v=np.zeros_like(k), closed=closed
+            ds_m=np.atleast_1d(ds_m),
+            curvature=k,
+            grade=np.zeros_like(k),
+            vertical_curvature=np.zeros_like(k),
+            closed=closed,
         )
 
     @property
     def n(self) -> int:
-        return int(len(self.kappa))
+        return int(self.curvature.shape[1])
 
     @property
-    def length_m(self) -> float:
+    def length_m(self) -> np.ndarray:
         return self.ds_m * (self.n if self.closed else self.n - 1)
 
     @property
@@ -107,44 +130,48 @@ class Profile:
         """The bank as the lean into the turn at each node (rad): the
         bank with the curvature's sign, zeros on a flat road."""
         if self.bank is None:
-            return np.zeros(self.n)
-        return np.asarray(self.bank * np.where(self.kappa >= 0.0, 1.0, -1.0))
+            return np.zeros_like(self.curvature)
+        return np.asarray(self.bank * np.where(self.curvature >= 0.0, 1.0, -1.0))
 
     def mirrored(self) -> "Profile":
-        return replace(self, kappa=-self.kappa, bank=None if self.bank is None else -self.bank)
+        return replace(
+            self, curvature=-self.curvature, bank=None if self.bank is None else -self.bank
+        )
 
     def rolled(self, shift: int) -> "Profile":
         """The same closed track with its first node ``shift`` nodes on."""
         return replace(
             self,
-            kappa=np.roll(self.kappa, -shift),
-            grade=np.roll(self.grade, -shift),
-            kappa_v=np.roll(self.kappa_v, -shift),
-            bank=None if self.bank is None else np.roll(self.bank, -shift),
+            curvature=np.roll(self.curvature, -shift, axis=1),
+            grade=np.roll(self.grade, -shift, axis=1),
+            vertical_curvature=np.roll(self.vertical_curvature, -shift, axis=1),
+            bank=None if self.bank is None else np.roll(self.bank, -shift, axis=1),
         )
 
     def refined(self, factor: int) -> "Profile":
         """The same track on ``factor`` times as many nodes (linear between
         the nodes; a closed track wraps)."""
         n = self.n
-        if self.closed:
-            x = np.arange(n * factor) / factor
+        x = np.arange((n if self.closed else n - 1) * factor + (not self.closed)) / factor
 
-            def _fine(a: np.ndarray) -> np.ndarray:
-                return np.asarray(np.interp(x, np.arange(n + 1), np.append(a, a[0])))
-
-        else:
-            x = np.arange((n - 1) * factor + 1) / factor
-
-            def _fine(a: np.ndarray) -> np.ndarray:
-                return np.asarray(np.interp(x, np.arange(n), a))
+        def _fine(a: np.ndarray) -> np.ndarray:
+            return np.array(
+                [
+                    np.interp(
+                        x,
+                        np.arange(n + self.closed),
+                        np.append(row, row[0]) if self.closed else row,
+                    )
+                    for row in a
+                ]
+            )
 
         return replace(
             self,
             ds_m=self.ds_m / factor,
-            kappa=_fine(self.kappa),
+            curvature=_fine(self.curvature),
             grade=_fine(self.grade),
-            kappa_v=_fine(self.kappa_v),
+            vertical_curvature=_fine(self.vertical_curvature),
             bank=None if self.bank is None else _fine(self.bank),
         )
 
@@ -169,7 +196,7 @@ class SolverCar:
     brake_ellipse: float = 0.0
     brake_use: float = 1.0
     onset_s: float = 0.0
-    #: The most of ``mu_y`` and of ``mu_b`` a lap may use (:func:`_knob`):
+    #: The most of ``mu_y`` and of ``mu_b`` a lap may use:
     #: 1 where a lap is answered for a car whose ``mu_y`` is its limit (a
     #: pace table, a held-out lap of the fitted car), no cap otherwise.
     use_cap: float = math.inf
@@ -224,15 +251,20 @@ class SolverCar:
         """
         if not self.geared or not self.shift_s:
             return []
+        return [
+            (v, float(_shift_width(v, pull, lost, reach, self.power_scale, self.c_drag)))
+            for v, pull, lost, reach in self._shift_data()
+        ]
+
+    def _shift_data(self) -> list[tuple[float, float, float, float]]:
         out = []
-        for k, lost in enumerate(self.shift_s[: len(self.gears) - 1]):
-            v_shift = self.shift_rpm * self.gears[k] / 1000.0
-            rpm = np.array([v_shift / self.gears[k + 1] * 1000.0])
-            pull = (1.0 - SHIFT_BAND_SHARE) * float(self._curve(rpm)[0]) * self.power_scale
-            room = pull / v_shift - self.c_drag * v_shift * v_shift
-            width = lost * room / SHIFT_BAND_SHARE if lost > 0.0 and room > 0.0 else 0.0
-            reach = self.shift_rpm * self.gears[k + 1] / 1000.0 - v_shift
-            out.append((float(v_shift), float(min(width, reach))))
+        if self.geared:
+            for k, lost in enumerate(self.shift_s[: len(self.gears) - 1]):
+                v = self.shift_rpm * self.gears[k] / 1000.0
+                rpm = np.array([v / self.gears[k + 1] * 1000.0])
+                pull = (1.0 - SHIFT_BAND_SHARE) * float(self._curve(rpm)[0])
+                reach = self.shift_rpm * self.gears[k + 1] / 1000.0 - v
+                out.append((v, pull, lost, reach))
         return out
 
     @classmethod
@@ -330,6 +362,12 @@ class SolverCar:
         )
 
 
+def _shift_width(v, pull, lost, reach, scale, drag):
+    room = pull * scale / v - drag * v * v
+    width = np.where((lost > 0.0) & (room > 0.0), lost * room / SHIFT_BAND_SHARE, 0.0)
+    return np.minimum(width, reach)
+
+
 def _at_limit(model: CarModel) -> bool:
     limit = model.grip.get("mu_y_limit")
     if not limit:
@@ -362,9 +400,101 @@ def _shift_times_for(
     return tuple(got[:-1]) + (0.0,) if got else ()
 
 
+@dataclass(frozen=True)
+class Cars:
+    """Lap-axis arrays of car numbers, with indices into the distinct engines."""
+
+    mu_y: np.ndarray
+    mu_b: np.ndarray
+    p_specific: np.ndarray
+    c_drag: np.ndarray
+    wet_scale: np.ndarray
+    wet_brake: np.ndarray
+    k_corner_drag: np.ndarray
+    power_scale: np.ndarray
+    brake_ellipse: np.ndarray
+    brake_use: np.ndarray
+    onset_s: np.ndarray
+    use_cap: np.ndarray
+    drive_share: np.ndarray
+    which: np.ndarray
+    engines: tuple[SolverCar, ...]
+
+    @classmethod
+    def of(cls, cars: Sequence[SolverCar]) -> "Cars":
+        index: dict[tuple, int] = {}
+        engines: list[SolverCar] = []
+        which = []
+        for car in cars:
+            key = (
+                (car.curve_rpm, car.curve_p, car.gears, car.shift_rpm, car.shift_s)
+                if car.geared
+                else ()
+            )
+            if key not in index:
+                index[key] = len(engines)
+                engines.append(replace(car, power_scale=1.0))
+            which.append(index[key])
+
+        def array(name: str) -> np.ndarray:
+            return np.array([getattr(car, name) for car in cars], dtype=float)
+
+        return cls(
+            array("mu_y"), array("mu_b"), array("p_specific"), array("c_drag"),
+            array("wet_scale"), array("wet_brake"), array("k_corner_drag"), array("power_scale"),
+            array("brake_ellipse"), array("brake_use"), array("onset_s"), array("use_cap"),
+            array("drive_share"), np.array(which, dtype=np.int64), tuple(engines),
+        )  # fmt: skip
+
+
+def _road(profile: Profile) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    kap = np.abs(profile.curvature)
+    grd = np.ascontiguousarray(profile.grade, dtype=float)
+    lean = profile.lean
+    fixed, per_v2 = circ.load_terms(kap, grd, profile.vertical_curvature, lean)
+    return kap * np.cos(lean), grd, per_v2, fixed, G_MS2 * np.sin(lean)
+
+
+def corner_speed_limit(profile: Profile, mu: np.ndarray | float) -> np.ndarray:
+    kap, _, kv, cos, gsb = _road(profile)
+    mu = np.atleast_1d(mu)[:, None]
+    den = kap - mu * kv
+    v2 = np.where(den > 1e-9, (mu * G_MS2 * cos + gsb) / np.maximum(den, 1e-9), V_MAX_MS**2)
+    return np.minimum(np.sqrt(np.maximum(v2, V_FLOOR_MS**2)), V_MAX_MS)
+
+
+def knob_end(car: SolverCar) -> float:
+    """The knob at which a capped car brakes at its own level."""
+    return car.use_cap / car.brake_use if car.brake_use > 0.0 else car.use_cap
+
+
+def _power_tables(cars: Cars, values: dict[str, np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+    """Build the tables from distinct powertrain, level, scale and drag combinations."""
+    which = values["which"]
+    keys, inverse = np.unique(
+        np.column_stack([which, values["p_specific"], values["power_scale"], values["c_drag"]]),
+        axis=0,
+        return_inverse=True,
+    )
+    grid = np.arange(0.0, V_MAX_MS + 10.0, POWER_TABLE_DV)
+    tables = np.empty((len(keys), len(grid)))
+    half = POWER_TABLE_DV / 2.0
+    for i, engine in enumerate(cars.engines):
+        take = keys[:, 0] == i
+        level, scale, drag = keys[take, 1:].T[:, :, None]
+        table = (engine.power_through_gears(grid) if engine.geared else level) * scale
+        table = np.broadcast_to(table, (int(take.sum()), len(grid))).copy()
+        for v_shift, pull, lost, reach in engine._shift_data():
+            width = _shift_width(v_shift, pull, lost, reach, scale, drag)
+            inside = np.minimum(grid + half, v_shift + width) - np.maximum(grid - half, v_shift)
+            table *= 1.0 - SHIFT_BAND_SHARE * np.clip(inside / POWER_TABLE_DV, 0.0, 1.0)
+        tables[take] = table
+    return tables, inverse.reshape(-1)
+
+
 @dataclass
-class SimLap:
-    """A simulated lap, one row per step of the track."""
+class Steps:
+    """Time, speed and acceleration of each step, with the lap axis first."""
 
     s_m: np.ndarray
     t_s: np.ndarray
@@ -374,445 +504,206 @@ class SimLap:
     long_kin_g: np.ndarray
     long_sf_g: np.ndarray
     long_tyre_g: np.ndarray
+    lat_tyre_g: np.ndarray
     v_node_ms: np.ndarray
-    u: float
-    status: str = "ok"
-    #: What the tyres hold sideways (g, signed as ``lat_g``): ``lat_g`` on
-    #: a flat road, less the bank's share on a banked one. None: as ``lat_g``.
-    lat_tyre_g: np.ndarray | None = None
 
     @property
-    def lap_time_s(self) -> float:
-        return float(self.dt_s.sum())
+    def lap_time_s(self) -> np.ndarray:
+        return self.dt_s.sum(axis=-1)
 
+    def row(self, i: int) -> "Steps":
+        """One lap's step arrays for a consumer of individual laps."""
+        return Steps(*(getattr(self, f.name)[i] for f in fields(self)))
 
-def _road(profile: Profile) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    kap = np.abs(profile.kappa)
-    grd = np.ascontiguousarray(profile.grade, dtype=float)
-    lean = profile.lean
-    fixed, per_v2 = circ.load_terms(kap, grd, profile.kappa_v, lean)
-    return kap * np.cos(lean), grd, per_v2, fixed, G_MS2 * np.sin(lean)
-
-
-def corner_speed_limit(profile: Profile, mu: float) -> np.ndarray:
-    kap, _, kv, cos, gsb = _road(profile)
-    den = kap - mu * kv
-    with np.errstate(divide="ignore", invalid="ignore"):
-        v2 = np.where(den > 1e-9, (mu * G_MS2 * cos + gsb) / np.maximum(den, 1e-9), V_MAX_MS**2)
-    v2 = np.where(v2 < V_FLOOR_MS**2, V_FLOOR_MS**2, v2)
-    return np.asarray(np.minimum(np.sqrt(v2), V_MAX_MS))
-
-
-@lru_cache(maxsize=512)
-def _power_table(car: SolverCar) -> np.ndarray:
-    grid = np.arange(0.0, V_MAX_MS + 10.0, POWER_TABLE_DV)
-    table = car.power_through_gears(grid)
-    half = POWER_TABLE_DV / 2.0
-    for v_shift, dv in car.shift_bands():
-        inside = np.minimum(grid + half, v_shift + dv) - np.maximum(grid - half, v_shift)
-        table = table * (1.0 - SHIFT_BAND_SHARE * np.clip(inside / POWER_TABLE_DV, 0.0, 1.0))
-    # The last entry is not power: it is the driven axle's share of the
-    # grip, which the passes read from here so that it rides with the car
-    # (no speed reaches it: the grid ends 10 m/s over :data:`V_MAX_MS`).
-    table = np.append(table, car.drive_share)
-    table.setflags(write=False)
-    return table
-
-
-def _knob(car: SolverCar, u: float, wet: bool) -> tuple[float, float, float]:
-    wet_brake = car.wet_brake if wet else 1.0
-    level = car.mu_b * car.brake_use * wet_brake
-    if not u > car.use_cap:
-        return u, car.mu_y, level
-    return 1.0, car.mu_y * car.use_cap, min(level * u, car.mu_b * wet_brake * car.use_cap)
-
-
-def knob_end(car: SolverCar) -> float:
-    """The knob at which a capped car brakes at its own level: the end of
-    what the knob can ask for (infinite without a cap)."""
-    return car.use_cap / car.brake_use if car.brake_use > 0.0 else car.use_cap
-
-
-def _handed(lanes: tuple, cars: list[SolverCar], us: np.ndarray, wet: bool) -> tuple:
-    over = [i for i, car in enumerate(cars) if us[i] > car.use_cap]
-    if not over:
-        return us, lanes
-    knobs, mu_y, mu_b = np.array(us, dtype=float), lanes[7].copy(), lanes[8].copy()
-    for i in over:
-        knobs[i], mu_y[i], mu_b[i] = _knob(cars[i], float(us[i]), wet)
-    return knobs, (*lanes[:7], mu_y, mu_b, *lanes[9:])
-
-
-def _passes(
-    profile: Profile,
-    car: SolverCar,
-    u: float,
-    wet: bool,
-    v_start: float | None,
-    v_end: float | None,
-) -> np.ndarray:
-    w = car.wet_scale if wet else 1.0
-    knob, mu_y, mu_b = _knob(car, float(u), wet)
-    mu = mu_y * knob * w
-    v_lim = corner_speed_limit(profile, mu)
-    n = profile.n
-    start = int(np.argmin(v_lim)) if profile.closed else 0
-    idx = (np.arange(n) + start) % n
-    kap, grd, kv, cos, gsb = _road(profile)
-    v = _kernel.passes(
-        np.ascontiguousarray(kap[idx]),
-        np.ascontiguousarray(grd[idx]),
-        np.ascontiguousarray(kv[idx]),
-        np.ascontiguousarray(cos[idx]),
-        np.ascontiguousarray(gsb[idx]),
-        np.ascontiguousarray(v_lim[idx]),
-        _power_table(car),
-        1.0 / POWER_TABLE_DV,
-        mu,
-        mu_b * knob * w,
-        car.c_drag,
-        car.k_corner_drag,
-        car.brake_ellipse,
-        G_MS2,
-        profile.ds_m,
-        profile.closed,
-        float("nan") if v_start is None else float(v_start),
-        float("nan") if v_end is None else float(v_end),
-        V_FLOOR_MS,
-        FIXED_POINT_ROUNDS,
-        STEP_TOL_MS,
-        CLOSE_TOL_MS,
-        CLOSE_MAX_ROUNDS,
-    )
-    if car.onset_s > 0.0:
-        flat = np.empty(n)
-        _kernel.open_peaks(v, profile.ds_m, car.onset_s, profile.closed, flat)
-        v = flat
-    out = np.empty(n)
-    out[idx] = v
-    return out
-
-
-def simulate_lap(
-    track: DrivenLine | Profile,
-    car: SolverCar,
-    u: float = 1.0,
-    *,
-    wet: bool = False,
-    v_start: float | None = None,
-    v_end: float | None = None,
-) -> SimLap:
-    """One lap of ``track`` by ``car`` at the pace knob ``u``."""
-    profile = track if isinstance(track, Profile) else Profile.from_track(track)
-    return lap_from_nodes(profile, car, _passes(profile, car, u, wet, v_start, v_end), u)
-
-
-def lap_from_nodes(profile: Profile, car: SolverCar, v: np.ndarray, u: float) -> SimLap:
-    """The :class:`SimLap` of a lap given by its speed at the profile's
-    nodes (one row of :func:`drive_laps` or :func:`solve_laps`): what
-    :func:`simulate_lap` makes of the same speeds, step for step."""
-    v = np.asarray(v, dtype=float)
-    n = profile.n
-    if profile.closed:
-        nxt = np.roll(np.arange(n), -1)
-        first = np.arange(n)
-    else:
-        first, nxt = np.arange(n - 1), np.arange(1, n)
-    v_i, v_j = v[first], v[nxt]
-    v_mid = 0.5 * (v_i + v_j)
-    dt = profile.ds_m / v_mid
-    kin = (v_j * v_j - v_i * v_i) / (2.0 * profile.ds_m * G_MS2)
-    grade = 0.5 * (profile.grade[first] + profile.grade[nxt])
-    lat = 0.5 * (v_i * v_i * profile.kappa[first] + v_j * v_j * profile.kappa[nxt]) / G_MS2
-    lat_tyre = lat
-    if profile.bank is not None:
-        held = circ.tire_lateral_g(v * v * profile.kappa / G_MS2, profile.bank)
-        lat_tyre = 0.5 * (held[first] + held[nxt])
-    drag = car.c_drag * 0.5 * (v_i * v_i + v_j * v_j) / G_MS2
-    return SimLap(
-        s_m=first * profile.ds_m,
-        t_s=np.concatenate([[0.0], np.cumsum(dt)[:-1]]),
-        dt_s=dt,
-        v_ms=v_mid,
-        lat_g=lat,
-        long_kin_g=kin,
-        long_sf_g=circ.tire_long_g(kin, grade),
-        long_tyre_g=circ.tire_long_g(kin, grade) + drag,
-        v_node_ms=v,
-        u=float(u),
-        lat_tyre_g=lat_tyre,
-    )
-
-
-def lap_time(track: DrivenLine | Profile, car: SolverCar, u: float, *, wet: bool = False) -> float:
-    """The lap time at ``u`` (s): :attr:`SimLap.lap_time_s` without the
-    rest of the lap being put together."""
-    profile = track if isinstance(track, Profile) else Profile.from_track(track)
-    v = _passes(profile, car, u, wet, None, None)
-    if profile.closed:
-        v_mid = 0.5 * (v + np.roll(v, -1))
-    else:
-        v_mid = 0.5 * (v[:-1] + v[1:])
-    return float(np.sum(profile.ds_m / v_mid))
-
-
-def solve_u(
-    track: DrivenLine | Profile, car: SolverCar, lap_time_s: float, *, wet: bool = False
-) -> tuple[float, str]:
-    """The pace knob at which the car laps in ``lap_time_s``, by bisection
-    over :data:`U_RANGE` (lap time falls as u rises). ``status`` is ``ok``
-    or ``no_root`` (the lap time is outside what the range can give; u is
-    then NaN)."""
-    profile = track if isinstance(track, Profile) else Profile.from_track(track)
-    lo, hi = U_RANGE
-    t_lo, t_hi = lap_time(profile, car, lo, wet=wet), lap_time(profile, car, hi, wet=wet)
-    if not (t_hi <= lap_time_s <= t_lo):
-        return float("nan"), "no_root"
-    while hi - lo > U_TOL:
-        mid = 0.5 * (lo + hi)
-        if lap_time(profile, car, mid, wet=wet) > lap_time_s:
-            lo = mid
-        else:
-            hi = mid
-    return 0.5 * (lo + hi), "ok"
-
-
-def solve_u_near(
-    track: DrivenLine | Profile,
-    car: SolverCar,
-    lap_time_s: float,
-    guess: float = 1.0,
-    *,
-    wet: bool = False,
-) -> tuple[float, str]:
-    profile = track if isinstance(track, Profile) else Profile.from_track(track)
-    lanes = _lanes(profile, [car], wet)
-    kap, grd, kv, cos, gsb, ptabs, _, mu_y, mu_b, w, c, kc, be, ons, cst = lanes
-    u, status = _kernel._solve_u(
-        float(lap_time_s), float(guess), kap, grd, kv, cos, gsb, ptabs[0], mu_y[0], mu_b[0],
-        w[0], c[0], kc[0], be[0], ons[0], cst, np.empty(profile.n),
-    )  # fmt: skip
-    u, good = float(u), bool(status == _kernel.OK)
-    if good and u > car.use_cap:
-        u, good = _solve_capped(profile, car, float(lap_time_s), wet)
-    return u, "ok" if good else "no_root"
+    @classmethod
+    def from_nodes(cls, profile: Profile, cars: Cars, v_node_ms: np.ndarray) -> "Steps":
+        v = np.asarray(v_node_ms, float)
+        n = profile.n
+        first = np.arange(n if profile.closed else n - 1)
+        nxt = (first + 1) % n
+        ds = profile.ds_m[:, None]
+        v_i, v_j = v[:, first], v[:, nxt]
+        v_mid = 0.5 * (v_i + v_j)
+        dt = np.ascontiguousarray(ds / v_mid)  # preserve the contiguous rowwise sum
+        kin = (v_j * v_j - v_i * v_i) / (2.0 * ds * G_MS2)
+        grade = 0.5 * (profile.grade[:, first] + profile.grade[:, nxt])
+        lat = (
+            0.5
+            * (v_i * v_i * profile.curvature[:, first] + v_j * v_j * profile.curvature[:, nxt])
+            / G_MS2
+        )
+        lat_tyre = lat
+        if profile.bank is not None:
+            held = circ.tire_lateral_g(v * v * profile.curvature / G_MS2, profile.bank)
+            lat_tyre = 0.5 * (held[:, first] + held[:, nxt])
+        drag = np.asarray(cars.c_drag)[:, None] * 0.5 * (v_i * v_i + v_j * v_j) / G_MS2
+        return cls(
+            np.broadcast_to(first * ds, dt.shape),
+            np.concatenate([np.zeros((len(v), 1)), np.cumsum(dt, axis=1)[:, :-1]], axis=1),
+            dt,
+            v_mid,
+            lat,
+            kin,
+            circ.tire_long_g(kin, grade),
+            circ.tire_long_g(kin, grade) + drag,
+            lat_tyre,
+            v,
+        )
 
 
 @dataclass
-class LapBatch:
-    """A batch of laps of one track, one row per lap: its pace knob, whether
-    the car can do it, its lap time and its speed at the track's nodes
-    (NaN where it cannot)."""
+class Laps:
+    """One row per lap: its use, success, lap time and optional node speeds."""
 
-    u: np.ndarray
+    profile: Profile
+    cars: Cars
+    use: np.ndarray
     ok: np.ndarray
     lap_time_s: np.ndarray
     v_node_ms: np.ndarray
 
     @property
     def status(self) -> list[str]:
-        """``ok`` or ``no_root`` per lap, as :func:`solve_u` names them."""
         return ["ok" if good else "no_root" for good in self.ok]
 
-
-def _cars_of(cars: SolverCar | Sequence[SolverCar], laps: int) -> list[SolverCar]:
-    got = [cars] * laps if isinstance(cars, SolverCar) else list(cars)
-    if len(got) != laps:
-        raise ValueError(f"{len(got)} cars for {laps} laps")
-    return got
+    def steps(self) -> Steps:
+        if len(self.use) != len(self.v_node_ms):
+            raise ValueError("steps need node speeds")
+        return Steps.from_nodes(self.profile, self.cars, self.v_node_ms)
 
 
-def _lanes(profile: Profile, cars: list[SolverCar], wet: bool) -> tuple:
-    if not profile.closed:
-        raise ValueError("lanes are closed laps: drive an open path with simulate_lap")
-    index: dict[SolverCar, int] = {}
-    which = np.array([index.setdefault(car, len(index)) for car in cars], dtype=np.int64)
-    cst = np.zeros(12)
-    cst[_kernel.INV_DV] = 1.0 / POWER_TABLE_DV
-    cst[_kernel.G] = G_MS2
-    cst[_kernel.DS] = profile.ds_m
-    cst[_kernel.V_MAX] = V_MAX_MS
-    cst[_kernel.FLOOR] = V_FLOOR_MS
-    cst[_kernel.STEP_TOL] = STEP_TOL_MS
-    cst[_kernel.CLOSE_TOL] = CLOSE_TOL_MS
-    cst[_kernel.ROUNDS] = FIXED_POINT_ROUNDS
-    cst[_kernel.CLOSE_ROUNDS] = CLOSE_MAX_ROUNDS
-    cst[_kernel.U_MIN], cst[_kernel.U_MAX] = U_RANGE
-    cst[_kernel.U_TOL] = U_TOL
-    return (
-        *_road(profile),
-        np.ascontiguousarray(np.stack([_power_table(car) for car in index])),
-        which,
-        np.array([car.mu_y for car in cars], dtype=float),
-        np.array(
-            [car.mu_b * car.brake_use * (car.wet_brake if wet else 1.0) for car in cars],
-            dtype=float,
-        ),
-        np.array([car.wet_scale if wet else 1.0 for car in cars], dtype=float),
-        np.array([car.c_drag for car in cars], dtype=float),
-        np.array([car.k_corner_drag for car in cars], dtype=float),
-        np.array([car.brake_ellipse for car in cars], dtype=float),
-        np.array([car.onset_s for car in cars], dtype=float),
-        cst,
+def _surface(profile: Profile) -> tuple[np.ndarray, ...]:
+    """Keep shared lines compact until the kernel computes their road terms."""
+    arrays = (
+        profile.curvature,
+        profile.grade,
+        profile.vertical_curvature,
+        profile.bank if profile.bank is not None else np.empty((0, profile.n)),
+    )
+    return tuple(
+        np.ascontiguousarray(a[:1] if a.strides[0] == 0 else a) if len(a) else a for a in arrays
     )
 
 
-def solve_laps(
-    track: DrivenLine | Profile,
-    cars: SolverCar | Sequence[SolverCar],
-    lap_time_s: Sequence[float] | np.ndarray,
-    *,
-    guess: float | Sequence[float] | np.ndarray = 1.0,
-    wet: bool = False,
-    nodes: bool = True,
-) -> LapBatch:
-    """:func:`solve_u_near` for many laps of one track at once, and each lap driven at the u found
-    (``nodes=False``: not driven, for a caller that reads only the u; ``v_node_ms`` then has no
-    rows).
-    """
-    profile = track if isinstance(track, Profile) else Profile.from_track(track)
-    target = np.ascontiguousarray(lap_time_s, dtype=float)
-    laps = len(target)
-    own = _cars_of(cars, laps)
-    start = np.ascontiguousarray(np.broadcast_to(np.asarray(guess, dtype=float), (laps,)))
-    if laps == 0:
-        return LapBatch(np.empty(0), np.empty(0, dtype=bool), target, np.empty((0, profile.n)))
-    spread = laps > 1 and laps * profile.n >= PARALLEL_MIN_NODES
-    run = _kernel.solve_lanes_parallel if spread else _kernel.solve_lanes
-    lanes = _lanes(profile, own, wet)
-    group, first = _bracket_groups(start, lanes)
-    u, status, v = run(target, start, group, first, nodes, *lanes)
-    ok = status == _kernel.OK
-    u, v = np.array(u, dtype=float), np.array(v, dtype=float)
-    for i, car in enumerate(own):
-        if ok[i] and u[i] > car.use_cap:
-            u[i], good = _solve_capped(profile, car, float(target[i]), wet)
-            ok[i] = good
-            if nodes:
-                v[i] = drive_laps(profile, car, [u[i]], wet=wet).v_node_ms[0] if good else np.nan
-    return LapBatch(u, ok, np.where(ok, target, np.nan), v if nodes else v[:0])
-
-
-def _bracket_groups(guess: np.ndarray, lanes: tuple) -> tuple[np.ndarray, np.ndarray]:
-    numbers = np.column_stack([guess, *lanes[7:14]]).astype(float)
-    bits = np.column_stack([numbers.view(np.uint64), lanes[6].astype(np.uint64)])
-    _, first, group = np.unique(bits, axis=0, return_index=True, return_inverse=True)
-    return (
-        np.ascontiguousarray(group.reshape(-1), dtype=np.int64),
-        np.ascontiguousarray(first, dtype=np.int64),
+def _batch(
+    profile, cars, value, wet, v_start, v_end, guess
+) -> tuple[np.ndarray, np.ndarray, tuple]:
+    values = {f.name: np.atleast_1d(getattr(cars, f.name)) for f in fields(cars)[:-1]}
+    value, wet, start, end, guess = (
+        np.atleast_1d(x)
+        for x in (
+            value,
+            wet,
+            v_start if v_start is not None else np.nan,
+            v_end if v_end is not None else np.nan,
+            guess,
+        )
     )
-
-
-def _solve_capped(
-    profile: Profile, car: SolverCar, lap_time_s: float, wet: bool
-) -> tuple[float, bool]:
-    from scipy.optimize import brentq
-
-    def miss(x: float) -> float:
-        return lap_time(profile, car, x, wet=wet) - lap_time_s
-
-    lo, hi = car.use_cap, knob_end(car)
-    if not hi > lo or miss(hi) > 0.0:
-        return float("nan"), False
-    if miss(lo) <= 0.0:
-        return float(lo), True
-    return float(brentq(miss, lo, hi, xtol=U_TOL)), True
+    shape = np.broadcast_shapes(
+        profile.ds_m.shape,
+        *(a.shape for a in values.values()),
+        value.shape,
+        wet.shape,
+        start.shape,
+        end.shape,
+        guess.shape,
+    )
+    if len(shape) != 1:
+        raise ValueError("each input must have one lap axis")
+    value, wet, start, end, guess = (
+        np.broadcast_to(a, shape) for a in (value, wet, start, end, guess)
+    )
+    values = {k: np.broadcast_to(a, shape) for k, a in values.items()}
+    ptabs, which = _power_tables(cars, values)
+    line = np.broadcast_to(np.arange(len(profile.ds_m)), shape)
+    w = np.where(wet, values["wet_scale"], 1.0)
+    wet_brake = np.where(wet, values["wet_brake"], 1.0)
+    params = np.column_stack(
+        [
+            profile.ds_m[line],
+            start,
+            end,
+            values["mu_y"],
+            values["mu_b"] * values["brake_use"] * wet_brake,
+            w,
+            values["c_drag"],
+            values["k_corner_drag"],
+            values["brake_ellipse"],
+            values["onset_s"],
+            values["use_cap"],
+            values["brake_use"],
+            values["mu_b"] * wet_brake,
+            values["drive_share"],
+        ]
+    )
+    cst = np.array([
+        1.0 / POWER_TABLE_DV, G_MS2, V_MAX_MS, V_FLOOR_MS, STEP_TOL_MS, CLOSE_TOL_MS,
+        FIXED_POINT_ROUNDS, CLOSE_MAX_ROUNDS, *U_RANGE, U_TOL,
+    ])  # fmt: skip
+    return (
+        np.ascontiguousarray(value, dtype=float),
+        np.ascontiguousarray(guess, dtype=float),
+        (_surface(profile), ptabs, line, which, params, cst, profile.closed),
+    )
 
 
 def drive_laps(
-    track: DrivenLine | Profile,
-    cars: SolverCar | Sequence[SolverCar],
-    u: Sequence[float] | np.ndarray,
+    profile: Profile,
+    cars: Cars,
+    use: Sequence[float] | np.ndarray | float,
     *,
-    wet: bool = False,
-) -> LapBatch:
-    """Many laps of one track, each at its own ``u`` (and its own car, as
-    in :func:`solve_laps`): :func:`simulate_lap`'s node speeds and lap
-    times, side by side on the cores."""
-    profile = track if isinstance(track, Profile) else Profile.from_track(track)
-    us = np.ascontiguousarray(u, dtype=float)
-    laps = len(us)
-    own = _cars_of(cars, laps)
-    if laps == 0:
-        return LapBatch(us, np.empty(0, dtype=bool), np.empty(0), np.empty((0, profile.n)))
-    spread = laps > 1 and laps * profile.n >= 10 * PARALLEL_MIN_NODES
-    run = _kernel.drive_lanes_parallel if spread else _kernel.drive_lanes
-    knobs, lanes = _handed(_lanes(profile, own, wet), own, us, wet)
-    t, v = run(knobs, *lanes)
-    return LapBatch(us, np.ones(laps, dtype=bool), np.asarray(t), v)
+    wet: bool | np.ndarray = False,
+    v_start: float | np.ndarray | None = None,
+    v_end: float | np.ndarray | None = None,
+    nodes: bool = True,
+) -> Laps:
+    """Drive each lap at its requested use. Lap axes of length one are shared."""
+    use, _, lanes = _batch(profile, cars, use, wet, v_start, v_end, 1.0)
+    with _kernel.thread_limit(
+        len(use) * profile.n // (10 * PARALLEL_MIN_NODES) if PARALLEL_MIN_NODES else len(use)
+    ):
+        t, v = _kernel.drive_lanes(use, nodes, *lanes)
+    return Laps(profile, cars, use, np.isfinite(t), t, v)
 
 
-@dataclass
-class PaceCurve:
-
-    profile: Profile
-    car: SolverCar
-    wet: bool
-    u: np.ndarray
-    t: np.ndarray  # falls as u rises
-
-    @classmethod
-    def build(
-        cls, track: DrivenLine | Profile, car: SolverCar, *, wet: bool = False, n: int = 13
-    ) -> "PaceCurve":
-        profile = track if isinstance(track, Profile) else Profile.from_track(track)
-        u = np.geomspace(0.4, 1.7, n)
-        t = np.array([lap_time(profile, car, float(x), wet=wet) for x in u])
-        return cls(profile=profile, car=car, wet=wet, u=u, t=t)
-
-    def solve(self, lap_time_s: float) -> tuple[float, str]:
-        """``(u, status)`` as :func:`solve_u`; a lap time outside the curve
-        falls back to it."""
-        from scipy.optimize import brentq
-
-        k = int(np.searchsorted(-self.t, -lap_time_s)) - 1
-        if not np.isfinite(lap_time_s) or k < 0 or k >= len(self.u) - 1:
-            return solve_u(self.profile, self.car, lap_time_s, wet=self.wet)
-        root = brentq(
-            lambda x: lap_time(self.profile, self.car, x, wet=self.wet) - lap_time_s,
-            float(self.u[k]),
-            float(self.u[k + 1]),
-            xtol=U_TOL,
-        )
-        return float(root), "ok"
-
-
-def combined_use(sim: SimLap, profile: Profile, car: SolverCar, *, wet: bool = False) -> np.ndarray:
-    w = car.wet_scale if wet else 1.0
-    n = profile.n
-    first = np.arange(n) if profile.closed else np.arange(n - 1)
-    nxt = np.roll(np.arange(n), -1) if profile.closed else np.arange(1, n)
-    surface = (np.abs(profile.kappa), profile.grade, profile.kappa_v, profile.lean)
-    fixed, per_v2 = circ.load_terms(*(0.5 * (a[first] + a[nxt]) for a in surface))
-    load = fixed + sim.v_ms**2 * per_v2 / G_MS2
-    lat = np.abs(sim.lat_g if sim.lat_tyre_g is None else sim.lat_tyre_g)
-    knob, mu_y, mu_b = _knob(car, sim.u, wet)
-    a_y = mu_y * knob * w * load
-    a_b = mu_b * knob * w * load
-    tyre = sim.long_tyre_g
-    used = np.minimum(lat / a_y, 1.0)
-    left = (1.0 - car.brake_ellipse) * (1.0 - used) + car.brake_ellipse * np.sqrt(1.0 - used**2)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        braking = np.where(left > 0.0, -tyre / (a_b * left), lat / a_y)
-    if car.brake_ellipse == 0.0:  # the diamond as a sum, as #206 writes it
-        braking = -tyre / a_b + lat / a_y
-    driven = tyre / car.drive_share
-    return np.asarray(np.where(tyre < 0.0, braking, np.sqrt(driven**2 + lat**2) / a_y))
+def solve_laps(
+    profile: Profile,
+    cars: Cars,
+    lap_time_s: Sequence[float] | np.ndarray | float,
+    *,
+    guess: Sequence[float] | np.ndarray | float = 1.0,
+    wet: bool | np.ndarray = False,
+    nodes: bool = True,
+    v_start: float | np.ndarray | None = None,
+    v_end: float | np.ndarray | None = None,
+) -> Laps:
+    """Find the use for each requested lap time, leaving speeds out with nodes=False."""
+    target, guess, lanes = _batch(profile, cars, lap_time_s, wet, v_start, v_end, guess)
+    _, _, line, which, params, _, _ = lanes
+    bits = np.column_stack(
+        [
+            guess.view(np.uint64),
+            line.astype(np.uint64),
+            which.astype(np.uint64),
+            params.view(np.uint64),
+        ]
+    )
+    _, first, group = np.unique(bits, axis=0, return_index=True, return_inverse=True)
+    with _kernel.thread_limit(
+        len(target) * profile.n // PARALLEL_MIN_NODES if PARALLEL_MIN_NODES else len(target)
+    ):
+        use, ok, v = _kernel.solve_lanes(target, guess, group.reshape(-1), first, nodes, *lanes)
+    return Laps(profile, cars, use, ok, np.where(ok, target, np.nan), v)
 
 
 __all__ = [
-    "LapBatch",
-    "PaceCurve",
+    "Cars",
+    "Laps",
     "Profile",
-    "SimLap",
     "SolverCar",
-    "combined_use",
+    "Steps",
     "corner_speed_limit",
     "drive_laps",
     "knob_end",
-    "lap_time",
-    "simulate_lap",
     "solve_laps",
-    "solve_u",
-    "solve_u_near",
 ]

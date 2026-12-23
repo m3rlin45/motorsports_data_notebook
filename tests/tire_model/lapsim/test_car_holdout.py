@@ -24,10 +24,8 @@ def _sim_dataset(monkeypatch, car=CAR):
     tables = cg.simulated_tables(car, tracks)
     speed, speed_laps, rows = {}, [], []
     for layout, track in tracks.items():
-        traces = []
-        for k, u in enumerate(cg.RECOVERY_U):
-            sim = sv.simulate_lap(track, car, u)
-            traces.append(sim.v_node_ms)
+        sims = sv.drive_laps(sv.Profile.from_track(track), sv.Cars.of([car]), cg.RECOVERY_U)
+        for k, t in enumerate(sims.lap_time_s):
             key = {
                 "session_id": f"sim_{layout}_{k}",
                 "car": "sim",
@@ -37,8 +35,8 @@ def _sim_dataset(monkeypatch, car=CAR):
                 "lap_num": 1,
             }
             speed_laps.append({**key, "row": k})
-            rows.append({**key, "lap_time_s": sim.lap_time_s})
-        speed[layout] = np.vstack(traces)
+            rows.append({**key, "lap_time_s": t})
+        speed[layout] = sims.v_node_ms
     tables.speed = speed
     tables.speed_laps = pd.DataFrame(speed_laps)
     return tables, pd.DataFrame(rows), tracks
@@ -56,7 +54,10 @@ class TestLayout:
 class TestLapStats:
     def _lap(self):
         track = _oval_track()
-        return ch.Layout.of(track), sv.simulate_lap(track, CAR).v_node_ms
+        return (
+            ch.Layout.of(track),
+            sv.drive_laps(sv.Profile.from_track(track), sv.Cars.of([CAR]), [1.0]).v_node_ms[0],
+        )
 
     def test_the_same_lap(self):
         layout, v = self._lap()
@@ -99,7 +100,7 @@ class TestLateralHeatBySide:
     def test_the_laps_own_lateral_against_the_tracks(self):
         track = self._eight()
         layout = ch.Layout.of(track)
-        v = sv.simulate_lap(track, CAR, 0.95).v_node_ms
+        v = sv.drive_laps(sv.Profile.from_track(track), sv.Cars.of([CAR]), [0.95]).v_node_ms[0]
         own = v * v * track.kappa_heat / sv.G_MS2  # the lap drove the track's line
         same = ch.lap_stats(layout, v, v, lat_obs=own)
         assert same["lat_heat"] == pytest.approx(0.0, abs=1e-9)
@@ -148,7 +149,12 @@ class TestLateralHeatBySide:
         laps = pd.DataFrame(
             {"date": ["d1", "d1", "d2", "d2"], "lap_time_s": [60.0, 60.1, 60.05, 60.2]}
         )
-        v = np.vstack([sv.simulate_lap(track, CAR, u).v_node_ms for u in (1.0, 0.99, 0.995, 0.98)])
+        v = np.vstack(
+            [
+                sv.drive_laps(sv.Profile.from_track(track), sv.Cars.of([CAR]), [u]).v_node_ms[0]
+                for u in (1.0, 0.99, 0.995, 0.98)
+            ]
+        )
         lat = v * v * track.kappa_heat / sv.G_MS2
         lat[2] *= np.where(track.kappa_heat > 0, 1.05, 1.0)  # a day that held more in the rights
         yard = ch.pace_yardsticks(layout, laps, v, levels=(0.0,), lat_obs=lat)
@@ -250,7 +256,7 @@ class TestBrakingMatch:
     def test_the_yardstick_is_other_logged_laps_of_the_same_level(self):
         track = _oval_track()
         layout = ch.Layout.of(track)
-        a = sv.simulate_lap(track, CAR).v_node_ms
+        a = sv.drive_laps(sv.Profile.from_track(track), sv.Cars.of([CAR]), [1.0]).v_node_ms[0]
         laps = pd.DataFrame(
             {
                 "date": ["d1", "d1", "d2", "d3", "d3", "d4"],
@@ -315,7 +321,7 @@ class TestScoreLaps:
     def test_the_car_itself_and_a_car_with_less_power(self):
         track = _oval_track()
         layout = ch.Layout.of(track)
-        sim = sv.simulate_lap(track, CAR, 0.97)
+        sim = sv.drive_laps(sv.Profile.from_track(track), sv.Cars.of([CAR]), [0.97]).steps().row(0)
         laps = pd.DataFrame({"session_id": ["s"], "lap_num": [1], "lap_time_s": [sim.lap_time_s]})
         own = ch.score_laps(CAR, layout, laps, sim.v_node_ms[None, :]).iloc[0]
         assert own["u"] == pytest.approx(0.97, abs=1e-5)
@@ -347,7 +353,7 @@ class TestCorners:
     def test_the_apex_errors_average_to_s3(self):
         track = _oval_track()
         layout = ch.Layout.of(track)
-        v = sv.simulate_lap(track, CAR).v_node_ms
+        v = sv.drive_laps(sv.Profile.from_track(track), sv.Cars.of([CAR]), [1.0]).v_node_ms[0]
         sim = v.copy()
         sim[layout.apex_nodes[0]] -= 1.0  # slow at the first corner only
         err, low = ch.apex_errors(layout, sim, v)
@@ -358,7 +364,7 @@ class TestCorners:
     def test_score_laps_carries_the_corners_on_request(self):
         track = _oval_track()
         layout = ch.Layout.of(track)
-        sim = sv.simulate_lap(track, CAR, 0.97)
+        sim = sv.drive_laps(sv.Profile.from_track(track), sv.Cars.of([CAR]), [0.97]).steps().row(0)
         laps = pd.DataFrame({"session_id": ["s"], "lap_num": [1], "lap_time_s": [sim.lap_time_s]})
         plain = ch.score_laps(CAR, layout, laps, sim.v_node_ms[None, :])
         assert not [c for c in plain.columns if c.startswith("apex_")]
@@ -506,7 +512,10 @@ class TestFolds:
             assert part["sim_q_fl_low_power"].notna().all()
             assert part["sim_q_fl_other_car"].notna().all()
         track = tracks["a"]
-        want = heat.sim_heat(sv.simulate_lap(track, CAR, 1.0), SHARE)[0]
+        want = heat.sim_heat(
+            sv.drive_laps(sv.Profile.from_track(track), sv.Cars.of([CAR]), [1.0]).steps().row(0),
+            SHARE,
+        )[0]
         got = day[(day["layout_id"] == "a")]["sim_q_fl"].median()
         assert got == pytest.approx(want, rel=0.01)
 

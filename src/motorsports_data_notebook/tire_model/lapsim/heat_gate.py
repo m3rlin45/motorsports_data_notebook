@@ -160,18 +160,20 @@ def simulated_smoothing(
             if use is None:
                 continue
             track = smp.load_track(root, layout, tracks_dir=tracks_dir, cache_dir=cache_dir)
-            sim = sv.simulate_lap(sv.Profile.from_track(track), car, float(use))
+            sim = (
+                sv.drive_laps(sv.Profile.from_track(track), sv.Cars.of([car]), [use]).steps().row(0)
+            )
             t, v, lat, lng = sim_series(sim)
-            plain = lap_heat(bin_1s(t, v, lat, lng, 0.0, sim.lap_time_s), share)
+            plain = lap_heat(bin_1s(t, v, lat, lng, 0.0, float(sim.lap_time_s)), share)
             smooth = lap_heat(
-                bin_1s(t, v, _smooth(lat, t), _smooth(lng, t), 0.0, sim.lap_time_s), share
+                bin_1s(t, v, _smooth(lat, t), _smooth(lng, t), 0.0, float(sim.lap_time_s)), share
             )
             ratio = np.log(plain / smooth)
             rows.append(
                 {
                     "car": car_name,
                     "layout_id": layout,
-                    "lap_s": sim.lap_time_s,
+                    "lap_s": float(sim.lap_time_s),
                     "mean": float(ratio.mean()),
                     "worst": float(ratio[np.argmax(np.abs(ratio))]),
                 }

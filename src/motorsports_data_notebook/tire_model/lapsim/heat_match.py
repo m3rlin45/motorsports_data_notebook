@@ -312,8 +312,9 @@ def transfer_laps(
                 continue
             drive = who.but(use_cap=True)
             profile = cg.profile_of(drive, roads[road])
-            cars = [cg._lap_car(drive, rec) for rec in recs]
+            cars = sv.Cars.of([cg._lap_car(drive, rec) for rec in recs])
             got = sv.solve_laps(profile, cars, target, guess=cg.typical_use(drive))
+            steps = got.steps()
             for i in range(len(cell)):
                 row = {
                     "car": car,
@@ -322,11 +323,10 @@ def transfer_laps(
                     "lap_num": int(cell["lap_num"].iloc[i]),
                     "date": str(cell["date"].iloc[i]),
                     "arm": arm,
-                    "use": float(got.u[i]) if got.ok[i] else np.nan,
+                    "use": float(got.use[i]) if got.ok[i] else np.nan,
                 }
                 if got.ok[i]:
-                    sim = sv.lap_from_nodes(profile, cars[i], got.v_node_ms[i], float(got.u[i]))
-                    for tyre, q in zip(CORNERS, sim_heat(sim, share)):
+                    for tyre, q in zip(CORNERS, sim_heat(steps.row(i), share)):
                         row[f"sim_q_{tyre}"] = float(q)
                 out.append(row)
         best = cell.loc[cell.groupby("date")["lap_time_s"].idxmin()].reset_index(drop=True)
@@ -337,10 +337,10 @@ def transfer_laps(
             drive = who.but(use_cap=True)
             profile = cg.profile_of(drive, roads[road])
             typical = cg.typical_use(drive)
-            cars = [cg._lap_car(drive, rec) for rec in best_recs]
-            got = sv.drive_laps(profile, cars, np.full(len(cars), typical))
+            cars = sv.Cars.of([cg._lap_car(drive, rec) for rec in best_recs])
+            got = sv.drive_laps(profile, cars, np.full(len(best_recs), typical))
+            steps = got.steps()
             for i in range(len(best)):
-                sim = sv.lap_from_nodes(profile, cars[i], got.v_node_ms[i], typical)
                 out.append(
                     {
                         "car": car,
@@ -352,7 +352,10 @@ def transfer_laps(
                         "use": float(typical),
                         "lap_time_s": float(best["lap_time_s"].iloc[i]),
                         "lap_time_sim_s": float(got.lap_time_s[i]),
-                        **{f"sim_q_{t}": float(q) for t, q in zip(CORNERS, sim_heat(sim, share))},
+                        **{
+                            f"sim_q_{t}": float(q)
+                            for t, q in zip(CORNERS, sim_heat(steps.row(i), share))
+                        },
                     }
                 )
     return pd.DataFrame(out)
@@ -500,14 +503,14 @@ def band_heat(
         profile = cg.profile_of(drive, tracks[str(layout_id)])
         cell = cell.reset_index(drop=True)
         recs = cg._records(cell)
-        cars = [cg._lap_car(drive, rec) for rec in recs]
+        cars = sv.Cars.of([cg._lap_car(drive, rec) for rec in recs])
         got = sv.solve_laps(
             profile, cars, [float(r["lap_time_s"]) for r in recs], guess=cg.typical_use(drive)
         )
+        steps = got.steps()
         for i in range(len(cell)):
             if not got.ok[i]:
                 continue
-            sim = sv.lap_from_nodes(profile, cars[i], got.v_node_ms[i], float(got.u[i]))
             out.append(
                 {
                     "car": car,
@@ -517,8 +520,11 @@ def band_heat(
                     "date": str(cell["date"].iloc[i]),
                     "band": cell["band"].iloc[i],
                     "lap_time_s": float(cell["lap_time_s"].iloc[i]),
-                    "use": float(got.u[i]),
-                    **{f"sim_q_{t}": float(q) for t, q in zip(CORNERS, sim_heat(sim, share))},
+                    "use": float(got.use[i]),
+                    **{
+                        f"sim_q_{t}": float(q)
+                        for t, q in zip(CORNERS, sim_heat(steps.row(i), share))
+                    },
                 }
             )
     return pd.DataFrame(out)
