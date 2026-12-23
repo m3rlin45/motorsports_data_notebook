@@ -8,5 +8,15 @@
     "service": "services/152E-C115-5142",
     "currency": "JPY",
     "units": "16000"
+  },
+  "inferno-racing-staging-parser": {
+    "service": "services/152E-C115-5142",
+    "currency": "JPY",
+    "units": "16000"
+  },
+  "inferno-racing-prod-parser": {
+    "service": "services/152E-C115-5142",
+    "currency": "JPY",
+    "units": "16000"
   }
 }
