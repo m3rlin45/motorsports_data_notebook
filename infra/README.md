@@ -1090,13 +1090,17 @@ gcloud scheduler jobs resume jobs-hourly --location=asia-northeast1
 
 ## Checks without Google Cloud
 
-The throwaway PostgreSQL listens on `127.0.0.1:54518` by default. For parallel worktrees,
-choose an unused port, for example `INFERNO_TEST_POSTGRES_PORT=54519 just cloud-test`.
+`just cloud-test` runs CI's shards side by side, each on a throwaway PostgreSQL of its own on a
+free loopback port, so worktrees can run it at the same time. It runs as many at once as the
+machine has processors and memory for; `INFERNO_TEST_JOBS=4 just cloud-test` makes it four.
+The other recipes' throwaway PostgreSQL listens on `127.0.0.1:54518`. For parallel worktrees,
+choose an unused port, for example `INFERNO_TEST_POSTGRES_PORT=54519 just cloud-snapshot`.
 
 ```bash
-just cloud-test          # The services' tests
-just cloud-snapshot      # Regenerate schema and statements under cloud/Snapshot/
-just cloud-infra-check   # OpenTofu plans, shell checks and deploy tests
+just cloud-test            # The services' tests
+just cloud-test MailTests  # A part of them: any `dotnet test --filter` expression
+just cloud-snapshot        # Regenerate schema and statements under cloud/Snapshot/
+just cloud-infra-check     # OpenTofu plans, shell checks and deploy tests
 ```
 
 ## Windows uploader (#436, milestone 2)

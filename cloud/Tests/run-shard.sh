@@ -41,6 +41,10 @@ groups=(
 )
 
 readonly shard_count=$((${#groups[@]} + 1))
+if [[ ${1:-} == --count ]]; then
+  echo "$shard_count"
+  exit
+fi
 if [[ ${CI_SHARD_COUNT:-$shard_count} != "$shard_count" ]]; then
   echo "The CI matrix has $CI_SHARD_COUNT shards, but this script defines $shard_count." >&2
   exit 2
