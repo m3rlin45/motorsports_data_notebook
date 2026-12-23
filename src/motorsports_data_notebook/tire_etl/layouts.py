@@ -61,6 +61,14 @@ class Venue:
 
 
 VENUES: dict[str, Venue] = {
+    "autopolis": Venue(
+        venue_id="autopolis",
+        gates={"sf": Gate("sf", 33.03870086, 130.97324349)},
+        layouts=(
+            Layout("autopolis", "autopolis", ("sf",), "Autopolis International Racing Course"),
+        ),
+        default_layout="autopolis",
+    ),
     "tsukuba_2000": Venue(
         venue_id="tsukuba_2000",
         gates={"sf": Gate("sf", 36.15010, 139.91944)},
@@ -127,9 +135,18 @@ VENUES: dict[str, Venue] = {
         ),
         default_layout="okayama_gp",
     ),
+    "sugo": Venue(
+        venue_id="sugo",
+        gates={"sf": Gate("sf", 38.14233, 140.77769)},
+        layouts=(Layout("sugo", "sugo", ("sf",), "Sportsland SUGO International Racing Course"),),
+        default_layout="sugo",
+    ),
 }
 
 _LAYOUT_ALIASES: dict[str, str] = {
+    "autopolis": "autopolis",
+    "autopoliscircuit": "autopolis",
+    "autopolisinternationalracingcourse": "autopolis",
     "tsukuba": "tsukuba_2000",
     "tsukuba2000": "tsukuba_2000",
     "tc2000": "tsukuba_2000",
@@ -156,6 +173,9 @@ _LAYOUT_ALIASES: dict[str, str] = {
     "tiaida": "okayama_gp",
     "ticircuitaida": "okayama_gp",
     "aida": "okayama_gp",
+    "sugo": "sugo",
+    "sportslandsugo": "sugo",
+    "sportslandsugointernationalracingcourse": "sugo",
 }
 
 

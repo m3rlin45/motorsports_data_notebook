@@ -207,14 +207,23 @@ def trace_edges(
     nominal_width_m: float,
     bridge_spans: dict[str, tuple[tuple[int, int], ...]] | None = None,
     sodegaura: bool = False,
+    centred: bool = False,
+    width_profile: tuple[tuple[int, float], ...] = (),
 ) -> sv.Walk:
     """Trace from image evidence and regularise curvature and width separately."""
     from scipy.ndimage import gaussian_filter1d
 
     spans = bridge_spans or {}
-    line = _guide(photo, east, north, nominal_width_m)
+    if centred:
+        # The guide already follows the course between parallel roads.
+        line = survey_line.fit_line(east, north, order=1, mu=55, k0=0.02, rounds=3, irls=25)
+    else:
+        line = _guide(photo, east, north, nominal_width_m)
     for penalty, mu in ((0.075, 100), (0.20, 750)):
         prior = np.full_like(line.s, nominal_width_m - 0.5)
+        if width_profile:
+            stations, widths = np.asarray(width_profile).T
+            prior = np.interp(line.s, stations, widths, period=line.length_m)
         if sodegaura:
             prior += np.interp(line.s, [110, 205, 2150, 2220], [2, 0, 0, 2])
         left, wl, right, wr = _observe(photo, line, prior, spans, penalty)

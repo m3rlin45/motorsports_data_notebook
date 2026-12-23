@@ -77,7 +77,54 @@ TSUKUBA = {
     ),
 }
 
-Track = Literal["suzuka", "sodegaura", "motegi", "tsukuba"]
+# Search only the broad, alternating strips on the Autopolis orthophoto.
+# Narrow dashed lines and the chevrons on the pit islands also repeat.
+AUTOPOLIS = {
+    "left": (
+        (708, 808),
+        (986, 1045),
+        (1210, 1250),
+        (1296, 1355),
+        (1411, 1447),
+        (1502, 1552),
+        (1602, 1622),
+        (1694, 1741),
+        (1837, 1874),
+        (1920, 2128),
+        (2575, 2679),
+        (3173, 3258),
+        (3518, 3585),
+        (3686, 3740),
+        (3824, 3868),
+        (3941, 4050),
+        (4115, 4151),
+        (4382, 4432),
+    ),
+    "right": (
+        (685, 738),
+        (1253, 1319),
+        (1360, 1402),
+        (1460, 1493),
+        (1564, 1598),
+        (1626, 1708),
+        (1771, 1828),
+        (1879, 1905),
+        (2132, 2187),
+        (2214, 2387),
+        (2573, 2613),
+        (2687, 2724),
+        (3107, 3173),
+        (3278, 3422),
+        (3629, 3715),
+        (3735, 3827),
+        (3873, 3926),
+        (4055, 4101),
+        (4157, 4354),
+        (4441, 4504),
+    ),
+}
+
+Track = Literal["autopolis", "suzuka", "sodegaura", "motegi", "tsukuba", "sugo"]
 
 
 @dataclass(frozen=True)
@@ -88,8 +135,10 @@ class Pattern:
 
 
 PATTERNS = {
+    "autopolis": Pattern((0.34, 0.71, 0.025), 3.0, 2.3),
     "suzuka": Pattern((0.375, 0.69, 0.03), 4.5, 2.3),
     "sodegaura": Pattern((0.2, 0.46, 0.02), 2.4, 3.0),
+    "sugo": Pattern((0.38, 0.76, 0.025), 4.0, 2.7),
     "motegi": Pattern((0.365, 0.81, 0.025), 1.25, 2.6),
 }
 
@@ -151,9 +200,13 @@ def _widths(green: np.ndarray, ss: np.ndarray, track: Track, side: str) -> np.nd
 
     narrow = profile[:, np.argmin(abs(OFFSETS - model.max_width))] < 0.5 * amplitude
     mask = (amplitude > model.contrast) & (coherence > 0.52) & narrow
+    if track == "sugo":
+        # The pit entry island has alternating chevrons on the front straight.
+        mask &= (ss > 250) & (ss < 2980)
     widths = np.full_like(ss, np.nan)
-    if track == "motegi":
-        runs = [(int(a / STEP_M), int(b / STEP_M)) for a, b in MOTEGI[side] if a < ss[-1] - 14]
+    windows = {"motegi": MOTEGI, "autopolis": AUTOPOLIS}.get(track)
+    if windows is not None:
+        runs = [(int(a / STEP_M), int(b / STEP_M)) for a, b in windows[side] if a < ss[-1] - 14]
     else:
         runs = sv.runs(binary_closing(mask, np.ones(35)))
     for start, stop in runs:
@@ -161,7 +214,7 @@ def _widths(green: np.ndarray, ss: np.ndarray, track: Track, side: str) -> np.nd
         if (
             stop - start < 14 / STEP_M
             or amplitude[run].max() < 1.33 * model.contrast
-            or np.median(coherence[run]) < (0.55 if track == "motegi" else 0.68)
+            or np.median(coherence[run]) < (0.55 if windows is not None else 0.68)
         ):
             continue
         freq = freqs[j[run]]
@@ -174,7 +227,7 @@ def _widths(green: np.ndarray, ss: np.ndarray, track: Track, side: str) -> np.nd
             continue
         run = slice(start + keep[0], start + keep[-1] + 1)
         sample = np.arange(run.start, run.stop)
-        if track == "motegi":
+        if windows is not None:
             sample = sample[mask[run]]
         measured = np.empty(len(sample))
         for n, i in enumerate(sample):
@@ -193,7 +246,7 @@ def _widths(green: np.ndarray, ss: np.ndarray, track: Track, side: str) -> np.nd
                 continue
             interval = slice(segment[0], segment[-1] + 1)
             w = np.interp(ss[interval], ss[good], measured[valid])
-            widths[interval] = _smooth(w, span_m=16 if track == "motegi" else 8)
+            widths[interval] = _smooth(w, span_m=16 if windows is not None else 8)
     return widths
 
 

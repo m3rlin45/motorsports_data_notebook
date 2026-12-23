@@ -21,6 +21,13 @@ class TrackInfo:
 # Canonical list. Keys are the lowercased track name tokens as they appear in
 # AIM filenames (e.g. "Tsukuba"). Alias map below handles common variants.
 _TRACKS: dict[str, TrackInfo] = {
+    "autopolis": TrackInfo(
+        canonical="autopolis",
+        display="Autopolis International Racing Course",
+        lat=33.039,
+        lon=130.973,
+        timezone="Asia/Tokyo",
+    ),
     "tsukuba_2000": TrackInfo(
         canonical="tsukuba_2000",
         display="Tsukuba Circuit (2000)",
@@ -77,9 +84,19 @@ _TRACKS: dict[str, TrackInfo] = {
         lon=134.219,
         timezone="Asia/Tokyo",
     ),
+    "sugo": TrackInfo(
+        canonical="sugo",
+        display="Sportsland SUGO",
+        lat=38.142,
+        lon=140.778,
+        timezone="Asia/Tokyo",
+    ),
 }
 
 _ALIASES: dict[str, str] = {
+    "autopolis": "autopolis",
+    "autopoliscircuit": "autopolis",
+    "autopolisinternationalracingcourse": "autopolis",
     "tsukuba": "tsukuba_2000",
     "tsukuba2000": "tsukuba_2000",
     "tc2000": "tsukuba_2000",
@@ -109,6 +126,9 @@ _ALIASES: dict[str, str] = {
     "tiaida": "okayama",
     "ticircuitaida": "okayama",
     "aida": "okayama",
+    "sugo": "sugo",
+    "sportslandsugo": "sugo",
+    "sportslandsugointernationalracingcourse": "sugo",
 }
 
 

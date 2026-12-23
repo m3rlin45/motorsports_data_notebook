@@ -23,9 +23,10 @@ lint-notebooks:
 typecheck-notebooks:
     uv run nbqa mypy workspace_template/en/ workspace_template/ja/
 
-# Testing
+# Testing, in as many processes as the machine has cores, 16 at most. PYTEST_ADDOPTS, where it is
+# set, says how instead, as CI's does: `PYTEST_ADDOPTS="-n 0" just test` runs one test at a time.
 test:
-    uv run pytest tests/ --cov=motorsports_data_notebook --cov-report=term-missing --cov-report=html:coverage_html
+    PYTEST_ADDOPTS="${PYTEST_ADDOPTS:--n auto --maxprocesses=16 --dist=worksteal}" uv run pytest tests/ --cov=motorsports_data_notebook --cov-report=term-missing --cov-report=html:coverage_html
 
 # Run static checks
 check-static: lint typecheck lint-notebooks typecheck-notebooks

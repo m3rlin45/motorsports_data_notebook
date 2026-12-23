@@ -11,6 +11,8 @@ Circuit surveys from public open data, in one table format (format
 | `suzuka_full.csv` and `suzuka_full_pit.csv` | Suzuka Circuit, full car course and pit lane | `lapsim/survey_suzuka.py` and `survey_suzuka_pit.py` | GSI Oct–Dec 2023 imagery, GSI DEM5A and B2 GPS | 5 m grid, GPS profile on raised spans | image contrast and fitted gaps |
 | `motegi_full.csv` and `motegi_full_pit.csv` | Mobility Resort Motegi, road course and pit lane | `lapsim/survey_motegi.py` and `survey_motegi_pit.py` | GSI May–July 2022 imagery and DEM5A | 5 m grid with fitted underpasses | image contrast and fitted gaps |
 | `tsukuba_2000.csv` and `tsukuba_2000_pit.csv` | Tsukuba Course 2000, four-wheel course and pit lane | `lapsim/survey_tsukuba.py` and `survey_tsukuba_pit.py` | GSI May 2021 imagery and DEM5A | 5 m grid | image contrast and fitted gaps |
+| `autopolis.csv` and `autopolis_pit.csv` | Autopolis International Racing Course and pit lane | `lapsim/survey_autopolis.py` and `survey_autopolis_pit.py` | GSI May 2021 imagery and Forestry Agency 2016 LiDAR | ground points on a 0.5 m grid with fitted crossings | photo markings, verges and fitted gaps |
+| `sugo.csv` and `sugo_pit.csv` | Sportsland SUGO, four-wheel course and pit lane | `lapsim/survey_sugo.py` and `survey_sugo_pit.py` | GSI July 2022 imagery and DEM1A | 1 m grid | image contrast and fitted gaps |
 
 ## Working on the surveys
 
@@ -73,10 +75,11 @@ describe the survey date. They do not establish current racing rules.
 Subtract the corresponding `left_m` or `right_m` from a kerb distance
 for its footprint including any painted margin. A blank is unknown.
 
-Pit `track_s_m` is the nearest track station. Use `left_join` and
-`join_track_s_m` for shared edges. Where available, `working_lane`
+Pit `track_s_m` is the nearest track station. Use `join_track_s_m` with
+`left_join` or `right_join` for shared edges. The side names refer to
+the pit lane in the direction of travel. Where available, `working_lane`
 includes the apron, `lane_line_m` separates it from the fast lane,
-`left_wall` marks the pit wall and `line_s_m` / `line_kind` describe
+`left_wall` or `right_wall` marks the pit wall and `line_s_m` / `line_kind` describe
 transverse markings. Unidentified marks cannot establish speed limits.
 
 ## Fuji GP: `fuji_gp.csv`, `fuji_gp_pit.csv`
@@ -285,7 +288,7 @@ one source to a line.
 
 ## GSI photography and kerbs
 
-For the next four circuits keep the table's processed image and height
+For the next five circuits keep the table's processed image and height
 credit in all derived assets.
 
 出典：国土地理院ウェブサイト (https://maps.gsi.go.jp/development/ichiran.html)
@@ -304,11 +307,18 @@ measure image agreement, with no independent ground truth.
   usable samples. Treat all 13 strips as low confidence. Near station
   476 m the same underlying photo processed differently changes the
   fitted width up to 0.67 m.
+- Sugo uses repeating changes in green-channel brightness between
+  stations 250 and 2980 m. Exclude the grid and pit-entry chevrons.
+  Supplement the detector with outer-boundary picks in plane X at T1,
+  the T2 and T4 exits, T5, T6 and the final bend. The picked strips
+  include tapered tips and the double-width sections of the exit kerbs.
+  Preserve the break at the motorcycle diversion. The survey resolves
+  13 strips on each side.
 
 Build each GSI pair with its module suffix and layout. The example
-builds Sodegaura. Use `suzuka` / `suzuka_full`, `motegi` / `motegi_full`
-or `tsukuba` / `tsukuba_2000` for the other circuits. Motegi and
-Tsukuba also use plane IX. Source tiles stay in
+builds Sodegaura. For Sugo set both variables to `sugo`. For the others
+use `suzuka` / `suzuka_full`, `motegi` / `motegi_full` or `tsukuba` /
+`tsukuba_2000`. Motegi and Tsukuba also use plane IX. Source tiles stay in
 `workspace/lapsim/<suffix>/`. Add `--offline` to reuse cached tiles.
 
 ```sh
@@ -417,6 +427,125 @@ edges affect 1,362 of 2,117 stations. Shadows obscure garages along
 the 575.79 m pit lane. No speed line is known. Relief is 5.13 m and
 the 5 m grid limits pit bank estimates.
 
+## Autopolis · International Racing Course
+
+Use `suffix=autopolis` and `layout=autopolis` in the [build commands](#gsi-photography-and-kerbs).
+Install 7-Zip (`7zz` or `7z`) for the initial build. The builder checks the
+[2.36 GB ground archive][ap-archive] and streams sheets `02jd891` through
+`02jd894` from quarter sheet `02JD4` into a local cache. Keep the archive,
+grid and GSI tiles in `workspace/lapsim/autopolis/`.
+
+The course runs clockwise in JGD2011 plane II (EPSG:6670). Station zero
+approximates the [control line][ap-map] by the tower. The starting grid
+has a separate line farther down the straight. The [operator][ap-course]
+lists 4,674.003 m, 12–15 m width and 52 m of relief. The fitted
+reference measures 4,660.06 m in plan and 4,665.17 m along the surface.
+Keep the measured distances. The difference from the published length
+is unresolved. Elevation ranges from 769.36 to 820.57 m. Grade reaches
++7.43% and −10.72% against the published +7.2% and −10%.
+
+The distance between the inner edges of the markings or kerbs is
+11.34–15.13 m. The fitted straight follows the two stripes past the grid
+boxes and pit wall. At least one edge is weak or fitted at 1,987 of 4,660
+stations. Restrict the search for repeating kerb blocks to visible runs
+to exclude pit chevrons. The 39 strips describe footprints only. Paint
+widths and kerb heights remain unknown. Add `--overview PATH` to the
+course builder to check the edges against the aerial photo.
+
+The 598.28 m pit lane is on the driver's left. Its `right_join` marks
+where the pit's right edge meets the track's left edge. The `right_wall`
+flag follows the wall by the garages. The two tapers share the course
+edge at 4,530–4,589 m and 399–465 m. Use the edges at the narrow tips, where the smoothed
+reference can leave the lane. The apron is included and the chevron
+islands are excluded. Treat the shadowed garage frontage as approximate.
+No pit speed lines are inferred.
+
+**Source dates and gaps.** [GSI’s photo index][ap-photo] places the course
+in the May 2021 polygon. The [Hita survey report, table 3.2][ap-report]
+gives a flight window of 9 September to 9 October 2016. The ground points
+carry coordinates and elevation only. The median density in 5 m squares
+along the course is 15.1 points/m². The builder smooths height sums and
+point counts separately on a 0.5 m grid before dividing them. Where
+three access roads pass below the circuit, the ground points follow
+the lower road. A bridge also obscures the track. Retain raw cross-sections and use the adjoining
+road to fit height and bank through all four spans (89 stations marked
+`height_interpolated`). The 5 m terrain mesh fills interior gaps within
+100 m by averaging neighbouring heights, including gaps at the pond.
+Both sources predate [scheduled April 2026 surface work][ap-work] over
+510 m around turn 8. The fitted profile describes the historical surface.
+
+**Attribution.** 出典：国土地理院ウェブサイト
+(https://maps.gsi.go.jp/development/ichiran.html)
+地理院タイル（全国最新写真（シームレス））を加工して作成.
+出典：[林野庁][ap-source]（平成28年熊本地震・グラウンドデータ）,
+[PDL1.0](https://www.digital.go.jp/resources/open_data/public_data_license_v1.0).
+Following the [agency’s credit guidance][ap-credit], motorsports_data_notebook
+processed the photos for the road and pit boundaries and the ground
+points for the road profiles and terrain. Raw data stays out of the repo.
+
+[ap-course]: https://autopolis.jp/ap/facility/course-map/main-course/
+[ap-map]: https://autopolis.jp/ap/wp-content/uploads/2025/01/2025-2-map.pdf
+[ap-photo]: https://maps.gsi.go.jp/xyz/seamlessphoto_spec/11/1769/824.geojson
+[ap-work]: https://autopolis.jp/ap/wp-content/uploads/2026/03/2026_kaishu.pdf
+[ap-source]: https://www.geospatial.jp/ckan/dataset/h28_kumamoto_earthquake_aerial_laser
+[ap-archive]: https://gsic-opendata.s3.ap-northeast-1.amazonaws.com/national-gov/maff/forestry-agency/forest-data/2016/h28_kumamoto_earthquake_aerial_laser/GD_H28_kumamoto_jishin/ground_data_02jd4_2025.7z
+[ap-report]: https://www.geospatial.jp/ckan/dataset/9540bc6d-ecf6-46e1-85f3-cbb2bede0948/resource/148dd44a-a1b0-4e00-b5e7-09f7b32dda8c/download/28.pdf#page=11
+[ap-credit]: https://www.geospatial.jp/ckan/dataset/9540bc6d-ecf6-46e1-85f3-cbb2bede0948/resource/779b346f-b19b-4110-92fc-b96234833aeb/download/important_notes_on_public_data_usage_rinya_-laser_terms_v1.0.pdf
+
+## Sportsland SUGO · International Racing Course
+
+The [four-wheel route](https://www.sportsland-sugo.co.jp/assets/docs/course/c-racing/2026_racing-course_layout.pdf)
+continues through the final right-hander without taking the motorcycle
+chicane. The pit lane follows the car exit on the inside of turns 1 and 2
+and rejoins before turn 3. The [operator](https://www.sportsland-sugo.co.jp/course/c-racing/)
+publishes a 3,586 m lap, 10–12.5 m width and 69.83 m of elevation change.
+
+Use JGD2011 plane rectangular X (EPSG:6678). The guide points and
+approximate timing gate at the control tower come from the
+[July 2022 aerial photo](https://maps.gsi.go.jp/xyz/seamlessphoto_spec/11/1824/788.geojson).
+There is no logged B2 line for Sugo. GSI DEM1A supplies the road
+profiles and the heights for the 5 m terrain mesh.
+
+For a closer check of the kerbs, [Miyagi Prefecture's 2023 orthophoto
+index](https://miyagi.dataeye.jp/resources/1522) lists four sheets covering
+the circuit, `10QD8841` through `10QD8844` ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
+Load each TIFF with its accompanying world file in EPSG:6678. The pixels
+measure 20 cm on the ground. The stripes can differ in position by several
+tenths of a metre between the two photos. We checked the kerb extents at
+turns 1, 2, 4–6 and the final bend against the Miyagi imagery. At the
+T4 exit and final bend, we measured kerb widths across the white blocks
+and applied them relative to the GSI road edges. This keeps the course
+and pit lane in the same frame. The widths are recorded in the builder,
+so rebuilding the map does not require the Miyagi TIFFs.
+
+The unscaled reference line measures 3,577.17 m, 8.83 m shorter than
+the published lap. Elevation ranges from 207.27 to 277.88 m, a change
+of 70.61 m. Grade reaches +10.68% on the climb to the main straight.
+The distance between the inside edges of the markings, kerbs or verges
+ranges from 9.07 to 14.41 m. At 2,229 of 3,577 stations at least one
+edge is weak or fitted. Across the chicane openings the fit follows
+the inside arc and assumes a 9.6 m width. Read local stripe and verge
+picks through turns 1–6 and use both sides of the final bend's exit to
+blend the arc smoothly into the grid. T1 widens beyond the operator's
+nominal 12.5 m width in the July 2022 photo. The measured edge-to-edge
+distance there includes the flared asphalt up to the inner markings.
+The right verge has low contrast near the end of the final bend.
+Use `--overview PATH` on the course builder to inspect the edges
+against the photo.
+
+The 874.64 m pit shares the right course edge around track stations
+3,211–3,357 m and 529–562 m. Include the working aprons along both
+garage blocks. Interpolate beneath the footbridge and across access
+roads. Treat bank on the narrow tapers as approximate. The smooth
+pit reference can fall outside the pavement near the tips. Use the
+two edges to locate the drivable strip. No speed lines or lane
+divider are identified.
+
+The terrain fills two adjacent gaps totalling 1,600 m² near the
+pond south of SP-Out. Each takes the lowest height on its boundary.
+The flythrough joins its 8 m terrain grid to the surveyed road and
+kerb edges to keep the hillside clear of the downhill back straight.
+
 ## The package's circuit maps
 
 `survey-map [LAYOUT]` and `survey-map-3d [LAYOUT] [--terrain]` default
@@ -447,8 +576,12 @@ tiles:
     uv run --with imageio-ffmpeg python scripts/survey_flythrough.py motegi_full
     uv run python scripts/survey_flythrough.py tsukuba_2000 --fetch-photo
     uv run --with imageio-ffmpeg python scripts/survey_flythrough.py tsukuba_2000
+    uv run python scripts/survey_flythrough.py autopolis --fetch-photo
+    uv run --with imageio-ffmpeg python scripts/survey_flythrough.py autopolis
+    uv run python scripts/survey_flythrough.py sugo --fetch-photo
+    uv run --with imageio-ffmpeg python scripts/survey_flythrough.py sugo
 
-For Sodegaura, build terrain first if DEM1A tiles are missing.
+For Sodegaura and Sugo, build terrain first if DEM1A tiles are missing.
 `--fetch-photo` caches the wider photo. Default output is
 `workspace/track_map/LAYOUT_flythrough.mp4`. Use `--out` to change it
 or `--at track:S,pit:S,card,closing` for PNGs. Keep the credits and

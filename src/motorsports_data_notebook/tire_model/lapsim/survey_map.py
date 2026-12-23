@@ -13,12 +13,17 @@ import numpy as np
 from ...track_outline import FORMAT, encode_path, outline_from_dict
 from . import survey as sv
 from .gates import GateItem, GateReport
+from .survey_autopolis import ATTRIBUTION as AUTOPOLIS_ATTRIBUTION
+from .survey_autopolis import PHOTO_DATE as AUTOPOLIS_PHOTO_DATE
+from .survey_autopolis import PLANE as AUTOPOLIS_PLANE
 from .survey_motegi import ATTRIBUTION as MOTEGI_ATTRIBUTION
 from .survey_motegi import PLANE as MOTEGI_PLANE
 from .survey_okayama import ATTRIBUTION as OKAYAMA_ATTRIBUTION
 from .survey_pit import PIT_OSM_WAY, PIT_OSM_WAY_VERSION, open_runs
-from .survey_sodegaura import ATTRIBUTION as SODEGAURA_ATTRIBUTION
+from .survey_sodegaura import ATTRIBUTION as GSI_ATTRIBUTION
 from .survey_sodegaura import PLANE as SODEGAURA_PLANE
+from .survey_sugo import KERB_ATTRIBUTION as SUGO_KERB_ATTRIBUTION
+from .survey_sugo import KERB_CREDIT as SUGO_KERB_CREDIT
 from .survey_suzuka import ATTRIBUTION as SUZUKA_ATTRIBUTION
 from .survey_suzuka import PLANE as SUZUKA_PLANE
 from .survey_tsukuba import ATTRIBUTION as TSUKUBA_ATTRIBUTION
@@ -71,6 +76,7 @@ class Circuit:
     pit_seed: str | None = None
     paint_note: str | None = None
     kerbs_from_gsi: bool = False
+    kerb_source: str | None = None
 
 
 FUJI = Circuit(
@@ -137,7 +143,7 @@ OKAYAMA = Circuit(
     paint_note=OKAYAMA_PAINT,
 )
 
-_SODEGAURA_PHOTO = (
+_GSI_PHOTO = (
     "出典：国土地理院ウェブサイト, 地理院タイル（全国最新写真（シームレス））を加工して作成"
 )
 SODEGAURA = Circuit(
@@ -147,9 +153,9 @@ SODEGAURA = Circuit(
     title="Sodegaura Forest Raceway",
     plane=SODEGAURA_PLANE,
     table="sodegaura.csv",
-    attribution=SODEGAURA_ATTRIBUTION,
-    credit=f"Track outline: {_SODEGAURA_PHOTO}; heights: {GSI_CREDIT}",
-    credit_3d=f"Track: {_SODEGAURA_PHOTO}; heights: {GSI_CREDIT}",
+    attribution=GSI_ATTRIBUTION,
+    credit=f"Track outline: {_GSI_PHOTO}; heights: {GSI_CREDIT}",
+    credit_3d=f"Track: {_GSI_PHOTO}; heights: {GSI_CREDIT}",
     terrain_credit=f"Terrain: {GSI_CREDIT}",
     sf_s_m=0.0,
     sf_label="B2 timing gate (approximate)",
@@ -240,7 +246,62 @@ TSUKUBA = Circuit(
     kerbs_from_gsi=True,
 )
 
-CIRCUITS = {c.layout_id: c for c in (FUJI, OKAYAMA, SODEGAURA, SUZUKA, MOTEGI, TSUKUBA)}
+_AUTOPOLIS_GROUND = "林野庁 2016 LiDAR ground points, PDL1.0, processed"
+AUTOPOLIS = Circuit(
+    layout_id="autopolis",
+    venue="autopolis",
+    name="Autopolis International Racing Course (surveyed)",
+    title="Autopolis",
+    plane=AUTOPOLIS_PLANE,
+    table="autopolis.csv",
+    attribution=AUTOPOLIS_ATTRIBUTION,
+    credit=f"Track outline: {_GSI_PHOTO}; heights: {_AUTOPOLIS_GROUND}",
+    credit_3d=f"Track: {_GSI_PHOTO}; heights: {_AUTOPOLIS_GROUND}",
+    terrain_credit=f"Terrain: {_AUTOPOLIS_GROUND}",
+    sf_s_m=0.0,
+    sf_label="control / finish line (photo estimate)",
+    survey_flown=f"{AUTOPOLIS_PHOTO_DATE} (GSI seamless imagery); September–October 2016 (LiDAR)",
+    edges="course marking, kerb or asphalt-verge transition traced on GSI's seamless imagery; "
+    "obscured edges are estimated",
+    limits="nominal display limits with an assumed paint allowance",
+    contents="the main racing course's edges and limits, with a control line marker",
+    heights="m, as supplied by the Forestry Agency's 2016 airborne LiDAR ground points "
+    "(vertical datum unspecified); height and bank fitted along the road",
+    report="A",
+    paint_note="painted edge widths are unresolved; nominal paint allowance is an estimate",
+    kerbs_from_gsi=True,
+)
+
+SUGO = Circuit(
+    layout_id="sugo",
+    venue="sugo",
+    name="Sportsland SUGO International Racing Course (surveyed)",
+    title="Sportsland SUGO",
+    plane=sv.PLANE_X,
+    table="sugo.csv",
+    attribution=GSI_ATTRIBUTION + SUGO_KERB_ATTRIBUTION,
+    credit=f"Track outline: {_GSI_PHOTO}; kerb widths: {SUGO_KERB_CREDIT}; heights: {GSI_CREDIT}",
+    credit_3d=f"Track: {_GSI_PHOTO}; kerb widths: {SUGO_KERB_CREDIT}; heights: {GSI_CREDIT}",
+    terrain_credit=f"Terrain: {GSI_CREDIT}; kerb widths: {SUGO_KERB_CREDIT}",
+    sf_s_m=0.0,
+    sf_label="painted control line (approximate)",
+    survey_flown="July 2022 (GSI seamless imagery); elevation survey date unverified",
+    edges="course marking, kerb or asphalt-verge transition traced on GSI's seamless imagery; "
+    "obscured edges are estimated",
+    limits="nominal display limits, each edge plus an assumed 0.26 m of paint, or the kerb's "
+    "outer side where resolved",
+    contents="the full four-wheel course's edges and limits, with a marker at the painted "
+    "control line",
+    heights="m, GSI's 2024 height revision (測地成果2024, ジオイド2024), from its 1 m model (dem1a)",
+    report="G",
+    paint_note="painted edge widths are unresolved; nominal paint allowance is an estimate",
+    kerbs_from_gsi=True,
+    kerb_source="GSI seamless imagery and Miyagi Prefecture orthophotos",
+)
+
+CIRCUITS = {
+    c.layout_id: c for c in (FUJI, OKAYAMA, SODEGAURA, SUZUKA, MOTEGI, TSUKUBA, AUTOPOLIS, SUGO)
+}
 
 CROSSING_HALF_M = 40.0
 
@@ -556,8 +617,8 @@ def build_pit_features(
     plane: tuple[float, float] = sv.PLANE_VIII,
 ) -> dict[str, Any]:
     """The pit lane's part of the outline: its edges as open lines in the
-    driving direction (they start and end on the track's right edge, the
-    left one along it across each mouth), the line between the fast lane
+    driving direction (one edge follows the track's edge across each mouth),
+    the line between the fast lane
     and the working lane, the lines across the lane and the joins."""
     from .survey_pit import LINE_NAMES
 
@@ -598,23 +659,30 @@ def build_pit_features(
     return feats
 
 
+def pit_join_side(pit: dict[str, np.ndarray]) -> str:
+    """Side of the pit lane that shares the track edge at each mouth."""
+    return "right" if "right_join" in pit else "left"
+
+
 def pit_joins(pit: dict[str, np.ndarray]) -> list[dict[str, Any]]:
     """Where the pit lane meets the track, from its table: per mouth the
-    lane's stations whose left edge is the track's right edge and the
-    track's arc lengths there."""
+    shared edge's stations and the track's arc lengths there. The original
+    asset format omits the side when the lane's left edge joins the track."""
     out = []
     names = iter(("entry", "exit"))
-    for a, b in open_runs(pit["left_join"] > 0):
+    side = pit_join_side(pit)
+    for a, b in open_runs(pit[f"{side}_join"] > 0):
         js = pit["join_track_s_m"][a:b]
-        out.append(
-            {
-                "name": next(names, "join"),
-                "s_from_m": round(float(pit["s_m"][a]), 2),
-                "s_to_m": round(float(pit["s_m"][b - 1]), 2),
-                "track_s_from_m": round(float(js[0]), 2),
-                "track_s_to_m": round(float(js[-1]), 2),
-            }
-        )
+        join = {
+            "name": next(names, "join"),
+            "s_from_m": round(float(pit["s_m"][a]), 2),
+            "s_to_m": round(float(pit["s_m"][b - 1]), 2),
+            "track_s_from_m": round(float(js[0]), 2),
+            "track_s_to_m": round(float(js[-1]), 2),
+        }
+        if side == "right":
+            join["side"] = side
+        out.append(join)
     return out
 
 
@@ -756,12 +824,13 @@ def build_outline(
         meta["paint"] = c.paint_note
     contents = c.contents
     if c.kerbs_from_gsi and kerbs:
-        meta["kerbs"] = GSI_KERB_NOTE
+        source = c.kerb_source or "GSI seamless imagery"
+        meta["kerbs"] = GSI_KERB_NOTE.replace("GSI seamless imagery", source)
         meta["paint"] = GSI_PAINT_NOTE
         meta["limits"] = (
             "the outer kerb edge where mapped, with an assumed paint allowance elsewhere"
         )
-        contents += ", and visible kerb footprints traced from GSI seamless imagery"
+        contents += f", and visible kerb footprints traced from {source}"
     return {
         "format": FORMAT,
         "layout_id": c.layout_id,
