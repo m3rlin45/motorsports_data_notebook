@@ -1215,6 +1215,7 @@ def _extract_group(
     archived_without_laps: Mapping[str, frozenset[tuple[Path, str]]] | None = None,
 ) -> tuple[dict[str, str], set[Path]]:
     """Extract a file group and return its statuses and the imported paths."""
+    from .added_channels import ChannelMismatchError
     from .archive import SampleMismatchError, update_import
     from .dataset import upsert_session
     from .discovery import stem_key
@@ -1296,7 +1297,7 @@ def _extract_group(
         }
         try:
             preserve_samples = update_import(dataset_root, sub_paths, result)
-        except SampleMismatchError as error:
+        except (SampleMismatchError, ChannelMismatchError) as error:
             logger.error("Failed re-import of %s: %s", sub_paths[0].name, error)
             status_by_path.update({str(p): "error" for p in sub_paths})
             continue

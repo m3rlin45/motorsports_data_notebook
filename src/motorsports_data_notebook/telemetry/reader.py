@@ -345,19 +345,18 @@ class Telemetry:
                         f"Channel {name} is not stored for {sid}; run just telemetry-add {name}"
                     )
                 tbl = pq.read_table(path)
-                parts.append(
-                    samples_for(sid, name, array(tbl, "t_ms") + rec["offset_ms"], tbl["value"])
-                )
+                unit = (tbl.schema.metadata or {}).get(b"units")
+                expected = self.registry[name]["units"]
+                if unit is not None and unit.decode() != expected:
+                    raise ValueError(
+                        f"{name}: registry units {expected!r}, logged units {unit.decode()!r}"
+                    )
+                t_ms = array(tbl, "t_ms") + rec["offset_ms"]
+                parts.append(samples_for(sid, name, t_ms, tbl["value"]))
         samples = concat(parts)
-        verdict, outside_verdict = self._verdict(sid)
+        laps = self._rows(self._laps, sid)
         context = CorrectionContext(
-            sid,
-            self._rows(self._laps, sid),
-            recordings,
-            verdict,
-            outside_verdict,
-            raw,
-            (base_kin, outside_kin),
+            sid, laps, recordings, *self._verdict(sid), raw, (base_kin, outside_kin)
         )
         for fix in corrections.fixes:
             if fix is best_motion and not motion:

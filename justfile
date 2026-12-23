@@ -52,6 +52,9 @@ run-clean: clean run
 tire-etl *ARGS:
     uv run python -m motorsports_data_notebook.tire_etl.cli extract {{ARGS}}
 
+telemetry-add CHANNEL *ARGS:
+    uv run --extra tire-etl python -m motorsports_data_notebook.tire_etl.added_channels {{CHANNEL}} {{ARGS}}
+
 # One `claude -p` (Sonnet) call per track day over the run-notes .txt files
 # and the sessions' RaceStudio "Long Comment"s: matches notes to sessions,
 # extracts cold pressures / tire compound / track condition. Cached per day
