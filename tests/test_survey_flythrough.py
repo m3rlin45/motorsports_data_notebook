@@ -498,6 +498,7 @@ def test_sugo_hills_join_the_road_and_kerbs(monkeypatch) -> None:
 def test_sugo_miyagi_photo_grid_and_route_coverage(tmp_path, monkeypatch):
     from motorsports_data_notebook.tire_model.lapsim import survey_sugo_miyagi as miyagi
 
+    monkeypatch.syspath_prepend(str(_SCRIPT.parent))
     fly.setup("sugo", rasters=False, miyagi=True)
     assert fly.S.imagery.photo == "Miyagi 2023 (aligned)"
     assert fly.S.imagery.ground == "GSI DEM1A (1 m)"
@@ -506,7 +507,7 @@ def test_sugo_miyagi_photo_grid_and_route_coverage(tmp_path, monkeypatch):
     y = np.r_[fly.S.t["y_m"], fly.S.p["y_m"]]
     source = np.array([[[255, 0, 0], [0, 255, 0]], [[0, 0, 255], [255, 255, 255]]], np.uint8)
 
-    def crop(root, bounds, *, aligned, resolution_m, offline):
+    def crop(root, bounds, *, aligned, resolution_m=0.2, offline):
         assert root == tmp_path
         assert aligned and offline and resolution_m == 0.2
         w, s, e, n = bounds
@@ -523,12 +524,21 @@ def test_sugo_miyagi_photo_grid_and_route_coverage(tmp_path, monkeypatch):
                     north = c["y_m"] + along * np.sin(hd) + across * np.cos(hd)
                     assert east.min() > w and east.max() < e
                     assert north.min() > s and north.max() < n
-        return source, bounds
+        return source, (w, n - 0.4, w + 0.4, n)
 
     monkeypatch.setattr(miyagi, "load_miyagi_crop", crop)
-    fly.S.rgb, fly.S.oe0, fly.S.on1, fly.S.ocell = fly.load_miyagi_photo(tmp_path, x, y)
+    table = fly.smap.default_table_path("sugo")
+    key, layer = fly.load_selected_photo("sugo", tmp_path, table, x, y, "aligned")
+    assert key == "aligned"
+    photo = layer.raster
+    fly.S.rgb, fly.S.oe0, fly.S.on1, fly.S.ocell = (
+        photo.rgb,
+        photo.bounds[0],
+        photo.bounds[3],
+        photo.cell,
+    )
     assert fly.S.rgb is source
-    assert fly.GROUND_BLOCK / fly.S.ocell == 40
+    assert fly.GROUND_BLOCK / fly.S.ocell == pytest.approx(40)
     # The photo's origin is in the same corner convention as the GSI ground grid.
     # The sample at the centre of its NW pixel is the NW source pixel, and the
     # intersection of four neighbouring pixels is their bilinear mean.
@@ -542,11 +552,96 @@ def test_sugo_miyagi_photo_grid_and_route_coverage(tmp_path, monkeypatch):
 
 
 def test_miyagi_option_requires_sugo(capsys):
-    for args in (["okayama_gp", "--miyagi"], ["sugo", "--miyagi", "--fetch-photo"]):
+    for args in (["okayama_gp", "--miyagi"], ["sugo", "--miyagi", "--source", "raw"]):
         with pytest.raises(SystemExit) as exc:
             fly.main(args)
         assert exc.value.code == 2
-        assert "--miyagi is available for SUGO rendering" in capsys.readouterr().err
+        assert "--miyagi is available for SUGO only" in capsys.readouterr().err
+
+
+def test_selected_photo_reuses_preview_loader_and_requires_explicit_fetch(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(_SCRIPT.parent))
+    import survey_previews
+
+    calls = []
+    rgb = np.zeros((2, 2, 3), np.uint8)
+
+    def load(layout, cache, bounds, *, offline, table, source):
+        calls.append((layout, cache, bounds, offline, table, source))
+        return {
+            source: survey_previews.PhotoLayer(
+                survey_previews.Raster(rgb, bounds), "label", "credit"
+            )
+        }
+
+    monkeypatch.setattr(survey_previews, "load_photos", load)
+    table = tmp_path / "okayama_gp.csv"
+    xs, ys = np.array([100.1, 101.2]), np.array([-200.3, -199.4])
+    key, layer = fly.load_selected_photo("okayama_gp", tmp_path, table, xs, ys, "aligned")
+    assert key == "aligned" and layer.raster.rgb is rgb
+    assert calls[-1] == ("okayama_gp", tmp_path, (-120, -421, 322, 21), True, table, "aligned")
+    fly.load_selected_photo("okayama_gp", tmp_path, table, xs, ys, "aligned", fetch=True)
+    assert calls[-1][3] is False
+
+
+def test_fetch_photo_source_and_miyagi_alias(monkeypatch):
+    calls = []
+
+    def load(layout, root, table, xs, ys, source, *, fetch=False):
+        calls.append((layout, source, fetch))
+
+    monkeypatch.setattr(fly, "load_selected_photo", load)
+    fly.main(["okayama_gp", "--source", "raw", "--fetch-photo"])
+    fly.main(["sugo", "--miyagi", "--fetch-photo"])
+    fly.main(["sugo", "--source", "aligned", "--fetch-photo"])
+    assert calls == [
+        ("okayama_gp", "raw", True),
+        ("sugo", "aligned", True),
+        ("sugo", "aligned", True),
+    ]
+
+
+def test_missing_selected_photo_advertises_matching_fetch_command(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(_SCRIPT.parent))
+    import survey_previews
+
+    def missing(*args, **kwargs):
+        raise FileNotFoundError("raw source")
+
+    monkeypatch.setattr(survey_previews, "load_photos", missing)
+    with pytest.raises(fly.MissingCache, match="okayama_gp --fetch-photo --source aligned"):
+        fly.load_selected_photo(
+            "okayama_gp",
+            tmp_path,
+            tmp_path / "okayama_gp.csv",
+            np.array([0, 1]),
+            np.array([0, 1]),
+            "aligned",
+        )
+
+
+def test_selected_okayama_layer_keeps_survey_geometry_and_uses_photo_credit(monkeypatch):
+    fly.setup("okayama_gp", rasters=False)
+    expected = fly.S.track.x.copy()
+    rgb = np.zeros((2, 2, 3), np.uint8)
+    layer = SimpleNamespace(
+        raster=SimpleNamespace(rgb=rgb, bounds=(-10000.0, -120001.0, -9999.0, -120000.0), cell=0.5),
+        label="GSI · aligned to iBox",
+        credit="GSI source credit; registered to iBox.",
+    )
+    monkeypatch.setattr(fly, "load_selected_photo", lambda *args: ("aligned", layer))
+    monkeypatch.setattr(fly, "load_ground", lambda *args: (None, None, (0.0, 1.0, 1.0)))
+    monkeypatch.setattr(
+        fly, "build_terrain", lambda *args, **kwargs: (np.zeros((1, 4, 3)), np.zeros((1, 3)))
+    )
+    monkeypatch.setattr(fly, "text_font", lambda size, *args: fly.font(size))
+    fly.setup("okayama_gp", source="aligned")
+    assert fly.S.rgb is rgb and fly.S.ocell == 0.5
+    assert fly.S.imagery.photo == layer.label
+    assert fly.S.oe0 == -10000.0 and fly.S.on1 == -120000.0
+    assert layer.credit in fly.S.closing
+    assert "GSI · aligned to iBox" in " ".join(fly.S.credit)
+    np.testing.assert_array_equal(fly.S.track.x, expected)
 
 
 def test_closing_card_draws_each_paragraph_on_its_own_line(monkeypatch):
