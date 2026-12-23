@@ -357,6 +357,44 @@ just tire-lapsim survey-map "$layout"
 just tire-lapsim survey-map-3d "$layout" --terrain
 ```
 
+### Fit a visible bright kerb band on any circuit
+
+Select the circuit, side in the direction of travel, start and end
+stations in metres on the survey reference line (end exclusive), and
+an approximate band width. The input is the same source cache as the
+aerial viewer, with its default photo and the same georeferencing.
+
+~~~sh
+uv run --extra app --extra tire-etl --extra tire-model \
+    python scripts/survey_kerb_widths.py okayama_gp left 300 320 1.05 --offline
+uv run --extra app --extra tire-etl --extra tire-model \
+    python scripts/survey_kerb_widths.py sugo right 775 820 1.9 --source raw --offline
+~~~
+
+`--section-m` changes the default 5 m fitting interval. Use `--source`
+to choose a photo layer from the viewer, `--table` for a different survey
+CSV and `--cache` for a different circuit source cache. The SUGO
+historical batch command below retains its original station-index
+convention for reproducibility.
+
+The fit samples along each section every 0.10 m and across the edge
+at 0.05 m intervals. The profile is the 90th percentile of grey
+brightness along the section. An error-function fit estimates the
+inner and outer half-height transitions together. Both are signed
+distances outward from the survey edge, and the width is their
+difference. The table width is the median kerb distance beyond the
+edge over the section, or `unknown` if the table lacks that measurement.
+
+Inspect the photo to establish that the fitted bright band corresponds
+to the kerb. The reported grid spacing, blur, residual and contrast
+indicate measurement limitations. `bound` means at least one fitted
+parameter reached its constraint, `no-bright-band` means the fitted
+band is no brighter than its surroundings, and `under-two-pixels`
+flags a width less than twice the photo grid spacing. Fine sampling
+and a precise numeric fit do not recover detail below the native photo
+resolution. The command reports the measurements for review and leaves
+the survey tables as they are.
+
 ## Sodegaura Forest Raceway: `sodegaura.csv`
 
 The closed main course in JGD2011 plane rectangular IX (EPSG:6677).
