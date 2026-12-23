@@ -701,7 +701,8 @@ signs for IAP in `Authorization`. Everywhere else a service account reaches `/he
 `/version` alone.
 
 OpenTofu declares one for the tests, `test-operator`, in staging only and used for nothing else,
-with the IAP grant and the right to sign as itself. `master_access.sh` gives and takes the same
+with the IAP grant and the right to sign as itself. The staging deploy's workflow may act as it, for
+[the acceptance run](#the-acceptance-run). `master_access.sh` gives and takes the same
 two grants for another service account, on staging only.
 
 The costs: whatever can act as an admitted service account can add a support person, make real
@@ -783,13 +784,51 @@ minute. Any other refusal ends the run with the route and the status.
 It does not prove that mail arrives, that the operator's pages work, or that a real authenticator
 does.
 
+### The acceptance run
+
+`just cloud-test-tool acceptance` is one run of what a release must still do on staging (#979). It makes
+two teams of its own, whatever fixture is kept, and says each step as passed, failed or skipped, with
+ids only. It exits non-zero when one failed. A step that failed stops only those that need it.
+
+| Step | What it proves |
+|---|---|
+| `operator`, `fixture` | The service account passes IAP; two teams are made and each member signs in |
+| `web-upload` | A driver uploads through the web app's routes and the storage's address, and finds the file listed |
+| `uploader` | An engineer approves an uploader, and `uploader/Transport` itself stores a file |
+| `other-team` | The second team's owner, a viewer in the first, sees neither file and cannot commit, delete, restore or purge one by its id |
+| `roles` | A viewer, a driver, an engineer and an admin are each refused one thing. The owner has no such thing |
+| `browser`, `browser-upload` | A headless Chrome with a virtual authenticator enrols from an invitation's link, is handed over to the web app and uploads from the page, across the storage's CORS |
+| `clean-up` | Always, by the product's own routes: files purged, uploaders revoked, invitations and members removed |
+
+Where a driver's session does not say that uploads are on, the four upload steps are skipped and the
+run passes on the rest. **Each run leaves two empty teams and the accounts it made, until #980.**
+
+It does not prove real mail, the operator's pages, a real authenticator, or the Windows uploader above
+its transport.
+
+By hand it needs what the test tool needs, and Node 22 and Chrome (`CHROME` names one other than
+`google-chrome`). An account that is refused is asked again for seven minutes, which a new grant can
+take to be in force. The first Ctrl-C stops it and cleans up. The local test with a real browser,
+`BrowserTests`, runs where `INFERNO_TEST_CHROME` names a Chrome, and is skipped in CI.
+
+The job `acceptance` of `cloud-deploy-staging.yml` runs it after each deploy that passed
+(`cloud/deploy/github/accept.sh`). It skips when staging serves another commit, and a failure while
+another commit takes staging is superseded, not reported. A failure opens or updates the issue
+"Cloud acceptance run failing: staging", which the next run that passes closes. It is in no
+concurrency group, so it holds up no deploy.
+
+The job acts as `test-operator`. OpenTofu gives `roles/iam.workloadIdentityUser` on that account alone
+to the federated identity of that one workflow file on master, in staging only. Code in that workflow
+can therefore do all that an operator can on staging. If the first run after the grant is new gives up
+at `operator`, rerun the job.
+
 ## Where things are
 
 | Location | Responsibility |
 |---|---|
 | `cloud/deploy/{staging,production}.yaml` | Pipeline order and timeouts |
 | `cloud/deploy/steps/` | Steps shared by the two environments |
-| `cloud/deploy/github/` | GitHub gate, release lookup, deploy monitoring and compatibility gates |
+| `cloud/deploy/github/` | GitHub gate, release lookup, deploy monitoring, the acceptance run's job and compatibility gates |
 | `cloud/deploy/tests/` | Deploy steps and PR gates exercised with stand-ins |
 | `cloud/Client/`, `cloud/TestTool/` | The client library, and [staging's test tool](#the-test-tool) on it |
 | `cloud/firebase.json` | Pages, rewrites and headers for each Hosting site |
@@ -797,13 +836,14 @@ does.
 | `infra/envs/{staging,production}/` | Environment settings, separate state and switch tests |
 | `infra/bootstrap/` | Owner-run bootstrap and operating scripts |
 | `.github/workflows/build-cloud.yml` | Builds, tests and compatibility gates without a Google Cloud identity |
-| `.github/workflows/cloud-deploy-*.yml` | Requests and monitors releases |
+| `.github/workflows/cloud-deploy-*.yml` | Requests and monitors releases, and [the acceptance run](#the-acceptance-run) on staging |
 
 ## How a release runs
 
 1. A GitHub workflow gets a short-lived credential through federation. The allowed workflow,
    branch or version tag is part of the identity condition. It can publish to
-   `deploy-requests` and read build state. It supplies the commit, run key and production
+   `deploy-requests` and read build state, and staging's can act as the test operator for
+   [the acceptance run](#the-acceptance-run). It supplies the commit, run key and production
    version tag where applicable.
 2. `infra/bootstrap/frame.yaml` validates the fields, confirms the commit is on master
    and checks the version tag in production. It fetches anonymously and starts the

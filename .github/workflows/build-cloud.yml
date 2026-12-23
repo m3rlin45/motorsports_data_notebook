@@ -24,7 +24,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: cloud
+          # The test tool uses the uploader's own transport.
+          sparse-checkout: |
+            cloud
+            uploader/Queue
+            uploader/Transport
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
@@ -174,7 +178,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: cloud
+          # The test tool uses the uploader's own transport.
+          sparse-checkout: |
+            cloud
+            uploader/Queue
+            uploader/Transport
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4

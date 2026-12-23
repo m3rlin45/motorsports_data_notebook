@@ -30,7 +30,8 @@ groups=(
    OperatorActionTests SweepLockTests'
   'HandOverTests WebApiTests AuditAgeTests BeginLimitTests MembersApiTests'
   'HandOverLockTests MigratorTests BreakGlassTests SupportLockTests MakeTeamTests'
-  'DeleteAccountLockTests GuardTests AcceptExistingApiTests AuditAgeLockTests DeclareAgeApiTests'
+  'DeleteAccountLockTests GuardTests AcceptExistingApiTests AuditAgeLockTests DeclareAgeApiTests
+   AcceptanceRunTests'
   'AddressChangeApiTests MembersTablesTests SignInAgeLockTests OperatorAgeLockTests SignInTests'
   'CatalogTests.AnUnlistedPolicyConstraintOrGrantKeepsTheReleaseFromBeingCommitted RecoveryApiTests
    MasterApiTests SweepTests'

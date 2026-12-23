@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Keeps one issue per environment that says "the deploy is broken now" (#449 A2). Run by the
-# deploy workflows on GitHub Actions after run.sh, whatever its result.
+# Keeps one issue per environment that says "the deploy is broken now" (#449 A2), and one that says
+# so of staging's acceptance run (#979). Run by the deploy workflows on GitHub Actions after run.sh
+# or accept.sh, whatever its result.
 #
 #   report.sh ENVIRONMENT COMMIT RESULT [STEP] [URL]
+#   report.sh acceptance COMMIT RESULT [STEP]
 #
 # A failed run opens the issue, assigned to the repository's owner; a later failure is a comment
 # on it; the next run that passes closes it. The issue carries the commit, the step that failed
@@ -16,7 +18,16 @@ set -euo pipefail
 readonly ENVIRONMENT="$1" COMMIT="$2" RESULT="$3" STEP="${4:-}" URL="${5:-}"
 : "${GITHUB_REPOSITORY:?}" "${GITHUB_REPOSITORY_OWNER:?}" "${GITHUB_SERVER_URL:?}" "${GITHUB_RUN_ID:?}"
 
-readonly TITLE="Cloud deploy failing: ${ENVIRONMENT}"
+case "$ENVIRONMENT" in
+  acceptance)
+    readonly TITLE="Cloud acceptance run failing: staging" AGAIN="Staging passes its acceptance run again."
+    readonly WHERE="The log is the workflow run's, and is not copied here."
+    ;;
+  *)
+    readonly TITLE="Cloud deploy failing: ${ENVIRONMENT}" AGAIN="${ENVIRONMENT} is deploying again."
+    readonly WHERE="The log is in the Google Cloud project and is not copied here."
+    ;;
+esac
 readonly WORKFLOW_RUN="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
 readonly COMMIT_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${COMMIT}"
 
@@ -27,20 +38,23 @@ issue="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:tit
 if [[ "$RESULT" == passed ]]; then
   if [[ -n "$issue" ]]; then
     gh issue close "$issue" --repo "$GITHUB_REPOSITORY" \
-      --comment "The run for [\`${COMMIT:0:12}\`](${COMMIT_URL}) passed ([workflow run](${WORKFLOW_RUN})). ${ENVIRONMENT} is deploying again."
+      --comment "The run for [\`${COMMIT:0:12}\`](${COMMIT_URL}) passed ([workflow run](${WORKFLOW_RUN})). ${AGAIN}"
   fi
   exit 0
 fi
 
+BUILD=""
+if [[ "$ENVIRONMENT" != acceptance ]]; then
+  BUILD="- Run in Cloud Build: ${URL:-not started}"$'\n'
+fi
 body="$(cat <<BODY
 The ${ENVIRONMENT} run failed.
 
 - Commit: [\`${COMMIT:0:12}\`](${COMMIT_URL})
 - Failed at: \`${STEP:-unknown}\`
-- Run in Cloud Build: ${URL:-not started}
-- Workflow run: ${WORKFLOW_RUN}
+${BUILD}- Workflow run: ${WORKFLOW_RUN}
 
-The log is in the Google Cloud project and is not copied here. This issue is closed by the next ${ENVIRONMENT} run that passes.
+${WHERE} This issue is closed by the next ${ENVIRONMENT} run that passes.
 BODY
 )"
 

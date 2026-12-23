@@ -9,6 +9,9 @@ namespace InfernoCloud.TestTool;
 /// </summary>
 public sealed class FixtureBuilder(OperatorApi operators, TestUsers users, UserFile file, TimeProvider clock)
 {
+    /// <summary>The teams made here whose owner has enrolled, so that one cut short can be cleaned up too.</summary>
+    public List<(Guid Team, string Owner)> Made { get; } = [];
+
     /// <summary>
     /// The file's fixture, or a new one where it has none or <paramref name="anew"/> says so. Each
     /// member is then signed in, one after another, and holds the role the fixture names.
@@ -46,6 +49,7 @@ public sealed class FixtureBuilder(OperatorApi operators, TestUsers users, UserF
         var owner = new FixtureMember(Staging.Address("owner", id), "owner");
         await operators.MakeTestTeamAsync(first, "Test owner", owner.Address, cancel);
         var alpha = await users.EnrolAsync(owner.Address, cancel);
+        Made.Add((alpha, owner.Address));
 
         List<FixtureMember> members = [owner];
         var pass = await users.PassAsync(owner.Address, alpha, cancel);
@@ -60,6 +64,7 @@ public sealed class FixtureBuilder(OperatorApi operators, TestUsers users, UserF
         var both = members[^1].Address;
         await operators.MakeTestTeamAsync(second, "Test viewer", both, cancel);
         var bravo = await users.AcceptAsync(both, cancel);
+        Made.Add((bravo, both));
 
         var fixture = new Fixture(clock.GetUtcNow(), new FixtureTeam(alpha, first, members), new FixtureTeam(bravo, second, [new FixtureMember(both, "owner")]));
         file.Keep(fixture);

@@ -88,7 +88,9 @@ public sealed class OperatorApi(HttpMessageHandler handler, Func<CancellationTok
 
     private static ToolFailure NotStagings() => new("The operator API answered with a link that is not one of staging's pages, which is not opened.");
 
-    private async Task SignInAsync(CancellationToken cancel)
+    /// <summary>Begins a session where the last one is old. Every call does so itself.</summary>
+    /// <exception cref="NotAdmitted">The service account is refused.</exception>
+    public async Task SignInAsync(CancellationToken cancel)
     {
         if (signedInAt is { } at && clock.GetElapsedTime(at) < SessionUse)
         {
@@ -101,7 +103,7 @@ public sealed class OperatorApi(HttpMessageHandler handler, Func<CancellationTok
         }
         catch (ServiceFailure failed) when (failed.Status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
-            throw new ToolFailure($"The operator API did not admit the service account ({(int)failed.Status}): it needs IAP's grant on staging's master service (infra/README.md).");
+            throw new NotAdmitted($"The operator API did not admit the service account ({(int)failed.Status}): it needs IAP's grant on staging's master service (infra/README.md).");
         }
 
         signedInAt = clock.GetTimestamp();
@@ -168,4 +170,6 @@ internal sealed record HeldLink(Hidden Link);
 [JsonSerializable(typeof(LinkToRead))]
 [JsonSerializable(typeof(HeldLink))]
 [JsonSerializable(typeof(UserFileContents))]
+[JsonSerializable(typeof(BrowserErrand))]
+[JsonSerializable(typeof(BrowserSaid))]
 internal sealed partial class ToolJson : JsonSerializerContext;

@@ -37,11 +37,13 @@ public sealed class TestToolTests : IDisposable
 
     private static Task<Hidden> Signed(CancellationToken cancel) => Task.FromResult(new Hidden("signed"));
 
+    private static Task<BrowserVisit> NoBrowser(Hidden link, string? file, CancellationToken cancel) => throw new InvalidOperationException("no browser is started");
+
     private async Task<(int Exit, string Output, string Errors)> RunAsync(HttpMessageHandler handler, params string[] args)
     {
         using var output = new StringWriter();
         using var errors = new StringWriter();
-        var exit = await TestToolProgram.RunAsync(["--file", Path.Combine(folder.FullName, "users.json"), .. args], handler, Signed, output, errors, TimeProvider.System, Cancel);
+        var exit = await TestToolProgram.RunAsync(["--file", Path.Combine(folder.FullName, "users.json"), .. args], handler, Signed, NoBrowser, output, errors, TimeProvider.System, Cancel);
         return (exit, output.ToString(), errors.ToString());
     }
 
@@ -65,6 +67,7 @@ public sealed class TestToolTests : IDisposable
             (Deployment.Staging.WebOrigin, Deployment.Staging.SignInOrigin, Deployment.Staging.MasterOrigin, TestAddresses.Domain),
             (Staging.WebOrigin, Staging.SignInOrigin, Staging.MasterOrigin, Staging.TestDomain)
         );
+        Assert.Equal(Staging.WebOrigin, Inferno.Uploader.UploaderEnvironment.AppOrigin);
 
         var tool = Literals(typeof(Staging).Assembly);
         Assert.Contains(tool, literal => literal.StartsWith(Staging.WebOrigin, StringComparison.Ordinal));
@@ -261,7 +264,7 @@ public sealed class TestToolTests : IDisposable
     {
         foreach (var gcloud in new[] { Stand("person@example.com"), Stand("one@staging.iam.gserviceaccount.com", signs: 1), new Gcloud(Path.Combine(folder.FullName, "none"), TimeProvider.System) })
         {
-            var failed = await Assert.ThrowsAsync<ToolFailure>(() => gcloud.SignAsync(Cancel));
+            var failed = await Assert.ThrowsAnyAsync<ToolFailure>(() => gcloud.SignAsync(Cancel));
             Assert.DoesNotContain("secret", failed.Message, StringComparison.Ordinal);
             Assert.DoesNotContain("person@example.com", failed.Message, StringComparison.Ordinal);
         }

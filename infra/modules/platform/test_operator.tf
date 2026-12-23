@@ -23,6 +23,20 @@ resource "google_iap_web_cloud_run_service_iam_member" "test_operator_through_ia
   member                 = "serviceAccount:${google_service_account.test_operator[0].email}"
 }
 
+# The acceptance run (#979) acts as it from GitHub Actions: the staging deploy's workflow file as
+# master has it, and no other, may ask for this account's tokens. The pool and what it maps are the
+# bootstrap's (infra/bootstrap/bootstrap.sh).
+resource "google_service_account_iam_member" "staging_workflow_acts_as_test_operator" {
+  count = local.test_operator_enabled ? 1 : 0
+
+  service_account_id = "projects/${var.project_id}/serviceAccounts/${google_service_account.test_operator[0].email}"
+  role               = "roles/iam.workloadIdentityUser"
+  member = join("/", [
+    "principalSet://iam.googleapis.com/projects/${data.google_project.master[0].number}/locations/global/workloadIdentityPools/github",
+    "attribute.workflow_ref/m3rlin45/motorsports_data_notebook/.github/workflows/cloud-deploy-staging.yml@refs/heads/master",
+  ])
+}
+
 resource "google_service_account_iam_member" "test_operator_signs_as_itself" {
   count = local.test_operator_enabled ? 1 : 0
 
