@@ -22,11 +22,11 @@ public sealed class ServerAloneTests(TestCluster cluster)
     // invitations is open.
     private static class Unbound
     {
-        public static readonly Statement<PersonAt, Named> Read = Statement<PersonAt, Named>.Of("select p.name from team.person p where p.id = @Person");
+        public static readonly Statement<PersonAt, Named> Read = Statement<PersonAt, Named>.Read("select p.name from team.person p where p.id = @Person");
 
-        public static readonly Statement<Renamed, None> Write = Statement<Renamed, None>.Of("update team.person p set name = @Name where p.id = @Id");
+        public static readonly Statement<Renamed, None> Write = Statement<Renamed, None>.Write(Security.Ordinary, "update team.person p set name = @Name where p.id = @Id");
 
-        public static readonly Statement<InvitationOf, ClosedInvitation> Close = Statement<InvitationOf, ClosedInvitation>.Of(
+        public static readonly Statement<InvitationOf, ClosedInvitation> Close = Statement<InvitationOf, ClosedInvitation>.Write(Security.Ordinary,
             """
             update team.invitation set accepted_at = now(), email = null
             where id = @Invitation and accepted_at is null and expires_at > now()

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using InfernoCloud.Data;
 using InfernoCloud.Schema;
 using Npgsql;
@@ -94,19 +95,91 @@ public sealed class StatementCheckTests(TestCluster cluster)
                 "driver | MainDatabase | select 1",
                 "driver | MainDatabase | set transaction read only; set local role {role}",
                 "driver | MainDatabase | set transaction read write; set local role {role}",
+                "driver | Replay | delete from account.credential where id = @target and user_id = @account",
+                """
+                driver | Replay | delete from account.webauthn_ceremony;
+                delete from account.page_pass;
+                delete from account.auth_code;
+                delete from account.recovery;
+                delete from account.address_change;
+                delete from account.sign_in_use;
+                delete from account.sign_in;
+                update team.invitation set revoked_at = now(), email = null where accepted_at is null and revoked_at is null;
+                delete from team.membership where support_reason is not null;
+                delete from operator.operator_ceremony;
+                delete from operator.operator_enrolment;
+                delete from operator.operator_session;
+                update operator.operator_action set execution = 'recovery-cancelled', started_at = now(), ended_at = now(),
+                    outcome = 'Recovery cancelled this approval. No execution was authorized by the restore.'
+                where started_at is null and (approved_at is not null or iap_approved_at is not null);
+                update operator.operator_action set ended_at = now(), outcome = 'Interrupted by recovery; commitment unverified.'
+                where started_at is not null and ended_at is null;
+                update operator.operator_action set confirmation_hash = null, state = ''
+                where approved_at is null and iap_approved_at is null;
+                delete from operator.operator_action_address;
+                """,
+                "driver | Replay | delete from team.membership where team_id = @team and id = @target and user_id = @account",
+                """
+                driver | Replay | insert into operator.security_ledger
+                    (id, at, transaction_id, kind, account_id, team_id, target_id, role, prior_role, state)
+                values (@id, @at, @operation, @kind, @account, @team, @target, @role, @prior_role, @state)
+                """,
+                """
+                driver | Replay | select applied_at from operator.schema_version where version = 19 and name = 'security_ledger'
+                    and not exists (select from operator.schema_version where version > 19)
+                """,
+                """
+                driver | Replay | select count(*) from pg_stat_activity where datname = current_database()
+                    and pid <> pg_backend_pid() and backend_type = 'client backend'
+                """,
+                "driver | Replay | select transaction_id, id, at, kind, account_id, team_id, target_id, role, prior_role, state from operator.security_ledger",
+                """
+                driver | Replay | set local role migrator;
+                set local lock_timeout = '10s';
+                set local search_path = '';
+                lock table operator.security_ledger in access exclusive mode;
+                """,
+                """
+                driver | Replay | update account.user_account set email_verified_at = null where id = @account;
+                delete from account.credential where user_id = @account;
+                """,
+                "driver | Replay | update operator.support_person set removed_at = coalesce(removed_at, now()) where id = @target and user_id = @account",
+                """
+                driver | Replay | update operator.team set status = 'suspended', status_reason = 'Recovery: ownership requires verification'
+                where status not in ('deleted', 'purging') and id in (
+                    select team_id from team.membership where role = 'owner' and user_id = @account);
+                delete from team.membership where team_id in (
+                    select team_id from team.membership where role = 'owner' and user_id = @account);
+                delete from team.membership where user_id = @account;
+                delete from account.user_account where id = @account;
+                """,
+                """
+                driver | Replay | update operator.team set status = 'suspended', status_reason = 'Recovery: team rights require verification'
+                where id = @team and status not in ('deleted', 'purging');
+                delete from team.membership where team_id = @team;
+                """,
                 "driver | Transaction | select set_config('audit.actor_kind', @kind, true), set_config('audit.actor_id', @id, true)",
                 "driver | Transaction | select set_config('lock_timeout', @most, true)",
+                "driver | Transaction | select set_config('recovery.transaction_id', @operation, true)",
                 "role | DeviceDatabase | device_role",
+                "role | MainDatabase | signin_role",
                 "role | MasterDatabase | master_role",
                 "role | SignInDatabase | signin_role",
                 "role | SystemDatabase | system_role",
                 "role | TeamDatabase | team_role",
-                "way in | DeviceDatabase | select * from guard.device_attach(@Hash, @Device, @Id, @Url)",
-                "way in | DeviceDatabase | select * from guard.device_close(@Hash, @Device, @Id)",
-                "way in | DeviceDatabase | select * from guard.device_contact(@Hash)",
-                "way in | DeviceDatabase | select * from guard.device_lookup(@Hash, @Device, @Id)",
-                "way in | DeviceDatabase | select * from guard.device_reserve(@Hash, @Device, @Id, @Sha256, @Size, @Name, @ModifiedMs, @Quota)",
-                "way in | DeviceDatabase | select * from guard.device_store(@Hash, @Device, @Id)",
+                "way in ordinary write | DeviceDatabase | select * from guard.device_attach(@Hash, @Device, @Id, @Url)",
+                "way in ordinary write | DeviceDatabase | select * from guard.device_close(@Hash, @Device, @Id)",
+                "way in ordinary write | DeviceDatabase | select * from guard.device_contact(@Hash)",
+                "way in ordinary write | DeviceDatabase | select * from guard.device_lookup(@Hash, @Device, @Id)",
+                "way in ordinary write | DeviceDatabase | select * from guard.device_reserve(@Hash, @Device, @Id, @Sha256, @Size, @Name, @ModifiedMs, @Quota)",
+                "way in ordinary write | DeviceDatabase | select * from guard.device_store(@Hash, @Device, @Id)",
+                "way in ordinary write | SystemDatabase | select guard.device_cancel_done(@TeamId, @Id, @SessionUrl)",
+                "way in ordinary write | SystemDatabase | select guard.operator_forget() as deleted",
+                "way in ordinary write | SystemDatabase | select guard.raw_purge_due()",
+                "way in ordinary write | SystemDatabase | select guard.raw_save_page(@Page)",
+                "way in ordinary write | SystemDatabase | select guard.raw_save_position(@TeamId, @Id)",
+                "way in ordinary write | SystemDatabase | select guard.support_forget() as deleted",
+                "way in ordinary write | TeamDatabase | select person_id, role, scoped, fresh from guard.enter(@Hash)",
                 "way in | SystemDatabase | select * from guard.raw_stored_batch(@Limit)",
                 """
                 way in | SystemDatabase | select coalesce(array_agg(team_id order by team_id, id), array[]::uuid[]) as team_ids,
@@ -114,17 +187,10 @@ public sealed class StatementCheckTests(TestCluster cluster)
                     coalesce(array_agg(session_url order by team_id, id), array[]::text[]) as session_urls
                 from guard.device_cancel_candidates()
                 """,
-                "way in | SystemDatabase | select guard.device_cancel_done(@TeamId, @Id, @SessionUrl)",
-                "way in | SystemDatabase | select guard.operator_forget() as deleted",
                 "way in | SystemDatabase | select guard.raw_object_cursor()",
-                "way in | SystemDatabase | select guard.raw_purge_due()",
                 "way in | SystemDatabase | select guard.raw_removable(@TeamId, @Sha256, @Old)",
-                "way in | SystemDatabase | select guard.raw_save_page(@Page)",
-                "way in | SystemDatabase | select guard.raw_save_position(@TeamId, @Id)",
                 "way in | SystemDatabase | select guard.raw_still_stored(@TeamId, @Id, @Sha256)",
-                "way in | SystemDatabase | select guard.support_forget() as deleted",
                 "way in | TeamDatabase | select guard.team_id() as team_id, guard.team_name() as team_name",
-                "way in | TeamDatabase | select person_id, role, scoped, fresh from guard.enter(@Hash)",
             ],
             doors.Select(door => door.ToString())
         );
@@ -137,6 +203,11 @@ public sealed class StatementCheckTests(TestCluster cluster)
         IEnumerable<string> Of(string caller, string method) => findings.Where(finding => finding.StartsWith($"{caller} (", StringComparison.Ordinal) && finding.Contains(method, StringComparison.Ordinal));
 
         Assert.Contains(new Door(StatementScan.WayIn, nameof(PlantedWayIn), "select 1 as planted"), doors);
+        Assert.Contains(new Door(StatementScan.WayInWrite, nameof(PlantedWayIn), "select 1 as planted_write"), doors);
+        Assert.Empty(Of(nameof(PlantedWayIn), $".{nameof(PlantedWayIn.LiteralWrite)} at"));
+        Assert.Contains("without a constant Ordinary security classification", Assert.Single(Of(nameof(PlantedWayIn), $".{nameof(PlantedWayIn.DynamicWrite)} at")));
+        Assert.Contains("without a constant Ordinary security classification", Assert.Single(Of(nameof(PlantedWayIn), $".{nameof(PlantedWayIn.CriticalWrite)} at")));
+        Assert.Contains("takes the way in (Transaction.WayInWriteAsync) as a delegate", Assert.Single(Of(nameof(PlantedWayIn), $".{nameof(PlantedWayIn.WriteDelegate)} at")));
         Assert.Empty(Of(nameof(PlantedWayIn), $".{nameof(PlantedWayIn.Literal)} at"));
         Assert.Contains("hands the way in (Transaction.WayInAsync) text that is not a literal at the call", Assert.Single(Of(nameof(PlantedWayIn), $".{nameof(PlantedWayIn.NotALiteral)} at")));
         Assert.Contains("takes the way in (Transaction.WayInAsync) as a delegate", Assert.Single(Of(nameof(PlantedWayIn), $".{nameof(PlantedWayIn.Delegate)} at")));
@@ -176,6 +247,11 @@ public sealed class StatementCheckTests(TestCluster cluster)
         Assert.Contains(findings, finding => finding.StartsWith("WaysRound.ThroughADelegate", StringComparison.Ordinal) && finding.EndsWith("its text cannot be read", StringComparison.Ordinal));
         Assert.Contains(findings, finding => finding.StartsWith("WaysRound.Generic", StringComparison.Ordinal) && finding.EndsWith("cannot be typed", StringComparison.Ordinal));
         Assert.False(Assert.Single(statements, found => found.Text == Elsewhere.SignInAcrossTeamsSql.Text).CrossesTeams);
+        Assert.Equal(Security.Critical, Assert.Single(statements, found => found.Text == WaysRound.MembershipText).Classification);
+        Assert.Null(Assert.Single(statements, found => found.Text == WaysRound.FieldText).Classification);
+        Assert.Contains(findings, finding => finding.StartsWith("WaysRound.DynamicClassification", StringComparison.Ordinal) && finding.Contains("one constant Ordinary or Critical", StringComparison.Ordinal));
+        Assert.Contains(findings, finding => finding.StartsWith("WaysRound.BranchClassification", StringComparison.Ordinal) && finding.Contains("one constant Ordinary or Critical", StringComparison.Ordinal));
+        Assert.Contains(findings, finding => finding.StartsWith("WaysRound.InvalidClassification", StringComparison.Ordinal) && finding.Contains("one constant Ordinary or Critical", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -208,7 +284,7 @@ public sealed class StatementCheckTests(TestCluster cluster)
             select @team, p.id, p.name from team.person p where p.team_id = @team order by p.name limit 1
             """,
         ];
-        var statements = texts.Select((text, index) => new FoundStatement($"refused {index}", Here, text, typeof(Planted), null)).ToList();
+        var statements = texts.Select((text, index) => Fixture($"refused {index}", text, typeof(Planted), null)).ToList();
         var findings = await CheckAsync(statements);
 
         var found = statements.Select(statement => Assert.Single(findings[statement])).ToList();
@@ -263,7 +339,7 @@ public sealed class StatementCheckTests(TestCluster cluster)
         await AssertRules(
             planted.Select(
                 (each, index) =>
-                    (new FoundStatement($"planted {index}", Here, each.Text, typeof(Planted), null, IsMembershipWrite: each.Membership), each.Rules)
+                    (Fixture($"planted {index}", each.Text, typeof(Planted), null, membership: each.Membership), each.Rules)
             )
         );
 
@@ -287,6 +363,55 @@ public sealed class StatementCheckTests(TestCluster cluster)
             ],
             StatementScan.OfTheBuild().Statements.Where(found => found.IsMembershipWrite).Select(found => found.Name).Order()
         );
+    }
+
+    [Fact]
+    public async Task EveryWriteDeclaresWhetherItsMutationsNeedSecurityProtection()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        const string ordinary = "update account.credential set sign_count = 1, last_used_at = now() where id = @Id";
+        const string critical = "delete from account.credential where id = @Id";
+        const string criticalUpdate = "update account.user_account set email = @Name where id = @Id";
+        const string returning = "with changed as (delete from account.credential where id = @Id returning id) select count(*) from changed";
+        const string conflict = "insert into account.user_account (id, email) values (@Id, @Name) on conflict (id) do update set email = excluded.email";
+        const string ordinaryReturning = ordinary + " returning id";
+
+        (string Text, Security? Declared, StatementRule[] Rules)[] planted =
+        [
+            ("select 1", null, []),
+            ("select 1", Security.Ordinary, [StatementRule.SecurityClassification]),
+            ("select 1", Security.Critical, [StatementRule.SecurityClassification]),
+            (ordinary, null, [StatementRule.SecurityClassification]),
+            (ordinary, Security.Ordinary, []),
+            (ordinary, Security.Critical, [StatementRule.SecurityClassification]),
+            (ordinaryReturning, Security.Ordinary, []),
+            (critical, null, [StatementRule.SecurityClassification]),
+            (critical, Security.Ordinary, [StatementRule.SecurityClassification]),
+            (critical, Security.Critical, []),
+            (criticalUpdate, Security.Ordinary, [StatementRule.SecurityClassification]),
+            (criticalUpdate, Security.Critical, []),
+            (returning, null, [StatementRule.SecurityClassification]),
+            (returning, Security.Ordinary, [StatementRule.SecurityClassification]),
+            (returning, Security.Critical, []),
+            (conflict, Security.Ordinary, [StatementRule.SecurityClassification]),
+            (conflict, Security.Critical, []),
+        ];
+
+        await AssertRules(planted.Select((each, index) =>
+            (new FoundStatement($"security {index}", Path.Combine("Data", "SignInSql.cs"), each.Text, typeof(Planted), null, Classification: each.Declared), each.Rules)
+        ).Append((
+            new FoundStatement("wrong sender", Path.Combine("Data", "TeamSql.cs"), critical, typeof(Planted), null, Classification: Security.Critical),
+            new[] { StatementRule.CriticalRole }
+        )));
+    }
+
+    [Fact]
+    public async Task CriticalWritesAreRefusedOutsideTheSignInTransaction()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await using var database = cluster.Service(TestCluster.Logins.Migrator, ConnectionBudget.Step);
+        var critical = Statement<None, None>.Write(Security.Critical, "delete from account.credential where false");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => database.InTransactionAsync(Roles.Migrator, transaction => transaction.RunAsync(critical, None.Value), Cancel));
     }
 
     [Fact]
@@ -364,7 +489,7 @@ public sealed class StatementCheckTests(TestCluster cluster)
             ("select p.name from team.person p where p.team_id = @team and p.id = @Person", typeof(PersonAt), typeof(Named), []),
             ("select p.name from team.person p where p.id = @Person", typeof(PersonAt), typeof(Named), [StatementRule.Read]),
         }
-            .Select((statement, index) => (new FoundStatement($"row {index}", Here, statement.Text, statement.Arguments, statement.Row), statement.Rules));
+            .Select((statement, index) => (Fixture($"row {index}", statement.Text, statement.Arguments, statement.Row), statement.Rules));
 
         await AssertRules(statements);
     }
@@ -587,8 +712,19 @@ public sealed class StatementCheckTests(TestCluster cluster)
         "select id from account.user_account where email = @Name",
     ];
 
+    // These older fixtures test isolation and row shape. Give their synthetic records the
+    // appropriate classification so those tests continue to exercise exactly their original rules.
+    // The new classification fixtures below explicitly supply the declarations under test.
+    private static FoundStatement Fixture(string name, string text, Type arguments, Type? row, bool crosses = false, bool membership = false)
+    {
+        var writesMembership = Regex.IsMatch(text, @"\b(?:insert into|delete from|update) team\.membership\b");
+        var writes = Regex.IsMatch(text, @"\b(?:insert into|delete from|merge into|update [\w.]+(?: \w+)? set)\b");
+        return new FoundStatement(name, writesMembership ? Path.Combine("Data", "SignInSql.cs") : Here, text, arguments, row, crosses, membership,
+            writesMembership ? Security.Critical : writes ? Security.Ordinary : null);
+    }
+
     private Task AssertRules(IEnumerable<(string Text, StatementRule[] Rules)> planted, bool crosses = false) =>
-        AssertRules(planted.Select((each, index) => (new FoundStatement($"planted {index}", Here, each.Text, typeof(Planted), null, crosses), each.Rules)));
+        AssertRules(planted.Select((each, index) => (Fixture($"planted {index}", each.Text, typeof(Planted), null, crosses), each.Rules)));
 
     private async Task AssertRules(IEnumerable<(FoundStatement Statement, StatementRule[] Rules)> planted)
     {
@@ -642,18 +778,18 @@ internal sealed record SentType(string Received, string Planned);
 
 internal static class Probe<T>
 {
-    public static readonly Statement<Sample<T>, SentType> TypeOf = Statement<Sample<T>, SentType>.Of(
+    public static readonly Statement<Sample<T>, SentType> TypeOf = Statement<Sample<T>, SentType>.Read(
         "select pg_typeof(@Value)::text as received, @Expected::regtype::text as planned"
     );
 }
 
 internal static class Reads
 {
-    public static readonly Statement<None, Taken> Underscored = Statement<None, Taken>.Of("select true as is_taken");
+    public static readonly Statement<None, Taken> Underscored = Statement<None, Taken>.Read("select true as is_taken");
 
-    public static readonly Statement<None, Taken> Misnamed = Statement<None, Taken>.Of("select true as taken");
+    public static readonly Statement<None, Taken> Misnamed = Statement<None, Taken>.Read("select true as taken");
 
-    public static readonly Statement<None, NameThenId> OutOfOrder = Statement<None, NameThenId>.Of("select uuidv7() as id, 'x' as name");
+    public static readonly Statement<None, NameThenId> OutOfOrder = Statement<None, NameThenId>.Read("select uuidv7() as id, 'x' as name");
 }
 
 internal static class WaysRound
@@ -665,35 +801,48 @@ internal static class WaysRound
     public const string InLocalFunction = "select 1 as in_local_function";
     public const string MembershipText = "delete from team.membership where team_id = @team and id = @Id";
 
-    public static readonly Statement<None, None> Field = Statement<None, None>.Of(FieldText);
+    public static readonly Statement<None, None> Field = Statement<None, None>.Read(FieldText);
 
-    public static readonly MembershipWrite<Planted> Membership = new(Statement<Planted, None>.Of(MembershipText));
+    public static readonly MembershipWrite<Planted> Membership = new(Statement<Planted, None>.Write(Security.Critical, MembershipText));
 
-    public static Statement<Planted, None> Method() => Statement<Planted, None>.Of(InMethod);
+    public static Statement<Planted, None> Method() => Statement<Planted, None>.Read(InMethod);
 
-    public static Func<Statement<Planted, None>> Lambda() => () => Statement<Planted, None>.Of(InLambda);
+    public static Func<Statement<Planted, None>> Lambda() => () => Statement<Planted, None>.Read(InLambda);
 
     public static async Task<Statement<Planted, None>> Async()
     {
         await Task.Yield();
-        return Statement<Planted, None>.Of(InAsync);
+        return Statement<Planted, None>.Read(InAsync);
     }
 
     public static Statement<Planted, None> Local()
     {
         return Make();
 
-        static Statement<Planted, None> Make() => Statement<Planted, None>.Of(InLocalFunction);
+        static Statement<Planted, None> Make() => Statement<Planted, None>.Read(InLocalFunction);
     }
 
     public static Statement<None, None> ThroughADelegate(string text)
     {
-        Func<string, Statement<None, None>> make = Statement<None, None>.Of;
+        Func<string, Statement<None, None>> make = Statement<None, None>.Read;
         return make(text);
     }
 
+    public static Statement<None, None> DynamicClassification([ConstantExpected] Security classification) =>
+        Statement<None, None>.Write(classification, "delete from account.credential");
+
+    public static Statement<None, None> InvalidClassification() =>
+        Statement<None, None>.Write((Security)0, "delete from account.credential");
+
+    // A planted violation of the constant rule verifies the independent IL check. The
+    // compiler can emit the final literal argument adjacent to code reached by a branch.
+#pragma warning disable CA1857
+    public static Statement<None, None> BranchClassification(bool critical) =>
+        Statement<None, None>.Write(critical ? Security.Critical : Security.Ordinary, "delete from account.credential");
+#pragma warning restore CA1857
+
     public static Statement<T, None> Generic<T>()
-        where T : notnull => Statement<T, None>.Of("select 1 as generic");
+        where T : notnull => Statement<T, None>.Read("select 1 as generic");
 }
 
 internal static class Elsewhere
@@ -702,12 +851,20 @@ internal static class Elsewhere
     {
         public const string Text = "select name from team.person";
 
-        public static readonly Statement<None, None> NotSpared = Statement<None, None>.Of(Text);
+        public static readonly Statement<None, None> NotSpared = Statement<None, None>.Read(Text);
     }
 }
 
 internal static class PlantedWayIn
 {
+    public static Task<None> LiteralWrite(Transaction transaction) => transaction.WayInWriteAsync<None>(Security.Ordinary, "select 1 as planted_write", null);
+
+    public static Task<None> DynamicWrite(Transaction transaction, [ConstantExpected] Security classification) => transaction.WayInWriteAsync<None>(classification, "select 1 as planted_dynamic_write", null);
+
+    public static Task<None> CriticalWrite(Transaction transaction) => transaction.WayInWriteAsync<None>(Security.Critical, "select 1 as planted_critical_write", null);
+
+    public static Func<Security, string, object?, Task<None>> WriteDelegate(Transaction transaction) => transaction.WayInWriteAsync<None>;
+
     public static Task<None> Literal(Transaction transaction) => transaction.WayInAsync<None>("select 1 as planted", null);
 
     public static Task<None> NotALiteral(Transaction transaction, [ConstantExpected] string text) => transaction.WayInAsync<None>(text, null);
@@ -734,7 +891,7 @@ internal static class PlantedRoles
     public static Task<int> NotALiteral(MainDatabase database, [ConstantExpected] string role) =>
         database.InTransactionAsync(role, _ => Task.FromResult(1), CancellationToken.None);
 
-    public static Func<string, Func<Transaction, Task<int>>, CancellationToken, Actor?, bool, Task<int>> Delegate(MainDatabase database) =>
+    public static Func<string, Func<Transaction, Task<int>>, CancellationToken, Actor?, bool, bool, Task<int>> Delegate(MainDatabase database) =>
         database.InTransactionAsync;
 }
 

@@ -177,6 +177,42 @@ The system role lists at most 100 cancellation candidates and releases a reserva
 provider confirms cancellation. An outstanding session stays available to that cleanup after
 its grant has been revoked or deleted. An expired reservation stops counting toward quota.
 
+### Classifying application writes
+
+Use `Statement<TArguments, TRow>.Read(sql)` for a query. For every write, choose
+`Write(Security.Ordinary, sql)` or `Write(Security.Critical, sql)` explicitly. The
+choice follows what the statement can change, including writes in a CTE, an upsert
+or a statement with `RETURNING`. A query that just locks a row is a read.
+
+Critical writes can change standing access or identity in a way that recovery must
+preserve independently of the database backup (#435). Removing a passkey is critical.
+Updating its usage counter is ordinary. The guard calls that record sign-in use
+and clean up expired records, refresh device last-use times and maintain upload
+reservations and scan cursors declare ordinary writes separately. Their exact SQL
+and callers remain on the raw SQL allowlist.
+
+Direct upload-device revocation is outside the current recovery event set (#436).
+Keep device access closed after a restore until those grants can be verified.
+
+When adding a mutation, review the table, operation, affected columns and writer
+role against [SecurityPolicy.Writes](../cloud/Schema/SecurityPolicy.cs). CI checks
+that each granted application write has exactly one classification, including
+new columns covered by table-wide grants. Include a policy entry for each new
+critical mutation and name its recovery event. Only the sign-in transaction path
+can execute critical statements. Membership changes also require an actor.
+
+The statement check inspects the compiled declarations and PostgreSQL plans. In
+the disposable test database it plans writes again with protected privileges
+withdrawn to check which columns the statement can change. A missing or incorrect
+classification fails CI. Run `just cloud-snapshot` and review the classifications
+in `cloud/Snapshot/statements.txt` together with the SQL.
+
+[SecurityCapture](../cloud/Schema/SecurityCapture.cs) generates the ledger triggers
+from the critical entries in this policy. For updates, it compares the old and new
+values of the listed columns and applies any additional transition condition.
+When adding a critical write, specify the event's IDs and categorical fields and
+extend the PostgreSQL capture test to exercise the transition.
+
 ### The additive gate
 
 `cloud/deploy/github/additive.sh` compares the schema snapshot against the PR base and latest
@@ -230,9 +266,9 @@ Invitation clearing makes one update per team, and audit pruning makes up to twe
 1,000 entries per team. The runner reads only the columns needed to age and locate rows.
 The database supplies the audit entry timestamp, which the writing roles cannot backdate.
 
-The runner has no team/account purge or replay ledger writer yet. The audit outbox is
+Team purge remains for #734. The separate security ledger drain uses the sign-in identity. The audit outbox is
 currently the only copy of team audit rows before their 180-day deletion. Use the
-[runner alerts](#6-the-owners-mail-when-the-job-runner-stops) to diagnose missed executions.
+[runner alerts](#6-owner-alerts-for-scheduled-jobs) to diagnose missed executions.
 
 ### Database deploy failures
 
@@ -563,9 +599,69 @@ The pinned record holds the browser and Hosting measurements.
 
 ## The ledger
 
-`<project>-ledger` in Tokyo holds deletion IDs and times for replay after restoring a
-database backup. The replay writer and separate vault replica are still pending (#435).
-OpenTofu provisions the bucket behind the switch with IAM-only access and no writer.
+`<project>-ledger` in Tokyo records committed security changes for replay (#435 C3).
+Migration 0019 captures account deletion, credential removal (including recovery), address
+changes, membership removal, role and ownership changes, support list changes and team
+status transitions. Grants, invitation changes and ended operator outcome rows are also
+captured. Triggers write the immutable event fields to `operator.security_ledger` in the
+same transaction as the change, independently of whether storage can be reached. An action
+attempt in the operator log and its committed security changes are separate records.
+
+The sign-in transaction records whether it executed a critical statement, including
+writes that return rows. The configured writer checks the ledger before committing,
+even for a transaction declared ordinary. An unexpected event in an ordinary
+transaction causes rollback. Ledger maintenance cannot execute critical writes.
+A critical statement that changes no protected state produces no event and needs
+no Osaka write.
+
+The sign-in service and its commands record a complete operation (every event of one
+PostgreSQL transaction) with a unique operation ID. With independent protection enabled,
+they first create `security/<operation ID>/intent-<attempt ID>.json` directly in Osaka.
+Only after Storage confirms that create may the transaction commit. A successful
+PostgreSQL commit is followed by a direct matching create in Osaka at
+`security/<operation ID>/committed-<attempt ID>.json`. Both carry identical version 2
+JSON envelopes with `operationId` and the full `events` array. Each array member is
+the version 1 event with `id`, `at`, `kind`, `accountId`, `teamId`, `targetId`,
+`role`, `priorRole` and `state`, using nulls where fields do not apply. Events contain
+no credential material, address, name, free text or session secret.
+
+A committed operation also goes to Tokyo at
+`source/<operation ID>/committed-<attempt ID>.json`. Tokyo's objects, including legacy
+ones, travel to the Osaka archive prefix and cannot serve as direct independent intent or
+confirmation evidence. Every create uses `ifGenerationMatch=0` and a fresh attempt ID;
+a 412 or unconfirmed upload is insufficient for protection. Recovery matches complete
+operations by ID and payload, including retries with different attempt IDs.
+
+Production's `recovery_vault_enabled` is initially false. Staging and production with the
+switch off commit locally and write Tokyo mirrors only. The sign-in service reports an
+unconfigured independent copy in the `X-Inferno-Recovery-Protection` response header.
+After independent provisioning, fence normal traffic, all old sign-in revisions and
+operator commands before enabling the production switch. Deploy the intent-enforcing
+code, and backfill historical ledger operations while the original source is frozen
+against security changes. The explicit `security-ledger backfill` command reconstructs
+all committed operations, including rows marked copied by an earlier writer, and writes
+matching pairs in Osaka. Rows captured before the service assigned transaction IDs may
+have one operation ID per event. These retrospective pairs are evidence of committed
+history from the frozen source; they do not attest precommit protection before cutover. Establish
+independent cutover coverage against the frozen source before reopening. A recovery
+point predating the verified cutover cannot establish coverage after source loss.
+
+Once enabled, a failed or unknown intent write rolls back the change and answers 503
+`protection-not-applied`; this includes revocations (#433 ruling 114). A credential
+or membership can remain usable during the vault outage. A committed change followed by
+missing confirmation answers 503 `protection-incomplete`. An uncertain PostgreSQL
+commit answers 503 `protection-unknown`; the user must verify the current state before
+retrying. The service never confirms an unacknowledged commit. An intent alone provides
+evidence of a possible change, independent of whether PostgreSQL committed it.
+
+The hourly `security-ledger` job reads committed outbox rows and retries full operation
+pairs, including an interrupted commit reply, missing confirmation or lost Storage
+acknowledgement. The local copy markers are operational state, updated for the whole
+operation together. Tokyo failures leave the source copy pending but permit later Osaka
+confirmations; the retry job fails visibly while required copies remain incomplete.
+Only confirmed independent coverage permits recovery to reopen unaffected rights.
+Unmatched intents require conservative invalidation of their affected rights; a missing
+or unverifiable cutover boundary keeps the whole service closed.
 
 Objects are retained for 365 days, deleted by lifecycle at age 366 days and recoverable
 during the seven-day soft-delete window. Retention must outlast every restorable database
@@ -580,6 +676,13 @@ by `operator-action`. Entries contain IDs and times. The team audit row and job 
 show what committed, since the separate object is written first. Failed ends get a new
 attempt ID on retry. The sign-in service has object-create permission only, and uploads
 use `ifGenerationMatch=0` so an entry already at that name cannot be overwritten.
+With production's vault switch enabled, the same attempted entry is written directly
+to the independent operator log as well. The vault's replication schedule also copies
+source objects, including earlier attempts. A failed attempt write prevents granting
+emergency access. Ending emergency access still requires the durable security ledger
+intent when independent protection is enabled. If the attempted operator log write
+fails and the security ledger operation commits, the command reports incomplete
+operator-log protection. An operator log attempt alone does not establish commitment.
 
 Objects are held 180 days and deleted the following day. Both environments use unlocked
 policies, so the owner and pipeline can remove the protection. The project Owner retains
@@ -915,14 +1018,17 @@ a new incident. Restore only after the traffic stops. To test in staging with ap
 lower `hosting_off_switch_bytes_per_day`, deploy, cross the threshold, restore the sites
 and then restore the threshold.
 
-### 6. The owner's mail when the job runner stops
+### 6. Owner alerts for scheduled jobs
 
-`infra/modules/platform/runner_alert.tf` monitors completed executions.
+`infra/modules/platform/runner_alert.tf` monitors completed executions. In production,
+`infra/modules/platform/ledger_alert.tf` also watches the hourly security ledger drain.
 
 | Alert | Opens | Closes |
 |---|---|---|
 | The job runner failed | First failed execution | Two to three hours after the last failure |
 | The job runner has not run | No finished execution for 3½ hours | Next finished execution |
+| The production ledger drain failed | First failed execution | Two to three hours after the last failure |
+| The production ledger drain has not run | No finished execution for 3½ hours | Next finished execution |
 
 The alerts mail once on opening. The absence alert needs a point after creation or
 modification of the alert and does not see a deleted job. `check` verifies the
@@ -938,7 +1044,10 @@ infra/bootstrap/owner_alerts.sh remove staging
 `make` prompts for the address and does not echo it, creates or updates the channel
 labelled `mails=owner`, and preserves other channels. `check` checks alert, channel and
 job health without reading the configured address. After applying a change to
-`runner_alert.tf`, run `make` and `check` again. The production switch must be on for
+`runner_alert.tf` or `ledger_alert.tf`, run `make` and `check` again. In production,
+run `infra/bootstrap/owner_alerts.sh make production` after applying the policies and
+`infra/bootstrap/owner_alerts.sh check production` after the first completed drain.
+The production switch must be on for
 its job and alerts to exist.
 
 With the owner's approval, test staging failure mail by asking the job to run an
@@ -985,9 +1094,10 @@ The other recipes' PostgreSQL listens on `127.0.0.1:54518` by default. For paral
 choose an unused port, for example `INFERNO_TEST_POSTGRES_PORT=54519 just cloud-snapshot`.
 
 ```bash
-just cloud-test          # The services' tests
-just cloud-snapshot      # Regenerate schema and statements under cloud/Snapshot/
-just cloud-infra-check   # OpenTofu plans, shell checks and deploy tests
+just cloud-test           # The services' tests
+just cloud-recovery-e2e   # Run the recovery checks
+just cloud-snapshot       # Regenerate schema and statements under cloud/Snapshot/
+just cloud-infra-check    # OpenTofu plans, shell checks and deploy tests
 ```
 
 ## Windows uploader (#436, milestone 2)
@@ -1038,3 +1148,34 @@ the sign-up page in a browser, or the Windows uploader above its transport. With
 The optional [uploader test](../uploader/README.md#storage-testbench) uses a local PostgreSQL cluster
 and Google Storage Testbench. Only the test build with `UploaderTestbench=true` references
 the desktop client. Service binaries and ordinary test runs have no dependency on the emulator.
+
+## Local recovery tests
+
+`just cloud-recovery-e2e` requires the .NET 11 SDK and PostgreSQL 18. It starts
+a separate temporary PostgreSQL cluster on loopback, using port 54528 by default.
+Set `INFERNO_TEST_POSTGRES_PORT` to choose a free port. The recipe overrides an
+inherited test database connection and removes the temporary cluster on exit.
+It checks the classification of application writes against the security policy
+and the actual database grants. It also verifies that PostgreSQL triggers capture
+each declared security event and ignore ordinary writes and unchanged values.
+The sign-in and web APIs run against two teams. A loopback Storage emulator
+receives the production writer’s uploads. The test checks membership removal
+when the vault refuses the intent, accepts both writes or loses the confirmation.
+The [recovery rehearsal](../cloud/Recovery/README.md#local-rehearsal) drops
+the private primary, replays the independent inventory twice against a copy
+and verifies access through both restored APIs.
+The same checks run in Build Cloud Server on
+PRs and on master. No cloud credentials or staging resources are needed.
+
+## Independent production recovery vault
+
+The [vault runbook](envs/vault/README.md) and [staging checklist](envs/staging-vault/README.md)
+describe the shared Osaka backup and monitoring module (#435). Run
+`just cloud-infra-check` locally before the rollout. Complete the staging project,
+state, role and channel setup before the first infrastructure merge. Each staging
+deployment looks up the owner channel, applies the staging vault, applies the staging
+platform and requires clean repeat plans for both. The
+production vault has its own state, billing and independently reachable mailbox.
+The production vault root is applied manually under the dormant
+account and has no pipeline identity.
+For the security coverage checks and replay, see [offline recovery](../cloud/Recovery/README.md).

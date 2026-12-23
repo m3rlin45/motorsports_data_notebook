@@ -22,6 +22,7 @@ public sealed class OperatorLogFailed(string message) : Exception(message);
 public sealed class StorageOperatorLog : IOperatorLog, IDisposable
 {
     public const string Variable = "INFERNO_OPERATOR_LOG";
+    public const string VaultVariable = "INFERNO_VAULT_OPERATOR_LOG";
 
     internal const string StorageScope = "https://www.googleapis.com/auth/devstorage.read_write";
 
@@ -32,6 +33,7 @@ public sealed class StorageOperatorLog : IOperatorLog, IDisposable
     private const int TokenLength = 4096;
 
     private readonly HttpClient client;
+    private StorageOperatorLog? replica;
 
     public StorageOperatorLog(string bucket, HttpMessageHandler handler)
     {
@@ -46,10 +48,23 @@ public sealed class StorageOperatorLog : IOperatorLog, IDisposable
 
     public string Bucket { get; }
 
-    public static StorageOperatorLog? FromEnvironment() =>
-        Environment.GetEnvironmentVariable(Variable) is { Length: > 0 } bucket
-            ? new StorageOperatorLog(bucket, ResendMail.Handler())
-            : null;
+    public static StorageOperatorLog? FromEnvironment()
+    {
+        if (Environment.GetEnvironmentVariable(Variable) is not { Length: > 0 } bucket)
+        {
+            return null;
+        }
+        var log = new StorageOperatorLog(bucket, ResendMail.Handler());
+        if (Environment.GetEnvironmentVariable(VaultVariable) is { Length: > 0 } vault)
+        {
+            if (vault == bucket)
+            {
+                throw new InvalidOperationException("The independent operator log must be a separate bucket.");
+            }
+            log.replica = new StorageOperatorLog(vault, ResendMail.Handler());
+        }
+        return log;
+    }
 
     internal static bool IsBucket(string bucket) =>
         bucket.Length is >= 3 and <= 63
@@ -58,6 +73,27 @@ public sealed class StorageOperatorLog : IOperatorLog, IDisposable
         && char.IsAsciiLetterOrDigit(bucket[^1]);
 
     public async Task WriteAsync(string name, byte[] entry, CancellationToken cancel)
+    {
+        OperatorLogFailed? sourceFailure = null;
+        try
+        {
+            await WriteOneAsync(name, entry, cancel);
+        }
+        catch (OperatorLogFailed failed) when (replica is not null)
+        {
+            sourceFailure = failed;
+        }
+        if (replica is not null)
+        {
+            await replica.WriteOneAsync(name, entry, cancel);
+        }
+        if (sourceFailure is not null)
+        {
+            throw sourceFailure;
+        }
+    }
+
+    private async Task WriteOneAsync(string name, byte[] entry, CancellationToken cancel)
     {
         string token;
         using (var asking = new HttpRequestMessage(HttpMethod.Get, MetadataToken))
@@ -120,7 +156,11 @@ public sealed class StorageOperatorLog : IOperatorLog, IDisposable
         }
     }
 
-    public void Dispose() => client.Dispose();
+    public void Dispose()
+    {
+        client.Dispose();
+        replica?.Dispose();
+    }
 }
 
 public static class OperatorLogEntry

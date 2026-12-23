@@ -1032,7 +1032,7 @@ public sealed class TeamDatabaseTests(TestCluster cluster)
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    private static readonly Statement<None, TransactionState> State = Statement<None, TransactionState>.Of(
+    private static readonly Statement<None, TransactionState> State = Statement<None, TransactionState>.Read(
         """
         select current_setting('transaction_isolation') as isolation, current_setting('transaction_read_only') as read_only,
                @team::uuid as given, guard.team_id() as resolved
@@ -1043,7 +1043,7 @@ public sealed class TeamDatabaseTests(TestCluster cluster)
 
     private sealed record Naming(Guid Team);
 
-    private static readonly Statement<Naming, TransactionState> Named = Statement<Naming, TransactionState>.Of(
+    private static readonly Statement<Naming, TransactionState> Named = Statement<Naming, TransactionState>.Read(
         "select 'read committed' as isolation, 'off' as read_only, @team::uuid as given, @team::uuid as resolved"
     );
 

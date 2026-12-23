@@ -25,6 +25,12 @@ steps:
     entrypoint: bash
     args: [cloud/deploy/steps/order.sh]
 
+  - id: vault-channel
+    name: gcr.io/google.com/cloudsdktool/google-cloud-cli:594.0.1-slim
+    dir: src
+    entrypoint: sh
+    args: [cloud/deploy/steps/vault-channel.sh]
+
   - id: infra
     name: ghcr.io/opentofu/opentofu:1.13.11
     dir: src

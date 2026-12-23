@@ -245,6 +245,28 @@ cloud-build:
 cloud-test: cloud-build
     cloud/Tests/run-suite.sh
 
+# Run the recovery checks on a private PostgreSQL instance.
+cloud-recovery-e2e:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    scratch="$(mktemp -d)"
+    cp cloud/Tests/postgres.sh "$scratch/"
+    trap '"$scratch/postgres.sh" stop; rm -f "$scratch/postgres.sh"; rmdir "$scratch"' EXIT
+    unset INFERNO_ENVIRONMENT INFERNO_SECURITY_LEDGER INFERNO_VAULT_LEDGER INFERNO_TEST_POSTGRES_DATA
+    unset INFERNO_RECOVERY_SOURCE_DATABASE INFERNO_RECOVERY_TARGET_DATABASE INFERNO_RECOVERY_VAULT_TOKEN
+    unset DATABASE_INSTANCE DATABASE_HOST DATABASE_PORT DATABASE_NAME DATABASE_USER
+    export INFERNO_TEST_POSTGRES_PORT="${INFERNO_TEST_POSTGRES_PORT:-54528}"
+    INFERNO_TEST_POSTGRES="$("$scratch/postgres.sh" start)"
+    export INFERNO_TEST_POSTGRES
+    filter='FullyQualifiedName~.SecurityPolicyTests.'
+    filter+='|FullyQualifiedName~.StatementCheckTests.'
+    filter+='|FullyQualifiedName~.SecurityCaptureTests.'
+    filter+='|FullyQualifiedName~.SecurityLedgerTests.'
+    filter+='|FullyQualifiedName~.RecoveryEndToEndTests.'
+    filter+='|FullyQualifiedName~.RecoveryEvidenceTests.'
+    filter+='|FullyQualifiedName~.RecoveryReplayTests.'
+    (cd cloud && dotnet test Tests --filter "$filter" -- RunConfiguration.TreatNoTestsAsError=true)
+
 # The committed snapshot of the schema and of the statements (cloud/Snapshot; #443 K10.4, K10.5), written
 # afresh: the schema of a database migrated from empty on a throwaway PostgreSQL (as cloud-test starts
 # one), and every statement of the build as that database describes it. SnapshotTests fails while either
@@ -343,18 +365,19 @@ cloud-local-make-team TEAM OWNER ADDRESS *TEST:
         DATABASE_NAME="${DATABASE_NAME:-inferno_test}" DATABASE_USER="${DATABASE_USER:-signin@example.iam}" \
         dotnet run --project SignIn/InfernoCloud.SignIn.csproj -- make-team {{quote(TEAM)}} {{quote(OWNER)}} {{quote(ADDRESS)}} {{TEST}}
 
-# OpenTofu's formatting, validity and plan tests for both environments (reads no state), and the deploy scripts.
+# OpenTofu's formatting, validity and plan tests for all environments (reads no state), and the deploy scripts.
 # Needs tofu and shellcheck on the PATH; CI runs the same checks (build-cloud.yml), with ShellCheck 0.12.0,
 # and says so where the desk's ShellCheck is another version.
 cloud-infra-check:
     #!/usr/bin/env bash
     set -euo pipefail
     tofu fmt -check -recursive -diff infra/
-    for environment in staging production; do
-        tofu -chdir="infra/envs/$environment" init -backend=false -input=false -lockfile=readonly > /dev/null
-        tofu -chdir="infra/envs/$environment" validate
-        tofu -chdir="infra/envs/$environment" test
+    for root in envs/staging envs/production envs/staging-vault envs/vault; do
+        tofu -chdir="infra/$root" init -backend=false -input=false -lockfile=readonly > /dev/null
+        tofu -chdir="infra/$root" validate
+        tofu -chdir="infra/$root" test
     done
+    uv run --no-project python infra/modules/vault/tests/workflows.py
     shellcheck_version="$(shellcheck --version | sed -n 's/^version: //p')"
     if [ "$shellcheck_version" != 0.12.0 ]; then
         echo "cloud-infra-check: ShellCheck here is $shellcheck_version; CI runs 0.12.0 (build-cloud.yml), which may warn otherwise" >&2

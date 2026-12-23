@@ -162,6 +162,16 @@ public sealed class LastReleaseStatementsTests(TestCluster cluster)
         );
     }
 
+    [Fact]
+    public void BothCurrentAndPreviousStatementSnapshotsCanBeRead()
+    {
+        const string previous = "A.B\n  file Data/SignInSql.cs\n  arguments X\n    @Id uuid\n  row None\n  text\n    | delete from account.credential where id = @Id\n";
+        Assert.Null(Assert.Single(Snapshot.ReadStatements(previous)).Classification);
+        var current = previous.Replace("  arguments", "  security Critical\n  arguments", StringComparison.Ordinal);
+        Assert.Equal(Security.Critical, Assert.Single(Snapshot.ReadStatements(current)).Classification);
+        Assert.Throws<FormatException>(() => Snapshot.ReadStatements(current.Replace("Critical", "Unknown", StringComparison.Ordinal)));
+    }
+
     [Theory]
     [InlineData("a line before any statement", "  file Data/SignInSql.cs\n")]
     [InlineData("a part out of order", "A.B\n  arguments X\n  file Data/A.cs\n  row Y\n  text\n    | select 1\n")]
@@ -187,6 +197,7 @@ internal static class Released
     public static readonly IReadOnlyDictionary<string, string> RoleOfFile = new Dictionary<string, string>
     {
         ["Data/SignInSql.cs"] = SignInDatabase.Role,
+        ["Data/SecurityLedger.cs"] = SignInDatabase.Role,
         ["Data/SignInAcrossTeamsSql.cs"] = SignInDatabase.Role,
         ["Data/TeamSql.cs"] = TeamDatabase.Role,
         ["Data/SystemSql.cs"] = SystemDatabase.Role,
