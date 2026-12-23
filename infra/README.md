@@ -916,6 +916,16 @@ a new incident. Restore only after the traffic stops. To test in staging with ap
 lower `hosting_off_switch_bytes_per_day`, deploy, cross the threshold, restore the sites
 and then restore the threshold.
 
+### 5a. The parser's project
+
+Uploaded logs are decoded in a project of their own, `inferno-racing-staging-parser` or
+`inferno-racing-prod-parser` (#437). It holds no data, and its Cloud Run spend cap is its own,
+16,000 yen a month. Make it once, before the pipeline first deploys the parser to it:
+
+```bash
+infra/bootstrap/parser_project.sh staging --organization ORG_ID --billing-account BILLING_ID
+```
+
 ### 6. The owner's mail when the job runner stops
 
 `infra/modules/platform/runner_alert.tf` monitors completed executions.

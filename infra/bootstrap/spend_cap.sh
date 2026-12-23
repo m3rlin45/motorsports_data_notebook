@@ -5,6 +5,8 @@
 #   infra/bootstrap/spend_cap.sh set   staging|production --billing-account BILLING_ID
 #   infra/bootstrap/spend_cap.sh check staging|production --billing-account BILLING_ID
 #
+# staging-parser and production-parser name the projects their parsers run in (parser_project.sh).
+#
 # The cap is a budget of the billing account, for one project and one service (Cloud Run), by the
 # month, that pauses new usage of the service once the month's spend passes it. OpenTofu has no
 # resource for it and the pipeline has no rights on the billing account, so it is set by hand, and
@@ -28,6 +30,8 @@ readonly ACTION="$1" ENVIRONMENT="$2" BILLING_ACCOUNT="$4"
 case "$ENVIRONMENT" in
   staging) readonly PROJECT_ID="inferno-racing-staging" ;;
   production) readonly PROJECT_ID="inferno-racing-prod" ;;
+  staging-parser) readonly PROJECT_ID="inferno-racing-staging-parser" ;;
+  production-parser) readonly PROJECT_ID="inferno-racing-prod-parser" ;;
   *) usage ;;
 esac
 
