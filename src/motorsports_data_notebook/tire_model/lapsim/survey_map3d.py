@@ -380,9 +380,15 @@ def build_track3d(
             else "painted edge widths and kerb footprints are unresolved in the imagery"
         )
     if c.kerbs_from_gsi and any(st["kind"] == "kerb" for st in strips):
-        meta["kerbs"] = GSI_KERB_NOTE + ". The 3D surface follows the extended road plane"
+        source = c.kerb_source or "GSI seamless imagery"
+        meta["kerbs"] = GSI_KERB_NOTE.replace("GSI seamless imagery", source) + (
+            ". The 3D surface follows the extended road plane"
+        )
         meta["paint"] = GSI_PAINT_NOTE
-        strip_description = "visible kerb footprints from GSI imagery on the extended road plane"
+        strip_description = (
+            f"visible kerb footprints from {c.kerb_source or 'GSI imagery'} "
+            "on the extended road plane"
+        )
     doc: dict[str, Any] = {
         "format": FORMAT_3D,
         "layout_id": c.layout_id,
@@ -525,6 +531,7 @@ TERRAIN_SOURCES = {
     "motegi_full": (DEM5A_TERRAIN_SOURCE, "water", "motegi"),
     "tsukuba_2000": (DEM5A_TERRAIN_SOURCE, "water", "tsukuba"),
     "autopolis": ("the 0.5 m grid of Forestry Agency 2016 ground points", "fill", "autopolis"),
+    "sugo": (GSI_TERRAIN_SOURCE, "water", "sugo"),
 }
 
 
@@ -759,7 +766,7 @@ def terrain_surface(layout: str, root: Path, *, fetch: bool = True) -> Any:
         from .survey_tsukuba import GsiSurface as TsukubaSurface
 
         return TsukubaSurface(root, fetch=fetch)
-    if circ.layout_id in ("okayama_gp", "sodegaura"):
+    if circ.layout_id in ("okayama_gp", "sodegaura", "sugo"):
         from .dem import GsiPngTiles
         from .survey_okayama import GSI_LAYER, GSI_ZOOM, GsiSurface
 

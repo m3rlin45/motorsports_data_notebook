@@ -187,7 +187,7 @@ class TestPitLaneAcrossTheLapLine:
 
 class TestWhatTheTablesDecide:
     @pytest.mark.parametrize(
-        "layout", ["suzuka_full", "motegi_full", "tsukuba_2000", "sodegaura", "autopolis"]
+        "layout", ["suzuka_full", "motegi_full", "tsukuba_2000", "sodegaura", "autopolis", "sugo"]
     )
     def test_photo_kerbs_use_banked_road_plane_and_no_nominal_paint_surface(
         self, layout: str
@@ -395,3 +395,175 @@ def test_fuji_table_states_the_move() -> None:
     header = [r for r in path.read_text(encoding="utf-8").splitlines() if r.startswith("#")]
     move = fly.sv.photo_move(header)
     assert move is not None and 0.3 < move[0] < 0.7
+
+
+def test_sugo_photo_uses_the_survey_without_b2(tmp_path, monkeypatch):
+    from motorsports_data_notebook.tire_model.lapsim import survey_sodegaura
+
+    track = {"x_m": np.array([-5000.0, -4900.0]), "y_m": np.array([-206000.0, -206100.0])}
+    pit = {"x_m": np.array([-4800.0]), "y_m": np.array([-206050.0])}
+
+    def mosaic(root, east, north, *, fetch, margin_m, plane):
+        np.testing.assert_array_equal(east, [*track["x_m"], *pit["x_m"]])
+        np.testing.assert_array_equal(north, [*track["y_m"], *pit["y_m"]])
+        assert plane == fly.sv.PLANE_X
+        assert fetch and margin_m == fly.GSI_PHOTO_MARGIN_M
+        return fly.sv.Ortho(np.zeros((4, 5, 3), np.uint8), -5220.0, -205780.0, 0.5)
+
+    monkeypatch.setattr(fly, "REPO", tmp_path)
+    monkeypatch.setattr(fly, "cache_dir", lambda layout: tmp_path / "cache")
+    monkeypatch.setattr(fly.sv, "read_table", lambda path: track)
+    monkeypatch.setattr(fly.smap, "read_pit", lambda path: pit)
+    monkeypatch.setattr(survey_sodegaura, "ortho_mosaic", mosaic)
+    rgb, e0, n1, cell = fly.load_photo("sugo", tmp_path / "sugo", True, fetch=True)
+    assert rgb.shape == (4, 5, 3)
+    assert (e0, n1, cell) == (-5220.0, -205780.0, 0.5)
+
+
+def test_sugo_hills_join_the_road_and_kerbs(monkeypatch) -> None:
+    from matplotlib.tri import LinearTriInterpolator, Triangulation
+    from scipy.spatial import cKDTree
+
+    fly.setup("sugo", rasters=False)
+    t = fly.S.t
+    # A synthetic steep hillside at each road edge exposes coarse terrain
+    # triangles that straddle the descending back straight.
+    cell = fly.GROUND_CELL
+    e0, n1 = t["x_m"].min() - 100, t["y_m"].max() + 100
+    rows = math.ceil((np.ptp(t["y_m"]) + 200) / fly.GROUND_BLOCK) * 4
+    cols = math.ceil((np.ptp(t["x_m"]) + 200) / fly.GROUND_BLOCK) * 4
+    e = e0 + (np.arange(cols) + 0.5) * cell
+    n = n1 - (np.arange(rows) + 0.5) * cell
+
+    centre = np.c_[t["x_m"], t["y_m"]]
+    tree = cKDTree(centre)
+
+    def hill(x, y):
+        x, y = np.broadcast_arrays(x, y)
+        xy = np.stack((x, y), axis=-1)
+        _, near = tree.query(xy)
+        heading = t["heading_rad"][near]
+        dx, dy = np.moveaxis(xy - centre[near], -1, 0)
+        along = dx * np.cos(heading) + dy * np.sin(heading)
+        side = -dx * np.sin(heading) + dy * np.cos(heading)
+        left = np.fmax(t["left_m"], t["left_kerb_m"])
+        right = np.fmax(t["right_m"], t["right_kerb_m"])
+        edge = np.where(side >= 0, left[near], right[near])
+        return (
+            t["z_m"][near]
+            + t["grade"][near] * along
+            + np.tan(t["bank_rad"][near]) * side
+            + np.maximum(0.0, np.abs(side) - edge - 0.8)
+        )
+
+    dem = fly.sv.Raster(hill(e[None, :], n[:, None]), e0, n1, cell)
+    rgb = np.full((rows, cols, 3), 120, np.uint8)
+    monkeypatch.setattr(fly, "GROUND_REACH", 70.0)
+    monkeypatch.setattr(fly, "load_photo", lambda *args: (rgb, e0, n1, cell))
+    monkeypatch.setattr(fly, "load_ground", lambda *args: (dem, dem, (280.0, 340.0, 1.0)))
+    monkeypatch.setattr(fly, "text_font", lambda size, *args: fly.font(size))
+    fly.setup("sugo")
+    verts, ii = np.unique(fly.S.TV.reshape(-1, 3), axis=0, return_inverse=True)
+    quads = ii.reshape(-1, 4)
+    triangles = np.r_[quads[:, [0, 1, 2]], quads[:, [0, 2, 3]]]
+    triangles = triangles[triangles[:, 1] != triangles[:, 2]]
+    ground = LinearTriInterpolator(Triangulation(verts[:, 0], verts[:, 1], triangles), verts[:, 2])
+
+    sel = (t["s_m"] >= 1300) & (t["s_m"] <= 1820)
+    fractions = np.linspace(0.005, 0.995, 97)
+    left, right = fly.offset_points(t, t["left_m"]), fly.offset_points(t, -t["right_m"])
+    points = right[sel, None, :] + (left - right)[sel, None, :] * fractions[None, :, None]
+    delta = ground(points[..., 0], points[..., 1]) - points[..., 2]
+    assert delta.count() > 0
+    assert delta.max() < 0.05
+
+    for side, sign in (("left", 1.0), ("right", -1.0)):
+        width = t[f"{side}_kerb_m"]
+        mask = sel & np.isfinite(width) & (width > t[f"{side}_m"])
+        inner = fly.offset_points(t, sign * t[f"{side}_m"])
+        outer = fly.offset_points(t, sign * width)
+        points = inner[mask, None, :] + (outer - inner)[mask, None, :] * fractions[None, :, None]
+        delta = ground(points[..., 0], points[..., 1]) - points[..., 2]
+        assert delta.count() > 0
+        assert delta.max() < 0.05
+
+    station = fly.S.track.at(1500.0)
+    heading = fly.S.track.angle(fly.S.track.hd, 1500.0)
+    for offset in (-30.0, 30.0):
+        x = station[0] - np.sin(heading) * offset
+        y = station[1] + np.cos(heading) * offset
+        assert float(ground(x, y)) == pytest.approx(hill(x, y), abs=0.15)
+
+
+def test_sugo_miyagi_photo_grid_and_route_coverage(tmp_path, monkeypatch):
+    from motorsports_data_notebook.tire_model.lapsim import survey_sugo_miyagi as miyagi
+
+    fly.setup("sugo", rasters=False, miyagi=True)
+    assert fly.S.imagery.photo == "Miyagi 2023 (aligned)"
+    assert fly.S.imagery.ground == "GSI DEM1A (1 m)"
+    assert fly.S.approximate_gate and fly.S.depth_scene
+    x = np.r_[fly.S.t["x_m"], fly.S.p["x_m"]]
+    y = np.r_[fly.S.t["y_m"], fly.S.p["y_m"]]
+    source = np.array([[[255, 0, 0], [0, 255, 0]], [[0, 0, 255], [255, 255, 255]]], np.uint8)
+
+    def crop(root, bounds, *, aligned, resolution_m, offline):
+        assert root == tmp_path
+        assert aligned and offline and resolution_m == 0.2
+        w, s, e, n = bounds
+        assert w == math.floor(x.min() - fly.GSI_PHOTO_MARGIN_M)
+        assert n == math.ceil(y.max() + fly.GSI_PHOTO_MARGIN_M)
+        native = miyagi.MIYAGI_BOUNDS
+        assert native[0] <= w < e <= native[2] and native[1] <= s < n <= native[3]
+        # Every heading-up road or pit window has its four corners within this crop.
+        for c in (fly.S.t, fly.S.p):
+            hd = c["heading_rad"]
+            for across in (-30.0, 30.0):
+                for along in (-35.0, 69.0):
+                    east = c["x_m"] + along * np.cos(hd) - across * np.sin(hd)
+                    north = c["y_m"] + along * np.sin(hd) + across * np.cos(hd)
+                    assert east.min() > w and east.max() < e
+                    assert north.min() > s and north.max() < n
+        return source, bounds
+
+    monkeypatch.setattr(miyagi, "load_miyagi_crop", crop)
+    fly.S.rgb, fly.S.oe0, fly.S.on1, fly.S.ocell = fly.load_miyagi_photo(tmp_path, x, y)
+    assert fly.S.rgb is source
+    assert fly.GROUND_BLOCK / fly.S.ocell == 40
+    # The photo's origin is in the same corner convention as the GSI ground grid.
+    # The sample at the centre of its NW pixel is the NW source pixel, and the
+    # intersection of four neighbouring pixels is their bilinear mean.
+    points = fly.sample_photo(
+        np.array([fly.S.oe0 + 0.1, fly.S.oe0 + 0.2]),
+        np.array([fly.S.on1 - 0.1, fly.S.on1 - 0.2]),
+    )
+    np.testing.assert_allclose(points, [[255, 0, 0], [127, 127, 127]], atol=1)
+    fly.setup("sugo", rasters=False)
+    assert fly.S.imagery.photo == "GSI July 2022 aerial imagery"
+
+
+def test_miyagi_option_requires_sugo(capsys):
+    for args in (["okayama_gp", "--miyagi"], ["sugo", "--miyagi", "--fetch-photo"]):
+        with pytest.raises(SystemExit) as exc:
+            fly.main(args)
+        assert exc.value.code == 2
+        assert "--miyagi is available for SUGO rendering" in capsys.readouterr().err
+
+
+def test_closing_card_draws_each_paragraph_on_its_own_line(monkeypatch):
+    texts = []
+
+    def text(xy, value, **kwargs):
+        texts.append((xy, value))
+
+    monkeypatch.setattr(
+        fly.S, "closing", "Attribution paragraph.\nRegistration paragraph.", raising=False
+    )
+    monkeypatch.setattr(fly.S, "f_card", fly.font(20), raising=False)
+    monkeypatch.setattr(fly.S, "f_card_title", fly.font(30), raising=False)
+    monkeypatch.setattr(fly.ImageDraw, "Draw", lambda img: SimpleNamespace(text=text))
+    fly.closing_card()
+    assert texts == [
+        ((160, 110), "Sources"),
+        ((160, 170), "Attribution paragraph."),
+        ((160, 202), "Registration paragraph."),
+    ]
