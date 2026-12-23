@@ -19,6 +19,8 @@ Before editing files in `desktop_app_cs/`, `tire_pressure_calculator/` or `works
 
 ## Tire dataset and model (tire_etl, tire_model)
 
+- Read sample files only through `Telemetry`. Only `telemetry` and `tire_etl` open them directly.
+
 - Read `data/tire_dataset/README.md` before changing the dataset or the extractor, and the section of `docs/tire_model.md` (§2.12 for the lap simulation) before changing that part of the model.
 - A fix goes in the latest stage that can hold it: training-time cleaning, then the query-time loaders; the extractor last, since a change there is a version bump and a full re-extract (20+ min).
 - Do not tune a term, add a measure or move a pairing to make a gate pass. Turning on a default, porting the solver or deleting the logged entries is the owner's call.

@@ -91,6 +91,23 @@ def write_session_timeseries(
         checks={"imu_lat": AxisCheck(candidate="imu", axis="lat", slope=1.0)},
     )
     write_timeseries(table, path, summary=timeseries_summary(table), kinematics=verdict.to_json())
+    write_telemetry_fixture(root, session_id, table, verdict, partition, lap_times_s)
+    return path
+
+
+def write_telemetry_fixture(
+    root: Path,
+    session_id: str,
+    table: pa.Table,
+    verdict: KinematicsVerdict,
+    partition: str,
+    lap_times_s: dict[int, float] | None = None,
+) -> None:
+    """Index an existing synthetic native sample table with an empty supplement."""
+    lap = table["lap_num"].to_numpy()
+    t_sess = table["t_session_s"].to_numpy()
+    t_lap_s = table["t_lap_s"].to_numpy()
+    stint = table["stint_id"].to_numpy()
     archive = telemetry_root(root)
     arcs = []
     for num in sorted(set(lap.tolist())):
@@ -140,7 +157,6 @@ def write_session_timeseries(
         ],
     )
     write_timeseries(table.slice(0, 0), archive / "supplements" / f"{session_id}.parquet")
-    return path
 
 
 def empty_telemetry(root: Path) -> None:

@@ -897,26 +897,6 @@ KINEMATICS_COLUMNS = [
 ]
 
 
-def load_kinematics(dataset_root: Path, session_id: str) -> pa.Table | None:
-    """The session's validated kinematics (see :func:`session_kinematics`)
-    from its timeseries file and the verdict stored in it; None when the
-    session has no file, no verdict (pre-schema-7 file) or no usable series.
-    """
-    from .dataset import read_timeseries, timeseries_metadata, timeseries_path
-
-    path = timeseries_path(dataset_root, session_id)
-    if path is None:
-        return None
-    meta = timeseries_metadata(path)
-    if not meta["kinematics"]:
-        return None
-    verdict = KinematicsVerdict.from_json(meta["kinematics"])
-    ts = read_timeseries(path, columns=KINEMATICS_COLUMNS, families=["gps", "accel", "gyro"])
-    if len(ts) == 0:
-        return None
-    return session_kinematics(ts, verdict)
-
-
 def score_chosen(ts: pa.Table, verdict: KinematicsVerdict) -> dict[str, AxisCheck]:
     """Re-regress the *chosen* series on the reference lap (the A2 gate,
     longitudinal on braking samples): ``{"lat": ..., "long": ..., "yaw":
@@ -986,7 +966,7 @@ def kinematics_audit(
     import pandas as pd
     import pyarrow.parquet as pq
 
-    from .dataset import read_timeseries, timeseries_metadata, timeseries_path
+    from ..telemetry import RAW, Telemetry
     from .paths import sessions_dir
 
     parts = [
@@ -999,15 +979,22 @@ def kinematics_audit(
         sessions = sessions[pd.to_datetime(sessions["date"]) >= pd.Timestamp(since)]
     if car:
         sessions = sessions[sessions["car"].astype(str).str.contains(car, case=False, na=False)]
+    tel = Telemetry.open(dataset_root).using(RAW)
+    verdicts = {r["session_id"]: r["verdict"] for r in tel.verdicts.to_pylist()}
     rows: list[dict] = []
     for sess in sessions.sort_values(["date", "session_id"]).itertuples(index=False):
         sid = str(sess.session_id)
-        path = timeseries_path(dataset_root, sid)
-        if path is None:
+        if sid not in verdicts:
             continue
-        meta = timeseries_metadata(path)
-        stored = KinematicsVerdict.from_json(meta["kinematics"]) if meta["kinematics"] else None
-        ts = read_timeseries(path, columns=KINEMATICS_COLUMNS, families=["gps", "accel", "gyro"])
+        stored_meta = json.loads(verdicts[sid])
+        stored = KinematicsVerdict.from_json(stored_meta) if stored_meta else None
+        parts = [tel.native(sid, family, KINEMATICS_COLUMNS) for family in ("gps", "accel", "gyro")]
+        native = [part.filter(pc.is_valid(part["lap_num"])) for part in parts if part is not None]
+        if not native:
+            continue
+        ts = pa.concat_tables(native, promote_options="permissive")
+        if not len(ts):
+            continue
         verdict = stored
         changed = False
         if recheck or stored is None:
@@ -1062,10 +1049,6 @@ def kinematics_audit(
     return pd.DataFrame(rows)
 
 
-def verdict_from_metadata(meta: dict | None) -> KinematicsVerdict | None:
-    return KinematicsVerdict.from_json(meta) if meta else None
-
-
 __all__ = [
     "AxisCheck",
     "KinematicsVerdict",
@@ -1074,7 +1057,6 @@ __all__ = [
     "check_axis",
     "choose_reference_lap",
     "empty_verdict_row",
-    "load_kinematics",
     "mark_discarded",
     "position_kinematics",
     "reference_lap_order",

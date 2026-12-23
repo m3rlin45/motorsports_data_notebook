@@ -33,7 +33,7 @@ require a version bump and re-extraction.
 `warmup_table._load_filtered_laps`, the validation loaders and
 `statespace._session_timeseries` must agree on which data they use.
 
-1. Mask stale TPMS samples with `mask_stale_tpms` (§1.0a′).
+1. Apply the tire reader's `TIRE` corrections to mask stale TPMS samples (§1.0a′).
 2. Rebuild per-lap summaries from the masked streams. The first live
    reading can be well into the out-lap.
 3. Record `tire_usable` and `exclude_reason`. Out-laps need 60 rolling
@@ -101,8 +101,10 @@ the day's notes once with all session comments, cache in
 
 ### 1.0d Native rates and IMU validation
 
-Each raw timebase has its own row group. Align at query time with
-`dataset.load_group` and `kinematics.load_kinematics`. GPS runs at 25 Hz,
+Each raw timebase has its own row group. Read through `Telemetry`. The
+`SIM` reader aligns controls on the position clock and returns corrected
+kinematics on their selected native clock with `alignment(session_id)`.
+GPS runs at 25 Hz,
 IMU channels at 50 Hz or in bursts, TPMS at 1.25 Hz per corner and IR at
 10 Hz on separate clocks. Keep coordinates at float64 for curvature.
 

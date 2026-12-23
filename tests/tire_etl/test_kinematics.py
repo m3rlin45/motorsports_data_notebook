@@ -12,7 +12,6 @@ import pytest
 from motorsports_data_notebook.tire_etl import kinematics as k
 from motorsports_data_notebook.tire_etl.dataset import (
     build_timeseries_table,
-    read_timeseries,
     write_timeseries,
 )
 
@@ -81,7 +80,7 @@ def _session_table(
         "stint_id": pa.array(np.ones(len(tt), dtype=np.int16)),
         "sample_idx": pa.array(np.arange(len(tt), dtype=np.int32)),
         "t_session_s": pa.array(tt, type=pa.float64()),
-        "t_lap_s": pa.array(tt.astype(np.float32)),
+        "t_lap_s": pa.array((tt % LAP_S).astype(np.float32)),
     }
     gps = dict(keys(t))
     gps["speed_ms"] = pa.array(v.astype(np.float32))
@@ -375,7 +374,7 @@ def _sources(kin: pa.Table) -> dict[int, set[str]]:
     return {int(i): set(src[w == i]) for i in np.unique(w)}
 
 
-def test_load_kinematics_rotates_only_the_imu_windows(tmp_path: Path) -> None:
+def test_reader_rotates_only_the_imu_windows(tmp_path: Path) -> None:
     ts = _session_table(n_laps=3, imu_yaw_deg=30, imu_stops_at_s=1.5 * LAP_S, gps_spike_at_s=108)
     verdict = k.validate_session(ts, ref_lap=3, ref_laps=[3, 2, 1])
     assert verdict.accel_source == "imu_rotated" and verdict.imu_ref_lap == 1
@@ -384,7 +383,12 @@ def test_load_kinematics_rotates_only_the_imu_windows(tmp_path: Path) -> None:
     path.parent.mkdir(parents=True)
     write_timeseries(ts, path, kinematics=verdict.to_json())
 
-    kin = k.load_kinematics(tmp_path, "s")
+    from motorsports_data_notebook.telemetry import RAW, Telemetry
+    from tests._timeseries_fixture import write_telemetry_fixture
+
+    write_telemetry_fixture(tmp_path, "s", ts, verdict, "2025-03")
+    tel = Telemetry(tmp_path)
+    kin = tel.alignment("s")
     assert kin is not None
     assert _sources(kin) == {
         0: {"imu_rotated"},
@@ -403,8 +407,29 @@ def test_load_kinematics_rotates_only_the_imu_windows(tmp_path: Path) -> None:
         values = kin.column(axis).to_numpy()
         assert np.corrcoef(np.interp(t, t_kin, values), expected)[0, 1] > 0.99
         assert np.isnan(values[(t_kin >= 100) & (t_kin < 120)]).all()
-        logged = read_timeseries(path, columns=[axis], families=["accel"]).column(axis)
+        native = tel.using(RAW).native("s", "accel", [axis])
+        assert native is not None
+        logged = native.column(axis)
         assert logged.equals(ts.filter(ts.column(axis).is_valid()).column(axis))
+
+    import json
+    import pyarrow.parquet as pq
+
+    summary = tmp_path / "sessions" / "2025-03.parquet"
+    summary.parent.mkdir()
+    pq.write_table(
+        pa.table({"session_id": ["s"], "date": ["2025-03-01"], "car": ["test"], "n_laps": [3]}),
+        summary,
+    )
+    audit = k.kinematics_audit(tmp_path).iloc[0]
+    assert audit["accel_source"] == "imu_rotated" and audit["win_discard"] == 1
+    path = tmp_path / "telemetry" / "verdicts.parquet"
+    tab = pq.read_table(path)
+    changed = json.dumps({**verdict.to_json(), "windows": "IIIIDDGGG"})
+    pq.write_table(
+        tab.set_column(tab.schema.get_field_index("verdict"), "verdict", pa.array([changed])), path
+    )
+    assert k.kinematics_audit(tmp_path).iloc[0]["win_discard"] == 2
 
 
 def test_healthy_session_uses_the_imu_in_every_window() -> None:
