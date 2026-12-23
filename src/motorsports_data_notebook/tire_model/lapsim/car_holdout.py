@@ -14,7 +14,6 @@ import pandas as pd
 
 from ...tire_etl.kinematics import G_MS2
 from ..heat_input import ShareParams
-from . import bank as bankmod
 from . import car as cm
 from . import car_gate as cg
 from . import geometry as geo
@@ -22,6 +21,7 @@ from . import holdout as ho
 from . import samples as smp
 from . import solver as sv
 from . import track as trk
+from .circuit import tire_lateral_g
 from .gates import GateItem, GateReport, md_table
 from .heat import CORNERS as HEAT_TYRES
 from .heat import sim_heat
@@ -217,12 +217,8 @@ def lap_stats(
         track = layout.track
         held = lat_sim
         if held is None:
-            banked = len(track.bank) == track.n
-            held = bankmod.tyre_lateral_g(
-                np.nan_to_num(np.asarray(track.kappa_heat, float)),
-                v_sim,
-                np.nan_to_num(np.asarray(track.bank, float)) if banked else None,
-            )
+            curvature, _, _, bank = track.surface
+            held = tire_lateral_g(v_sim**2 * curvature / G_MS2, bank)
         logged_v = trk._fill_nan_periodic(np.asarray(v_obs, float))
         logged_lat = trk._fill_nan_periodic(np.asarray(lat_obs, float))
         other_lat = trk._fill_nan_periodic(np.asarray(held, float))

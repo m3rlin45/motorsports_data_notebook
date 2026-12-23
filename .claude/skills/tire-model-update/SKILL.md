@@ -49,7 +49,7 @@ a temporary directory.
 cd "$repo" &&
     track_scratch=$(mktemp -d) &&
     uv run python -m motorsports_data_notebook.tire_model.lapsim.cli \
-        --tracks-dir "$track_scratch" check-track-truth
+        --tracks-dir "$track_scratch" check-driven-line
 ```
 
 Use the regular B2 recipe in step 5 when the refresh includes a track update.
@@ -323,7 +323,7 @@ otherwise leave the file alone (it has needed no entry so far) and list any
 ## 5. Retrain and validate
 
 For an ordinary data refresh at existing layouts, use the committed tracks.
-When updating the track models, run B2 (`just tire-lapsim check-track-truth`)
+When updating the track models, run B2 (`just tire-lapsim check-driven-line`)
 and review `data/lapsim/tracks/` before exporting. B2 writes that directory
 by default. See the [evaluation recipe](../../../docs/calculator_evaluation.md#changing-something-and-measuring-again)
 for the track and car gates.

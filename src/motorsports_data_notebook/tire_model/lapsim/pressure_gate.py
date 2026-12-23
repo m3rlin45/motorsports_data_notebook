@@ -88,6 +88,7 @@ _TYRES_SOURCES = (
     "lapsim/tyres_frame.py",
     "lapsim/geometry.py",
     "lapsim/frame.py",
+    "lapsim/circuit.py",
     "lapsim/bank.py",
     "lapsim/track.py",
     "lapsim/_kernel.py",
@@ -4468,7 +4469,7 @@ def check_strict_inputs(
             raise StrictInputError(
                 f"{err}. A strict holdout banks each fold's own tracks from the ground "
                 f"elevation tiles, and the tiles the committed track {path.name} reads are not "
-                f"in {ground_dir}. Fetch them with `just tire-lapsim check-track-truth` (gate "
+                f"in {ground_dir}. Fetch them with `just tire-lapsim check-driven-line` (gate "
                 "B2 downloads the tiles its tracks read into workspace/lapsim/gsi/; it needs the "
                 "network), or measure without them with `--held-out-leak tracks`."
             ) from None
@@ -4479,7 +4480,7 @@ def check_strict_inputs(
         raise StrictInputError(
             f"no committed track for {', '.join(missing)} in {base}, where there are build laps: "
             "the simulation's side would build it from every session, the held-out ones "
-            "included. Build it with `just tire-lapsim check-track-truth` (gate B2) and commit "
+            "included. Build it with `just tire-lapsim check-driven-line` (gate B2) and commit "
             "it to data/lapsim/tracks/, or measure with `--held-out-leak tracks`."
         )
 

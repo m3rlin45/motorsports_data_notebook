@@ -5,13 +5,12 @@ carry and the normal load available.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pyarrow as pa
 
-from . import bank as bankmod
+from . import circuit as circ
 from . import frame as frm
 from . import geometry as geo
 from . import track as trk
@@ -79,12 +78,11 @@ def session_series(geom: geo.SessionGeometry, track: "TrackModel | None") -> Tyr
         on_line = np.isfinite(s) & (np.abs(np.nan_to_num(off, nan=np.inf)) <= OFF_LINE_M)
         if on_line.any():
             nodes = track.s_m
-            left = bankmod.road_arrays(track)[0]
-            grade = np.nan_to_num(np.asarray(track.grade, float))
+            _, grade, _, left = track.surface
             at = np.interp(s[on_line], nodes, left, period=track.length_m)
             up = np.interp(s[on_line], nodes, grade, period=track.length_m)
-            lat[on_line] = bankmod.to_tyres_frame(lat[on_line], at)
-            lng[on_line] = lng[on_line] + up
+            lat[on_line] = circ.tire_lateral_g(lat[on_line], at)
+            lng[on_line] = circ.tire_long_g(lng[on_line], up)
     disc = (
         np.asarray(geom.discard, bool)
         if len(geom.discard) == len(geom)
@@ -130,16 +128,6 @@ def on_clock(series: TyresSeries, t: np.ndarray) -> tuple[np.ndarray, np.ndarray
     for sel, j in ((head, 0), (tail, m - 1)):
         lat[sel], lng[sel], on[sel] = la[j], lo_[j], ln_[j]
     return lat, lng, on
-
-
-def tyres_kinematics(
-    root: Path,
-    session_id: str,
-    kin: pa.Table,
-    layout_id: str,
-    track: "TrackModel | None",
-) -> pa.Table | None:
-    return laid_kinematics(geo.load_session_geometry(root, session_id, layout_id), kin, track)
 
 
 def laid_kinematics(

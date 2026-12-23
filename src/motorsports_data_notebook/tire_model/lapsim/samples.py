@@ -13,7 +13,7 @@ import pandas as pd
 
 from ...telemetry import SIM
 from ...tire_etl.kinematics import G_MS2
-from . import bank as bankmod
+from . import circuit as circ
 from . import frame as frm
 from . import geometry as geo
 from . import track as trk
@@ -207,11 +207,10 @@ def session_signals(
 
 
 def in_tyres_frame(sig: Signals, track: trk.TrackModel, s: np.ndarray) -> np.ndarray:
-    left = bankmod.road_arrays(track)[0]
     at = np.zeros(len(s))
     ok = np.isfinite(s)
-    at[ok] = np.interp(s[ok], track.s_m, left, period=track.length_m)
-    return bankmod.to_tyres_frame(sig.lat_g, at)
+    at[ok] = np.interp(s[ok], track.s_m, track.surface[3], period=track.length_m)
+    return circ.tire_lateral_g(sig.lat_g, at)
 
 
 def track_position(
@@ -300,7 +299,7 @@ def _sample_frame(
             "t_s": sig.geom.t[pick],
             "s_m": _f32(s[pick]),
             "v_ms": _f32(sig.geom.speed[pick]),
-            "a_g": _f32(sig.long_g[pick] + grade[pick]),
+            "a_g": _f32(circ.tire_long_g(sig.long_g[pick], grade[pick])),
             "lat_g": _f32(sig.lat_g[pick]),
             "grade": _f32(grade[pick]),
             "gear": _f32(sig.gear[pick]),
@@ -356,7 +355,7 @@ def brake_zones(sig: Signals, s: np.ndarray, grade: np.ndarray, lap_of: np.ndarr
     source = "pressure" if sig.info["brake_channel"] else "decel"
     full = np.nan_to_num(sig.throttle, nan=0.0) >= FULL_THROTTLE
     with np.errstate(invalid="ignore"):
-        decel = -(sig.long_g + grade)
+        decel = -circ.tire_long_g(sig.long_g, grade)
         lat_abs = np.abs(sig.lat_g)
         tyre_abs = np.abs(sig.lat_tyre_g)
     long_acc = sig.long_acc if sig.long_acc is not None else np.full(len(t), np.nan)
@@ -465,12 +464,13 @@ def apex_rows(
     """
     length = track.length_m
     v = sig.geom.speed
-    left, cos, kv = bankmod.road_arrays(track)
+    left = track.surface[3]
+    fixed, per_v2 = circ.load_terms(*track.surface)
     reach = max(int(round(APEX_ROAD_M / track.ds_m)), 0)
     road: list[tuple[float, np.ndarray, np.ndarray]] = []
     for corner in track.corners:
         near = (int(round(corner["s_apex"] / track.ds_m)) + np.arange(-reach, reach + 1)) % track.n
-        road.append((float(np.median(left[near])), cos[near], kv[near]))
+        road.append((float(np.median(left[near])), fixed[near], per_v2[near]))
     rows: list[dict] = []
     usable = np.isfinite(v) & np.isfinite(sig.lat_g)
     for lap_num, first, last in _lap_spans(lap_of):
@@ -494,10 +494,10 @@ def apex_rows(
             acc = sign * sig.lat_acc[idx]
             own = sign * sig.lat_g[idx]
             doppler = float(np.max(own))
-            bank_left, cos_near, kv_near = road[k]
+            bank_left, fixed_near, per_v2_near = road[k]
             both = bool(np.isfinite(acc).all())
             tyre_cross = (
-                float(bankmod.to_tyres_frame(own[int(np.argmax(acc))], sign * bank_left))
+                float(circ.tire_lateral_g(own[int(np.argmax(acc))], sign * bank_left))
                 if both
                 else np.nan
             )
@@ -513,12 +513,12 @@ def apex_rows(
                     "lat_doppler_g": doppler,
                     "lat_accel_g": float(np.max(acc)) if both else np.nan,
                     # positive into the corner, so the lean into it
-                    "lat_tyre_g": float(bankmod.to_tyres_frame(doppler, sign * bank_left)),
-                    "load": float(np.median(cos_near + v[at] ** 2 * kv_near / G_MS2)),
+                    "lat_tyre_g": float(circ.tire_lateral_g(doppler, sign * bank_left)),
+                    "load": float(np.median(fixed_near + v[at] ** 2 * per_v2_near / G_MS2)),
                     "lat_tyre_cross_g": tyre_cross,
                     "lat_accel_cross_g": float(acc[int(np.argmax(own))]) if both else np.nan,
                     "lat_track_tyre_g": float(
-                        bankmod.to_tyres_frame(
+                        circ.tire_lateral_g(
                             v[at] ** 2 * abs(corner["kappa_apex"]) / G_MS2, sign * bank_left
                         )
                     ),
