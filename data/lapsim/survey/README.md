@@ -12,6 +12,7 @@ Circuit surveys from public open data, in one table format (format
 | `motegi_full.csv` and `motegi_full_pit.csv` | Mobility Resort Motegi, road course and pit lane | `lapsim/survey_motegi.py` and `survey_motegi_pit.py` | GSI May–July 2022 imagery and DEM5A | 5 m grid with fitted underpasses | image contrast and fitted gaps |
 | `tsukuba_2000.csv` and `tsukuba_2000_pit.csv` | Tsukuba Course 2000, four-wheel course and pit lane | `lapsim/survey_tsukuba.py` and `survey_tsukuba_pit.py` | GSI May 2021 imagery and DEM5A | 5 m grid | image contrast and fitted gaps |
 | `autopolis.csv` and `autopolis_pit.csv` | Autopolis International Racing Course and pit lane | `lapsim/survey_autopolis.py` and `survey_autopolis_pit.py` | GSI May 2021 imagery and Forestry Agency 2016 LiDAR | ground points on a 0.5 m grid with fitted crossings | photo markings, verges and fitted gaps |
+| `sugo.csv` and `sugo_pit.csv` | Sportsland SUGO, four-wheel course and pit lane | `lapsim/survey_sugo.py` and `survey_sugo_pit.py` | GSI July 2022 imagery and DEM1A | 1 m grid | image contrast and fitted gaps |
 
 ## Working on the surveys
 
@@ -287,7 +288,7 @@ one source to a line.
 
 ## GSI photography and kerbs
 
-For the next four circuits keep the table's processed image and height
+For the next five circuits keep the table's processed image and height
 credit in all derived assets.
 
 出典：国土地理院ウェブサイト (https://maps.gsi.go.jp/development/ichiran.html)
@@ -306,11 +307,18 @@ measure image agreement, with no independent ground truth.
   usable samples. Treat all 13 strips as low confidence. Near station
   476 m the same underlying photo processed differently changes the
   fitted width up to 0.67 m.
+- Sugo uses repeating changes in green-channel brightness between
+  stations 250 and 2980 m. Exclude the grid and pit-entry chevrons.
+  Supplement the detector with outer-boundary picks in plane X at T1,
+  the T2 and T4 exits, T5, T6 and the final bend. The picked strips
+  include tapered tips and the double-width sections of the exit kerbs.
+  Preserve the break at the motorcycle diversion. The survey resolves
+  13 strips on each side.
 
 Build each GSI pair with its module suffix and layout. The example
-builds Sodegaura. Use `suzuka` / `suzuka_full`, `motegi` / `motegi_full`
-or `tsukuba` / `tsukuba_2000` for the other circuits. Motegi and
-Tsukuba also use plane IX. Source tiles stay in
+builds Sodegaura. For Sugo set both variables to `sugo`. For the others
+use `suzuka` / `suzuka_full`, `motegi` / `motegi_full` or `tsukuba` /
+`tsukuba_2000`. Motegi and Tsukuba also use plane IX. Source tiles stay in
 `workspace/lapsim/<suffix>/`. Add `--offline` to reuse cached tiles.
 
 ```sh
@@ -484,6 +492,163 @@ points for the road profiles and terrain. Raw data stays out of the repo.
 [ap-report]: https://www.geospatial.jp/ckan/dataset/9540bc6d-ecf6-46e1-85f3-cbb2bede0948/resource/148dd44a-a1b0-4e00-b5e7-09f7b32dda8c/download/28.pdf#page=11
 [ap-credit]: https://www.geospatial.jp/ckan/dataset/9540bc6d-ecf6-46e1-85f3-cbb2bede0948/resource/779b346f-b19b-4110-92fc-b96234833aeb/download/important_notes_on_public_data_usage_rinya_-laser_terms_v1.0.pdf
 
+## Sportsland SUGO · International Racing Course
+
+The [four-wheel route](https://www.sportsland-sugo.co.jp/assets/docs/course/c-racing/2026_racing-course_layout.pdf)
+continues through the final right-hander without taking the motorcycle
+chicane. The pit lane follows the car exit on the inside of turns 1 and 2
+and rejoins before turn 3. The [operator](https://www.sportsland-sugo.co.jp/course/c-racing/)
+publishes a 3,586 m lap, 10–12.5 m width and 69.83 m of elevation change.
+
+Use JGD2011 plane rectangular X (EPSG:6678). The guide points and
+approximate timing gate at the control tower come from the
+[July 2022 aerial photo](https://maps.gsi.go.jp/xyz/seamlessphoto_spec/11/1824/788.geojson).
+There is no logged B2 line for Sugo. GSI DEM1A supplies the road
+profiles and the heights for the 5 m terrain mesh.
+
+For a closer check of the kerbs, [Miyagi Prefecture's 2023 orthophoto
+index](https://miyagi.dataeye.jp/resources/1522) lists four sheets covering
+the circuit, `10QD8841` through `10QD8844` ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
+Load each TIFF with its accompanying world file in EPSG:6678. The pixels
+measure 20 cm on the ground. The stripes can differ in position by several
+tenths of a metre between the two photos. We checked the kerb extents at
+turns 1, 2, 4–6 and the final bend against the Miyagi imagery. At the
+T4 exit and final bend, we measured kerb widths across the white blocks
+and applied them relative to the GSI road edges. This keeps the course
+and pit lane in the same frame. The widths are recorded in the builder,
+so rebuilding the map does not require the Miyagi TIFFs.
+
+The unscaled reference line measures 3,577.17 m, 8.83 m shorter than
+the published lap. Elevation ranges from 207.27 to 277.88 m, a change
+of 70.61 m. Grade reaches +10.68% on the climb to the main straight.
+The distance between the inside edges of the markings, kerbs or verges
+ranges from 9.07 to 14.41 m. At 2,229 of 3,577 stations at least one
+edge is weak or fitted. Across the chicane openings the fit follows
+the inside arc and assumes a 9.6 m width. Read local stripe and verge
+picks through turns 1–6 and use both sides of the final bend's exit to
+blend the arc smoothly into the grid. T1 widens beyond the operator's
+nominal 12.5 m width in the July 2022 photo. The measured edge-to-edge
+distance there includes the flared asphalt up to the inner markings.
+The right verge has low contrast near the end of the final bend.
+Use `--overview PATH` on the course builder to inspect the edges
+against the photo.
+
+The 874.64 m pit shares the right course edge around track stations
+3,211–3,357 m and 529–562 m. Include the working aprons along both
+garage blocks. Interpolate beneath the footbridge and across access
+roads. Treat bank on the narrow tapers as approximate. The smooth
+pit reference can fall outside the pavement near the tips. Use the
+two edges to locate the drivable strip. No speed lines or lane
+divider are identified.
+
+The terrain fills two adjacent gaps totalling 1,600 m² near the
+pond south of SP-Out. Each takes the lowest height on its boundary.
+The flythrough joins its 8 m terrain grid to the surveyed road and
+kerb edges to keep the hillside clear of the downhill back straight.
+
+### Register the 2023 photo to GSI for visual comparison
+
+Run both commands from the repository root.
+
+~~~sh
+uv run --extra app --extra tire-etl --extra tire-model python -m motorsports_data_notebook.tire_model.lapsim.survey_sugo_miyagi --report workspace/lapsim/sugo_registration.json
+uv run --extra app --extra tire-etl --extra tire-model python scripts/survey_sugo_kerb_widths.py --offline
+~~~
+
+The first command fetches the four original ZIP files from the URLs in the
+[publisher's resource index](https://miyagi.dataeye.jp/resource_download/1522)
+(175 MB total, pinned SHA-256 checksums), plus the GSI zoom-18 JPEG tiles
+needed along the course. It uses `workspace/lapsim/sugo/miyagi_2023/` and
+`workspace/lapsim/sugo/photo/seamlessphoto/18/` respectively. Supply
+`--cache-dir PATH` to either command for another Sugo cache. Use `--offline`
+with both commands to require local source files. The GSI seamless layer
+can change as the agency replaces photos. Retain the July 2022 JPEG cache
+for this historical comparison. Compare the report's
+`gsi_reference_raster_sha256` with the original raster checksum
+`f2724da8283660ed0570429e8fb7d5591d1b2057c20c927d914bc828d0d4e7b6`.
+The second command repeats the original
+raw-Miyagi bright-band fits in five-station sections, reporting the inner
+and outer half-height transitions, fitted width, table width, blur and
+fit error. The measured widths and manually chosen endpoint anchors
+remain in `survey_sugo.py`.
+
+The registration uses the existing GSI 0.5 m plane-X raster and native
+0.20 m Miyagi sheets, with the TIFF origins taken at the centres of pixels
+from their world files. Every fifth station on the track and pit lane
+locates candidate 10.5 m square photo windows on the left, centre and
+right. After blurring the finer photo to approximately match GSI and
+subtracting local background brightness, the matcher searches both
+images over ±1 m in each axis with normalized cross-correlation at 0.1 m
+steps. Reject weak texture, ambiguous peaks and incompatible matches.
+The best two-dimensionally constrained patch at each station is used.
+The pit entry bridge, shadow and part of the grid pit wall are excluded.
+The survey coordinates locate the search windows and define the lateral
+direction for validation. The displacement itself comes from matching
+pixel features in the two photographs.
+
+Fit a regularized Matérn-3/2 displacement field about the shared mean of
+the measured Miyagi source displacements. Solve the kernel system with
+a 75 m length scale and a diagonal ridge of 0.5, once per set of matches.
+For comparison retain the earlier Gaussian-weighted mean with its 25 m
+length scale and global mean prior of weight 0.25. Evaluate the Matérn
+field on a 2 m grid in EPSG:6678, interpolate bilinearly to output pixel
+centres, and sample the native Miyagi RGB mosaic there. Positive east or
+north displacement means sampling the original Miyagi photo farther
+east or north than the GSI point. The TIFF sheets are joined before
+resampling to avoid seams. GSI defines the target frame for the photo
+comparison and continues to define the track, pit and DEM geometry.
+
+Of 2,676 candidate windows before exclusions, the same 297 road and
+13 pit matches are retained for all methods. Hold each patch out together
+with every match within 20 m, including the other lane. Refit the shared
+mean and all local coefficients using only the remaining observations.
+The resulting relative registration errors between photo features are
+in metres below.
+
+| method | 2D median | 2D P90 | 2D RMS | 2D max | lateral median | lateral P90 | lateral RMS | lateral max |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Raw Miyagi | 0.316 | 0.510 | 0.364 | 0.721 | 0.220 | 0.439 | 0.274 | 0.654 |
+| Uniform translation | 0.282 | 0.503 | 0.329 | 0.748 | 0.163 | 0.427 | 0.246 | 0.672 |
+| Gaussian baseline | 0.184 | 0.348 | 0.230 | 0.668 | 0.088 | 0.261 | 0.154 | 0.544 |
+| Matérn-3/2 | 0.177 | 0.338 | 0.224 | 0.697 | 0.086 | 0.250 | 0.149 | 0.540 |
+
+The reduction is modest, and the largest 2D holdout error increases
+from 0.668 to 0.697 m. Median errors by preview region are below; the
+JSON report includes all four statistics for both 2D and lateral errors
+for each method. Station intervals match the photo comparison panels
+and may overlap. The pit covers its full station range.
+
+| region | station range (m) | matches | Gaussian 2D | Matérn 2D | Gaussian lateral | Matérn lateral |
+|---|---|---:|---:|---:|---:|---:|
+| T1 | 225–355 | 17 | 0.319 | 0.269 | 0.196 | 0.144 |
+| T2 | 345–485 | 22 | 0.187 | 0.231 | 0.105 | 0.091 |
+| T4 | 700–855 | 29 | 0.113 | 0.110 | 0.059 | 0.054 |
+| T5–T6 | 840–995 | 27 | 0.320 | 0.279 | 0.261 | 0.207 |
+| Back straight | 1380–1810 | 19 | 0.158 | 0.147 | 0.091 | 0.063 |
+| Final entry | 2550–2730 | 28 | 0.165 | 0.160 | 0.074 | 0.063 |
+| Final inside | 2710–2970 | 22 | 0.177 | 0.160 | 0.105 | 0.108 |
+| Final exit | 2950–3200 | 3 | 0.246 | 0.277 | 0.102 | 0.146 |
+| Pit | All | 13 | 0.117 | 0.113 | 0.077 | 0.063 |
+
+On the sampled grid around the course, the largest fitted displacement
+is 0.54 m and the inverse transform's Jacobian determinant spans
+0.992–1.011. The 2 m grid interpolation changes the field at the control
+centres by at most 0.35 mm.
+
+This validation compares held-out image correspondences. Model selection
+also uses these comparisons. The numbers describe relative
+registration between photos. Absolute geodetic accuracy remains unknown.
+Matches are sparse on the main straight around s 20–220 m, the back
+straight around s 1620–1985 m, and the garage frontage. Away from local
+matches the fit tends towards its global mean. Paint changes, buildings,
+shadows and different orthorectification can leave local discrepancies.
+The JSON report includes the measured controls, spatial holdout
+predictions and error summaries so they can be mapped and examined. The
+`assessment.local` key refers to the Gaussian baseline and
+`assessment.matern` to the selected field, including in the regions.
+
+See the [SUGO preview guide](../../../docs/sugo_previews.md) for the image comparison and presentation commands.
+
 ## The package's circuit maps
 
 `survey-map [LAYOUT]` and `survey-map-3d [LAYOUT] [--terrain]` default
@@ -516,8 +681,10 @@ tiles:
     uv run --with imageio-ffmpeg python scripts/survey_flythrough.py tsukuba_2000
     uv run python scripts/survey_flythrough.py autopolis --fetch-photo
     uv run --with imageio-ffmpeg python scripts/survey_flythrough.py autopolis
+    uv run python scripts/survey_flythrough.py sugo --fetch-photo
+    uv run --with imageio-ffmpeg python scripts/survey_flythrough.py sugo
 
-For Sodegaura, build terrain first if DEM1A tiles are missing.
+For Sodegaura and Sugo, build terrain first if DEM1A tiles are missing.
 `--fetch-photo` caches the wider photo. Default output is
 `workspace/track_map/LAYOUT_flythrough.mp4`. Use `--out` to change it
 or `--at track:S,pit:S,card,closing` for PNGs. Keep the credits and
