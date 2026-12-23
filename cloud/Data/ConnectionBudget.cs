@@ -17,4 +17,8 @@ public static class ConnectionBudget
     public const int MasterPool = 1;
 
     public const int MasterLogin = 2 * 1 * MasterPool;
+
+    public const int WorkerPool = 1;
+
+    public const int WorkerLogin = 2 * 1 * WorkerPool;
 }

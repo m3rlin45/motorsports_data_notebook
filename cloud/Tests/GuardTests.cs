@@ -62,7 +62,7 @@ public sealed class GuardTests(TestCluster cluster)
             )
         );
         Assert.Equal(
-            $"{Logins.Jobs}=1,{Logins.Master}=2,{Logins.Migrator}=1,{Logins.Server}=8,{Logins.Setup}=1,{Logins.SignIn}=8",
+            $"{Logins.Jobs}=1,{Logins.Master}=2,{Logins.Migrator}=1,{Logins.Server}=8,{Logins.Setup}=1,{Logins.SignIn}=8,{Logins.Worker}=2",
             await look.ScalarAsync<string>(
                 """
                 select string_agg(rolname || '=' || rolconnlimit, ',' order by rolname)
@@ -92,7 +92,7 @@ public sealed class GuardTests(TestCluster cluster)
             $"{Logins.Jobs}={ConnectionBudget.Job},{Logins.Master}={ConnectionBudget.MasterLogin},{Logins.Migrator}={ConnectionBudget.Step},"
                 + $"{TestCluster.Reader}={ConnectionBudget.SupportReader},"
                 + $"{Logins.Server}={ConnectionBudget.ServiceLogin},{Logins.Setup}={ConnectionBudget.Step},"
-                + $"{Logins.SignIn}={ConnectionBudget.ServiceLogin}",
+                + $"{Logins.SignIn}={ConnectionBudget.ServiceLogin},{Logins.Worker}={ConnectionBudget.WorkerLogin}",
             limits
         );
     }
@@ -338,7 +338,7 @@ public sealed class GuardTests(TestCluster cluster)
         await using var look = cluster.AsSuperuser();
         Assert.Equal(
             "device_role:f,f,f,f,f,f,f,-1;guard_owner:f,f,f,f,f,f,f,-1;master_role:f,f,f,f,f,f,f,-1;migrator:f,f,f,f,f,f,f,-1;signin_role:f,f,f,f,f,f,f,-1;support_role:f,f,f,f,f,f,f,-1;"
-                + "system_role:f,f,f,f,f,f,f,-1;team_role:f,f,f,f,f,f,f,-1",
+                + "system_role:f,f,f,f,f,f,f,-1;team_role:f,f,f,f,f,f,f,-1;worker_role:f,f,f,f,f,f,f,-1",
             await look.ScalarAsync<string>(
                 """
                 select string_agg(rolname || ':' || concat_ws(',', rolcanlogin, rolinherit, rolcreaterole, rolcreatedb,
@@ -378,7 +378,9 @@ public sealed class GuardTests(TestCluster cluster)
                 $"system_role<{TestCluster.Admin}",
                 $"system_role<{Logins.Jobs} set",
                 $"team_role<{TestCluster.Admin}",
-                $"team_role<{Logins.Server} set"
+                $"team_role<{Logins.Server} set",
+                $"worker_role<{TestCluster.Admin}",
+                $"worker_role<{Logins.Worker} set"
             ),
             await look.ScalarAsync<string>(
                 """
@@ -401,7 +403,7 @@ public sealed class GuardTests(TestCluster cluster)
         // What a login may do is its role's, taken inside a transaction: by default it inherits
         // from nothing it is given. The setup login is as the instance made it.
         Assert.Equal(
-            $"{Logins.Jobs}=false,{Logins.Master}=false,{Logins.Migrator}=false,{Logins.Server}=false,{Logins.Setup}=true,{Logins.SignIn}=false",
+            $"{Logins.Jobs}=false,{Logins.Master}=false,{Logins.Migrator}=false,{Logins.Server}=false,{Logins.Setup}=true,{Logins.SignIn}=false,{Logins.Worker}=false",
             await look.ScalarAsync<string>(
                 """
                 select string_agg(rolname || '=' || rolinherit, ',' order by rolname)

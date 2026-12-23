@@ -71,9 +71,10 @@ grants are in `cloud/Schema/Roles.cs` and `Policies.cs`.
 | `signin@…` | `signin_role`, accounts, sign-in, and the commands it runs | 8 |
 | `jobrunner@…` | `system_role`, bounded cleanup | 1 |
 | `master@…` | `master_role`, operator identities, sessions and actions | 2 |
+| `worker@…` | `worker_role`, the import functions alone, no table rights | 2 |
 | [Support reader](#the-support-reader) | `support_role`, read-only entry to one team | 1 |
 
-These are ceilings. `ConnectionBudget.cs` deliberately overcommits staging, with 22 available
+These are ceilings. `ConnectionBudget.cs` deliberately overcommits staging, with 24 available
 to these roles against the instance's 19 (#433, ruling 82). Revisit sizing if traffic shows a
 shortage. A login takes its role inside a transaction, with no inherited grants. `account`,
 `team`, `operator`, `guard` and `setup` have explicit owners and privileges. Nobody is granted

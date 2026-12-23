@@ -55,6 +55,7 @@ public static class Policies
         (Roles.OperatorSchema, Roles.Master),
         (Roles.GuardSchema, Roles.Team),
         (Roles.GuardSchema, Roles.Device),
+        (Roles.GuardSchema, Roles.Worker),
         (Roles.GuardSchema, Roles.Support),
         (Roles.GuardSchema, Roles.System),
         // The tables' owner writes the policies, which name the guard's function; it is given
@@ -62,7 +63,7 @@ public static class Policies
         (Roles.GuardSchema, Roles.Migrator),
     ];
 
-    public static readonly string[] Unwritten = ["team", "membership", "audit_outbox", "invitation", "raw_file", "device", "device_upload", "raw_purge"];
+    public static readonly string[] Unwritten = ["team", "membership", "audit_outbox", "invitation", "raw_file", "device", "device_upload", "raw_purge", "recording", "recording_source"];
 
     public static readonly string[] Withheld = ["invitation", "raw_file", "device", "device_upload"];
 
@@ -107,6 +108,8 @@ public static class Policies
         new("device_upload", "guard_p", "all", Roles.GuardOwner, "true", "true"),
         new("raw_file", "guard_p", "all", Roles.GuardOwner, "true", "true", WithTable: "team.device_upload"),
         new("raw_purge", "guard_p", "all", Roles.GuardOwner, "true", "true"),
+        new("recording", "guard_p", "all", Roles.GuardOwner, "true", "true"),
+        new("recording_source", "guard_p", "all", Roles.GuardOwner, "true", "true"),
         new("team", "guard_p", "all", Roles.GuardOwner, "true", "true", WithTable: "team.device_upload"),
         new("membership", "guard_p", "select", Roles.GuardOwner, "true", null),
         new("person", "guard_p", "select", Roles.GuardOwner, "true", null),
@@ -280,6 +283,14 @@ public static class Policies
         new(Roles.TeamSchema, "raw_file", Roles.GuardOwner, "insert", WithTable: "team.device_upload"),
         new(Roles.TeamSchema, "raw_file", Roles.GuardOwner, "delete", WithTable: "team.device_upload"),
         new(Roles.TeamSchema, "raw_file", Roles.GuardOwner, "update", "state", WithTable: "team.device_upload"),
+        new(Roles.TeamSchema, "raw_file", Roles.GuardOwner, "update", "import_state", WithTable: "team.recording"),
+        new(Roles.TeamSchema, "raw_file", Roles.GuardOwner, "update", "import_reason", WithTable: "team.recording"),
+        new(Roles.TeamSchema, "raw_file", Roles.GuardOwner, "update", "import_at", WithTable: "team.recording"),
+        new(Roles.TeamSchema, "recording", Roles.GuardOwner, "select"),
+        new(Roles.TeamSchema, "recording", Roles.GuardOwner, "insert"),
+        new(Roles.TeamSchema, "recording_source", Roles.GuardOwner, "select"),
+        new(Roles.TeamSchema, "recording_source", Roles.GuardOwner, "insert"),
+        new(Roles.TeamSchema, "recording_source", Roles.GuardOwner, "delete"),
         new(Roles.TeamSchema, "raw_purge", Roles.GuardOwner, "select"),
         new(Roles.TeamSchema, "raw_purge", Roles.GuardOwner, "insert"),
         new(Roles.OperatorSchema, "raw_scan", Roles.GuardOwner, "select"),

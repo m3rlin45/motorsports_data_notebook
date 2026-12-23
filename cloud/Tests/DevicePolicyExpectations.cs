@@ -3,6 +3,7 @@ namespace InfernoCloud.Tests;
 internal static class DevicePolicyExpectations
 {
     internal const string GuardUsage = "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to device_role";
+    internal const string WorkerUsage = "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to worker_role";
     private const string Execute = "each role runs the functions of guard_owner's that name it: grant execute on function guard.";
     private const string Transfer = "OUT team_id uuid, OUT id uuid, OUT status text, OUT size bigint, OUT sha256 text, OUT session_url text";
 
@@ -24,5 +25,9 @@ internal static class DevicePolicyExpectations
         Execute + "raw_save_position(which_team uuid, which_file uuid) to system_role",
         Execute + "raw_stored_batch(maximum integer, OUT team_ids uuid[], OUT ids uuid[], OUT hashes text[]) to system_role",
         Execute + "raw_still_stored(which_team uuid, which_file uuid, digest text) to system_role",
+        Execute + "import_start(which_team uuid, which_file uuid, OUT status text, OUT sha256 text, OUT size bigint) to worker_role",
+        Execute + "import_parsed(which_team uuid, which_file uuid, fingerprints text[], serials text[], starts_ms bigint[], clocks text[], durations bigint[], counts bigint[]) to worker_role",
+        Execute + "import_end(which_team uuid, which_file uuid, outcome text, why text) to worker_role",
+        Execute + "import_overdue(maximum integer, OUT team_ids uuid[], OUT ids uuid[]) to system_role",
     ];
 }

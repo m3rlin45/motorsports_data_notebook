@@ -47,7 +47,8 @@ try
         Server: Required("DATABASE_LOGIN_SERVER"),
         SignIn: Required("DATABASE_LOGIN_SIGNIN"),
         Jobs: Required("DATABASE_LOGIN_JOBS"),
-        Master: Required("DATABASE_LOGIN_MASTER")
+        Master: Required("DATABASE_LOGIN_MASTER"),
+        Worker: Required("DATABASE_LOGIN_WORKER")
     );
     var admin = Required("DATABASE_ADMIN_ROLE");
 
