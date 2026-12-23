@@ -17,17 +17,18 @@ internal sealed record Door(string Kind, string Caller, string Text)
 /// </summary>
 /// <remarks>
 /// <list type="bullet">
-/// <item><b>The way in</b> (<see cref="Transaction.WayInAsync{TRow}"/>): called only from
-/// <see cref="TeamDatabase"/>, <see cref="DeviceDatabase"/> and <see cref="SystemDatabase"/>
-/// with text that is a literal at the call. Its texts call the
-/// guard's functions, which the statement check refuses in a statement; by ruling they are not
-/// statements, and this list is what holds them.</item>
+/// <item><b>The way in</b> (<see cref="Transaction.WayInAsync{TRow}"/> and <see cref="Transaction.WayInWriteAsync{TRow}"/>):
+/// called only from <see cref="DeviceDatabase"/>, <see cref="TeamDatabase"/> and <see cref="SystemDatabase"/> (#674, #678),
+/// with text that is a literal at the call. The guard's transient writes and retention
+/// cleanup must declare Ordinary. Its texts call the guard's functions, which the
+/// statement check refuses in a statement; by ruling they are not statements, and this
+/// list holds each of them and its classification.</item>
 /// <item><b>The role a transaction takes</b> (<see cref="MainDatabase.InTransactionAsync{T}"/>): a
 /// literal at every call, since it is written into the transaction's first line.</item>
 /// <item><b>Text handed to the driver or the library</b> (a member of Npgsql, Dapper or
 /// <c>System.Data.Common</c> that takes a command's text): a literal at the call, or one of two
-/// named funnels, each read exactly: <c>Transaction.Command</c>, handed only a statement's text or
-/// the way in's, and <c>MainDatabase.InTransactionAsync</c>'s first line, a literal around the
+/// named funnels, each read exactly: <c>Transaction.Command</c>, handed a statement's text only by
+/// <c>Transaction.StatementCommand</c>, or the way in's text by the way in, and <c>MainDatabase.InTransactionAsync</c>'s first line, a literal around the
 /// role (listed with the role as a hole, the role being held at every call above). One literal
 /// is a door by ruling (#433, ruling 90): the one by which a transaction names who acts
 /// (<see cref="Transaction.ActAsAsync"/>), its kind and id handed as parameters, for the trigger on
@@ -43,10 +44,13 @@ internal sealed record Door(string Kind, string Caller, string Text)
 internal static partial class StatementScan
 {
     public const string WayIn = "way in",
+        WayInWrite = "way in ordinary write",
         RoleTaken = "role",
         Driver = "driver";
 
     private static readonly MethodInfo WayInMethod = typeof(Transaction).GetMethod(nameof(Transaction.WayInAsync), Declared)!;
+    private static readonly MethodInfo WayInWriteMethod = typeof(Transaction).GetMethod(nameof(Transaction.WayInWriteAsync), Declared)!;
+    private static readonly MethodInfo StatementCommand = typeof(Transaction).GetMethod("StatementCommand", Declared)!;
     private static readonly MethodInfo InTransaction = typeof(MainDatabase).GetMethod(nameof(MainDatabase.InTransactionAsync), Declared)!;
     private static readonly MethodInfo Command = typeof(Transaction).GetMethod("Command", Declared)!;
 
@@ -93,26 +97,37 @@ internal static partial class StatementScan
                 var caller = Outermost(method.DeclaringType!);
                 var where = $"{caller.Name} ({method.DeclaringType!.Name}.{method.Name} at IL_{code[index].Offset:x4})";
                 var called = code[index].Code == OpCodes.Call || code[index].Code == OpCodes.Callvirt || code[index].Code == OpCodes.Newobj;
-                if (member.HasSameMetadataDefinitionAs(WayInMethod))
+                var wayInWrite = member.HasSameMetadataDefinitionAs(WayInWriteMethod);
+                if (wayInWrite || member.HasSameMetadataDefinitionAs(WayInMethod))
                 {
+                    var way = $"Transaction.{member.Name}";
                     if (!called)
                     {
-                        findings.Add($"{where} takes the way in (Transaction.WayInAsync) as a delegate, so what it is handed cannot be read");
+                        findings.Add($"{where} takes the way in ({way}) as a delegate, so what it is handed cannot be read");
                         continue;
                     }
 
                     if (!wayIn.Contains(caller))
                     {
-                        findings.Add($"{where} calls the way in (Transaction.WayInAsync), which only {string.Join(" and ", wayIn.Select(type => type.Name))} may call");
+                        findings.Add($"{where} calls the way in ({way}), which only {string.Join(" and ", wayIn.Select(type => type.Name))} may call");
+                    }
+
+                    if (wayInWrite)
+                    {
+                        var push = Pusher(stacks, index, Depth(member, "classification"));
+                        if (push < 0 || Classify(code[push]) != Security.Ordinary)
+                        {
+                            findings.Add($"{where} hands the way in ({way}) a write without a constant Ordinary security classification");
+                        }
                     }
 
                     if (TextAt(method, code, stacks, Pusher(stacks, index, Depth(member, "text"))) is (var text, false))
                     {
-                        doors.Add(new Door(WayIn, caller.Name, text));
+                        doors.Add(new Door(wayInWrite ? WayInWrite : WayIn, caller.Name, text));
                     }
                     else
                     {
-                        findings.Add($"{where} hands the way in (Transaction.WayInAsync) text that is not a literal at the call");
+                        findings.Add($"{where} hands the way in ({way}) text that is not a literal at the call");
                     }
                 }
                 else if (member.HasSameMetadataDefinitionAs(InTransaction))
@@ -134,7 +149,8 @@ internal static partial class StatementScan
                 {
                     var pusher = Pusher(stacks, index, Depth(member, "text"));
                     var ofAStatement =
-                        pusher >= 0
+                        method.HasSameMetadataDefinitionAs(StatementCommand)
+                        && pusher >= 0
                         && code[pusher].Code.OperandType == OperandType.InlineMethod
                         && method.Module.ResolveMethod((int)code[pusher].Operand, TypeArguments(method), MethodArguments(method)) is
                         {
@@ -142,7 +158,8 @@ internal static partial class StatementScan
                             DeclaringType: { IsGenericType: true } statement,
                         }
                         && statement.GetGenericTypeDefinition() == typeof(Statement<,>);
-                    var ofTheWayIn = method.HasSameMetadataDefinitionAs(WayInMethod) && Argument(method, code, pusher)?.Name == "text";
+                    var ofTheWayIn = (method.HasSameMetadataDefinitionAs(WayInMethod) || method.HasSameMetadataDefinitionAs(WayInWriteMethod))
+                        && Argument(method, code, pusher)?.Name == "text";
                     if (!called || !(ofAStatement || ofTheWayIn))
                     {
                         findings.Add($"{where} hands Transaction.Command text that is neither a statement's nor the way in's");
