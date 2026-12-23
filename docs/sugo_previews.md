@@ -3,6 +3,7 @@
 The inspection files read the committed course and pit lane surveys in
 `data/lapsim/survey/` and the package's SUGO plan and terrain assets.
 Generate them from the repository root using the project environment.
+The [shared circuit preview tool](survey_previews.md) also supports the seven other surveys. The SUGO command below remains available for compatibility.
 
 ## Interactive files and corner figures
 
@@ -66,7 +67,7 @@ are made.
 uv run --with playwright playwright install chromium
 uv run --with playwright python scripts/check_sugo_previews.py "$out"
 uv run --extra app --extra tire-etl --extra tire-model \
-    pytest -q tests/test_survey_sugo_previews.py
+    pytest -q tests/test_survey_previews.py
 ~~~
 
 The browser script writes `sugo_aerial_overview.png`, `sugo_aerial_t1.png`,

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Sportsland SUGO · Aerial survey inspection</title>
+<title>__TITLE__ · Aerial survey inspection</title>
 <style>
 * { box-sizing:border-box }
 body { margin:0; background:#eff3f6; color:#213446; font-family:Arial,sans-serif }
@@ -13,6 +13,7 @@ p { margin:6px 0; line-height:1.45 }
 .controls { display:flex; align-items:center; gap:8px 18px; flex-wrap:wrap; padding:8px 0 }
 .layers,.zoom,.sections { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
 .layers { gap:14px }
+[hidden] { display:none !important }
 label { display:inline-flex; align-items:center; gap:6px; font-size:14px; cursor:pointer }
 .key { display:inline-block; width:21px; height:3px; border-radius:2px }
 button,select { font:inherit; font-size:13px; color:#213446; background:#fff; border:1px solid #a9b9c5; border-radius:5px; padding:8px 11px }
@@ -35,24 +36,11 @@ footer a { color:#245d89 }
 </style>
 </head>
 <body><main>
-<h1>Sportsland SUGO · Aerial survey inspection</h1>
-<p>Inspect the survey over the original and registered 2023 Miyagi 20 cm orthophoto and the July 2022 GSI reference. Drag to pan, scroll or pinch to zoom, or jump to a section.</p>
-<div class="controls" aria-label="Imagery comparison">
-  <label>Photo
-    <select id="photo">
-      <option value="aligned">Miyagi 2023 · aligned</option>
-      <option value="raw">Miyagi 2023 · original</option>
-      <option value="gsi">GSI July 2022</option>
-    </select>
-  </label>
-  <label>Compare with
-    <select id="compare">
-      <option value="">Off</option>
-      <option value="aligned">Miyagi 2023 · aligned</option>
-      <option value="raw">Miyagi 2023 · original</option>
-      <option value="gsi">GSI July 2022</option>
-    </select>
-  </label>
+<h1>__TITLE__ · Aerial survey inspection</h1>
+<p>Drag to pan, scroll or pinch to zoom, or jump to a section.</p>
+<div class="controls" id="comparison" aria-label="Imagery comparison" hidden>
+  <label>Photo <select id="photo"></select></label>
+  <label>Compare with <select id="compare"><option value="">Off</option></select></label>
   <label>Split position <input id="wipe" type="range" min="0" max="100" value="50" disabled></label>
 </div>
 <div class="controls">
@@ -73,10 +61,7 @@ footer a { color:#245d89 }
   <div class="photo-label" id="other-label" hidden></div>
   <div class="indicator"><div id="scale-label">North up</div><span id="scale-rule"></span></div>
 </div>
-<footer>
-<p><strong>Miyagi imagery</strong> · Miyagi Prefecture, 2023 orthophoto dataset (20 cm source pixels), <a href="https://miyagi.dataeye.jp/resources/1522">dataset</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Original georeferencing and imagery registered to the GSI reference, cropped in EPSG:6678.</p>
-<p><strong>Course survey and GSI imagery</strong> · Geospatial Information Authority of Japan, July 2022 seamless aerial imagery and DEM1A, <a href="https://maps.gsi.go.jp/development/ichiran.html">GSI tiles</a>. GSI imagery projected onto a 0.5 m grid. Course and pit lane geometry are in the GSI frame, with selected kerb widths from the Miyagi dataset. 出典：国土地理院ウェブサイト、地理院タイルを加工して作成.</p>
-</footer>
+<footer id="credits"></footer>
 <script>
 const data = __SURVEY_DATA__;
 const byId = id => document.getElementById(id);
@@ -86,12 +71,41 @@ const photoSelect = byId('photo');
 const compareSelect = byId('compare');
 const wipe = byId('wipe');
 const photos = Object.fromEntries(Object.keys(data.photos).map(key => [key, new Image()]));
-const names = {
-  aligned: 'Miyagi 2023 · aligned',
-  raw: 'Miyagi 2023 · original',
-  gsi: 'GSI July 2022'
-};
+const photoEntries = Object.entries(data.photos);
+const names = Object.fromEntries(photoEntries.map(([key, photo]) => [key, photo.label]));
+for (const [key, photo] of photoEntries) {
+  const label = photo.label + ' (' + photo.cell.toFixed(2) + ' m grid)';
+  photoSelect.add(new Option(label, key));
+  compareSelect.add(new Option(label, key));
+}
+byId('comparison').hidden = photoEntries.length < 2;
+const credits = byId('credits');
+function credit(label, text) {
+  const paragraph = document.createElement('p');
+  const heading = document.createElement('strong');
+  heading.textContent = label + ' · ';
+  paragraph.append(heading);
+  for (const part of text.split(/(https?:\/\/[^\s;,)]+)/g)) {
+    if (!part.startsWith('http://') && !part.startsWith('https://')) {
+      paragraph.append(part);
+      continue;
+    }
+    const url = part.replace(/\.+$/, '');
+    const link = document.createElement('a');
+    link.href = url;
+    link.textContent = url;
+    paragraph.append(link, part.slice(url.length));
+  }
+  credits.append(paragraph);
+}
+for (const [, photo] of photoEntries) credit(photo.label, photo.credit);
+credit('Course survey', data.attribution);
+if (data.pit_seed) credit('Pit lane survey', data.pit_seed);
+credit('Survey date', data.survey_flown);
 const layers = Object.fromEntries(['road', 'kerbs', 'pit'].map(key => [key, byId(key)]));
+for (const key of Object.keys(layers)) {
+  layers[key].closest('label').hidden = data[key].length === 0;
+}
 let scale = 1;
 let center = [data.width / 2, data.height / 2];
 let w = 0, h = 0, dpr = 1, ready = false, frame = 0;
@@ -261,11 +275,15 @@ canvas.addEventListener('keydown', e => {
   }
 });
 for (const key of Object.keys(layers)) layers[key].addEventListener('change', schedule);
-photoSelect.addEventListener('change', schedule);
-compareSelect.addEventListener('change', () => {
+function changePhoto() {
+  for (const option of compareSelect.options) option.disabled = option.value === photoSelect.value;
+  if (compareSelect.value === photoSelect.value) compareSelect.value = '';
   wipe.disabled = !compareSelect.value;
   schedule();
-});
+}
+photoSelect.addEventListener('change', changePhoto);
+compareSelect.addEventListener('change', changePhoto);
+changePhoto();
 wipe.addEventListener('input', schedule);
 for (const [name, bounds] of Object.entries(data.regions)) {
   const button = document.createElement('button');
