@@ -17,7 +17,7 @@ from ...tire_etl.kinematics import G_MS2
 from . import _kernel, _tensor
 from . import circuit as circ
 from .car import CarModel
-from .track import TrackModel
+from .track import DrivenLine
 
 V_MAX_MS = 150.0
 V_FLOOR_MS = 1.0
@@ -64,7 +64,7 @@ class Profile:
     bank: np.ndarray | None = None
 
     @classmethod
-    def from_track(cls, track: TrackModel, *, bank: bool = True) -> "Profile":
+    def from_track(cls, track: DrivenLine, *, bank: bool = True) -> "Profile":
         """The profile of ``track`` on its surveyed circuit; ``bank=False`` takes the road as
         flat."""
         curvature, grade, vertical, left = track.surface
@@ -506,7 +506,7 @@ def _passes(
 
 
 def simulate_lap(
-    track: TrackModel | Profile,
+    track: DrivenLine | Profile,
     car: SolverCar,
     u: float = 1.0,
     *,
@@ -556,7 +556,7 @@ def lap_from_nodes(profile: Profile, car: SolverCar, v: np.ndarray, u: float) ->
     )
 
 
-def lap_time(track: TrackModel | Profile, car: SolverCar, u: float, *, wet: bool = False) -> float:
+def lap_time(track: DrivenLine | Profile, car: SolverCar, u: float, *, wet: bool = False) -> float:
     """The lap time at ``u`` (s): :attr:`SimLap.lap_time_s` without the
     rest of the lap being put together."""
     profile = track if isinstance(track, Profile) else Profile.from_track(track)
@@ -569,7 +569,7 @@ def lap_time(track: TrackModel | Profile, car: SolverCar, u: float, *, wet: bool
 
 
 def solve_u(
-    track: TrackModel | Profile, car: SolverCar, lap_time_s: float, *, wet: bool = False
+    track: DrivenLine | Profile, car: SolverCar, lap_time_s: float, *, wet: bool = False
 ) -> tuple[float, str]:
     """The pace knob at which the car laps in ``lap_time_s``, by bisection
     over :data:`U_RANGE` (lap time falls as u rises). ``status`` is ``ok``
@@ -590,7 +590,7 @@ def solve_u(
 
 
 def solve_u_near(
-    track: TrackModel | Profile,
+    track: DrivenLine | Profile,
     car: SolverCar,
     lap_time_s: float,
     guess: float = 1.0,
@@ -677,7 +677,7 @@ def _lanes(profile: Profile, cars: list[SolverCar], wet: bool) -> tuple:
 
 
 def solve_laps(
-    track: TrackModel | Profile,
+    track: DrivenLine | Profile,
     cars: SolverCar | Sequence[SolverCar],
     lap_time_s: Sequence[float] | np.ndarray,
     *,
@@ -751,7 +751,7 @@ def _solve_capped(
 
 
 def drive_laps(
-    track: TrackModel | Profile,
+    track: DrivenLine | Profile,
     cars: SolverCar | Sequence[SolverCar],
     u: Sequence[float] | np.ndarray,
     *,
@@ -792,7 +792,7 @@ class PaceCurve:
 
     @classmethod
     def build(
-        cls, track: TrackModel | Profile, car: SolverCar, *, wet: bool = False, n: int = 13
+        cls, track: DrivenLine | Profile, car: SolverCar, *, wet: bool = False, n: int = 13
     ) -> "PaceCurve":
         profile = track if isinstance(track, Profile) else Profile.from_track(track)
         u = np.geomspace(0.4, 1.7, n)

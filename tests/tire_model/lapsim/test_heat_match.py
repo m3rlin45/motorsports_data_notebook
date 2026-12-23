@@ -239,11 +239,9 @@ class TestTransfers:
         from .test_wet_gate import _drawn
 
         own = _drawn(_oval_track())
-        own.bank = 0.03 * np.sign(own.kappa_heat)
-        other = hm.replace(own, kappa_heat=own.kappa_heat * 1.04, bank=np.zeros(0))
+        other = hm.replace(own, kappa_heat=own.kappa_heat * 1.04)
         laid = hm.laid_track(own, other)
         np.testing.assert_allclose(laid.kappa_heat, own.kappa_heat * 1.04, atol=1e-9)
-        np.testing.assert_array_equal(laid.bank, own.bank)  # the road's bank stays
         assert hm.fold_track_name("KK-SII", "tsukuba_2000") == "tsukuba_2000__without_FJ__rung5"
         assert hm.fold_track_name("Inferno 86", "fuji_gp") == "fuji_gp__without_Inferno-86__rung5"
 

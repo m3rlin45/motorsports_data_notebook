@@ -5,7 +5,6 @@ carry and the normal load available.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pyarrow as pa
@@ -13,9 +12,6 @@ import pyarrow as pa
 from . import circuit as circ
 from . import frame as frm
 from . import geometry as geo
-
-if TYPE_CHECKING:
-    from .track import TrackModel
 
 OFF_LINE_M = 15.0
 STILL_SPEED_MS = 5.0 / 3.6
@@ -173,35 +169,3 @@ def with_laid(
         else:
             out = out.append_column(name, col)
     return out
-
-
-_IDENTITIES: dict[int, tuple[Any, str]] = {}
-
-
-def track_identity(track: "TrackModel | None") -> str:
-    """A digest of everything of ``track`` (every array's bytes, every other field's repr): what a
-    session laid on it is keyed by, so that a session laid on another track (one built without some
-    sessions, say) is never taken for it. ``"none"`` for no track (the ground frame).
-    """
-    import hashlib
-    import weakref
-    from dataclasses import fields
-
-    if track is None:
-        return "none"
-    got = _IDENTITIES.get(id(track))
-    if got is not None and got[0]() is track:
-        return got[1]
-    h = hashlib.sha256(type(track).__name__.encode())
-    for f in fields(track):
-        value = getattr(track, f.name)
-        h.update(f.name.encode())
-        if isinstance(value, np.ndarray):
-            h.update(f"{value.dtype}{value.shape}".encode())
-            h.update(np.ascontiguousarray(value).tobytes())
-        else:
-            h.update(repr(value).encode())
-    digest = h.hexdigest()
-    _IDENTITIES[id(track)] = (weakref.ref(track), digest)
-    weakref.finalize(track, _IDENTITIES.pop, id(track), None)
-    return digest
