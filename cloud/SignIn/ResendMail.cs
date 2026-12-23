@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
+using InfernoCloud.Data;
 using InfernoCloud.Service;
 
 namespace InfernoCloud.SignIn;
@@ -128,7 +129,8 @@ public sealed class ResendMail : IMailSender, IDisposable
 
     // The proof's (TEMPORARY) one send, with the key as first read and never read again. Resend's id of the
     // message.
-    internal async Task<string> SendOnceAsync(OutgoingMail mail, CancellationToken cancel) => await SendWithAsync(await KeyAsync(null, cancel), mail, cancel);
+    internal async Task<string> SendOnceAsync(OutgoingMail mail, CancellationToken cancel) =>
+        await SendWithAsync(await KeyAsync(null, cancel), mail, cancel) ?? throw new InvalidOperationException("A test address proves nothing: it is never mailed.");
 
     internal async Task ReadKeyAsync(CancellationToken cancel) => _ = await KeyAsync(null, cancel);
 
@@ -175,8 +177,14 @@ public sealed class ResendMail : IMailSender, IDisposable
         return Expect(MailStep.Key, Secrets, await AskAsync(request, ReadSecretAsync, (_, body, read) => GoogleErrorAsync(body, read), cancel));
     }
 
-    private async Task<string> SendWithAsync(string with, OutgoingMail mail, CancellationToken cancel)
+    // Null, with nothing sent, for a test user's address (#976).
+    private async Task<string?> SendWithAsync(string with, OutgoingMail mail, CancellationToken cancel)
     {
+        if (TestAddresses.Has(mail.Recipient))
+        {
+            return null;
+        }
+
         var email = new ResendEmail
         {
             From = $"\"{mail.SenderName}\" <{mail.SenderAddress}>",

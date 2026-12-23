@@ -245,7 +245,7 @@ currently the only copy of team audit rows before their 180-day deletion. Use th
 | Extra `cloudsqliamuser` | Remove the unexpected support reader through its bootstrap script, then rerun. |
 | Candidate `/health` returned 503 | Inspect the Cloud Run candidate revision log. The service checks failed before traffic moved. |
 
-A failed staging run has no new `staging-<commit>` mark for production.
+A staging run that fails before `acceptance` has no new `staging-<commit>` mark for production.
 
 ## Sign-in and account operations
 
@@ -261,6 +261,13 @@ command reports a message ID. Request and approve a new action to try again. Onl
 stored, so the same link cannot be sent again. The address is stored on the action and kept
 out of the job's execution arguments. The owner's invitation counts against the environment's
 day and the address's window. An existing account accepts with its own key.
+
+On staging or at a desk, `make-team TEAM OWNER-NAME ADDRESS --test TEAM-ID TOKEN-HASH` makes a test team.
+The caller chooses its id and the invitation's token, passes the token's SHA-256 in lower-case hex,
+and builds the link itself. A team's `is_test` is set as it is made, an account's is copied from the
+team whose invitation makes it, and neither changes. Triggers keep test users and test teams to each
+other, support access and break-glass included. A test user's address is under `inferno.invalid`,
+nobody else's is, and no mail goes there. Test teams' invitations are outside the day's count.
 
 ### Mail
 
@@ -745,7 +752,9 @@ It excludes names, reasons and addresses.
       on the same instance. Roles are instance-wide, so rehearsal covers the database objects,
       not creation of all roles from scratch. The database name is unique to the run. The
       step cleans it up and can remove old rehearsal databases after the staging timeout.
-   8. Staging's `mark` tags the image `staging-<commit>` only after all steps pass.
+   8. Staging's `mark` tags the image `staging-<commit>` only after all these steps pass.
+   9. Staging's `acceptance` runs [the test tool](#the-test-tool). Its failure is reported like any
+      other step's, and the image stays marked.
 4. GitHub reads the status and failing step, never the build log. A failed run opens or
    updates the environment's deploy issue. The next passing run closes it.
 
@@ -838,7 +847,7 @@ gcloud artifacts docker images describe \
 ```
 
 For a transient failure, rerun the same workflow. For a code failure, publish a new
-version after the fix reaches staging. The staging pipeline has a 30-minute timeout and
+version after the fix reaches staging. The staging pipeline has a 40-minute timeout and
 production has 60 minutes. The deploy workflow waits ten minutes longer.
 
 If Cloud Build times out during `tofu apply`, check the build is stopped. It may leave
@@ -1004,6 +1013,21 @@ call.
 The session URL itself authorizes cancellation. A provider
 failure leaves that entry for another attempt. Revocation prevents commits immediately,
 although a storage URL can still accept incoming bytes until cancellation or provider expiry.
+
+## The test tool
+
+`cloud/TestTool` acts as test users on staging: `just cloud-test-tool new-team NAME`,
+`sign-in ADDRESS` or `acceptance`. It starts the `make-team` job with `--test`, as gcloud's account
+or the build's, then uses the product's own routes with a software passkey. Each user is kept in
+their own file under `~/.local/share/inferno/`. With `--local` first, `new-team` and `sign-in` use
+`just cloud-run-signin` and `just cloud-run`, both running, without gcloud; files go in `local/` there.
+
+The acceptance run makes two teams, uploads a file from the page in a headless Chrome and one
+with the uploader's transport, and checks that the second team reaches neither. After a failure
+too, it purges the files and revokes the uploader. The empty teams stay with their owners until a
+route marks a team for deletion (#980, #731). It does not prove real mail, a real authenticator,
+the sign-up page in a browser, or the Windows uploader above its transport. With
+`INFERNO_TEST_CHROME=PATH`, `just cloud-test` uses that Chrome in place of a stand-in.
 
 ## Desktop upload integration test
 

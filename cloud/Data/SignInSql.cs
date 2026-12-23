@@ -8,7 +8,7 @@ internal static class SignInSql
     );
 
     internal static readonly Statement<RegistryRow, None> MakeRegistryRow = Statement<RegistryRow, None>.Of(
-        "insert into operator.team (id, name) values (@team, @Name)"
+        "insert into operator.team (id, name, is_test) values (@team, @Name, @IsTest)"
     );
 
     internal static readonly Statement<Anchor, None> MakeAnchor = Statement<Anchor, None>.Of(
@@ -92,8 +92,8 @@ internal static class SignInSql
 
     internal static readonly Statement<NewAccount, AccountRow> MakeAccount = Statement<NewAccount, AccountRow>.Of(
         """
-        insert into account.user_account (id, email, email_verified_at, birth_date, country)
-        values (@Id, @Email, now(), @BirthDate, @Country)
+        insert into account.user_account (id, email, email_verified_at, birth_date, country, is_test)
+        values (@Id, @Email, now(), @BirthDate, @Country, (select is_test from operator.team where id = @team))
         on conflict (email) do nothing returning id
         """
     );
@@ -341,7 +341,7 @@ internal static class SignInSql
     );
 
     internal static readonly Statement<AccountId, AddressRow> AddressOfAccount = Statement<AccountId, AddressRow>.Of(
-        "select email from account.user_account where id = @Id"
+        "select email, is_test from account.user_account where id = @Id"
     );
 
     internal static readonly Statement<EventsOf, EventRow> EventsOfAccount = Statement<EventsOf, EventRow>.Of(
@@ -933,8 +933,12 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<SupportPersonId, SupportPersonOfRow> SupportPerson = Statement<SupportPersonId, SupportPersonOfRow>.Of(
-        "select user_id, name from operator.support_person where id = @Id and removed_at is null"
+    internal static readonly Statement<SupportPersonId, ListedSupportPerson> SupportPerson = Statement<SupportPersonId, ListedSupportPerson>.Of(
+        """
+        select s.user_id, s.name, exists (select from account.user_account u where u.id = s.user_id and u.is_test) as is_test
+        from operator.support_person s
+        where s.id = @Id and s.removed_at is null
+        """
     );
 
     internal static readonly Statement<SupportPersonOf, SupportPersonOfRow> HoldSupportPerson = Statement<SupportPersonOf, SupportPersonOfRow>.Of(
@@ -1034,11 +1038,11 @@ internal static class SignInSql
     );
 
     internal static readonly Statement<TeamAt, RegisteredTeamRow> TeamInRegistry = Statement<TeamAt, RegisteredTeamRow>.Of(
-        "select name, status from operator.team where id = @team"
+        "select name, status, is_test from operator.team where id = @team"
     );
 
     internal static readonly Statement<TeamAt, RegisteredTeamRow> HoldTeamInRegistry = Statement<TeamAt, RegisteredTeamRow>.Of(
-        "select name, status from operator.team where id = @team for share"
+        "select name, status, is_test from operator.team where id = @team for share"
     );
 
     internal static readonly Statement<MemberAt, OperatorMembershipRow> OperatorMembershipOfAccountInTeam = Statement<MemberAt, OperatorMembershipRow>.Of(
@@ -1191,7 +1195,7 @@ internal sealed record Address(string Email);
 
 internal sealed record Taken(bool IsTaken);
 
-internal sealed record RegistryRow(Guid Team, string Name);
+internal sealed record RegistryRow(Guid Team, string Name, bool IsTest);
 
 internal sealed record Anchor(Guid Team);
 
@@ -1215,7 +1219,7 @@ internal sealed record InvitationOf(Guid Team, Guid Invitation);
 
 internal sealed record ClosedInvitation(string Email, string Role, Guid PersonId, bool Scoped, DateTime? GuardianConsentAt, Guid? InvitedBy);
 
-internal sealed record NewAccount(Guid Id, string Email, DateOnly BirthDate, string Country);
+internal sealed record NewAccount(Guid Team, Guid Id, string Email, DateOnly BirthDate, string Country);
 
 internal sealed record AccountBornBy(Guid Id, DateOnly BornBy);
 
@@ -1319,7 +1323,7 @@ internal sealed record RecoveryOf(Guid Id, Guid User);
 
 internal sealed record RecoveryAudit(Guid Team, Guid Id, Guid User, Guid Membership);
 
-internal sealed record AddressRow(string Email);
+internal sealed record AddressRow(string Email, bool IsTest);
 
 internal sealed record EventsOf(Guid User, int Most);
 
@@ -1457,6 +1461,8 @@ internal sealed record SupportPersonOf(Guid Id, Guid User);
 
 internal sealed record SupportPersonRow(Guid Id, string Name);
 
+internal sealed record ListedSupportPerson(Guid UserId, string Name, bool IsTest);
+
 internal sealed record SupportPersonOfRow(Guid UserId, string Name);
 
 internal sealed record SupportListRow(Guid Id, string Name, DateTime AddedAt, DateTime? RemovedAt, bool HasAccount);
@@ -1500,7 +1506,7 @@ internal sealed record PasskeyOf(Guid User, Guid Passkey);
 
 internal sealed record PasskeyListed(Guid Id, string? Label, DateTime CreatedAt, DateTime? LastUsedAt);
 
-internal sealed record RegisteredTeamRow(string Name, string Status);
+internal sealed record RegisteredTeamRow(string Name, string Status, bool IsTest);
 
 internal sealed record OperatorMembershipRow(Guid Id, bool ByOperator, bool IsLive);
 

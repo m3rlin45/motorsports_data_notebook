@@ -17,7 +17,12 @@ namespace InfernoCloud.SignIn;
 /// lines, the last of which says how it ended (<see cref="Mailed"/> when the team is made); it
 /// never holds the owner's address, the invitation's link or its token, which go in the message
 /// alone. It ends with 0 when the team is made, 1 when it is refused or fails, 2 when it is not
-/// given three arguments.
+/// given its arguments.
+/// <para>
+/// With <c>--test TEAM-ID TOKEN-HASH</c> after the address it makes a test team (#976), on staging
+/// or at a desk, with the id given and an invitation whose token has the SHA-256 given (lower-case
+/// hex), so that the caller has the link already. It mails nothing and needs no mail key.
+/// </para>
 /// <para>
 /// The invitation is mailed before the commit, not after: a send that fails rolls the team back
 /// and the command can be run again, where the other order would leave a team whose owner was
@@ -49,10 +54,18 @@ public static class MakeTeamCommand
         CancellationToken cancel
     )
     {
-        if (arguments is not [var team, var owner, var given])
+        var isTest = arguments is [_, _, _, "--test", _, _];
+        if (!isTest && arguments.Count != 3)
         {
-            output.WriteLine($"usage: {Name} TEAM OWNER-NAME ADDRESS");
+            output.WriteLine($"usage: {Name} TEAM OWNER-NAME ADDRESS [--test TEAM-ID TOKEN-HASH]");
             return 2;
+        }
+
+        var (team, owner, given) = (arguments[0], arguments[1], arguments[2]);
+        if (isTest && (deployment is null || deployment == Deployment.Production))
+        {
+            output.WriteLine($"{Name}: refused: a test team is never made in production, nor where the environment is not named. Nothing is made.");
+            return 1;
         }
 
         if (deployment is not { } here)
@@ -63,7 +76,7 @@ public static class MakeTeamCommand
             return 1;
         }
 
-        if (mail is null)
+        if (mail is null && !isTest)
         {
             output.WriteLine(
                 $"{Name}: refused: this environment keeps no mail key ({MailKeySecret.Variable}), so the owner's invitation cannot be mailed. Nothing is made."
@@ -73,9 +86,16 @@ public static class MakeTeamCommand
 
         // What is refused is said without the value: the address is never printed, and a name
         // that is refused may be one.
-        if (Refusal(team, owner, given) is { } refusal)
+        if (Refusal(team, owner, given, isTest) is { } refusal)
         {
             output.WriteLine($"{Name}: refused: {refusal}. Nothing is made.");
+            return 1;
+        }
+
+        var testTeam = Guid.Empty;
+        if (isTest && (!Guid.TryParseExact(arguments[4], "D", out testTeam) || arguments[5].Length != 64 || !arguments[5].All(char.IsAsciiHexDigitLower)))
+        {
+            output.WriteLine($"{Name}: refused: a test team's id is a UUID, and its token's hash 64 lower-case hex digits. Nothing is made.");
             return 1;
         }
 
@@ -88,7 +108,7 @@ public static class MakeTeamCommand
 
         var address =
             MailAddresses.AsKept(given) ?? throw new InvalidOperationException("The owner's address was not refused, but is not one an account keeps.");
-        var token = newToken();
+        var token = isTest ? [] : newToken();
         var expires = clock.GetUtcNow() + InvitationLifetime;
         var mailed = false;
         string? id = null;
@@ -100,17 +120,23 @@ public static class MakeTeamCommand
                     team,
                     owner,
                     address,
-                    InvitationLink.HashOf(token),
+                    isTest ? Convert.FromHexString(arguments[5]) : InvitationLink.HashOf(token),
                     expires,
                     new InvitationCounts(
                         Asks.DayOf(clock.GetUtcNow()),
                         clock.GetUtcNow() - Invitations.Window,
                         MailDay.Of(here).Invitations,
                         Invitations.PerAddress
-                    )
+                    ),
+                    isTest ? testTeam : null
                 ),
                 async made =>
                 {
+                    if (isTest || mail is null)
+                    {
+                        return;
+                    }
+
                     var invitation = InvitationMail.Compose(here, address, team, owner, new InvitationLink(made.Team, token));
                     id = await mail.SendAsync(invitation, cancel);
                     mailed = true;
@@ -153,7 +179,7 @@ public static class MakeTeamCommand
                     $"{Name}: made team {made.Team} (\"{team}\"), its owner's person {made.Person} (\"{owner}\") and the owner's "
                         + $"invitation {made.Invitation}, which can be accepted until {expires:yyyy-MM-dd HH:mm} UTC."
                 );
-                output.WriteLine(id is null ? $"{Mailed}." : $"{Mailed}; the mail service's id of the message: {id}.");
+                output.WriteLine(isTest ? $"{Name}: it is a test team, so nothing is mailed." : id is null ? $"{Mailed}." : $"{Mailed}; the mail service's id of the message: {id}.");
                 return 0;
             case TeamMaking.AtACount { Environment: true }:
                 output.WriteLine(
@@ -176,7 +202,7 @@ public static class MakeTeamCommand
     private static string Of(string? id) => id is null ? "" : $" (the mail service's id of the message: {id})";
 
     /// <summary>Why the arguments are refused, or null when they are not; never a value of them.</summary>
-    internal static string? Refusal(string team, string owner, string address)
+    internal static string? Refusal(string team, string owner, string address, bool isTest)
     {
         if (NameRefusal(team) is { } teamRefused)
         {
@@ -189,9 +215,10 @@ public static class MakeTeamCommand
         }
 
         // Accept plain ASCII addresses so application and database lowercasing agree.
-        return MailAddresses.AsKept(address) is not null
-            ? null
-            : $"the owner's address is not one that is mailed: ASCII letters, digits and . _ + - before one @, a domain of two or more labels after it, at most {AddressLength} characters";
+        return MailAddresses.AsKept(address) is null
+                ? $"the owner's address is not one that is mailed: ASCII letters, digits and . _ + - before one @, a domain of two or more labels after it, at most {AddressLength} characters"
+            : TestAddresses.Has(address) != isTest ? $"a test team's owner has an address under {TestAddresses.Domain}, and no other team's has"
+            : null;
     }
 
     internal static string? NameRefusal(string name) => MailText.NameRefusal(name);

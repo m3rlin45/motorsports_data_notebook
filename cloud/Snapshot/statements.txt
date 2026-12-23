@@ -242,7 +242,9 @@ SignInAcrossTeamsSql.Invitations
   row Counted
     count bigint
   text
-    | select (select count(*) from team.invitation where created_at >= @From)
+    | select (
+    |     select count(*) from team.invitation where created_at >= @From and team_id not in (select id from operator.team where is_test)
+    | )
     |     + (select count(*) from account.user_security_event where kind = 'told of a break-glass' and at >= @From) as count
 
 SignInAcrossTeamsSql.InvitationsToAddress
@@ -527,8 +529,9 @@ SignInSql.AddressOfAccount
     @team uuid
   row AddressRow
     email text
+    is_test boolean
   text
-    | select email from account.user_account where id = @Id
+    | select email, is_test from account.user_account where id = @Id
 
 SignInSql.ApproveUploadDevice
   file Data/SignInSql.cs
@@ -1151,8 +1154,9 @@ SignInSql.HoldTeamInRegistry
   row RegisteredTeamRow
     name text
     status text
+    is_test boolean
   text
-    | select name, status from operator.team where id = @team for share
+    | select name, status, is_test from operator.team where id = @team for share
 
 SignInSql.InsertOperatorMembership
   file Data/SignInSql.cs
@@ -1348,12 +1352,12 @@ SignInSql.MakeAccount
     @Country text
     @Email text
     @Id uuid
-    @team uuid
+    @Team uuid
   row AccountRow
     id uuid
   text
-    | insert into account.user_account (id, email, email_verified_at, birth_date, country)
-    | values (@Id, @Email, now(), @BirthDate, @Country)
+    | insert into account.user_account (id, email, email_verified_at, birth_date, country, is_test)
+    | values (@Id, @Email, now(), @BirthDate, @Country, (select is_test from operator.team where id = @team))
     | on conflict (email) do nothing returning id
 
 SignInSql.MakeAddressChange
@@ -1460,11 +1464,12 @@ SignInSql.MakeRecovery
 SignInSql.MakeRegistryRow
   file Data/SignInSql.cs
   arguments RegistryRow
+    @IsTest boolean
     @Name text
     @Team uuid
   row None
   text
-    | insert into operator.team (id, name) values (@team, @Name)
+    | insert into operator.team (id, name, is_test) values (@team, @Name, @IsTest)
 
 SignInSql.MakeSignIn
   file Data/SignInSql.cs
@@ -2334,11 +2339,14 @@ SignInSql.SupportPerson
   arguments SupportPersonId
     @Id uuid
     @team uuid
-  row SupportPersonOfRow
+  row ListedSupportPerson
     user_id uuid
     name text
+    is_test boolean
   text
-    | select user_id, name from operator.support_person where id = @Id and removed_at is null
+    | select s.user_id, s.name, exists (select from account.user_account u where u.id = s.user_id and u.is_test) as is_test
+    | from operator.support_person s
+    | where s.id = @Id and s.removed_at is null
 
 SignInSql.SupportTeamPerson
   file Data/SignInSql.cs
@@ -2417,8 +2425,9 @@ SignInSql.TeamInRegistry
   row RegisteredTeamRow
     name text
     status text
+    is_test boolean
   text
-    | select name, status from operator.team where id = @team
+    | select name, status, is_test from operator.team where id = @team
 
 SignInSql.UseAddressChange
   file Data/SignInSql.cs

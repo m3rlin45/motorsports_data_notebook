@@ -602,17 +602,18 @@ public sealed class RecoveryTests(TestCluster cluster)
         );
 
         // This release's statements read 0006's columns of an invitation and write those of an
-        // account and a membership, its audit trigger reads those of a membership, and its trigger
-        // on the registry reads a team's mark (0010): they are there while the rows of 0003 are
+        // account and a membership and the test flags of 0018, its audit trigger reads those of a
+        // membership, and its trigger on the registry reads a team's mark (0010): they are there while the rows of 0003 are
         // written, and taken away before the deploy, which then finds the rows as 0003's release
         // wrote them.
         await Hand(
             """
-            alter table account.user_account add column birth_date date, add column country text;
+            alter table account.user_account add column birth_date date, add column country text, add column is_test boolean not null default false;
             alter table team.invitation add column invited_by uuid, add column revoked_at timestamptz,
                 add column scoped boolean not null default false, add column guardian_consent_at timestamptz;
             alter table team.membership add column guardian_consent_at timestamptz, add column guardian_consent_by uuid;
-            alter table operator.team add column deleted_at timestamptz, add column purge_after timestamptz, add column deleted_by uuid;
+            alter table operator.team add column deleted_at timestamptz, add column purge_after timestamptz, add column deleted_by uuid,
+                add column is_test boolean not null default false;
             """
         );
 
@@ -652,12 +653,12 @@ public sealed class RecoveryTests(TestCluster cluster)
 
         await Hand(
             """
-            alter table account.user_account drop column birth_date, drop column country;
+            alter table account.user_account drop column birth_date, drop column country, drop column is_test;
             drop policy if exists system_read on team.invitation;
             drop policy if exists system_clear on team.invitation;
             alter table team.invitation drop column invited_by, drop column revoked_at, drop column scoped, drop column guardian_consent_at;
             alter table team.membership drop column guardian_consent_at, drop column guardian_consent_by;
-            alter table operator.team drop column deleted_at, drop column purge_after, drop column deleted_by;
+            alter table operator.team drop column deleted_at, drop column purge_after, drop column deleted_by, drop column is_test;
             """
         );
         await DeployAsync(MigrationFile.Shipped());

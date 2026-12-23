@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Marks the image as the one staging ran (staging only): the tag `staging-<commit>` is what
-# production's run looks for (resolve.sh). It is the run's last step, so that only a commit whose
-# whole run passed can be released: a run that failed at any step leaves no such tag.
+# production's run looks for (resolve.sh). Only the acceptance run comes after it, so a run that
+# failed at any other step leaves no such tag, and its commit cannot be released.
 . cloud/deploy/steps/lib.sh
 set -o pipefail
 

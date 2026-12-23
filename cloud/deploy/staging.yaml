@@ -13,9 +13,9 @@ steps:
     script: |
       #!/usr/bin/env bash
       set -euo pipefail
-      # The commit graph, and of the files only cloud/ and infra/.
+      # The commit graph, and of the files only these folders.
       git clone --quiet --filter=blob:none --no-checkout "$REPOSITORY" src
-      git -C src sparse-checkout set cloud infra
+      git -C src sparse-checkout set cloud infra uploader
       git -C src checkout --quiet "$COMMIT"
       mkdir -p run
 
@@ -108,11 +108,18 @@ steps:
     entrypoint: bash
     args: [cloud/deploy/steps/mark.sh]
 
+  # After mark: a failure is reported and holds back nothing that is deployed.
+  - id: acceptance
+    name: mcr.microsoft.com/dotnet/sdk:11.0.100-resolute@sha256:df45bb838cf806ad4436aac1bf2246187824dd6b87c7c6d08b35238a33a57112
+    dir: src
+    entrypoint: bash
+    args: [cloud/deploy/steps/acceptance.sh]
+
 tags:
   - pipeline
   - run-$_RUN
 
-timeout: 1800s
+timeout: 2400s
 
 options:
   logging: CLOUD_LOGGING_ONLY

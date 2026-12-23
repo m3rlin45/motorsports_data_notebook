@@ -9,7 +9,7 @@ namespace InfernoCloud.Tests;
 // credential, ES256 or RS256, attestation "none", answering a registration's options and an assertion's as a
 // browser's `PublicKeyCredential.toJSON()` writes the answer. Each part of an answer can be set wrong, to plant
 // what a real authenticator or a page of another origin could send.
-public sealed class SoftAuthenticator(bool rs256 = false)
+public sealed partial class SoftAuthenticator(bool rs256 = false)
 {
     public const byte Present = 0x01,
         Verified = 0x04,
