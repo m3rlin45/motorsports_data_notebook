@@ -315,7 +315,7 @@ def check_heat_chain(
     rep.notes.append(
         f"{len(own)} laps in {own.groupby(['session_id', 'stint_id']).ngroups} stints that "
         f"production fits; {len(scored)} have a heat from both sides. The chain is given the "
-        "samples production bins (`kinematics.load_kinematics`, moving, outside discarded "
+        "samples production bins (`Telemetry.alignment`, moving, outside discarded "
         "windows) and production's fitted shares."
     )
 

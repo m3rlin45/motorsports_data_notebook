@@ -52,17 +52,35 @@ and row group per timebase. Channels are null outside their timebase.
 Keep `family`, `timebase`, `sample_idx`, `t_session_s`, `lap_num`,
 `stint_id` and `t_lap_s`. Metadata lists channels, rates and gaps
 over 1 s. Store exact float widths including float64 coordinates.
-Resample only at query time via `dataset.load_group`, `channel_series`
-or `kinematics.load_kinematics`.
+Read the samples through `Telemetry` in `motorsports_data_notebook.telemetry`.
+[The telemetry archive](../telemetry/README.md) holds the rest of the native
+samples, current lap and stint intervals, verdicts and channel catalog.
 
-`just tire-query` exposes DuckDB views for `timeseries`, `gps`, `accel`,
-`gyro`, `tpms`, `surface`, `controls` and `drivetrain`. Keep raw bad
-values. For KK-F control scale, held values and faulty wheel speed
-and steering see §1.0f. See [storage details](https://github.com/m3rlin45/motorsports_data_notebook/blob/80a0027ffeb03bcaf8d30a15bedb6d76d616d465/data/tire_dataset/README.md#L93-L139).
+`Telemetry().using(RAW).samples(["speed_ms"])` reads every stored speed
+reading. `Telemetry().in_laps(samples)` attaches current lap membership.
+For corrected dynamics and sensor values use the default reader. Use
+`tel.frame(channels, laps, hz=20)` to align channels onto one clock.
+
+`just tire-query` exposes DuckDB views for `recordings`, `laps`, `verdicts`,
+`catalog` and the legacy measured aggregates `sessions` and `lap_summaries`.
+The catalog's `channel` is the logger's name and `key` is the profile key.
+Supply published channel names in `--channels` to query `samples` and `lap_samples`.
+Both views have `session_id`, `channel`, `t_ms`, `value` and `fix`. `lap_samples`
+also has current lap and stint labels and lap time. The default reader applies
+corrections. Motion channels use the selected motion sensor's clock and
+rejected readings can be NaN.
+Use `isfinite(value)` in aggregations to exclude non-finite readings.
+Use `--raw` for logged values on their native clocks. `--session SESSION_ID`
+restricts the reader before loading the samples (repeat for multiple sessions).
+A SQL `WHERE` clause filters the samples after the reader has loaded them.
 
 ~~~sh
-just tire-query "SELECT session_id, lap_num, count(*) FROM gps WHERE discard GROUP BY ALL"
+just tire-query "SELECT session_id, channel, n FROM catalog WHERE key = 'gps_speed'"
+just tire-query "SELECT session_id, lap_num, avg(value) FROM lap_samples WHERE isfinite(value) GROUP BY ALL" --channels speed_ms
 ~~~
+
+For KK-F control scale, held values and faulty wheel speed and steering see
+§1.0f. See [storage details](https://github.com/m3rlin45/motorsports_data_notebook/blob/80a0027ffeb03bcaf8d30a15bedb6d76d616d465/data/tire_dataset/README.md#L93-L139).
 
 ## Corrections and enrichment
 

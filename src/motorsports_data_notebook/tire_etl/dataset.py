@@ -8,6 +8,7 @@ import json
 import logging
 import os
 from dataclasses import dataclass
+from functools import lru_cache
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Iterable
@@ -16,16 +17,15 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
+import yaml
 
-from .aggregates import channel_series
 from .paths import (
+    default_dataset_root,
     laps_dir,
     manifest_path,
     sessions_dir,
     timeseries_dir,
 )
-
-__all__ = ["channel_series"]
 
 if TYPE_CHECKING:
     from .extract import ExtractResult
@@ -138,24 +138,15 @@ _META_KINEMATICS = b"tire_etl.kinematics"
 _META_SCHEMA = b"tire_etl.schema"
 
 
+@lru_cache(maxsize=1)
+def legacy_registry() -> dict[str, dict]:
+    """The fixed set of channels encoded in the original native family layout."""
+    path = default_dataset_root().parent / "telemetry" / "channels.yaml"
+    return {c: spec for c, spec in yaml.safe_load(path.read_text()).items() if spec.get("family")}
+
+
 def channel_family(name: str) -> str | None:
-    """The sensor family a canonical channel column belongs to, or None for
-    a key column / unknown name."""
-    if name.startswith("tpms_"):
-        return "tpms"
-    if name.startswith("surf_temp_"):
-        return "surface"
-    if name.startswith("gps_") or name == "speed_ms":
-        return "gps"
-    if name in ("lat_g", "long_g", "vert_g"):
-        return "accel"
-    if name in ("yaw_rate_dps", "pitch_rate_dps", "roll_rate_dps"):
-        return "gyro"
-    if name in ("throttle_pct", "throttle_deg", "brake_bar", "steer_deg"):
-        return "controls"
-    if name in ("engine_rpm", "gear") or name.startswith("wheel_speed_"):
-        return "drivetrain"
-    return None
+    return legacy_registry().get(name, {}).get("family")  # type: ignore[no-any-return]
 
 
 def family_columns(names: Iterable[str], family: str) -> list[str]:
@@ -310,8 +301,7 @@ def timeseries_metadata(path: Path) -> dict:
     }
 
 
-def _read_timeseries_schema(path: Path) -> pa.Schema:
-    schema = pq.read_schema(path)
+def validate_timeseries_schema(path: Path, schema: pa.Schema, *, supplement: bool = False) -> None:
     raw = (schema.metadata or {}).get(_META_SCHEMA)
     expected = f"this code reads schema {TIMESERIES_SCHEMA_VERSION} only — re-extract the dataset"
     try:
@@ -325,68 +315,16 @@ def _read_timeseries_schema(path: Path) -> pa.Schema:
         )
     for name, expected_type in _TIMESERIES_KEY_TYPES.items():
         indices = schema.get_all_field_indices(name)
-        if name == "discard" and not indices:
+        if not indices and (
+            name == "discard"
+            or (supplement and name in ("lap_num", "stint_id", "sample_idx", "t_lap_s"))
+        ):
             continue
         if len(indices) != 1 or schema.field(indices[0]).type != expected_type:
             raise ValueError(
                 f"{path.name}: invalid timeseries layout, expected one {name!r} column "
                 f"of type {expected_type} — re-extract the dataset"
             )
-    return schema
-
-
-def read_timeseries(
-    path: Path,
-    *,
-    columns: Iterable[str] | None = None,
-    families: Iterable[str] | None = None,
-    timebases: Iterable[str] | None = None,
-) -> pa.Table:
-    """Read (part of) a session file: the key columns plus ``columns`` that
-    exist, restricted to the given families / timebases (row groups the
-    statistics rule out are skipped)."""
-    schema = _read_timeseries_schema(path)
-    return _read_timeseries(path, schema, columns=columns, families=families, timebases=timebases)
-
-
-def _read_timeseries(
-    path: Path,
-    schema: pa.Schema,
-    *,
-    columns: Iterable[str] | None,
-    families: Iterable[str] | None,
-    timebases: Iterable[str] | None = None,
-) -> pa.Table:
-    schema_names = schema.names
-    cols: list[str] | None = None
-    if columns is not None:
-        wanted = list(columns)
-        cols = [c for c in TIMESERIES_KEY_COLUMNS if c in schema_names]
-        cols += [c for c in wanted if c in schema_names and c not in cols]
-    filters: list[tuple] = []
-    if families is not None:
-        filters.append(("family", "in", list(families)))
-    if timebases is not None:
-        filters.append(("timebase", "in", list(timebases)))
-    return pq.read_table(path, schema=schema, columns=cols, filters=filters or None)
-
-
-def load_group(
-    dataset_root: Path, session_id: str, family: str, columns: Iterable[str] | None = None
-) -> pa.Table | None:
-    """The rows of one sensor family (``gps`` / ``accel`` / ``gyro`` / ``tpms`` / ``surface`` /
-    ``controls`` / ``drivetrain``) with the key columns and the family's channels (all of them, or
-    the subset ``columns``); None when the session has no file or no such family.
-    """
-    path = timeseries_path(dataset_root, session_id)
-    if path is None:
-        return None
-    schema = _read_timeseries_schema(path)
-    chans = family_columns(schema.names, family)
-    if columns is not None:
-        chans = [c for c in columns if c in chans]
-    tbl = _read_timeseries(path, schema, columns=chans, families=[family])
-    return tbl if len(tbl) else None
 
 
 def _anti_join_and_concat(
