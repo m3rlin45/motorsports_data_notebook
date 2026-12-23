@@ -102,6 +102,7 @@ IMAGERY = {
         intensity=False,
         fill_photo="just tire-lapsim survey-okayama",
         fill_ground="just tire-lapsim survey-map-3d okayama_gp --terrain",
+        depth_scene=True,
     ),
     "sodegaura": Imagery(
         photo="GSI June 2024 aerial imagery",
@@ -180,6 +181,7 @@ RELIEF_PAD = 130.0
 TILES_NEAR_M = 150.0  # GSI tiles within this of the lines must be cached
 GSI_PHOTO_MARGIN_M = 220.0  # room for the raster panel and near 3D terrain
 GSI_PHOTO_LAYOUTS = {layout for layout, img in IMAGERY.items() if img.gsi_photo}
+JOINED_TERRAIN_LAYOUTS = {"sugo", "okayama_gp"}
 NEAR_Z = 0.8
 
 C_EDGE = (0, 229, 255)
@@ -816,7 +818,7 @@ def build_scene(t, p, sf_s: float, approximate_gate: bool = False):
         kind = np.array([text(v) for v in t[f"{side}_kerb_kind"]])
         photo = (kind == "") & (not S.show_paint_surface)
         if np.any(photo & (kerb > edge)):
-            # The GSI tables trace asphalt and the kerb's outer edge. The nominal
+            # These photo surveys trace asphalt and the kerb's outer edge. The nominal
             # paint allowance does not measure an inner kerb edge or a painted strip.
             bands = (column(t, "s_m") // KERB_BAND_M).astype(int) % 2
             palette = np.array([C_KERB_RED, C_KERB_WHITE], np.uint8)
@@ -1033,7 +1035,7 @@ def setup(
     )
     S.pit_seed = (c.pit_seed or smap.pit_seed_of(table_path)) if p is not None else None
     S.approximate_gate = layout in GSI_PHOTO_LAYOUTS
-    S.show_paint_surface = layout not in GSI_PHOTO_LAYOUTS
+    S.show_paint_surface = not c.photo_kerbs
     if not rasters:
         return
     root = WORK / smap3d.terrain_cache(layout)
@@ -1060,7 +1062,9 @@ def setup(
     S.Qc = S.Q.mean(1)
     untextured = C_FAR if layout in GSI_PHOTO_LAYOUTS or layer is not None else 0
     track_doc = (
-        smap3d.build_track3d(t, pit=p, circuit=c, tolerance_m=0.0) if layout == "sugo" else None
+        smap3d.build_track3d(t, pit=p, circuit=c, tolerance_m=0.0)
+        if layout in JOINED_TERRAIN_LAYOUTS
+        else None
     )
     S.TV, S.TC = build_terrain(
         S.dem,
@@ -1249,7 +1253,7 @@ def legend_notes() -> list[str]:
         f"{S.imagery.ground} on an {GROUND_BLOCK:g} m grid, photo colours. "
         "Sources: the band under the 3D view; the closing card."
     )
-    if S.layout == "sugo":
+    if S.layout in JOINED_TERRAIN_LAYOUTS:
         note += " Terrain joins the road and kerb edges."
     if S.photo_source is not None and S.layout not in GSI_PHOTO_LAYOUTS:
         note += " Blank photo margins and untextured terrain mark unavailable imagery."

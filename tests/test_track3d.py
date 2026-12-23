@@ -903,9 +903,12 @@ def test_autopolis_maps_and_left_side_pit(tmp_path):
 
 @pytest.mark.parametrize(
     "layout",
-    [c.layout_id for c in (sm.SUZUKA, sm.MOTEGI, sm.TSUKUBA, sm.SODEGAURA, sm.AUTOPOLIS, sm.SUGO)],
+    [
+        c.layout_id
+        for c in (sm.OKAYAMA, sm.SUZUKA, sm.MOTEGI, sm.TSUKUBA, sm.SODEGAURA, sm.AUTOPOLIS, sm.SUGO)
+    ],
 )
-def test_gsi_track_kerbs_match_the_survey_table(layout):
+def test_photo_track_kerbs_match_the_survey_table(layout):
     circuit = sm.circuit(layout)
     table = sv.read_table(TABLE.with_name(circuit.table))
     track = t3.load_track3d(layout)

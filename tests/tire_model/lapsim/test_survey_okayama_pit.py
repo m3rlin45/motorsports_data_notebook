@@ -300,6 +300,28 @@ def test_garage_shadow_keeps_original_edge_without_coherent_roof_evidence():
     assert not pit.columns["right_bridged"].any()
 
 
+def test_exit_join_does_not_cross_the_opposite_edge(monkeypatch):
+    cols = _ring_track()
+    x, y = _at(R - 12.0, np.array([10, 20, 30, 40, 50]))
+    pit = SimpleNamespace(
+        joins=(sp.Join("entry", 10, 20), sp.Join("exit", 40, 50)),
+        columns={
+            "left_m": np.full(5, 2.0),
+            "right_m": np.full(5, 2.0),
+            "left_join": np.array([1, 1, 0, 1, 1]),
+            "x_m": x,
+            "y_m": y,
+            "heading_rad": np.zeros(5),
+        },
+    )
+    # A normal may cross a distant continuation of the road on the far
+    # side of the pit lane. It must not produce a negative pit width.
+    monkeypatch.setattr(sp, "_cross", lambda *args: (np.array([-2.1]), np.array([0.5])))
+    sop.complete_exit_join(pit, cols)
+    assert pit.columns["left_join"].tolist() == [1, 1, 0, 1, 1]
+    assert np.all(pit.columns["left_m"] == 2.0)
+
+
 @pytest.mark.skipif(
     not (PIT_TABLE.exists() and TABLE.exists()), reason="the committed tables are not here"
 )
@@ -339,14 +361,19 @@ class TestCommittedPitTable:
         inside = (ts > sop.ENTRY_TRACK_S_M[0] + 0.5) & (ts < sop.ENTRY_TRACK_S_M[1] - 0.5)
         assert pit["left_join"][inside].all()
 
-    def test_the_lane_stays_off_the_track_after_the_entry(self, pit):
-        # after the entry's join no edge lies on the track (the first build's
-        # left edge ran 7.2 m onto it after the pit-in line); the gate's item
-        # over the whole lane is a FAIL at the exit mouth's start (0.13 m)
+    def test_the_lane_stays_off_the_track_and_kerb_outside_the_joins(self, pit):
         track = sv.read_table(TABLE)
-        k = (pit["track_s_m"] > 3067.0) & (pit["track_s_m"] < 3300.0)
-        got = sop.edge_clearance({c: v[k] for c, v in pit.items()}, track)
+        got = sop.edge_clearance(pit, track)
         assert got["track"][0] >= -sop.EDGE_TRACK_TOL_M
+        assert got["kerb"][0] >= -sop.EDGE_TRACK_TOL_M
+        assert got["kerb_inside"] == 0
+        # The refined footprint includes tips beyond the historic gate's
+        # range. Check all of Mike Knight's kerb beside the lane.
+        ts, d = sv.project_closed(track["x_m"], track["y_m"], pit["left_x_m"], pit["left_y_m"])
+        beside = (pit["left_join"] == 0) & (ts >= 3067.0) & (ts <= 3107.0)
+        outer = np.interp(ts[beside], track["s_m"], track["right_kerb_m"])
+        assert np.isfinite(outer).any()
+        assert np.nanmin(-d[beside] - outer) >= -sop.EDGE_TRACK_TOL_M
 
     def test_the_entry_starts_along_the_track(self, pit):
         # the lane leaves the track beside it: its reference line's first

@@ -380,7 +380,7 @@ class TestOkayamaOutline:
         # no painted line's width was measured: none drawn, and the meta says why
         assert okayama.paint == [] and "not measured" in okayama.meta["paint"]
         assert "assumed 0.26 m" in okayama.meta["limits"]
-        assert len(okayama.kerbs) == 22 and [o.side for o in okayama.openings] == ["right"] * 2
+        assert len(okayama.kerbs) == 22 and [o.side for o in okayama.openings] == ["right"]
         assert okayama.meta["max_departure_m"] <= sm.TOLERANCE_M + 1e-9
         assert OK_ASSET.stat().st_size < 60_000
 

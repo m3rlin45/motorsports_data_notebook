@@ -233,29 +233,79 @@ Cache `workspace/lapsim/okayama_ibox/` (590 MB compressed, 1.5 GB
 unpacked). Inspect its `figures/` and `workspace/lapsim/reports/SVO_survey_okayama.md`.
 
 - Read edges and alternating kerb blocks from the 0.25 m photo.
-  Acquisition date is unknown and absolute registration uncertain by
+  The 22 outer footprints now include the white end tapers and painted
+  margins visible in iBox and confirmed where clear in registered GSI.
+  At right s 2235–2291 m and left s 3312–3406 m the alternating blocks
+  adjoin a continuous outer red band, with combined widths up to
+  1.85 m. At right s 2314–2327 m keep only the portion meeting the
+  course edge, and at Mike Knight use the kerb's taper beside the pit
+  separator. Map widths retain the traced station values and appear
+  on the extended road plane in 3D.
+- Acquisition date is unknown and absolute registration uncertain by
   about 0.5 m. Use GSI's 1 m DEM on the 2024 datum for heights. The
   iBox check grid (geoid 2011, 0.1 m rounding) is 0.28 m higher,
   only 0.18 m explained by the datum change. Keep its undocumented flag.
 - Leave measured paint width, kerb kind and heights, seed uncertainty
   and surface residuals unavailable. Assume 0.26 m paint. At the right
-  junction s 2290–2306 m keep paint across the mouth. Adjacent kerbs
-  may reach about 1 m onto the joining road. No sector paint was
-  resolved near 962 or 2520 m.
+  junction between the kerbs ending near s 2291 m and starting
+  near s 2314 m, the road edge follows the paint across the mouth.
+  The adjacent kerb's continuation on the joining road is separated
+  from the course by asphalt. No sector paint was resolved near
+  962 or 2520 m.
 - The line is 3,695.3 m against 3,703 m published. See [source checks
   and bridged intervals][okayama]. Preserve the original comparison
   lists. Neither the height tolerance nor every kerb test was blind.
+
+The photo audit measures the first half-rise of local contrast on
+both edges along the entire lap. On the native iBox photo, 3,686
+(left) and 3,657 (right) of 3,695 stations have usable contrast;
+signed median offsets are +0.002 and −0.012 m, and absolute P90
+offsets are 0.058 and 0.067 m. The coarser aligned GSI photo has
+signed medians −0.166 and −0.175 m and absolute P90 0.292 and
+0.280 m. The largest iBox deviations are at the intended pit
+mouth. Retain the iBox inner asphalt edges. Across 240 five-metre
+sections of 19 ordinary kerbs, the absolute median/P90 distances
+from the fitted iBox white outer transition fall from 0.155/0.259 m
+to 0.026/0.068 m. This measures same-image agreement. The two
+adjoining red margins and detached joining-road kerb require
+visual interpretation, and are excluded from that statistic.
+The source gate retains its original red-block comparison and
+reports the footprint spans and widths separately.
+
+Reproduce the full-lap and pit overlays, edge offsets and five-metre
+kerb comparisons with Noto Sans CJK JP installed (`fonts-noto-cjk`
+on Debian). Save the unrefined table before rebuilding if comparing
+with the previous widths.
+
+~~~sh
+sl cat -r e86a0f010a31 data/lapsim/survey/okayama_gp.csv > /tmp/okayama_before.csv
+uv run --extra app --extra tire-etl --extra tire-model python \
+  scripts/survey_okayama_audit.py --offline \
+  --before /tmp/okayama_before.csv \
+  --out workspace/lapsim/okayama-audit
+~~~
+
+The imagery cache and its alignment procedure are described in
+[Okayama photo comparison](../../../docs/okayama_registration.md).
+Omit `--before` to inspect the current table and its two photo overlays.
 
 ### The pit lane: `okayama_gp_pit.csv`
 
 The 725.2 m open lane has 726 stations. At track s 3015–3067 m the
 left edge shares the dashed separator even through faded paint.
-The track stays full width with no opening. Mike Knight's driven kerb
-at 3068–3105 m belongs to the track. At exit s 79.3–91.3 m the track's
-mouth closes across the lane. Exclude pavement beyond the right line.
-The blend opens the right side from 72 to 159 m. Narrow ends share
-track height samples. The join planes agree within 0.90 cm. The first
-eight center stations map to neither surface and the final six to track.
+The track stays full width with no opening. Mike Knight's kerb
+at 3067–3107 m belongs to the track. At the exit the pit joins the
+track at s 79.1–91.3 m, where the mouth closes across the lane.
+Exclude pavement beyond the right line. The right-side opening spans
+72–159 m. Bridge the blend line under the footbridge and follow it
+to the transverse stripe at s 152 m. The taper shares the track
+edge from the first intersecting pit section. Narrow ends share
+track height samples. The join planes agree within 0.90 cm.
+Minimum distances to the track edge outside the joins and to
+Mike Knight's kerb over the original test interval are +0.04 m and
++0.47 m (formerly −0.13 m and −0.22 m). Over the full refined kerb
+footprint the minimum clearance is +0.37 m. The first eight center
+stations map to neither surface and the final six to track.
 
 In the working area (pit s 358–643 m) the right edge can wander 5 m
 near the booth and 4 m at the tower. Keep the #737 garage-shadow
@@ -269,14 +319,13 @@ or speed labels. See [pit joins, gaps and trial measurements][pit].
 `KNOWN_MISSES` in the two builders records the owner's accepted bounds.
 Report each as a known miss, keep the original threshold and fail for
 any new miss or worsening outside report rounding. A resolved miss can
-leave the list. Besides Fuji's Dunlop reading, Okayama has four.
+leave the list. Besides Fuji's Dunlop reading, Okayama has three.
 
 | Test | Exception |
 |---|---|
 | Width | Median 11.57 m inside paint vs drawing 12–15 m. Accepted P5 ≥11.43 m and P95 ≤15 m. |
-| Kerbs | All 22 found. Right ends near 1259, 2305 and 3073 m miss by 4.5, 6.8 and 5.8 m against 3 m. |
+| Red-block detector | All 22 found. Right ends near 1259, 2305 and 3073 m miss by 4.5, 6.8 and 5.8 m against 3 m. |
 | Pit crossings | At 1 m tolerance, 3300 m missed and 3301.8 m extra. |
-| Pit overlap | Up to 0.13 m inside track at pit 713 m and 0.22 m inside kerb at track 3068.8 m at one station vs 0.10 m allowed. |
 
 ### Attribution: Okayama iBox, GSI, OpenStreetMap
 
