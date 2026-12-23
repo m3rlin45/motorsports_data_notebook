@@ -160,8 +160,8 @@ def session_layout(root: Path, session_id: str) -> str | None:
         except FileNotFoundError as exc:
             raise HeatFrameError(
                 f"the tyres' frame places each session on its layout from the sessions table, "
-                f"and {root} has none: fit in the sensor's frame instead (`--heat-frame sensor`, "
-                f"`heat_frame.using('sensor')`)"
+                f"and {root} has none: fit in the sensor's frame instead "
+                f"(`heat_frame.using('sensor')`)"
             ) from exc
         _LAYOUTS[key] = {
             str(s): str(lay)

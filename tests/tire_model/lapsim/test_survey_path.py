@@ -181,22 +181,3 @@ class TestCommittedTable:
         assert pit.length_m == pytest.approx(pit.s[-1])
         p = pit.path(pit.s, 0.0)
         assert np.all(np.isfinite(p.z)) and np.all(np.isfinite(p.bank))
-
-
-class TestTumExport:
-    def test_ring(self):
-        tr, r0 = ring()
-        text = spth.tum_track(tr, every=2)
-        rows = [r for r in text.splitlines() if not r.startswith("#")]
-        assert text.splitlines()[-len(rows) - 1] == "# x_m,y_m,w_tr_right_m,w_tr_left_m"
-        data = np.array([[float(v) for v in r.split(",")] for r in rows])
-        assert len(data) == len(tr.s) // 2
-        assert np.allclose(np.hypot(data[:, 0], data[:, 1]), r0, atol=1e-4)
-        assert np.allclose(data[:, 2:], 7.0)  # no limits given: the edges
-        with pytest.raises(ValueError):
-            spth.tum_track(tr, bounds="kerb")
-
-    @pytest.mark.skipif(not TABLE.exists(), reason="the committed table is not in this checkout")
-    def test_committed_table_carries_the_attribution(self):
-        text = spth.tum_track(spth.SurveyTrack.load())
-        assert "VIRTUAL SHIZUOKA" in text and "CC BY 4.0" in text

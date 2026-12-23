@@ -82,7 +82,7 @@ class TestFolds:
 
         fits: list[list[str]] = []
 
-        def fit(root, ids, heat_frame="tyres"):
+        def fit(root, ids):
             fits.append(sorted(ids))
             return {"value": 1.0 / 3.0, "left_out": sorted(ids)}
 
@@ -420,8 +420,6 @@ def _cell(lap_time_s: float) -> pg.SimCell:
         share=SHARE,
         drives=drives,
         fed={"sim": {"car": {"use": use}}, "low_power": {"car": {"use": use}}},
-        factors={"imu": np.array([1.0, 1.01, 1.02, 1.03])},
-        factor_laps={"imu": 40},
         neither=False,
         donors={"cars": [], "laps": 0, "days": 0},
         _sim=SimpleNamespace(tracks={"oval": track}),
@@ -819,7 +817,6 @@ def test_a_run_s_tag_tells_its_options_apart() -> None:
     assert options["draws"] == [[0, 2]] and options["arms"] == ["served"]
     assert pg.holdout_options(split=("KK-F", "KK-F-V2"))[1] == "__split-KK-F+KK-F-V2"
     assert pg.holdout_options(fastest=0.25)[1] == "__fast25"
-    assert pg.holdout_options(heat_frame="sensor")[1] == "__sensor"
     assert pg.holdout_options(leaks=("tracks",))[1] == "__leak-tracks"
     # the defaults given are the plain run
     assert pg.holdout_options(n_folds=20, n_per_bucket=2, min_bucket_size=10)[1] == ""
@@ -833,12 +830,11 @@ def test_a_run_s_tag_tells_its_options_apart() -> None:
         pg.holdout_options(min_bucket_size=8)[1],
         pg.holdout_options(split=("KK-F", "KK-F-V3"))[1],
         pg.holdout_options(fastest=0.25)[1],
-        pg.holdout_options(heat_frame="sensor")[1],
         pg.holdout_options(leaks=("tracks",))[1],
         pg.holdout_options(leaks=("tracks", "cars"))[1],
         "",
     }
-    assert len(tags) == 11  # every one its own files
+    assert len(tags) == 10  # every one its own files
     assert pg.holdout_options(draws=draws)[1].startswith("__draws__")
 
 
@@ -1051,14 +1047,6 @@ def test_a_strict_run_has_banked_fold_tracks_or_stops(tmp_path: Path) -> None:
             heat_frame="tyres",
             workers=1,
         )
-
-
-def test_a_strict_run_refuses_the_sensor_frame(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="tyres' frame"):
-        pg.check_pressure_holdout(tmp_path, heat_frame="sensor", workers=1)
-    with pytest.raises(Exception) as got:
-        pg.check_pressure_holdout(tmp_path, heat_frame="sensor", workers=1, leaks=("tracks",))
-    assert "tyres' frame" not in str(got.value)
 
 
 def test_a_fold_runs_its_linear_algebra_on_one_thread() -> None:

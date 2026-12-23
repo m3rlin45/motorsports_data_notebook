@@ -175,29 +175,25 @@ class TestWetFedUse:
     fed use, with no logged wet lap time."""
 
     def test_the_wet_entry_is_the_table_at_the_wet_fed_use(self, source) -> None:
-        ones = np.ones(4)
-        dry, how = srv.sim_entry(source, ones, "dry", 0.9, 0.6)
-        wet, how_wet = srv.sim_entry(source, ones, "wet", 0.9, 0.6)
+        dry, how = srv.sim_entry(source, "dry", 0.9, 0.6)
+        wet, how_wet = srv.sim_entry(source, "wet", 0.9, 0.6)
         assert how == how_wet == srv.SIM and dry is not None and wet is not None
         assert dry.lap_time_s == source.export.lap_time_at(0.9)
         assert wet.lap_time_s == source.export.lap_time_at(0.6) > dry.lap_time_s
         assert (wet.q < dry.q).all()  # the same car at a lower use
-        want = source.entry(ones, use=0.6)
+        want = source.entry(use=0.6)
         assert want is not None and list(wet.q) == list(want.q)
 
     def test_no_wet_fed_use_or_no_lap_of_it_no_wet_entry(self, source) -> None:
-        ones = np.ones(4)
-        got, why = srv.sim_entry(source, ones, "wet", 0.9, None)
+        got, why = srv.sim_entry(source, "wet", 0.9, None)
         assert got is None and "no wet fed use" in why
-        got, why = srv.sim_entry(source, ones, "wet", 0.9, 0.2)  # under the knots
+        got, why = srv.sim_entry(source, "wet", 0.9, 0.2)  # under the knots
         assert got is None and "outside the pace table" in why
 
     def test_a_wet_cell_is_served_with_no_logged_wet_lap_time(self, source) -> None:
         model = _fold_model()
         assert not [r for r in model[LAP] if r["condition"] == "wet"]
-        got, how = srv.serve_cell(
-            model, source, np.ones(4), "b", "c", 0.9, ("dry", "wet"), wet_use=0.6
-        )
+        got, how = srv.serve_cell(model, source, "b", "c", 0.9, ("dry", "wet"), wet_use=0.6)
         assert how == {"dry": srv.SIM, "wet": srv.SIM}
         shipped, _, _ = srv.as_served(source, 0.9, 0.6)
         assert _lookup_lap_time(got, "b", "c", "wet")[0] == shipped.export.lap_time_at(0.6)
@@ -208,7 +204,7 @@ class TestWetFedUse:
 
     def test_without_a_wet_fed_use_the_wet_is_not_served_and_says_why(self, source) -> None:
         model = _fold_model()
-        got, how = srv.serve_cell(model, source, np.ones(4), "b", "c", 0.9, ("dry", "wet"))
+        got, how = srv.serve_cell(model, source, "b", "c", 0.9, ("dry", "wet"))
         assert how["dry"] == srv.SIM and "no wet fed use" in how["wet"]
         assert [r["condition"] for r in _sims(got, HEAT, "b", "c")] == ["dry"]
 
@@ -236,22 +232,20 @@ class TestOutLapUse:
         }
 
     def test_each_conditions_out_lap_is_driven_at_its_own_use(self, warm) -> None:
-        ones = np.ones(4)
         for cond in ("dry", "wet"):
-            got, _ = srv.sim_entry(warm, ones, cond, 0.9, 0.6)
-            old = warm.entry(ones, use=0.9 if cond == "dry" else 0.6)
+            got, _ = srv.sim_entry(warm, cond, 0.9, 0.6)
+            old = warm.entry(use=0.9 if cond == "dry" else 0.6)
             assert got is not None and old is not None
             part = warm.warm_up[cond][0]
             assert got.out_s == 20.0 + part and got.out_s > old.out_s
             assert got.lap_time_s == old.lap_time_s and list(got.q) == list(old.q)
-        dry, _ = srv.sim_entry(warm, ones, "dry", 0.9, 0.6)
-        wet, _ = srv.sim_entry(warm, ones, "wet", 0.9, 0.6)
+        dry, _ = srv.sim_entry(warm, "dry", 0.9, 0.6)
+        wet, _ = srv.sim_entry(warm, "wet", 0.9, 0.6)
         assert dry is not None and wet is not None and wet.out_s > dry.out_s
 
     def test_a_cell_without_an_out_lap_use_is_driven_at_the_flying_laps(self, source) -> None:
-        ones = np.ones(4)
-        got, how = srv.sim_entry(source, ones, "dry", 0.9, 0.6)
-        old = source.entry(ones, use=0.9)
+        got, how = srv.sim_entry(source, "dry", 0.9, 0.6)
+        old = source.entry(use=0.9)
         assert how == srv.SIM and got is not None and old is not None
         assert got.out_s == old.out_s and list(got.out_q) == list(old.out_q)
 
@@ -260,7 +254,7 @@ class TestOutLapUse:
         shipped, _, _ = srv.as_served(warm, 0.9, 0.6)
         for track in ("a", "b"):
             got, how = srv.serve_cell(
-                model, warm, np.ones(4), track, "c", 0.9, ("dry", "wet"),
+                model, warm, track, "c", 0.9, ("dry", "wet"),
                 wet_use=0.6,
             )  # fmt: skip
             assert how == {"dry": srv.SIM, "wet": srv.SIM}

@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-import argparse
+from functools import partial
 from pathlib import Path
 
 import numpy as np
 
-from ...tire_etl.paths import repo_root
 from . import survey as sv
 from . import survey_okayama as so
-from . import survey_okayama_pit as sop
 from . import survey_pit as sp
+from . import survey_sodegaura_pit as sdp
 from . import survey_suzuka as ss
+from .survey_sodegaura import Dem5aSurface
 
 ORIGIN = 49261.15343940461 - 127999.10711274849j
 DIRECTION = 0.69119512606815 - 0.722668179526146j
@@ -108,17 +108,8 @@ def _garage_edges(photo: sv.Ortho) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _lane(photo: sv.Ortho, track: sp._Track, joins: tuple[sp.Join, sp.Join]) -> sp.LaneWalk:
-    from scipy.interpolate import CubicSpline
-
-    def point(s: float) -> tuple[float, float]:
-        local = (complex(*track.right_edge_at(s)) - ORIGIN) / DIRECTION
-        return local.real, -local.imag
-
-    def curve(knots: list[tuple[float, float]]) -> np.ndarray:
-        z = np.array([x - 1j * y for x, y in knots])
-        s = np.r_[0.0, np.cumsum(np.abs(np.diff(z)))]
-        spline = CubicSpline(s, z, bc_type="natural")
-        return np.asarray(ORIGIN + DIRECTION * spline(np.arange(0, s[-1], 0.25)))
+    point = partial(sdp.edge_point, track, ORIGIN, DIRECTION)
+    curve = partial(sdp.spline_curve, ORIGIN, DIRECTION)
 
     def straight(fit: np.ndarray) -> list[tuple[float, float]]:
         return [(x, float(np.polyval(fit, x))) for x in (0, 30, 80, 140, 200, 260, 290)]
@@ -159,25 +150,10 @@ def _lane(photo: sv.Ortho, track: sp._Track, joins: tuple[sp.Join, sp.Join]) -> 
             (524, 44),
         ]
     )
-    e, n, _ = sp.resample_open(guide.real, guide.imag)
-    te, tn = sp.tangents_open(e, n)
-    local = (e + 1j * n - ORIGIN) / DIRECTION
-
-    def offsets(edge: np.ndarray, sign: int) -> np.ndarray:
-        t, _ = sp._cross(e, n, -tn, te, edge.real, edge.imag)
-        return sign * sp._fill(t)
-
-    lo, ro = offsets(left, 1), offsets(right, -1)
-    walk = sv.Walk(e, n, te, tn, lo, ro, lo, ro, [], 0, (0.0, 0.0))
-    wall_left = (local.real >= -167) & (local.real <= 365)
-    return sp.LaneWalk(
-        walk,
-        np.array([]),
-        np.empty((len(e), 0)),
-        np.full_like(e, np.nan),
-        wall_left,
-        np.zeros(len(e), bool),
-    )
+    lane = sdp.lane_walk(guide, left, right)
+    along = ((lane.walk.east + 1j * lane.walk.north - ORIGIN) / DIRECTION).real
+    lane.wall_left = (along >= -167) & (along <= 365)
+    return lane
 
 
 def build_pit(
@@ -190,24 +166,10 @@ def build_pit(
     t = sv.read_table(table)
     track = sp._Track(t)
     photo = ss.ortho_mosaic(root, t["x_m"], t["y_m"], fetch=fetch)
-    dem = ss.GsiSurface(root, fetch=fetch)
+    dem = Dem5aSurface(root, ss.PLANE, fetch=fetch)
     joins = (sp.Join("entry", track.length - 243, track.length - 225), sp.Join("exit", 422, 508))
     lane = _lane(photo, track, joins)
-    pit = sp.derive_pit_table(
-        dem,
-        sop.Luminance(photo),
-        lane,
-        t,
-        joins,
-        plane=ss.PLANE,
-        covered_of=lambda x, y: np.zeros(len(x), bool),
-        speed_lines=False,
-        cross_ratio=np.inf,
-        join_line_m=0.5,
-        centre_on_join=True,
-        join_pins=True,
-        join_bridged=True,
-    )
+    pit = sdp.derive(dem, photo, lane, t, joins, ss.PLANE)
     c = pit.columns
     along = ((c["x_m"] + 1j * c["y_m"] - ORIGIN) / DIRECTION).real
     garage = (along >= -20) & (along <= 310)
@@ -225,60 +187,32 @@ def build_pit(
     for name in ("z_section_m", "cross_slope"):
         c[name][missing] = np.interp(s[missing], s[~missing], c[name][~missing])
     c["cross_rms_m"][missing] = np.nan
-    prof, err = sp.pit_profiles(
-        c["z_section_m"],
-        c["cross_slope"],
-        float(c["s_m"][1]),
-        c["left_m"],
-        c["join_track_s_m"],
-        t,
-        cs_mu=2.0,
-        z_mu=12,
-    )
-    c.update(
-        z_m=prof.z,
-        grade=prof.grade,
-        kappa_v_1_per_m=prof.kappa_v,
-        bank_rad=prof.bank,
-        twist_rad_per_m=prof.twist,
-    )
-    if not np.isfinite(prof.z).all() or not np.isfinite(c["z_section_m"]).all():
-        raise ValueError("Incomplete DEM5A coverage on the pit lane")
-    if len(sp.open_runs(c["left_join"] > 0)) != 2 or err["after_max_m"] > 0.01:
-        raise ValueError("Pit lane must join the track at both ends within 1 cm vertically")
 
     def spans(name: str) -> list[tuple[float, float]]:
         return [(float(s[a]), float(s[b - 1])) for a, b in sp.open_runs(c[name] > 0)]
 
     pit.meta["bridges"] = {side: spans(f"{side}_bridged") for side in ("left", "right")}
     pit.meta["working_lane"] = spans("working_lane")
-    pit.meta["mouth_dz"] = err
+    sdp.fit_profiles(pit, t, cs_mu=2.0, z_mu=12)
     return pit, photo
 
 
 def write_pit_table(pit: sp.PitSurvey, path: Path) -> Path:
-    columns = dict(sop.PIT_TABLE_COLUMNS)
-    columns.update(
-        x_m=("reference line easting in JGD2011 plane rectangular VI (EPSG:6674), m", 6),
-        y_m=("reference line northing in EPSG:6674, m", 6),
-        lane_line_m=("empty, lane divider not surveyed", 3),
-        z_section_m=(
+    columns = {
+        **sdp.PIT_COLUMNS,
+        "x_m": ("reference line easting in JGD2011 plane rectangular VI (EPSG:6674), m", 6),
+        "y_m": ("reference line northing in EPSG:6674, m", 6),
+        "z_section_m": (
             "DEM5A section height at the reference line, m, interpolated over the crossing",
             4,
         ),
-        cross_slope=(
+        "cross_slope": (
             "slope fitted to DEM5A, positive for higher left, interpolated over the crossing",
             5,
         ),
-        cross_rms_m=("rms of DEM5A about the fitted section, m, empty over the crossing", 4),
-        covered=("0 throughout, no overhead cover inferred", 0),
-        left_wall=("1 alongside the pit wall", 0),
-        working_lane=("1 alongside the garage block, including the exposed working lane", 0),
-        line_s_m=("empty, no lines across the pit lane surveyed", 3),
-        line_kind=("0 throughout, no line classifications", 0),
-        left_edge_weak=("1 for photo controls, interpolations and inferred joins", 0),
-        right_edge_weak=("1 for photo controls, interpolations and inferred joins", 0),
-    )
+        "cross_rms_m": ("rms of DEM5A about the fitted section, m, empty over the crossing", 4),
+        "covered": ("0 throughout, no overhead cover inferred", 0),
+    }
     header = [
         "Suzuka Circuit, pit lane from entry to exit. See suzuka_full.csv for the main course.",
         f"format: 3. Open line, {len(pit.columns['s_m'])} stations {pit.columns['s_m'][1]:.9f} m apart, length {pit.length_m:.6f} m.",
@@ -298,17 +232,7 @@ def write_pit_table(pit: sp.PitSurvey, path: Path) -> Path:
 
 
 def main() -> None:
-    repo = repo_root()
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cache", type=Path, default=repo / "workspace/lapsim/suzuka")
-    parser.add_argument("--out", type=Path, default=repo / "data/lapsim/survey/suzuka_full_pit.csv")
-    parser.add_argument("--offline", action="store_true")
-    args = parser.parse_args()
-    pit, _ = build_pit(
-        repo / "data/lapsim/survey/suzuka_full.csv", args.cache, fetch=not args.offline
-    )
-    print(write_pit_table(pit, args.out))
-    print(pit.meta["joins"], pit.meta["mouth_dz"])
+    sdp.build_command(__doc__, build_pit, write_pit_table, "suzuka", "suzuka_full")
 
 
 if __name__ == "__main__":

@@ -2,17 +2,16 @@
 
 from __future__ import annotations
 
-import argparse
 from pathlib import Path
 
 import numpy as np
 
-from ...tire_etl.paths import repo_root
 from . import survey as sv
 from . import survey_okayama as so
-from . import survey_okayama_pit as sop
 from . import survey_pit as sp
+from . import survey_sodegaura_pit as sdp
 from . import survey_tsukuba as ss
+from .survey_sodegaura import Dem5aSurface
 
 # Photo controls through the final turn. Read both sides of the narrow
 # tarmac between the grass median and the water in a strip rectified on
@@ -141,25 +140,10 @@ def _lane(photo: sv.Ortho, track: sp._Track) -> sp.LaneWalk:
     guide = (
         left + np.interp(np.linspace(0, len(right) - 1, len(left)), np.arange(len(right)), right)
     ) / 2
-    e, n, _ = sp.resample_open(guide.real, guide.imag)
-    te, tn = sp.tangents_open(e, n)
-
-    def offsets(edge: np.ndarray, sign: int) -> np.ndarray:
-        t, _ = sp._cross(e, n, -tn, te, edge.real, edge.imag)
-        return sign * sp._fill(t)
-
-    lo, ro = offsets(left, 1), offsets(right, -1)
-    walk = sv.Walk(e, n, te, tn, lo, ro, lo, ro, [], 0, (0.0, 0.0))
-    local = (e + 1j * n - ss.ORIGIN) / ss.AXIS
-    wall_left = (local.imag > -19) & (local.real >= -85) & (local.real <= 143)
-    return sp.LaneWalk(
-        walk,
-        np.array([]),
-        np.empty((len(e), 0)),
-        np.full_like(e, np.nan),
-        wall_left,
-        np.zeros(len(e), bool),
-    )
+    lane = sdp.lane_walk(guide, left, right)
+    local = (lane.walk.east + 1j * lane.walk.north - ss.ORIGIN) / ss.AXIS
+    lane.wall_left = (local.imag > -19) & (local.real >= -85) & (local.real <= 143)
+    return lane
 
 
 def build_pit(
@@ -172,24 +156,10 @@ def build_pit(
     t = sv.read_table(table)
     track = sp._Track(t)
     photo = ss.ortho_mosaic(root, t["x_m"], t["y_m"], fetch=fetch)
-    dem = ss.GsiSurface(root, fetch=fetch)
+    dem = Dem5aSurface(root, fetch=fetch)
     joins = (sp.Join("entry", 1690, 1761), sp.Join("exit", 145, 176))
     lane = _lane(photo, track)
-    pit = sp.derive_pit_table(
-        dem,
-        sop.Luminance(photo),
-        lane,
-        t,
-        joins,
-        plane=ss.PLANE,
-        covered_of=lambda x, y: np.zeros(len(x), bool),
-        speed_lines=False,
-        cross_ratio=np.inf,
-        join_line_m=0.5,
-        centre_on_join=True,
-        join_pins=True,
-        join_bridged=True,
-    )
+    pit = sdp.derive(dem, photo, lane, t, joins)
     c = pit.columns
     local = (c["x_m"] + 1j * c["y_m"] - ss.ORIGIN) / ss.AXIS
     x = np.where(local.imag > -19, local.real, -np.inf)
@@ -203,47 +173,18 @@ def build_pit(
     c["left_bridged"] |= ((x >= -5) & (x <= 33)).astype(int)
     c["left_edge_weak"] = ((x < -50) | (x > 120) | (c["left_bridged"] > 0)).astype(int)
     c["right_edge_weak"] = ((x <= 33) | (x > 119)).astype(int)
-    prof, err = sp.pit_profiles(
-        c["z_section_m"],
-        c["cross_slope"],
-        float(c["s_m"][1]),
-        c["left_m"],
-        c["join_track_s_m"],
-        t,
-        z_mu=30.0,
-        cs_mu=2.0,
-    )
-    c.update(
-        z_m=prof.z,
-        grade=prof.grade,
-        kappa_v_1_per_m=prof.kappa_v,
-        bank_rad=prof.bank,
-        twist_rad_per_m=prof.twist,
-    )
-    if not np.isfinite(prof.z).all() or not np.isfinite(c["z_section_m"]).all():
-        raise ValueError("Incomplete DEM5A coverage on the pit lane")
-    if len(sp.open_runs(c["left_join"] > 0)) != 2 or err["after_max_m"] > 0.01:
-        raise ValueError("Pit lane must join the track at both ends within 1 cm vertically")
-    pit.meta["mouth_dz"] = err
+    sdp.fit_profiles(pit, t, z_mu=30.0, cs_mu=2.0)
     return pit, photo
 
 
 def write_pit_table(pit: sp.PitSurvey, path: Path) -> Path:
-    columns = dict(sop.PIT_TABLE_COLUMNS)
-    columns.update(
-        x_m=("reference line easting in JGD2011 plane rectangular IX (EPSG:6677), m", 6),
-        y_m=("reference line northing in EPSG:6677, m", 6),
-        lane_line_m=("empty, lane divider not surveyed", 3),
-        covered=("1 at the timing gantry", 0),
-        z_section_m=("DEM5A cross-section height at the reference, m", 4),
-        cross_rms_m=("rms deviation from fitted section on DEM5A, m", 4),
-        left_wall=("1 alongside the pit wall", 0),
-        working_lane=("1 alongside the garage block, extent of working apron unresolved", 0),
-        line_s_m=("empty, no lines across the pit lane surveyed", 3),
-        line_kind=("0 throughout, no line classifications", 0),
-        left_edge_weak=("1 for photo controls, interpolations and inferred joins", 0),
-        right_edge_weak=("1 for photo controls, interpolations and inferred joins", 0),
-    )
+    columns = {
+        **sdp.PIT_COLUMNS,
+        "covered": ("1 at the timing gantry", 0),
+        "z_section_m": ("DEM5A cross-section height at the reference, m", 4),
+        "cross_rms_m": ("rms deviation from fitted section on DEM5A, m", 4),
+        "working_lane": ("1 alongside the garage block, extent of working apron unresolved", 0),
+    }
     header = [
         "Tsukuba Course 2000, pit lane from entry to exit. See tsukuba_2000.csv for the main course.",
         f"format: 3. Open line, {len(pit.columns['s_m'])} stations {pit.columns['s_m'][1]:.9f} m apart, length {pit.length_m:.6f} m.",
@@ -263,19 +204,7 @@ def write_pit_table(pit: sp.PitSurvey, path: Path) -> Path:
 
 
 def main() -> None:
-    repo = repo_root()
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cache", type=Path, default=repo / "workspace/lapsim/tsukuba")
-    parser.add_argument(
-        "--out", type=Path, default=repo / "data/lapsim/survey/tsukuba_2000_pit.csv"
-    )
-    parser.add_argument("--offline", action="store_true")
-    args = parser.parse_args()
-    pit, _ = build_pit(
-        repo / "data/lapsim/survey/tsukuba_2000.csv", args.cache, fetch=not args.offline
-    )
-    print(write_pit_table(pit, args.out))
-    print(pit.meta["joins"], pit.meta["mouth_dz"])
+    sdp.build_command(__doc__, build_pit, write_pit_table, "tsukuba", "tsukuba_2000")
 
 
 if __name__ == "__main__":

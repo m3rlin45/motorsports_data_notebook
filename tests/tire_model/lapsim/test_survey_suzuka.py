@@ -7,6 +7,7 @@ from motorsports_data_notebook.tire_model.lapsim import survey as sv
 from motorsports_data_notebook.tire_model.lapsim import survey_line
 from motorsports_data_notebook.tire_model.lapsim import survey_suzuka as sz
 from motorsports_data_notebook.tire_model.lapsim.survey_path import SurveyTrack
+from motorsports_data_notebook.tire_model.lapsim.survey_sodegaura import Dem5aSurface
 
 TABLE = Path(__file__).resolve().parents[3] / "data/lapsim/survey/suzuka_full.csv"
 
@@ -23,7 +24,7 @@ def test_ordered_projection_stays_on_the_same_branch():
 
 
 def test_missing_dem5a_tile_stops_offline_build(tmp_path):
-    ground = sz.GsiSurface(tmp_path, fetch=False)
+    ground = Dem5aSurface(tmp_path, sz.PLANE, fetch=False)
     with pytest.raises(FileNotFoundError, match="DEM5A"):
         ground.sample(np.array([48600.0]), np.array([-128000.0]))
 

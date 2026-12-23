@@ -384,62 +384,6 @@ class TestStints:
         assert pr.stints_of(_prep(full), targets).iloc[0]["target_hot_bar"] == 2.0
 
 
-def _bins(scale=1.0, seconds=60):
-    t = np.arange(0.0, seconds, 0.02)
-    return heat.bin_1s(
-        t,
-        30.0 + 5.0 * np.sin(t / 7.0),
-        scale * 1.1 * np.sin(t / 3.0),
-        scale * (0.5 * np.cos(t / 2.0) - 0.1),
-        0.0,
-        float(seconds),
-    )
-
-
-class TestFrameFactor:
-    def _frames(self, n_imu=10, n_gps=10):
-        keys, sensor, tyres = [], {}, {}
-        for k in range(n_imu + n_gps):
-            source = "imu" if k < n_imu else "gps"
-            lift = 1.03 if source == "imu" else 1.08
-            keys.append({"session_id": f"s{k}", "lap_num": 3, "layout_id": "other"})
-            sensor[(f"s{k}", 3)] = (_bins(lift), source, False)
-            tyres[(f"s{k}", 3)] = _bins(1.0)
-        return pd.DataFrame(keys), sensor, tyres
-
-    def test_per_kind_of_source_from_the_laps_bins(self):
-        keys, sensor, tyres = self._frames()
-        heats = pr.heats_frame(keys, sensor, tyres, SHARE)
-        assert len(heats) == 20 and set(heats["layout_id"]) == {"other"}
-        factors = pr.frame_factors(heats)
-        want = heat.lap_heat(_bins(1.03), SHARE) / heat.lap_heat(_bins(1.0), SHARE)
-        assert factors["imu"] == pytest.approx(want)
-        assert (factors["gps"] > factors["imu"]).all()
-
-    def test_the_factor_is_of_the_shares(self):
-        keys, sensor, tyres = self._frames()
-        other = replace(SHARE, p_f=0.60, g_transfer_front=1.0, g_transfer_rear=1.0)
-        a = pr.frame_factors(pr.heats_frame(keys, sensor, tyres, SHARE))["imu"]
-        b = pr.frame_factors(pr.heats_frame(keys, sensor, tyres, other))["imu"]
-        assert not np.allclose(a, b, rtol=1e-6)
-
-    def test_too_few_laps_holes_and_mixed_sources_give_no_factor(self):
-        keys, sensor, tyres = self._frames(n_imu=10, n_gps=pr.FACTOR_MIN_LAPS - 1)
-        assert set(pr.frame_factors(pr.heats_frame(keys, sensor, tyres, SHARE))) == {"imu"}
-        for k in range(4):
-            bins, _, _ = sensor[(f"s{k}", 3)]
-            sensor[(f"s{k}", 3)] = (bins, "mixed" if k % 2 else "imu", k % 2 == 0)
-        assert pr.frame_factors(pr.heats_frame(keys, sensor, tyres, SHARE)) == {}
-        assert pr.frame_factors(pd.DataFrame()) == {}
-
-    def test_a_lap_without_bins_is_left_out(self):
-        keys, sensor, tyres = self._frames(2, 0)
-        del tyres[("s1", 3)]
-        del sensor[("s0", 3)]
-        heats = pr.heats_frame(keys, sensor, tyres, SHARE)
-        assert list(heats["session_id"]) == ["s1"] and heats["t_fl"].isna().all()
-
-
 @pytest.fixture(scope="module")
 def source():
     track = _oval_track()
@@ -449,24 +393,22 @@ def source():
 
 
 class TestSimSource:
-    FACTOR = np.array([1.02, 1.03, 1.04, 1.05])
-
     def test_an_entry_at_the_fed_use_supplies_its_own_lap_time(self, source):
         table, src = source
-        entry = src.entry(self.FACTOR, use=0.9)
+        entry = src.entry(use=0.9)
         assert table.use_at(entry.lap_time_s) == pytest.approx(0.9, rel=1e-9)
-        want = table.heat(entry.lap_time_s, SHARE) * self.FACTOR
+        want = table.heat(entry.lap_time_s, SHARE)
         assert entry.q == pytest.approx(want, rel=1e-12)
         assert entry.source == "sim" and entry.status == pr.OK
         assert (np.diff(entry.curve_t) > 0).all() and len(entry.curve_t) == len(table.use)
-        np.testing.assert_array_equal(entry.curve_q[0], table.heat_knots(SHARE)[-1] * self.FACTOR)
+        np.testing.assert_array_equal(entry.curve_q[0], table.heat_knots(SHARE)[-1])
 
     def test_the_out_lap_is_the_tracks_rolling_time_and_the_part_from_the_join(self, source):
         table, src = source
-        entry = src.entry(self.FACTOR, use=0.9)
+        entry = src.entry(use=0.9)
         part, hot = table.read_out(entry.lap_time_s, SHARE)
         assert entry.out_s == pytest.approx(20.0 + part)
-        assert entry.out_q == pytest.approx(hot * self.FACTOR * part / (20.0 + part))
+        assert entry.out_q == pytest.approx(hot * part / (20.0 + part))
 
     def test_the_out_lap_at_the_out_lap_use_where_the_export_has_one(self):
         """#377: the part from the join driven at the condition's out-lap
@@ -475,17 +417,17 @@ class TestSimSource:
         track.meta["pit"] = {"s_join_m": 400.0, "v_join_ms": 15.0, "rolling_s": 20.0, "n": 12}
         table = pace.build_table(_ranged(_model(), oval=(0.80, 0.97)), track)
         src = pr.SimSource.of(table.laps_export(warm_up={"dry": 0.6}), SHARE)
-        flying = src.entry(self.FACTOR, use=0.9)
-        warm = src.entry(self.FACTOR, use=0.9, warm_up="dry")
+        flying = src.entry(use=0.9)
+        warm = src.entry(use=0.9, warm_up="dry")
         lap = table.warm_up({"dry": 0.6})["dry"][1]
         assert warm.out_s == pytest.approx(20.0 + lap.lap_time_s)
-        want = heat.sim_heat(lap, SHARE) * self.FACTOR * lap.lap_time_s / warm.out_s
+        want = heat.sim_heat(lap, SHARE) * lap.lap_time_s / warm.out_s
         assert warm.out_q == pytest.approx(want, rel=1e-12)
         assert warm.out_s > flying.out_s and (warm.out_q < flying.out_q).all()
         # nothing else of the entry moves
         assert warm.lap_time_s == flying.lap_time_s and (warm.q == flying.q).all()
         # a condition with no out-lap use is read at the flying lap's
-        wet = src.entry(self.FACTOR, use=0.9, warm_up="wet")
+        wet = src.entry(use=0.9, warm_up="wet")
         assert wet.out_s == flying.out_s and (wet.out_q == flying.out_q).all()
 
     def test_placed_and_read_as_the_calculators_read_it(self, source):
@@ -493,7 +435,7 @@ class TestSimSource:
 
         table, src = source
         model = _fold_model()
-        entry = src.entry(self.FACTOR, use=0.9)
+        entry = src.entry(use=0.9)
         placed = pr.place(model, "a", "c", "dry", entry)
         g2, t_fly, scale, out_s, out_g2 = _calculator_lap_inputs(
             placed, "a", "c", "dry", 5, entry.lap_time_s, with_outlap=True, corner="rl"
@@ -504,15 +446,15 @@ class TestSimSource:
         g2_slow = _calculator_lap_inputs(
             placed, "a", "c", "dry", 5, slower, with_outlap=True, corner="rl"
         )[0]
-        want = table.heat(slower, SHARE)[2] * self.FACTOR[2]
+        want = table.heat(slower, SHARE)[2]
         assert g2_slow == pytest.approx(want, rel=0.02)
-        direct = src.direct(self.FACTOR, slower)
+        direct = src.direct(slower)
         assert direct.q[2] == pytest.approx(want, rel=1e-12) and direct.curve_t is None
         assert direct.lap_time_s == slower and direct.source == "sim_direct"
 
     def test_nine_nodes_on_the_logged_curves_grid(self, source):
         _, src = source
-        entry = src.entry(self.FACTOR, use=0.9, nodes=9)
+        entry = src.entry(use=0.9, nodes=9)
         assert entry.curve_t == pytest.approx(entry.lap_time_s * np.linspace(0.75, 1.5, 9))
         assert entry.curve_q.shape == (9, 4)
         table, _ = source
@@ -530,24 +472,23 @@ class TestSimSource:
 
     def test_a_lap_time_given_and_how_it_is_answered(self, source):
         table, src = source
-        ok = src.entry(self.FACTOR, use=0.9).lap_time_s
+        ok = src.entry(use=0.9).lap_time_s
         assert src.status(ok) == pr.OK
-        assert src.status(src.entry(self.FACTOR, use=0.5).lap_time_s) == pr.OUTSIDE_SUPPORT
+        assert src.status(src.entry(use=0.5).lap_time_s) == pr.OUTSIDE_SUPPORT
         assert src.status(table.fastest_lap_s * 0.99) == pr.NO_SOLUTION
         assert src.status(float("nan")) == pr.NO_SOLUTION
-        fast = src.entry(self.FACTOR, lap_time_s=table.fastest_lap_s * 0.99)
+        fast = src.entry(lap_time_s=table.fastest_lap_s * 0.99)
         assert fast.status == pr.NO_SOLUTION
-        assert fast.q == pytest.approx(table.heat_knots(SHARE)[-1] * self.FACTOR)
+        assert fast.q == pytest.approx(table.heat_knots(SHARE)[-1])
 
-    def test_no_entry_without_a_factor_or_a_lap_for_the_use(self, source):
+    def test_no_entry_without_a_lap_for_the_use(self, source):
         _, src = source
-        assert src.entry(np.full(4, np.nan), use=0.9) is None
-        assert src.entry(self.FACTOR, use=0.1) is None  # slower than the table's slow end
-        assert src.entry(self.FACTOR) is None
+        assert src.entry(use=0.1) is None  # slower than the table's slow end
+        assert src.entry() is None
 
     def test_a_table_without_a_pit_exit_writes_no_out_lap(self):
         table = pace.build_table(_ranged(_model(), oval=(0.80, 0.97)), _oval_track())
-        entry = pr.SimSource.of(table.laps_export(), SHARE).entry(self.FACTOR, use=0.9)
+        entry = pr.SimSource.of(table.laps_export(), SHARE).entry(use=0.9)
         assert entry.out_s is None and entry.out_q is None
 
 
@@ -646,6 +587,6 @@ def test_a_simulated_entry_on_nodes_shared_between_cars(source):
     table, src = source
     grid = np.array([0.9, 1.0, 1.1, 1.3])
     typ = float(table.lap_time_s[8])
-    entry = src.entry(TestSimSource.FACTOR, lap_time_s=typ, nodes=grid)
+    entry = src.entry(lap_time_s=typ, nodes=grid)
     assert entry.curve_t == pytest.approx(typ * grid)
     assert entry.curve_q[1] == pytest.approx(entry.q, rel=1e-12)

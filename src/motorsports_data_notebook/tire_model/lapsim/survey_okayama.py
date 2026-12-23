@@ -641,19 +641,6 @@ def registration(
     return rows
 
 
-def registration_shift(rows: list[dict[str, Any]], key: str) -> tuple[float, float]:
-    """The shift (east, north, m) that best explains the breaks' offsets
-    `key` along their downhill normals (least squares; with the normals
-    mostly one way the other component is poorly held)."""
-    use = [r for r in rows if r["used"] and np.isfinite(r[key])]
-    if len(use) < 2:
-        return float("nan"), float("nan")
-    A = np.array([[r["downhill_e"], r["downhill_n"]] for r in use])
-    y = np.array([r[key] for r in use])
-    d = np.linalg.lstsq(A, y, rcond=None)[0]
-    return float(d[0]), float(d[1])
-
-
 def height_models(survey: sv.Survey, grid: sv.Surface) -> dict[str, float]:
     c = survey.columns
     te, tn = np.cos(c["heading_rad"]), np.sin(c["heading_rad"])

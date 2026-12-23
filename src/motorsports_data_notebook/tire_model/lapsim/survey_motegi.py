@@ -2,33 +2,18 @@
 
 from __future__ import annotations
 
-import argparse
 from pathlib import Path
 
 import numpy as np
 
-from ...tire_etl.paths import repo_root
 from . import survey as sv
 from . import survey_kerbs
 from . import survey_line
 from . import survey_okayama as so
 from . import survey_sodegaura as ss
-from .dem import GsiDem
 from .survey_sodegaura import ATTRIBUTION as ATTRIBUTION
 from .survey_sodegaura import PLANE as PLANE
 from .survey_sodegaura import ortho_mosaic as ortho_mosaic
-
-
-class GsiSurface:
-    """Bilinear DEM5A in plane IX. DEM1A has only tiny patches at this site."""
-
-    def __init__(self, root: Path, *, fetch: bool = True) -> None:
-        self.tiles = GsiDem(root / "gsi", fetch=fetch)
-
-    def sample(self, east: np.ndarray, north: np.ndarray) -> np.ndarray:
-        lat, lon = sv.jpc_to_latlon(east, north, PLANE)
-        return self.tiles._sample("dem5a", 15, lat.ravel(), lon.ravel()).reshape(lat.shape)
-
 
 # Metres along the initial photo fit. The oval passes over the road twice.
 OVAL = ((1740, 1837), (4118, 4186))
@@ -185,7 +170,7 @@ def build_survey(root: Path, seed: Path, *, fetch: bool = True) -> tuple[sv.Surv
         (-1550, -792),
     ):
         ss._straight_edges(walk, start, stop)
-    dem = GsiSurface(root, fetch=fetch)
+    dem = ss.Dem5aSurface(root, fetch=fetch, strict=False)
     result = sv.derive_table(dem, walk, ge, gn, plane=PLANE, detect_openings=False)
     pit_approach_left = _pit_approach_left(photo, result)
     _road_profiles(result.columns)
@@ -194,61 +179,26 @@ def build_survey(root: Path, seed: Path, *, fetch: bool = True) -> tuple[sv.Surv
         for key in ("z_m", "bank_rad", "z_section_m", "cross_slope")
     ):
         raise ValueError("The GSI DEM5A coverage is incomplete along the circuit")
-    cols = result.columns
-    weak_s, _ = sv.project_closed(cols["x_m"], cols["y_m"], walk.east, walk.north)
-    order = np.argsort(weak_s)
-    for side in ("left", "right"):
-        weak = ~np.isfinite(getattr(walk, f"{side}_raw"))
-        weak_on_line = (
-            np.interp(cols["s_m"], weak_s[order], weak[order].astype(float), period=result.length_m)
-            >= 0.5
-        )
-        if side == "left":
-            weak_on_line[pit_approach_left] = True
-        cols[f"{side}_edge_weak"] = (weak_on_line | cols[f"{side}_bridged"].astype(bool)).astype(
-            int
-        )
+    ss.flag_weak_edges(result, walk, sort=True)
+    result.columns["left_edge_weak"][pit_approach_left] = 1
     survey_kerbs.read_kerbs(result, photo, "motegi")
     return result, photo
 
 
 def write_table(survey: sv.Survey, path: Path) -> Path:
-    columns = dict(so.TABLE_COLUMNS)
-    columns.update(
-        {
-            "x_m": ("reference line, easting, JGD2011 plane rectangular IX (EPSG:6677), m", 6),
-            "y_m": ("reference line, northing, EPSG:6677, m", 6),
-            "height_interpolated": ("1 where height and bank bridge the oval underpasses", 0),
-            "z_m": (
-                "road height on the reference line in GSI DEM5A, piecewise parabolic fit, m",
-                5,
-            ),
-            "z_section_m": ("intercept of a plane fitted to each GSI DEM5A cross-section, m", 5),
-            "cross_rms_m": ("rms residual of DEM5A samples about that plane, m", 4),
-            "left_line_m": ("empty: painted widths are unresolved in the photo", 3),
-            "left_uncertain_m": ("empty: no numerical uncertainty assigned; see left_edge_weak", 2),
-            "right_uncertain_m": (
-                "empty: no numerical uncertainty assigned; see right_edge_weak",
-                2,
-            ),
-            "left_edge_weak": (
-                "1 where photo evidence is weak, interpolated or locally fitted",
-                0,
-            ),
-            "right_edge_weak": (
-                "1 where photo evidence is weak, interpolated or locally fitted",
-                0,
-            ),
-        }
-    )
+    columns = {
+        **so.TABLE_COLUMNS,
+        "x_m": ("reference line, easting, JGD2011 plane rectangular IX (EPSG:6677), m", 6),
+        "y_m": ("reference line, northing, EPSG:6677, m", 6),
+        "height_interpolated": ("1 where height and bank bridge the oval underpasses", 0),
+        "z_m": ("road height on the reference line in GSI DEM5A, piecewise parabolic fit, m", 5),
+        "z_section_m": ("intercept of a plane fitted to each GSI DEM5A cross-section, m", 5),
+        "cross_rms_m": ("rms residual of DEM5A samples about that plane, m", 4),
+        **ss.PHOTO_COLUMNS,
+    }
     header = [
         "Mobility Resort Motegi, full road course.",
-        *sv.table_conventions(
-            survey,
-            precision="Positions use a 0.5 m raster of the May to July 2022 GSI seamless photo at zoom 18. "
-            "Heights use GSI DEM5A (5 m source grid). Numerical precision supports "
-            "interpolation and differentiation. Absolute accuracy has not been independently measured.",
-        ),
+        *sv.table_conventions(survey, precision=ss.precision_line("May to July 2022", "DEM5A", 5)),
         "Edges follow image contrast at the course marking, kerb or asphalt-verge transition. "
         "The photo fit penalizes changes of curvature and changes in width taper. "
         "Seven straights are fitted through visible sections. At turns 3–4 the fit uses the inner stripe beside the runoff. Both oval crossings, "
@@ -266,25 +216,14 @@ def write_table(survey: sv.Survey, path: Path) -> Path:
 
 
 def main() -> None:
-    repo = repo_root()
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cache", type=Path, default=repo / "workspace/lapsim/motegi")
-    parser.add_argument("--out", type=Path, default=repo / "data/lapsim/survey/motegi_full.csv")
-    parser.add_argument("--offline", action="store_true")
-    parser.add_argument("--overview", type=Path)
-    args = parser.parse_args()
-    survey, photo = build_survey(
-        args.cache, repo / "data/lapsim/tracks/motegi_full.json", fetch=not args.offline
+    ss.build_command(
+        __doc__,
+        build_survey,
+        write_table,
+        "motegi",
+        "motegi_full",
+        "Mobility Resort Motegi — GSI seamless aerial imagery, May to July 2022",
     )
-    print(write_table(survey, args.out))
-    if args.overview:
-        sv.draw_overview(
-            survey,
-            photo,
-            args.overview,
-            title="Mobility Resort Motegi — GSI seamless aerial imagery, May to July 2022",
-            axes=("easting, EPSG:6677 (m)", "northing (m)"),
-        )
 
 
 if __name__ == "__main__":
