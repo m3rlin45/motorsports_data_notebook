@@ -9,6 +9,7 @@ import numpy as np
 
 from . import survey as sv
 from . import survey_okayama as so
+from .survey_path import SurveyTrack
 
 HEADER = (
     "The table follows the main racing loop through the junctions. It omits pit lane, "
@@ -272,3 +273,150 @@ def read_kerbs(survey: sv.Survey, photo: sv.Ortho, track: Track) -> None:
             widths = _widths(np.nan_to_num(rgb[..., 1]), ss, track, side)
         c[f"{side}_kerb_m"] = edge + widths[np.rint(s / STEP_M).astype(int)]
     sv.limit_columns(survey)
+
+
+@dataclass(frozen=True)
+class BrightBandFit:
+    """Half-height transitions of a bright band, in metres out from the asphalt edge."""
+
+    inner_m: float
+    width_m: float
+    table_width_m: float
+    blur_m: float
+    rms_grey: float
+    contrast_grey: float
+    converged: bool
+    at_bound: bool
+
+    @property
+    def outer_m(self) -> float:
+        return self.inner_m + self.width_m
+
+    @property
+    def values(self) -> tuple[float, ...]:
+        return (
+            self.inner_m,
+            self.outer_m,
+            self.width_m,
+            self.table_width_m,
+            self.blur_m,
+            self.rms_grey,
+        )
+
+
+def bright_band_points(
+    track: SurveyTrack,
+    side: str,
+    start: float,
+    stop: float,
+    guess: float,
+    *,
+    station_indices: bool = False,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Sample a section along the edge between start and stop (exclusive).
+
+    The station axis is in metres on the reference line. The historical SUGO
+    batch used row indices instead, which can be selected for reproduction.
+    Offsets run outward on either side, so negative offsets lie in the road.
+    """
+    axis = np.arange(len(track.s)) if station_indices else track.s
+    end = float(len(axis)) if station_indices and track.closed else track.length_m
+    if station_indices and not track.closed:
+        end = float(axis[-1])
+    if side not in ("left", "right"):
+        raise ValueError("Side must be left or right")
+    if not np.isfinite([start, stop, guess]).all() or not (axis[0] <= start < stop <= end):
+        raise ValueError(
+            f"Section must be within [{axis[0]:g}, {end:g}] with finite bounds and guess"
+        )
+    if guess < 0.25:
+        raise ValueError("Starting width guess must be at least 0.25 m")
+    stations = np.arange(start, stop, 0.10)
+    offsets = np.arange(-0.9, guess + 1, 0.05)
+    t = track.columns
+    edge = t[f"{side}_x_m"] + 1j * t[f"{side}_y_m"]
+    heading = t["heading_rad"]
+    if track.closed:
+        # Include the closing interval and continue the unwrapped heading.
+        close_heading = heading[0] + 2 * np.pi * np.rint((heading[-1] - heading[0]) / (2 * np.pi))
+        axis = np.r_[axis, end]
+        edge = np.r_[edge, edge[0]]
+        heading = np.r_[heading, close_heading]
+    centre = np.interp(stations, axis, edge.real) + 1j * np.interp(stations, axis, edge.imag)
+    outward = (1j if side == "left" else -1j) * np.exp(1j * np.interp(stations, axis, heading))
+    return offsets, centre[None, :] + offsets[:, None] * outward[None, :]
+
+
+def fit_bright_band_section(
+    track: SurveyTrack,
+    photo: sv.Ortho,
+    side: str,
+    start: float,
+    stop: float,
+    guess: float,
+    *,
+    station_indices: bool = False,
+) -> BrightBandFit:
+    """Fit the inner and outer transitions together on the section's brightest blocks.
+
+    Subpixel interpolation and sampling do not increase the imagery's resolution.
+    The caller should inspect contrast, residuals and any parameters at their bounds.
+    """
+    from scipy.ndimage import map_coordinates
+    from scipy.optimize import least_squares
+    from scipy.special import erf
+
+    d, xy = bright_band_points(track, side, start, stop, guess, station_indices=station_indices)
+    pixel = [
+        (photo.north1 - xy.imag) / photo.cell - 0.5,
+        (xy.real - photo.east0) / photo.cell - 0.5,
+    ]
+    h, w = photo.rgb.shape[:2]
+    if any(p.min() < 0 or p.max() > n - 1 for p, n in zip(pixel, (h, w), strict=True)):
+        raise ValueError("The selected section extends outside the orthophoto")
+    rgb = np.stack(
+        [map_coordinates(c, pixel, order=1) for c in photo.rgb.transpose(2, 0, 1)], axis=-1
+    )
+    # The 90th percentile emphasizes the white blocks of each band.
+    grey = np.percentile(rgb.mean(axis=-1), 90, axis=1)
+
+    def residual(q: np.ndarray) -> np.ndarray:
+        inner, width, blur, road, white, verge = q
+        predicted = (
+            road
+            + (white - road) * (0.5 + 0.5 * erf((d - inner) / blur))
+            + (verge - white) * (0.5 + 0.5 * erf((d - inner - width) / blur))
+            - grey
+        )
+        return np.asarray(predicted)
+
+    lower = [-0.9, 0.25, 0.04, 60, 130, 60]
+    upper = [0.9, guess + 1, 0.7, 220, 280, 240]
+    fit = least_squares(
+        residual,
+        np.clip([0.0, guess, 0.2, grey[0], grey.max(), grey[-1]], lower, upper),
+        bounds=(lower, upper),
+        loss="soft_l1",
+        f_scale=3,
+    )
+    inner, width, blur, road, white, verge = fit.x
+    t = track.columns
+    axis = np.arange(len(track.s)) if station_indices else track.s
+    rows = (axis >= start) & (axis < stop)
+    kerb = t.get(f"{side}_kerb_m")
+    edge = t.get(f"{side}_m")
+    table_width = (
+        float(np.median(kerb[rows] - edge[rows]))
+        if kerb is not None and edge is not None and rows.any()
+        else float("nan")
+    )
+    return BrightBandFit(
+        float(inner),
+        float(width),
+        table_width,
+        float(blur),
+        float(np.sqrt(np.mean(fit.fun**2))),
+        float(min(white - road, white - verge)),
+        bool(fit.success),
+        bool(np.any(fit.active_mask)),
+    )

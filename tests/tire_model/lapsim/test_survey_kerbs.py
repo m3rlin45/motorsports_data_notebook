@@ -101,3 +101,71 @@ def test_kerbs_set_limits_but_leave_unknown_paint_and_heights(name, counts, clea
         assert (c[f"{side}_limit_assumed"] == 1).all()
         for suffix in ("line_m", "kerb_kind", "kerb_top_m", "kerb_mid_m", "kerb_beyond_m"):
             assert np.isnan(c[f"{side}_{suffix}"]).all()
+
+
+def test_bright_band_width_uses_station_metres_and_outward_offsets():
+    from motorsports_data_notebook.tire_model.lapsim.survey import Ortho
+    from motorsports_data_notebook.tire_model.lapsim.survey_kerbs import (
+        bright_band_points,
+        fit_bright_band_section,
+    )
+    from motorsports_data_notebook.tire_model.lapsim.survey_path import SurveyTrack
+    from scipy.special import erf
+
+    # A straight with two-metre station spacing, so station 4 is row 2.
+    stations = np.arange(0, 22, 2, dtype=float)
+    zeros = np.zeros_like(stations)
+    columns = {
+        "s_m": stations,
+        "x_m": stations,
+        "y_m": zeros,
+        "heading_rad": zeros,
+        "kappa_1_per_m": zeros,
+        "z_m": zeros,
+        "grade": zeros,
+        "kappa_v_1_per_m": zeros,
+        "bank_rad": zeros,
+        "twist_rad_per_m": zeros,
+        "left_m": np.full_like(stations, 2),
+        "right_m": np.full_like(stations, 2),
+        "left_x_m": stations,
+        "right_x_m": stations,
+        "left_y_m": np.full_like(stations, 2),
+        "right_y_m": np.full_like(stations, -2),
+        "left_kerb_m": np.full_like(stations, 3.2),
+    }
+    track = SurveyTrack.from_columns(columns, closed=False)
+    cell = 0.1
+    h, w = 160, 240
+    east = -2 + (np.arange(w) + 0.5) * cell
+    north = 8 - (np.arange(h) + 0.5) * cell
+    grey = np.full((h, w), 100.0)
+    for sign, width in ((1, 1.2), (-1, 0.8)):
+        d = sign * north - 2
+        band = (
+            100
+            + 125 * (0.5 + 0.5 * erf((d - 0.15) / 0.2))
+            - 145 * (0.5 + 0.5 * erf((d - 0.15 - width) / 0.2))
+        )
+        across = sign * north > 0
+        along = (east >= 3.5) & (east <= 9.5)
+        grey[np.ix_(across, along)] = band[across, None]
+    photo = Ortho(np.repeat(grey.astype(np.uint8)[..., None], 3, axis=2), -2, 8, cell)
+
+    for side, sign, expected in (("left", 1, 1.2), ("right", -1, 0.8)):
+        offsets, xy = bright_band_points(track, side, 4, 9, 1.1)
+        assert xy[0, 0].real == pytest.approx(4)
+        assert xy[0, 0].imag == pytest.approx(sign * (2 + offsets[0]))
+        fit = fit_bright_band_section(track, photo, side, 4, 9, 1.1)
+        assert fit.converged and fit.rms_grey < 3
+        assert fit.inner_m == pytest.approx(0.15, abs=0.06)
+        assert fit.width_m == pytest.approx(expected, abs=0.07)
+        if side == "left":
+            assert fit.table_width_m == pytest.approx(1.2)
+        else:
+            assert np.isnan(fit.table_width_m)
+
+    with pytest.raises(ValueError, match="Section must be within"):
+        bright_band_points(track, "left", 19, 21, 1.1)
+    with pytest.raises(ValueError, match="outside the orthophoto"):
+        fit_bright_band_section(track, Ortho(photo.rgb, 100, 8, cell), "left", 4, 9, 1.1)
