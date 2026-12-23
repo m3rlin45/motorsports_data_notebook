@@ -134,6 +134,15 @@ IMAGERY = {
         gsi_photo=True,
         depth_scene=True,
     ),
+    "autopolis": Imagery(
+        photo="GSI May 2021 aerial imagery",
+        ground="2016 LiDAR (0.5 m grid)",
+        intensity=False,
+        fill_photo="uv run python scripts/survey_flythrough.py autopolis --fetch-photo",
+        fill_ground="just tire-lapsim survey-map-3d autopolis --terrain",
+        gsi_photo=True,
+        depth_scene=True,
+    ),
 }
 
 W, H = 1920, 1080
@@ -459,9 +468,16 @@ def load_photo(
             )
 
             plane = smap.circuit(layout).plane
-            east, north, _, _ = seed_line(
-                REPO / "data/lapsim/tracks" / f"{layout}.json", plane=plane
-            )
+            if layout == "autopolis":
+                from motorsports_data_notebook.tire_model.lapsim.survey_autopolis import (
+                    seed_line as autopolis_seed_line,
+                )
+
+                east, north, _, _ = autopolis_seed_line()
+            else:
+                east, north, _, _ = seed_line(
+                    REPO / "data/lapsim/tracks" / f"{layout}.json", plane=plane
+                )
             try:
                 o = ortho_mosaic(
                     root, east, north, fetch=fetch, margin_m=GSI_PHOTO_MARGIN_M, plane=plane
@@ -713,11 +729,13 @@ def build_scene(t, p, sf_s: float, approximate_gate: bool = False):
         cols.append(col)
         return q, col
 
-    blend = column(t, "right_blend_m")
-    has_b = np.isfinite(blend)
-    split = np.where(has_b, -blend, -rm)
-    strip(t, split, lm, C_ASPHALT)
-    strip(t, -rm, split, C_MERGE, mask=has_b)
+    left_blend, right_blend = column(t, "left_blend_m"), column(t, "right_blend_m")
+    has_left, has_right = np.isfinite(left_blend), np.isfinite(right_blend)
+    split_left = np.where(has_left, left_blend, lm)
+    split_right = np.where(has_right, -right_blend, -rm)
+    strip(t, split_right, split_left, C_ASPHALT)
+    strip(t, -rm, split_right, C_MERGE, mask=has_right)
+    strip(t, split_left, lm, C_MERGE, mask=has_left)
     for side, sg, edge in (("left", 1, lm), ("right", -1, rm)):
         paint = np.nan_to_num(column(t, f"{side}_paint_m"))
         po = edge + paint
@@ -963,11 +981,13 @@ def setup(layout: str, rebuild: bool = False, rasters: bool = True) -> None:
             "\nThe figure-eight decks use fitted GPS elevations on the raised spans and "
             f"interpolated bank. Ground heights use DEM5A. {limits} The B2 timing gate is approximate."
         )
-    elif any_set(t, "height_interpolated"):
+    elif layout == "motegi_full" and any_set(t, "height_interpolated"):
         S.closing += (
             "\nHeight and bank at the two oval underpasses are fitted from the adjoining road. "
             "The 3D map follows the road course and pit lane. The aerial imagery shows the oval."
         )
+    elif any_set(t, "height_interpolated"):
+        S.closing += "\nFlagged heights and bank are fitted from the adjoining road."
     S.f_credit = text_font(15, c.credit_3d, "credit (credit_3d)")
     S.f_card = text_font(20, S.closing, "attribution")
     S.f_card_title = text_font(30, S.closing, "attribution")
@@ -992,7 +1012,7 @@ def static_layer():
         right, sub = "LiDAR intensity 0.5 m", "same window"
     else:
         right = f"Shaded relief, {im.ground}"
-        sub = "same window; light from NW; black = no height (water)"
+        sub = "same window · light from NW · black = missing height"
     d.text(
         (PANELS[0][0] + 6, 2),
         f"{im.photo} {S.ocell:g} m, heading up (travel ↑, left on the left)",
@@ -1020,7 +1040,9 @@ def static_layer():
         q = S.track.at(float(s0))
         mx, my = mm_xy(q[0], q[1])
         d.ellipse((mx - 2, my - 2, mx + 2, my + 2), fill=(150, 150, 150))
-        gate = "B2 gate" if S.approximate_gate else "S/F"
+        gate = "B2 gate" if S.circuit.sf_label.startswith("B2") else "S/F"
+        if S.layout == "autopolis":
+            gate = "Finish"
         d.text((mx + 4, my - 7), f"{s0}" if s0 else gate, font=font(11), fill=(150, 150, 150))
     legend(d)
     return img
@@ -1106,8 +1128,10 @@ def legend_notes() -> list[str]:
     )
     if S.lower_crossing is not None:
         note += " Raised road heights: GPS fit; bank interpolated."
-    elif any_set(S.t, "height_interpolated"):
+    elif S.layout == "motegi_full" and any_set(S.t, "height_interpolated"):
         note += " Underpass heights and bank fitted from adjoining road."
+    elif any_set(S.t, "height_interpolated"):
+        note += " Flagged heights and bank fitted from adjoining road."
     if S.traits.photo_kerbs and not S.show_paint_surface:
         note += (
             " Kerbs follow the road plane. Heights are unknown and band spacing is illustrative."
@@ -1421,7 +1445,9 @@ def flags_of(c, k: int, is_pit: bool) -> list[tuple[str, bool]]:
     if is_pit:
         cand = [
             ("JOIN (edge = track's)", "left_join"),
+            ("JOIN (edge = track's)", "right_join"),
             ("PIT WALL left", "left_wall"),
+            ("PIT WALL right", "right_wall"),
             ("WORKING LANE", "working_lane"),
             ("COVERED", "covered"),
             ("L BRIDGED", "left_bridged"),
@@ -1435,7 +1461,14 @@ def flags_of(c, k: int, is_pit: bool) -> list[tuple[str, bool]]:
     out = []
     for lab, n in (
         ("RAISED (GPS fit)", "raised"),
-        ("UNDERPASS (height fit)", "height_interpolated"),
+        (
+            (
+                "UNDERPASS (height fit)"
+                if getattr(S, "layout", None) == "motegi_full"
+                else "HEIGHT FIT (interpolated)"
+            ),
+            "height_interpolated",
+        ),
         ("L BRIDGED", "left_bridged"),
         ("R BRIDGED", "right_bridged"),
         ("L WEAK/FITTED", "left_edge_weak"),
@@ -1477,6 +1510,8 @@ def hud(img, route, s, is_pit):
     slope_label = (
         "est." if estimated else ("raw DEM" if underpass else ("DEM" if S.depth_scene else "meas."))
     )
+    if S.layout == "autopolis":
+        slope_label = "raw LiDAR" if underpass else "LiDAR"
     rad = (
         f"R {1 / abs(kap):6.0f} m {'right' if kap > 0 else 'left '}"
         if abs(kap) > 1e-4

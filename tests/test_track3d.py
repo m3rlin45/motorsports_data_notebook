@@ -212,6 +212,17 @@ def _on_ring(track, r, track_s):
     return track.to_xy(*ring_xy_to_latlon(np.asarray(r, float), np.asarray(track_s, float)))
 
 
+def test_right_join_side_is_preserved_at_station_transitions():
+    pit = ring_pit()
+    pit["right_join"] = pit.pop("left_join")
+    joins = sm.pit_joins(pit)
+    assert [join["side"] for join in joins] == ["right", "right"]
+    assert [join["name"] for join in joins] == ["entry", "exit"]
+    keep, _, _ = sm3.select_pit_stations(pit)
+    transitions = np.flatnonzero(np.diff(pit["right_join"]))
+    assert set(np.r_[transitions, transitions + 1]) <= set(keep)
+
+
 class TestPitLane:
     def test_stations_and_parse(self, pit_ring):
         track, pit, doc = pit_ring
@@ -383,6 +394,7 @@ class TestPackaged:
     def test_attribution(self, fuji):
         assert "CC BY 4.0" in fuji.credit and "Shizuoka" in fuji.attribution
         assert t3.available_tracks3d() == [
+            "autopolis",
             "fuji_gp",
             "motegi_full",
             "okayama_gp",
@@ -847,8 +859,42 @@ def test_tsukuba_maps_follow_the_car_course_and_pit_lane(tmp_path):
     np.testing.assert_allclose(mapped.z, table["z_m"], atol=0.07)
 
 
+def test_autopolis_maps_and_left_side_pit(tmp_path):
+    layout = "autopolis"
+    path = TABLE.with_name(f"{layout}.csv")
+    outline_file, road_file = tmp_path / "outline.json", tmp_path / "road.json"
+    assert sm.run_survey_map(path, outline_file, layout=layout).passed
+    assert sm3.run_survey_map3d(path, road_file, layout=layout).passed
+    assert outline_file.read_bytes() == sm.default_asset_path(layout).read_bytes()
+    assert road_file.read_bytes() == sm3.default_asset_path(layout).read_bytes()
+
+    table = sv.read_table(path)
+    outline = to.find_outline(table["lat"], table["lon"])
+    track = t3.load_track3d(layout)
+    assert outline is not None and outline.layout_id == track.layout_id == layout
+    assert outline.pit is not None and track.pit is not None
+    assert [join["side"] for join in track.pit.joins] == ["right", "right"]
+    assert outline.pit.joins == track.pit.joins
+    assert "国土地理院" in outline.credit and "林野庁" in track.credit
+    assert "PDL1.0" in track.attribution
+    _check_mesh(track.ribbon())
+    _check_mesh(track.pit.ribbon())
+    mapped = track.map_lap(table["lat"], table["lon"])
+    assert mapped.on_asphalt.all()
+    np.testing.assert_allclose(mapped.z, table["z_m"], atol=0.07)
+
+    terrain = t3.load_terrain(layout)
+    assert terrain is not None and "林野庁" in terrain.credit
+    _check_mesh(terrain.mesh)
+    pit_ground = track.pit.project(terrain.x, terrain.y)
+    pit_inside = pit_ground.inside & (
+        np.minimum(pit_ground.to_left_edge, pit_ground.to_right_edge) > 0.3
+    )
+    assert (terrain.z[pit_inside] <= pit_ground.z[pit_inside] + 0.02).all()
+
+
 @pytest.mark.parametrize(
-    "layout", [c.layout_id for c in (sm.SUZUKA, sm.MOTEGI, sm.TSUKUBA, sm.SODEGAURA)]
+    "layout", [c.layout_id for c in (sm.SUZUKA, sm.MOTEGI, sm.TSUKUBA, sm.SODEGAURA, sm.AUTOPOLIS)]
 )
 def test_gsi_track_kerbs_match_the_survey_table(layout):
     circuit = sm.circuit(layout)

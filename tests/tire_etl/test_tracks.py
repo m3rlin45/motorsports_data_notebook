@@ -33,6 +33,7 @@ def test_get_track_returns_info() -> None:
 
 def test_known_canonicals_covers_expected() -> None:
     assert set(known_canonicals()) == {
+        "autopolis",
         "tsukuba_2000",
         "sodegaura",
         "fuji",
@@ -48,6 +49,12 @@ def test_okayama_aliases() -> None:
     for raw in ("Okayama", "Okayama International Circuit", "TI Circuit Aida", "OKAYAMA_GP"):
         assert normalize_track_name(raw) == "okayama"
     assert get_track("okayama").timezone == "Asia/Tokyo"
+
+
+def test_autopolis_aliases() -> None:
+    for raw in ("Autopolis", "AUTOPOLIS CIRCUIT", "Autopolis International Racing Course"):
+        assert normalize_track_name(raw) == "autopolis"
+    assert get_track("autopolis").timezone == "Asia/Tokyo"
 
 
 def test_suzuka_and_layout_aliases() -> None:
