@@ -53,7 +53,11 @@ case "$1 $2 $3" in
       echo "ERROR: (gcloud.secrets.versions.list) NOT_FOUND: Secret [resend-api-key] not found." >&2
       exit 1
     fi
-    cat "$VERSIONS"
+    if [[ -n "${LOWERCASE:-}" ]]; then
+      tr '[:upper:]' '[:lower:]' < "$VERSIONS"
+    else
+      cat "$VERSIONS"
+    fi
     ;;
   "secrets versions add")
     cat > "$ADDED"
@@ -127,6 +131,10 @@ expect "staging: the key is in no call's arguments" not called "$KEY"
 expect "staging: never prints the key" never_said "$KEY"
 expect "staging: never prints the key's last part" never_said "${KEY:3}"
 expect "staging: keeps the key in no file" kept_nowhere
+
+fresh
+LOWERCASE=yes expect "states listed in lowercase: runs" run "$KEY" staging
+expect "states listed in lowercase: disables the two enabled before" test "$(enabled)" = "4 "
 
 fresh
 expect "a key given with no line end: runs" run "$KEY" staging
