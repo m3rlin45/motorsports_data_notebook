@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sportsland SUGO · Aerial survey inspection</title>
+<style>
+* { box-sizing:border-box }
+body { margin:0; background:#eff3f6; color:#213446; font-family:Arial,sans-serif }
+main { max-width:1720px; margin:auto; padding:clamp(12px,2vw,24px) }
+h1 { font-size:clamp(23px,3vw,32px); margin:0 0 7px }
+p { margin:6px 0; line-height:1.45 }
+.controls { display:flex; align-items:center; gap:8px 18px; flex-wrap:wrap; padding:8px 0 }
+.layers,.zoom,.sections { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+.layers { gap:14px }
+label { display:inline-flex; align-items:center; gap:6px; font-size:14px; cursor:pointer }
+.key { display:inline-block; width:21px; height:3px; border-radius:2px }
+button,select { font:inherit; font-size:13px; color:#213446; background:#fff; border:1px solid #a9b9c5; border-radius:5px; padding:8px 11px }
+button { cursor:pointer }
+button:hover { background:#dce9ed }
+button:focus-visible, select:focus-visible { outline:2px solid #1679a2; outline-offset:2px }
+.zoom button { min-width:36px; font-size:15px; font-weight:600 }
+.regions-label { font-size:13px; font-weight:600 }
+.viewer { position:relative; background:#172228; border:1px solid #adbcca; border-radius:7px; overflow:hidden; touch-action:none; margin-top:10px }
+canvas { display:block; width:100%; height:clamp(420px,64vh,1000px); cursor:grab; touch-action:none }
+canvas:active { cursor:grabbing }
+.indicator,.photo-label { position:absolute; color:white; background:#182d3bee; font-size:12px; padding:8px 10px; border-radius:4px; pointer-events:none }
+.indicator { bottom:12px; left:12px }
+.photo-label { top:12px; left:12px }
+#other-label { left:auto; right:12px }
+#scale-rule { margin-top:6px; height:6px; border:solid white; border-width:0 2px 2px; display:block }
+#zoom-info { font-size:13px; font-variant-numeric:tabular-nums; color:#41576a; min-width:100px }
+footer { font-size:12px; line-height:1.5; padding-top:12px; color:#43586a }
+footer a { color:#245d89 }
+</style>
+</head>
+<body><main>
+<h1>Sportsland SUGO · Aerial survey inspection</h1>
+<p>Inspect the survey over the original and registered 2023 Miyagi 20 cm orthophoto and the July 2022 GSI reference. Drag to pan, scroll or pinch to zoom, or jump to a section.</p>
+<div class="controls" aria-label="Imagery comparison">
+  <label>Photo
+    <select id="photo">
+      <option value="aligned">Miyagi 2023 · aligned</option>
+      <option value="raw">Miyagi 2023 · original</option>
+      <option value="gsi">GSI July 2022</option>
+    </select>
+  </label>
+  <label>Compare with
+    <select id="compare">
+      <option value="">Off</option>
+      <option value="aligned">Miyagi 2023 · aligned</option>
+      <option value="raw">Miyagi 2023 · original</option>
+      <option value="gsi">GSI July 2022</option>
+    </select>
+  </label>
+  <label>Split position <input id="wipe" type="range" min="0" max="100" value="50" disabled></label>
+</div>
+<div class="controls">
+  <div class="layers" aria-label="Survey overlay layers">
+    <label><input id="road" type="checkbox" checked><span class="key" style="background:#00d9f3"></span>Road edges</label>
+    <label><input id="kerbs" type="checkbox" checked><span class="key" style="background:#ffcf32"></span>Kerb outlines</label>
+    <label><input id="pit" type="checkbox" checked><span class="key" style="background:#ed79e5"></span>Pit lane edges</label>
+  </div>
+  <div class="zoom" aria-label="Zoom controls">
+    <button id="zoom-out" aria-label="Zoom out">−</button><button id="zoom-in" aria-label="Zoom in">+</button>
+    <button id="reset">Fit circuit</button><span id="zoom-info" aria-live="polite"></span>
+  </div>
+</div>
+<div class="sections" id="sections"><span class="regions-label">Jump to</span></div>
+<div class="viewer">
+  <canvas id="map" aria-label="Interactive aerial photos with road edges and kerb outlines" tabindex="0"></canvas>
+  <div class="photo-label" id="photo-label">Loading imagery…</div>
+  <div class="photo-label" id="other-label" hidden></div>
+  <div class="indicator"><div id="scale-label">North up</div><span id="scale-rule"></span></div>
+</div>
+<footer>
+<p><strong>Miyagi imagery</strong> · Miyagi Prefecture, 2023 orthophoto dataset (20 cm source pixels), <a href="https://miyagi.dataeye.jp/resources/1522">dataset</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Original georeferencing and imagery registered to the GSI reference, cropped in EPSG:6678.</p>
+<p><strong>Course survey and GSI imagery</strong> · Geospatial Information Authority of Japan, July 2022 seamless aerial imagery and DEM1A, <a href="https://maps.gsi.go.jp/development/ichiran.html">GSI tiles</a>. GSI imagery projected onto a 0.5 m grid. Course and pit lane geometry are in the GSI frame, with selected kerb widths from the Miyagi dataset. 出典：国土地理院ウェブサイト、地理院タイルを加工して作成.</p>
+</footer>
+<script>
+const data = __SURVEY_DATA__;
+const byId = id => document.getElementById(id);
+const canvas = byId('map');
+const ctx = canvas.getContext('2d');
+const photoSelect = byId('photo');
+const compareSelect = byId('compare');
+const wipe = byId('wipe');
+const photos = Object.fromEntries(Object.keys(data.photos).map(key => [key, new Image()]));
+const names = {
+  aligned: 'Miyagi 2023 · aligned',
+  raw: 'Miyagi 2023 · original',
+  gsi: 'GSI July 2022'
+};
+const layers = Object.fromEntries(['road', 'kerbs', 'pit'].map(key => [key, byId(key)]));
+let scale = 1;
+let center = [data.width / 2, data.height / 2];
+let w = 0, h = 0, dpr = 1, ready = false, frame = 0;
+let currentRegion = null;
+const fitScale = () => Math.min(w / data.width, h / data.height);
+
+function fit(bounds = [0, 0, data.width, data.height]) {
+  center = [bounds[0] + bounds[2] / 2, bounds[1] + bounds[3] / 2];
+  scale = Math.min(w / bounds[2], h / bounds[3]) * .98;
+  schedule();
+}
+
+function path(polys, close) {
+  const result = new Path2D();
+  for (const polygon of polys) {
+    result.moveTo(...polygon[0]);
+    for (const point of polygon.slice(1)) result.lineTo(...point);
+    if (close) result.closePath();
+  }
+  return result;
+}
+const paths = { road: path(data.road, true), kerbs: path(data.kerbs, true), pit: path(data.pit, false) };
+
+function transformWorld() {
+  ctx.translate(w / 2, h / 2);
+  ctx.scale(scale, scale);
+  ctx.translate(-center[0], -center[1]);
+}
+
+function drawPhoto(key, left, right) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(left, 0, right - left, h);
+  ctx.clip();
+  transformWorld();
+  const rect = data.photos[key].rect;
+  ctx.imageSmoothingEnabled = scale * rect[2] / photos[key].naturalWidth < 1;
+  ctx.drawImage(photos[key], ...rect);
+  ctx.restore();
+}
+
+function draw() {
+  frame = 0;
+  if (!ready) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#172228';
+  ctx.fillRect(0, 0, w, h);
+  const base = photoSelect.value;
+  const other = compareSelect.value;
+  const split = other ? w * Number(wipe.value) / 100 : w;
+  drawPhoto(base, 0, split);
+  if (other) drawPhoto(other, split, w);
+  if (other && split > 0 && split < w) {
+    ctx.fillStyle = 'white';
+    ctx.fillRect(split - .75, 0, 1.5, h);
+  }
+  byId('photo-label').textContent = names[base];
+  byId('photo-label').hidden = split === 0;
+  byId('other-label').textContent = names[other] || '';
+  byId('other-label').hidden = !other || split === w;
+
+  ctx.save();
+  transformWorld();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  const colors = { road: '#00f1ff', kerbs: '#ffe45b', pit: '#ff85e7' };
+  if (layers.kerbs.checked) {
+    ctx.fillStyle = 'rgba(255,228,91,.11)';
+    ctx.fill(paths.kerbs);
+  }
+  for (const key of ['pit', 'kerbs', 'road']) {
+    if (!layers[key].checked) continue;
+    ctx.strokeStyle = 'rgba(15,27,34,.68)';
+    ctx.lineWidth = 3.25 / scale;
+    ctx.stroke(paths[key]);
+    ctx.strokeStyle = colors[key];
+    ctx.lineWidth = 1.45 / scale;
+    ctx.stroke(paths[key]);
+  }
+  ctx.restore();
+
+  const mPerPx = data.cell / scale;
+  byId('zoom-info').textContent = mPerPx.toFixed(2) + ' m / screen px';
+  const meters = [.5, 1, 2, 5, 10, 20, 50, 100, 200, 500].find(x => x / mPerPx >= 75) || 500;
+  byId('scale-rule').style.width = (meters / mPerPx) + 'px';
+  byId('scale-label').textContent = meters + ' m · North up';
+}
+
+function schedule() {
+  if (!frame) frame = requestAnimationFrame(draw);
+}
+
+function resize() {
+  const wasSized = w > 0;
+  const rect = canvas.getBoundingClientRect();
+  w = rect.width;
+  h = rect.height;
+  dpr = Math.min(devicePixelRatio || 1, 2);
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  if (!wasSized || currentRegion) fit(currentRegion ? data.regions[currentRegion] : undefined);
+  else schedule();
+}
+new ResizeObserver(resize).observe(canvas);
+
+function zoomAt(factor, sx, sy) {
+  const old = scale;
+  const next = Math.min(5, Math.max(fitScale() * .6, scale * factor));
+  center[0] += (sx - w / 2) * (1 / old - 1 / next);
+  center[1] += (sy - h / 2) * (1 / old - 1 / next);
+  scale = next;
+  currentRegion = null;
+  schedule();
+}
+
+function screenPos(e) {
+  const b = canvas.getBoundingClientRect();
+  return [e.clientX - b.left, e.clientY - b.top];
+}
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  zoomAt(Math.exp(-e.deltaY * .0015), ...screenPos(e));
+}, { passive: false });
+canvas.addEventListener('dblclick', e => zoomAt(1.65, ...screenPos(e)));
+
+const pointers = new Map();
+function pair() {
+  const a = [...pointers.values()];
+  if (a.length === 1) return { mid: a[0], dist: 0 };
+  return {
+    mid: [(a[0][0] + a[1][0]) / 2, (a[0][1] + a[1][1]) / 2],
+    dist: Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1])
+  };
+}
+canvas.addEventListener('pointerdown', e => {
+  canvas.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId, screenPos(e));
+});
+canvas.addEventListener('pointermove', e => {
+  if (!pointers.has(e.pointerId)) return;
+  const old = pair();
+  pointers.set(e.pointerId, screenPos(e));
+  const next = pair();
+  if (old.dist > 0 && next.dist > 0) zoomAt(next.dist / old.dist, ...old.mid);
+  center[0] -= (next.mid[0] - old.mid[0]) / scale;
+  center[1] -= (next.mid[1] - old.mid[1]) / scale;
+  currentRegion = null;
+  schedule();
+});
+for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  canvas.addEventListener(event, e => pointers.delete(e.pointerId));
+}
+canvas.addEventListener('keydown', e => {
+  const moves = { ArrowUp: [0, -50], ArrowDown: [0, 50], ArrowLeft: [-50, 0], ArrowRight: [50, 0] };
+  if (moves[e.key]) {
+    e.preventDefault();
+    center[0] += moves[e.key][0] / scale;
+    center[1] += moves[e.key][1] / scale;
+    currentRegion = null;
+    schedule();
+  } else if (e.key === '+' || e.key === '=') {
+    e.preventDefault();
+    zoomAt(1.3, w / 2, h / 2);
+  } else if (e.key === '-') {
+    e.preventDefault();
+    zoomAt(1 / 1.3, w / 2, h / 2);
+  }
+});
+for (const key of Object.keys(layers)) layers[key].addEventListener('change', schedule);
+photoSelect.addEventListener('change', schedule);
+compareSelect.addEventListener('change', () => {
+  wipe.disabled = !compareSelect.value;
+  schedule();
+});
+wipe.addEventListener('input', schedule);
+for (const [name, bounds] of Object.entries(data.regions)) {
+  const button = document.createElement('button');
+  button.textContent = name;
+  button.addEventListener('click', () => {
+    currentRegion = name;
+    fit(bounds);
+  });
+  byId('sections').append(button);
+}
+byId('zoom-in').addEventListener('click', () => zoomAt(1.35, w / 2, h / 2));
+byId('zoom-out').addEventListener('click', () => zoomAt(1 / 1.35, w / 2, h / 2));
+byId('reset').addEventListener('click', () => {
+  currentRegion = null;
+  fit();
+});
+Promise.all(Object.entries(photos).map(([key, image]) => {
+  image.src = data.photos[key].src;
+  return image.decode();
+})).then(() => {
+  ready = true;
+  resize();
+  fit();
+}).catch(error => {
+  byId('photo-label').textContent = 'Unable to load embedded imagery';
+  console.error(error);
+});
+</script>
+</main></body>
+</html>

@@ -124,7 +124,7 @@ AUTOPOLIS = {
     ),
 }
 
-Track = Literal["autopolis", "suzuka", "sodegaura", "motegi", "tsukuba"]
+Track = Literal["autopolis", "suzuka", "sodegaura", "motegi", "tsukuba", "sugo"]
 
 
 @dataclass(frozen=True)
@@ -138,6 +138,7 @@ PATTERNS = {
     "autopolis": Pattern((0.34, 0.71, 0.025), 3.0, 2.3),
     "suzuka": Pattern((0.375, 0.69, 0.03), 4.5, 2.3),
     "sodegaura": Pattern((0.2, 0.46, 0.02), 2.4, 3.0),
+    "sugo": Pattern((0.38, 0.76, 0.025), 4.0, 2.7),
     "motegi": Pattern((0.365, 0.81, 0.025), 1.25, 2.6),
 }
 
@@ -199,6 +200,9 @@ def _widths(green: np.ndarray, ss: np.ndarray, track: Track, side: str) -> np.nd
 
     narrow = profile[:, np.argmin(abs(OFFSETS - model.max_width))] < 0.5 * amplitude
     mask = (amplitude > model.contrast) & (coherence > 0.52) & narrow
+    if track == "sugo":
+        # The pit entry island has alternating chevrons on the front straight.
+        mask &= (ss > 250) & (ss < 2980)
     widths = np.full_like(ss, np.nan)
     windows = {"motegi": MOTEGI, "autopolis": AUTOPOLIS}.get(track)
     if windows is not None:

@@ -20,8 +20,10 @@ from .survey_motegi import ATTRIBUTION as MOTEGI_ATTRIBUTION
 from .survey_motegi import PLANE as MOTEGI_PLANE
 from .survey_okayama import ATTRIBUTION as OKAYAMA_ATTRIBUTION
 from .survey_pit import PIT_OSM_WAY, PIT_OSM_WAY_VERSION, open_runs
-from .survey_sodegaura import ATTRIBUTION as SODEGAURA_ATTRIBUTION
+from .survey_sodegaura import ATTRIBUTION as GSI_ATTRIBUTION
 from .survey_sodegaura import PLANE as SODEGAURA_PLANE
+from .survey_sugo import KERB_ATTRIBUTION as SUGO_KERB_ATTRIBUTION
+from .survey_sugo import KERB_CREDIT as SUGO_KERB_CREDIT
 from .survey_suzuka import ATTRIBUTION as SUZUKA_ATTRIBUTION
 from .survey_suzuka import PLANE as SUZUKA_PLANE
 from .survey_tsukuba import ATTRIBUTION as TSUKUBA_ATTRIBUTION
@@ -74,6 +76,7 @@ class Circuit:
     pit_seed: str | None = None
     paint_note: str | None = None
     kerbs_from_gsi: bool = False
+    kerb_source: str | None = None
 
 
 FUJI = Circuit(
@@ -140,7 +143,7 @@ OKAYAMA = Circuit(
     paint_note=OKAYAMA_PAINT,
 )
 
-_SODEGAURA_PHOTO = (
+_GSI_PHOTO = (
     "出典：国土地理院ウェブサイト, 地理院タイル（全国最新写真（シームレス））を加工して作成"
 )
 SODEGAURA = Circuit(
@@ -150,9 +153,9 @@ SODEGAURA = Circuit(
     title="Sodegaura Forest Raceway",
     plane=SODEGAURA_PLANE,
     table="sodegaura.csv",
-    attribution=SODEGAURA_ATTRIBUTION,
-    credit=f"Track outline: {_SODEGAURA_PHOTO}; heights: {GSI_CREDIT}",
-    credit_3d=f"Track: {_SODEGAURA_PHOTO}; heights: {GSI_CREDIT}",
+    attribution=GSI_ATTRIBUTION,
+    credit=f"Track outline: {_GSI_PHOTO}; heights: {GSI_CREDIT}",
+    credit_3d=f"Track: {_GSI_PHOTO}; heights: {GSI_CREDIT}",
     terrain_credit=f"Terrain: {GSI_CREDIT}",
     sf_s_m=0.0,
     sf_label="B2 timing gate (approximate)",
@@ -252,8 +255,8 @@ AUTOPOLIS = Circuit(
     plane=AUTOPOLIS_PLANE,
     table="autopolis.csv",
     attribution=AUTOPOLIS_ATTRIBUTION,
-    credit=f"Track outline: {_SODEGAURA_PHOTO}; heights: {_AUTOPOLIS_GROUND}",
-    credit_3d=f"Track: {_SODEGAURA_PHOTO}; heights: {_AUTOPOLIS_GROUND}",
+    credit=f"Track outline: {_GSI_PHOTO}; heights: {_AUTOPOLIS_GROUND}",
+    credit_3d=f"Track: {_GSI_PHOTO}; heights: {_AUTOPOLIS_GROUND}",
     terrain_credit=f"Terrain: {_AUTOPOLIS_GROUND}",
     sf_s_m=0.0,
     sf_label="control / finish line (photo estimate)",
@@ -269,7 +272,36 @@ AUTOPOLIS = Circuit(
     kerbs_from_gsi=True,
 )
 
-CIRCUITS = {c.layout_id: c for c in (FUJI, OKAYAMA, SODEGAURA, SUZUKA, MOTEGI, TSUKUBA, AUTOPOLIS)}
+SUGO = Circuit(
+    layout_id="sugo",
+    venue="sugo",
+    name="Sportsland SUGO International Racing Course (surveyed)",
+    title="Sportsland SUGO",
+    plane=sv.PLANE_X,
+    table="sugo.csv",
+    attribution=GSI_ATTRIBUTION + SUGO_KERB_ATTRIBUTION,
+    credit=f"Track outline: {_GSI_PHOTO}; kerb widths: {SUGO_KERB_CREDIT}; heights: {GSI_CREDIT}",
+    credit_3d=f"Track: {_GSI_PHOTO}; kerb widths: {SUGO_KERB_CREDIT}; heights: {GSI_CREDIT}",
+    terrain_credit=f"Terrain: {GSI_CREDIT}; kerb widths: {SUGO_KERB_CREDIT}",
+    sf_s_m=0.0,
+    sf_label="painted control line (approximate)",
+    survey_flown="July 2022 (GSI seamless imagery); elevation survey date unverified",
+    edges="course marking, kerb or asphalt-verge transition traced on GSI's seamless imagery; "
+    "obscured edges are estimated",
+    limits="nominal display limits, each edge plus an assumed 0.26 m of paint, or the kerb's "
+    "outer side where resolved",
+    contents="the full four-wheel course's edges and limits, with a marker at the painted "
+    "control line",
+    heights="m, GSI's 2024 height revision (測地成果2024, ジオイド2024), from its 1 m model (dem1a)",
+    report="G",
+    paint_note="painted edge widths are unresolved; nominal paint allowance is an estimate",
+    kerbs_from_gsi=True,
+    kerb_source="GSI seamless imagery and Miyagi Prefecture orthophotos",
+)
+
+CIRCUITS = {
+    c.layout_id: c for c in (FUJI, OKAYAMA, SODEGAURA, SUZUKA, MOTEGI, TSUKUBA, AUTOPOLIS, SUGO)
+}
 
 CROSSING_HALF_M = 40.0
 
@@ -792,12 +824,13 @@ def build_outline(
         meta["paint"] = c.paint_note
     contents = c.contents
     if c.kerbs_from_gsi and kerbs:
-        meta["kerbs"] = GSI_KERB_NOTE
+        source = c.kerb_source or "GSI seamless imagery"
+        meta["kerbs"] = GSI_KERB_NOTE.replace("GSI seamless imagery", source)
         meta["paint"] = GSI_PAINT_NOTE
         meta["limits"] = (
             "the outer kerb edge where mapped, with an assumed paint allowance elsewhere"
         )
-        contents += ", and visible kerb footprints traced from GSI seamless imagery"
+        contents += f", and visible kerb footprints traced from {source}"
     return {
         "format": FORMAT,
         "layout_id": c.layout_id,
