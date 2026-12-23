@@ -75,23 +75,33 @@ omitted, the command uses `AIM_ROOT` if set, otherwise `DEFAULT_AIM_ROOT`.
 
 ## Reading a selection
 
-Use the simulation hold policy for the controls. This returns an Arrow table
-on a 20 Hz clock for each full KK-SII lap at Tsukuba 2000.
+Select laps in SQL and use the simulation hold policy for the controls. This
+returns an Arrow table on a 20 Hz clock for each full KK-SII lap at Tsukuba 2000.
 
 ~~~python
 from motorsports_data_notebook.telemetry import RAW, SIM, Telemetry, hash_fold
 
 tel = Telemetry.open()
 rec = tel.recordings.to_pandas()
-ids = rec.query("car == 'KK-SII' and layout_id == 'tsukuba_2000'").session_id
-car = tel.only(ids)
-laps = car.laps.to_pandas().query("lap_type == 'full'")
+laps = tel.sql("""
+    SELECT session_id, lap_num
+    FROM laps
+    WHERE car = 'KK-SII' AND layout_id = 'tsukuba_2000' AND lap_type = 'full'
+    ORDER BY session_id, lap_num
+""")
 channels = [
     "speed_ms", "brake_bar", "rear_brake_bar", "throttle_pct",
     "steer_deg", "engine_rpm", "long_g",
 ]
-frame = car.using(SIM).frame(channels, laps, hz=20)
+frame = tel.using(SIM).frame(channels, laps, hz=20)
+car = tel.only(laps["session_id"].to_pylist())
 ~~~
+
+`tel.sql(query, parameters)` runs one DuckDB `SELECT` over `recordings`, `laps`,
+`verdicts` and `catalog`, and returns an Arrow table. It needs the `tire-etl` extra.
+`laps` also carries its session's `car`, `vehicle`, `layout_id` and `date`. The query
+sees only the reader's selected sessions and cannot open files. It has no sample
+relation: pass the returned keys to `frame()`.
 
 Use `car.samples(channels)` for corrected readings. The default corrections
 put speed, lateral and longitudinal acceleration, and yaw rate onto the
