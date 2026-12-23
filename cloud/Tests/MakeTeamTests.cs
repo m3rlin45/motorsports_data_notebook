@@ -24,10 +24,10 @@ public sealed class MakeTeamTests(TestCluster cluster)
 
     private Task<(int Code, string Said)> Run(Deployment? deployment, params string[] arguments) => Run(new RecordingMail(), deployment, arguments, Cancel);
 
-    private async Task<(int Code, string Said)> Run(IMailSender? mail, Deployment? deployment, string[] arguments, CancellationToken cancel)
+    private async Task<(int Code, string Said)> Run(IMailSender? mail, Deployment? deployment, string[] arguments, CancellationToken cancel, bool isTest = false)
     {
         await using var output = new StringWriter();
-        var code = await MakeTeamCommand.RunAsync(arguments, deployment, Open, mail, output, TimeProvider.System, NewToken, cancel);
+        var code = await MakeTeamCommand.RunAsync(arguments, deployment, Open, mail, output, TimeProvider.System, NewToken, cancel, isTest);
         var said = output.ToString().ReplaceLineEndings("\n");
         HoldsNoLink(said);
         return (code, said);
@@ -297,6 +297,65 @@ public sealed class MakeTeamTests(TestCluster cluster)
         Assert.Single(mail.Sent);
     }
 
+    // A test team's invitation (#976) is held and not mailed, so it leaves the day's to the others; the address's
+    // window is held to it as to any.
+    [Fact]
+    public async Task TestTeamsInvitationsAreHeldAndLeaveTheDaysAlone()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var mail = new RecordingMail();
+        for (var each = 0; each <= MailDay.Staging.Invitations; each++)
+        {
+            var (code, said) = await Run(mail, Deployment.Staging, ["Tango", "Tess Owner", $"tess{each}@inferno.invalid"], Cancel, isTest: true);
+            Assert.Equal(0, code);
+            Assert.DoesNotContain("@inferno.invalid", said, StringComparison.OrdinalIgnoreCase);
+            Assert.EndsWith($"\n{MakeTeamCommand.Held}.\n", said, StringComparison.Ordinal);
+        }
+
+        await using var look = cluster.AsSuperuser();
+        Assert.Equal(
+            MailDay.Staging.Invitations + 1L,
+            await look.ScalarAsync<long>(
+                """
+                select count(*) from operator.held_mail h
+                join team.invitation i on i.email = h.address
+                join operator.team t on t.id = i.team_id and t.is_test
+                where h.kind = 'invitation' and h.link like '%/invited#' || t.id || '.%'
+                """,
+                Cancel
+            )
+        );
+        Assert.Empty(mail.Sent);
+        Assert.Equal(0, (await Run(mail, Deployment.Staging, ["Alpha", "Ada Owner", Address], Cancel)).Code);
+        Assert.Single(mail.Sent);
+
+        for (var each = 1; each < Invitations.PerAddress; each++)
+        {
+            Assert.Equal(0, (await Run(mail, Deployment.Staging, ["Tango", "Tess Owner", "tess0@inferno.invalid"], Cancel, isTest: true)).Code);
+        }
+
+        var window = await Run(mail, Deployment.Staging, ["Tango", "Tess Owner", "tess0@inferno.invalid"], Cancel, isTest: true);
+        Assert.Equal(1, window.Code);
+        Assert.StartsWith("make-team: refused: the owner's address has been sent 3 invitations within 24 hours. Nothing is made.", window.Said, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ATestTeamWhoseInvitationCannotBeHeldIsNotMade()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await using (var hand = cluster.AsSuperuser())
+        {
+            await hand.RunAsync("revoke insert (link) on operator.held_mail from signin_role", Cancel);
+        }
+
+        var mail = new RecordingMail();
+        var (code, said) = await Run(mail, Deployment.Staging, ["Tango", "Tess Owner", "tess@inferno.invalid"], Cancel, isTest: true);
+
+        Assert.Equal((1, "make-team: failed: the database refused (42501 permission denied for table held_mail).\n"), (code, said));
+        Assert.Empty(mail.Sent);
+        Assert.Equal(Nothing, await Rows());
+    }
+
     [Theory]
     [InlineData("revoke insert on operator.team from signin_role")]
     [InlineData("revoke insert on team.team from signin_role")]
@@ -563,7 +622,7 @@ public sealed class MakeTeamValidationTests
 {
     private const string Address = "ada@example.com";
 
-    private static async Task<(int Code, string Said)> RunAsync(string[] arguments, Deployment? deployment, bool sender = true)
+    private static async Task<(int Code, string Said)> RunAsync(string[] arguments, Deployment? deployment, bool sender = true, bool isTest = false)
     {
         var mail = new RecordingMail();
         using var output = new StringWriter();
@@ -575,7 +634,8 @@ public sealed class MakeTeamValidationTests
             output,
             TimeProvider.System,
             () => throw new InvalidOperationException("make-team made a token before rejecting the input."),
-            TestContext.Current.CancellationToken
+            TestContext.Current.CancellationToken,
+            isTest
         );
 
         var said = output.ToString().ReplaceLineEndings("\n");
@@ -636,6 +696,22 @@ public sealed class MakeTeamValidationTests
         Assert.StartsWith($"make-team: refused: {why}", said);
         Assert.EndsWith(". Nothing is made.\n", said);
         Assert.DoesNotContain(address, said, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ATestTeamIsRefusedAnywhereButOnStagingAndForAnyOtherAddress()
+    {
+        string[] arguments = ["Tango", "Tess Owner", "tess@inferno.invalid"];
+        var elsewhere = (1, "make-team: refused: a test team is made on staging alone. Nothing is made.\n");
+        Assert.Equal(elsewhere, await RunAsync(arguments, Deployment.Production, isTest: true));
+#if DEBUG
+        Assert.Equal(elsewhere, await RunAsync(arguments, Deployment.Local, isTest: true));
+#endif
+        Assert.Equal(1, (await RunAsync(arguments, null, isTest: true)).Code);
+        Assert.Equal(
+            (1, "make-team: refused: the owner's address is not under inferno.invalid, as a test team's is. Nothing is made.\n"),
+            await RunAsync(["Tango", "Tess Owner", Address], Deployment.Staging, isTest: true)
+        );
     }
 
     public static readonly TheoryData<string[]> NotThree = new([], ["Alpha", "Ada Owner"], ["Alpha", "Ada Owner", Address, "more"]);

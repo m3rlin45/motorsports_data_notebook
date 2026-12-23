@@ -21,6 +21,8 @@ public static class OperatorActions
     public static string Sentence(Stored action) =>
         action.Kind switch
         {
+            MakeTeam when action.IsTest =>
+                $"Make the test team “{action.Name}”, and hold the invitation of its owner, {action.OwnerName}, at {action.Email}: it is not mailed.",
             MakeTeam => $"Make the team “{action.Name}”, and mail its owner, {action.OwnerName}, an invitation at {action.Email}.",
             SupportPersonAdd =>
                 $"Put the account of {action.Email} on the support list as “{action.Name}”: a team's owner or admin may then let them see that team for up to 72 hours.",
@@ -38,7 +40,7 @@ public static class OperatorActions
     public static string What(Stored action) =>
         action.Kind switch
         {
-            MakeTeam => $"Make the team “{action.Name}”",
+            MakeTeam => $"Make the {(action.IsTest ? "test team" : "team")} “{action.Name}”",
             SupportPersonAdd => $"Put “{action.Name}” on the support list",
             SupportPersonRemove => $"Take “{action.ListedName}” off the support list",
             BreakGlassOpen => $"Open {TeamOf(action)} to “{action.ListedName}” for {Hours(action.Hours)}, without its consent",
@@ -52,7 +54,7 @@ public static class OperatorActions
 
     // An action as the tool reads it back to say it: its kind, its columns, its address and owner's name (null
     // once gone), the support person's name on the list and the team's in the registry (null where it names none,
-    // or they are gone).
+    // or they are gone), and whether the team it makes is a test team (#976).
     public sealed record Stored(
         string Kind,
         string? Name,
@@ -63,6 +65,7 @@ public static class OperatorActions
         Guid? TeamId,
         string? TeamName,
         short? Hours,
-        string? Reason
+        string? Reason,
+        bool IsTest
     );
 }

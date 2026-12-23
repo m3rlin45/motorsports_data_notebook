@@ -179,7 +179,7 @@ function startConsole() {
 
     const { name, teams } = answer.body;
     element("name").textContent = name;
-    textList("teams", teams.map((team) => team.name + " (" + team.status + ")"), "No teams.");
+    textList("teams", teams.map((team) => team.name + " (" + team.status + (team.isTest ? ", test team" : "") + ")"), "No teams.");
     fill("break-glass-team", teams, "Choose a team");
     say(null);
     signInPanel.hidden = true;

@@ -10,9 +10,9 @@ namespace InfernoCloud.Master;
 
 public static partial class MasterApi
 {
-    private static void MapActions(RouteGroupBuilder api, ILogger logger, MasterDatabase master, IOperatorActionJob? job)
+    private static void MapActions(RouteGroupBuilder api, Deployment deployment, ILogger logger, MasterDatabase master, IOperatorActionJob? job)
     {
-        // A team made and its owner invited, by make-team.
+        // A team made and its owner invited, by make-team; on staging alone, a test team where the request says so (#976).
         api.MapPost(
             MakeTeamRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -22,11 +22,16 @@ public static partial class MasterApi
                     return RefusedFor(logger, "actions/make-team", "not the route's request");
                 }
 
+                if (request.IsTest && deployment != Deployment.Staging)
+                {
+                    return RefusedFor(logger, "actions/make-team", "a test team is made on staging alone");
+                }
+
                 if (
                     MailText.NameRefusal(request.Name) is not null
                     || MailText.NameRefusal(request.OwnerName) is not null
                     || MailAddresses.AsKept(request.Email) is not { } address
-                    || TestAddresses.Has(address)
+                    || TestAddresses.Has(address) != request.IsTest
                 )
                 {
                     return RefusedFor(logger, "actions/make-team", "a name or the address is not one make-team takes");
@@ -37,7 +42,7 @@ public static partial class MasterApi
                     logger,
                     master,
                     "actions/make-team",
-                    new ActionAsked(OperatorActions.MakeTeam, null, null, request.Name, request.OwnerName, address, null, null),
+                    new ActionAsked(OperatorActions.MakeTeam, null, null, request.Name, request.OwnerName, address, null, null, request.IsTest),
                     cancel
                 );
             }
@@ -294,7 +299,7 @@ public static partial class MasterApi
         new(
             row.Id,
             row.Kind,
-            OperatorActions.What(new OperatorActions.Stored(row.Kind, row.Name, null, null, null, row.ListedName, row.TeamId, row.TeamName, row.Hours, row.Reason)),
+            OperatorActions.What(new OperatorActions.Stored(row.Kind, row.Name, null, null, null, row.ListedName, row.TeamId, row.TeamName, row.Hours, row.Reason, row.IsTest)),
             operatorName,
             Utc(row.AskedAt),
             row.ApprovedAt is { } approved ? Utc(approved) : null,
@@ -312,7 +317,7 @@ public static partial class MasterApi
         );
 }
 
-internal sealed record MakeTeamRequest(string Name, string OwnerName, string Email);
+internal sealed record MakeTeamRequest(string Name, string OwnerName, string Email, bool IsTest = false);
 
 internal sealed record SupportAddRequest(string Email, string Name);
 

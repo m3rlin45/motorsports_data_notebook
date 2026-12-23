@@ -38,14 +38,15 @@ internal sealed class InProcessActionJob(TestCluster cluster) : IOperatorActionJ
         IMailSender mail,
         string execution,
         CancellationToken cancel,
-        IOperatorLog? log = null
+        IOperatorLog? log = null,
+        Deployment? deployment = null
     )
     {
         await using var output = new StringWriter();
         var exit = await OperatorActionCommand.RunAsync(
             [],
             execution,
-            Deployment.Staging,
+            deployment ?? Deployment.Staging,
             () => cluster.Service(TestCluster.Logins.SignIn, ConnectionBudget.Command),
             mail,
             log ?? new BreakGlassTests.RecordingLog(),
@@ -78,6 +79,10 @@ public sealed class OperatorActionTests(TestCluster cluster)
 
     private static string MakeTeamBody(string name = "New Team", string owner = "Bea Owner", string email = Owner) =>
         new JsonObject { ["name"] = name, ["ownerName"] = owner, ["email"] = email }.ToJsonString();
+
+    private const string TestOwner = "owner@inferno.invalid";
+
+    private const string TestTeamBody = $$"""{"name":"Tango","ownerName":"Tess Owner","email":"{{TestOwner}}","isTest":true}""";
 
     private static string BreakGlassBody(Guid team, Guid person, int? hours = null, string? reason = null)
     {
@@ -167,6 +172,104 @@ public sealed class OperatorActionTests(TestCluster cluster)
         var (exit, said) = Assert.Single(job.Runs);
         Assert.True(exit == 0, said);
         Assert.Equal(1L, await ScalarAsync<long>("select count(*) from operator.team where name = 'New Team'"));
+    }
+
+    // The whole way with no person and no mailbox (#976, #977): a service account asks for a test team, approves it,
+    // reads its owner's link and opens the invitation with it.
+    [Fact]
+    public async Task OnStagingAServiceAccountMakesATestTeamAndOpensItsOwnersInvitation()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var job = new InProcessActionJob(cluster);
+        await using var site = new MasterSite(cluster, job);
+        var account = await OperatorAsync(site, IapSigner.Shared.Assertion(email: IapSigner.Pipeline, subject: IapSigner.PipelineSubject));
+        Task<MasterAnswer> PostAsync(string route, string body = "{}") => site.PostAsync(route, body, account.Session, assertion: account.Assertion);
+
+        var asked = await PostAsync(MasterApi.MakeTeamRoute, TestTeamBody);
+        Assert.Equal(HttpStatusCode.OK, asked.Status);
+        Assert.Equal($"Make the test team “Tango”, and hold the invitation of its owner, Tess Owner, at {TestOwner}: it is not mailed.", SentenceOf(asked));
+        Assert.Equal("""{"approved":true,"started":true}""", (await ApproveAsync(site, account, asked)).Body);
+        var (exit, said) = Assert.Single(job.Runs);
+        Assert.True(exit == 0, said);
+
+        var shown = Assert.Single((await PostAsync(MasterApi.ActionsRoute)).Json.GetProperty("actions").EnumerateArray());
+        Assert.Equal("Make the test team “Tango”", shown.GetProperty("what").GetString());
+        var team = Assert.Single((await PostAsync(MasterApi.HomeRoute)).Json.GetProperty("teams").EnumerateArray());
+        Assert.Equal(("Tango", true), (team.GetProperty("name").GetString(), team.GetProperty("isTest").GetBoolean()));
+
+        var held = await PostAsync(MasterApi.HeldLinkRoute, $$"""{"email":"{{TestOwner}}","kind":"{{HeldMail.Invitation}}"}""");
+        Assert.Equal(HttpStatusCode.OK, held.Status);
+        var link = held.Json.GetProperty("link").GetString()!;
+        var opens = $"{Deployment.Staging.WebOrigin}{InvitationLink.Path}#";
+        Assert.StartsWith(opens, link, StringComparison.Ordinal);
+        var invitation = Assert.IsType<InvitationLink>(InvitationLink.FromFragment(link[opens.Length..]));
+        Assert.Equal(team.GetProperty("id").GetGuid(), invitation.Team);
+        await using var signIn = new SignInSite(cluster);
+        var opened = await signIn.OpenAsync(invitation);
+        Assert.Equal(HttpStatusCode.OK, opened.Status);
+        Assert.Contains("Tango", opened.Body, StringComparison.Ordinal);
+
+        Assert.Empty(job.Mail.Sent);
+        foreach (var secret in new[] { TestOwner, link[opens.Length..] })
+        {
+            Assert.DoesNotContain(secret, said + shown, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(site.Log.Lines, line => line.Contains(secret, StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    // The same calls: a service account's are all refused, and a person's from the one that asks for the test team.
+    [Fact]
+    public async Task InProductionNobodyMakesATestTeam()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var job = new InProcessActionJob(cluster);
+        await using var site = new MasterSite(cluster, job, deployment: Deployment.Production);
+        var (audience, origin) = (Deployment.Production.MasterIapAudience, Deployment.Production.MasterOrigin);
+        var account = IapSigner.Shared.Assertion(audience, IapSigner.Pipeline, subject: IapSigner.PipelineSubject);
+        var person = IapSigner.Shared.Assertion(audience);
+        var session = (await site.PostAsync(MasterApi.SignInRoute, origin: origin, assertion: person)).Session;
+        Assert.NotNull(session);
+
+        var approve = new JsonObject { ["action"] = Guid.CreateVersion7().ToString("D"), ["confirmation"] = Secret.New().Text }.ToJsonString();
+        foreach (
+            var (route, body, asPerson) in new[]
+            {
+                (MasterApi.SignInRoute, "{}", HttpStatusCode.OK),
+                (MasterApi.MakeTeamRoute, TestTeamBody, HttpStatusCode.BadRequest),
+                (MasterApi.ActionApproveRoute, approve, HttpStatusCode.BadRequest),
+                (MasterApi.HeldLinkRoute, $$"""{"email":"{{TestOwner}}","kind":"{{HeldMail.Invitation}}"}""", HttpStatusCode.NotFound),
+            }
+        )
+        {
+            Assert.Equal((route, HttpStatusCode.Forbidden), (route, (await site.PostAsync(route, body, session, origin, assertion: account)).Status));
+            if (route != MasterApi.SignInRoute)
+            {
+                Assert.Equal((route, asPerson), (route, (await site.PostAsync(route, body, session, origin, assertion: person)).Status));
+            }
+        }
+
+        Assert.Contains(site.Log.Lines, line => line.Contains("a test team is made on staging alone", StringComparison.Ordinal));
+        Assert.Equal(0L, await ScalarAsync<long>("select count(*) from operator.operator_action"));
+        Assert.Equal(0, job.Starts);
+    }
+
+    // An action that asks for one, run by a job of another environment: no route of production's writes it.
+    [Fact]
+    public async Task TheCommandRefusesATestTeamAnywhereButOnStaging()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var job = new InProcessActionJob(cluster) { Fails = true };
+        await using var site = new MasterSite(cluster, job);
+        var ada = await OperatorAsync(site);
+        var asked = await site.PostAsync(MasterApi.MakeTeamRoute, TestTeamBody, ada.Session);
+        Assert.Equal(HttpStatusCode.OK, (await ApproveAsync(site, ada, asked)).Status);
+
+        var (exit, said) = await InProcessActionJob.RunAsync(cluster, job.Mail, "elsewhere", Cancel, deployment: Deployment.Production);
+
+        Assert.True(exit == 0, said);
+        Assert.Equal("make-team: refused: a test team is made on staging alone. Nothing is made.", await ScalarAsync<string>("select outcome from operator.operator_action"));
+        Assert.Equal(0L, await ScalarAsync<long>("select (select count(*) from operator.team) + (select count(*) from operator.held_mail)"));
+        Assert.Empty(job.Mail.Sent);
     }
 
     [Fact]
@@ -296,7 +399,11 @@ public sealed class OperatorActionTests(TestCluster cluster)
     [InlineData(MasterApi.MakeTeamRoute, """{"name":"New Team","ownerName":"Bea Owner","email":"not an address"}""")]
     [InlineData(MasterApi.MakeTeamRoute, """{"name":"New Team","ownerName":"Bea Owner","email":"owner@new-team.example","hours":3}""")]
     [InlineData(MasterApi.MakeTeamRoute, """{"name":"New Team","ownerName":"Bea Owner","email":"Owner@Inferno.Invalid"}""")]
+    [InlineData(MasterApi.MakeTeamRoute, """{"name":"New Team","ownerName":"Bea Owner","email":"owner@inferno.invalid","isTest":false}""")]
+    [InlineData(MasterApi.MakeTeamRoute, """{"name":"New Team","ownerName":"Bea Owner","email":"owner@new-team.example","isTest":true}""")]
+    [InlineData(MasterApi.MakeTeamRoute, """{"name":"New Team","ownerName":"Bea Owner","email":"owner@inferno.invalid","isTest":"true"}""")]
     [InlineData(MasterApi.SupportAddRoute, """{"email":"owner@new-team.example","name":"see www.example.com"}""")]
+    [InlineData(MasterApi.SupportAddRoute, """{"email":"sam@inferno.invalid","name":"Sam","isTest":true}""")]
     [InlineData(MasterApi.SupportAddRoute, """{"email":"sam@inferno.invalid","name":"Sam"}""")]
     [InlineData(MasterApi.SupportRemoveRoute, """{"supportPerson":"0193a1b2-0000-7000-8000-000000000001"}""")]
     [InlineData(
@@ -953,6 +1060,7 @@ public sealed class OperatorActionTests(TestCluster cluster)
         [
             "update operator.operator_action set name = 'Other Team'",
             "update operator.operator_action set kind = 'support person add'",
+            "update operator.operator_action set is_test = true",
             "update operator.operator_action set state = state",
             "update operator.operator_action set confirmation_hash = confirmation_hash",
             "update operator.operator_action set asked_at = asked_at",
@@ -989,6 +1097,7 @@ public sealed class OperatorActionTests(TestCluster cluster)
             "update operator.operator_action set team_id = uuidv7()",
             "update operator.operator_action set reason = 'Another reason'",
             "update operator.operator_action set hours = 72",
+            "update operator.operator_action set is_test = true",
             "update operator.operator_action set state = state",
             "update operator.operator_action set confirmation_hash = confirmation_hash",
             "update operator.operator_action set approved_at = now()",

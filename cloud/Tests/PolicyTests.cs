@@ -18,8 +18,8 @@ public sealed class PolicyTests(TestCluster cluster)
     private const string PoliciesChanged = "The policy script has changed since the last run: the migrate step applies it.";
     private const string PutBack = "The grants and policies were not as the last run left them, and the policy script has not changed: ";
     private const string DisableTeamRowSecurity = "alter table team.person disable row level security";
-    private const string CurrentVersionReached = "The database is at version 19.";
-    private const string CurrentVersionUnchanged = "The database is at version 19, as the files are.";
+    private const string CurrentVersionReached = "The database is at version 20.";
+    private const string CurrentVersionUnchanged = "The database is at version 20, as the files are.";
     private const string ApplyingSessionViews = "Applying 0013_session_views.";
     private const string ApplyingOperatorIap = "Applying 0014_operator_iap.";
     private const string ApplyingRawUploads = "Applying 0015_raw_uploads.";
@@ -28,6 +28,7 @@ public sealed class PolicyTests(TestCluster cluster)
     private const string ApplyingFileLifecycle = "Applying 0017_raw_file_lifecycle.";
     private const string ApplyingTestTeam = "Applying 0018_test_team.";
     private const string ApplyingHeldMail = "Applying 0019_held_mail.";
+    private const string ApplyingTestTeamAction = "Applying 0020_test_team_action.";
 
     private static readonly string[] UploadTables = ["device", "device_upload", "raw_file", "raw_purge"];
     private static readonly string[] RawPoliciesTaken =
@@ -1126,6 +1127,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingFileLifecycle,
                 ApplyingTestTeam,
                 ApplyingHeldMail,
+                ApplyingTestTeamAction,
                 .. RawPoliciesTaken,
                 "team.invitation has the policy system_read, as written: create policy system_read on team.invitation for select to system_role "
                     + "using (accepted_at is null and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours')",
@@ -1165,7 +1167,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. RawStatsTaken,
                 $"team.raw_purge has the trigger raw_forget, as written: {Trigger.All.Single(trigger => trigger.Name == "raw_forget").Create}",
                 .. TestTeamTriggersGiven,
-                "The policy script made 213 change(s).",
+                "The policy script made 214 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -1212,13 +1214,13 @@ public sealed class PolicyTests(TestCluster cluster)
         var six = MigrationFile.Shipped().Where(file => file.Version <= 6).ToList();
         Assert.Equal("The database is at version 6.", (await Migrate(six))[^1]);
 
-        // This release's statements use passkey names (0009) and view digests (0013), and its
-        // registry trigger reads a team's mark (0010). Provide those columns while seeding the
+        // This release's statements use passkey names (0009), view digests (0013) and a team's test
+        // flag (0018), and its registry trigger reads a team's mark (0010). Provide those columns while seeding the
         // rows, then remove them so the deployment starts with the schema from 0006.
         await using (var hand = cluster.AsSuperuser())
         {
             await hand.RunAsync("alter table account.credential add column label text", Cancel);
-            await hand.RunAsync("alter table operator.team add column deleted_at timestamptz, add column purge_after timestamptz, add column deleted_by uuid", Cancel);
+            await hand.RunAsync("alter table operator.team add column deleted_at timestamptz, add column purge_after timestamptz, add column deleted_by uuid, add column is_test boolean not null default false", Cancel);
             await hand.RunAsync(MigrationFile.Shipped().Single(file => file.Name == "session_views").Text, Cancel);
         }
 
@@ -1229,7 +1231,7 @@ public sealed class PolicyTests(TestCluster cluster)
         await look.RunAsync(
             $"""
             alter table account.credential drop column label;
-            alter table operator.team drop column deleted_at, drop column purge_after, drop column deleted_by;
+            alter table operator.team drop column deleted_at, drop column purge_after, drop column deleted_by, drop column is_test;
             {SessionViewsTakenAway}
             grant update (birth_date, country) on account.user_account to signin_role;
             update team.membership set role = 'admin' where id = @admin;
@@ -1342,6 +1344,7 @@ public sealed class PolicyTests(TestCluster cluster)
         ApplyingFileLifecycle,
         ApplyingTestTeam,
         ApplyingHeldMail,
+        ApplyingTestTeamAction,
         .. RawPoliciesTaken,
         RawPurgeReadTaken,
         .. RawTeamGrantsTaken,
@@ -1363,7 +1366,7 @@ public sealed class PolicyTests(TestCluster cluster)
         .. RawStatsTaken,
                 $"team.raw_purge has the trigger raw_forget, as written: {Trigger.All.Single(trigger => trigger.Name == "raw_forget").Create}",
                 .. TestTeamTriggersGiven,
-        "The policy script made 186 change(s).",
+        "The policy script made 187 change(s).",
         "The catalog test passed.",
         CurrentVersionReached,
     ];
@@ -2007,6 +2010,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingFileLifecycle,
                 ApplyingTestTeam,
                 ApplyingHeldMail,
+                ApplyingTestTeamAction,
                 .. RawPoliciesTaken,
                 RawPurgeReadTaken,
                 .. RawTeamGrantsTaken,
@@ -2022,7 +2026,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. RawStatsTaken,
                 $"team.raw_purge has the trigger raw_forget, as written: {Trigger.All.Single(trigger => trigger.Name == "raw_forget").Create}",
                 .. TestTeamTriggersGiven,
-                "The policy script made 190 change(s).",
+                "The policy script made 191 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -2221,6 +2225,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingFileLifecycle,
                 ApplyingTestTeam,
                 ApplyingHeldMail,
+                ApplyingTestTeamAction,
                 .. RawPoliciesTaken,
                 RawPurgeReadTaken,
                 .. RawTeamGrantsTaken,
@@ -2235,7 +2240,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. RawStatsTaken,
                 $"team.raw_purge has the trigger raw_forget, as written: {Trigger.All.Single(trigger => trigger.Name == "raw_forget").Create}",
                 .. TestTeamTriggersGiven,
-                "The policy script made 189 change(s).",
+                "The policy script made 190 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -2534,6 +2539,8 @@ public sealed class PolicyTests(TestCluster cluster)
         ) as is_taken
         """;
 
+    private const string MastersMakeRegistryRow = "insert into operator.team (id, name) values (@team, @Name)";
+
     private sealed record Sent(string Text, params (string Name, object Value)[] Arguments);
 
     private static Sent[] TransactionOf(string transaction, TeamOf alpha, TeamMaking.Made charlie, byte[] link)
@@ -2559,7 +2566,7 @@ public sealed class PolicyTests(TestCluster cluster)
             [
                 new(MastersPendingInvitationOfAddress, ("Email", World.OwnerAddress("delta"))),
                 new(SignInSql.AccountOfAddress.Text, ("Email", World.OwnerAddress("delta"))),
-                new(SignInSql.MakeRegistryRow.Text, ("team", delta), ("Name", "delta")),
+                new(MastersMakeRegistryRow, ("team", delta), ("Name", "delta")),
                 new(SignInSql.MakeAnchor.Text, ("team", delta)),
             ],
             "pick-team" =>

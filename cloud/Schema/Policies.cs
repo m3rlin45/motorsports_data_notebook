@@ -152,6 +152,7 @@ public static class Policies
         "hours",
         "state",
         "confirmation_hash",
+        "is_test",
     ];
 
     public static readonly TableGrant[] TableGrants =

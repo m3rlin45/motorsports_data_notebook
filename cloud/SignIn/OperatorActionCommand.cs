@@ -153,7 +153,8 @@ public static class OperatorActionCommand
                 said,
                 clock,
                 newToken,
-                cancel
+                cancel,
+                action.IsTest
             ),
             { Kind: OperatorActions.SupportPersonAdd, Name: { } name, Email: { } address } => SupportPersonCommand.RunAsync(
                 ["add", address, name],

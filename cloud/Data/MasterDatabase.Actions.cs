@@ -25,7 +25,11 @@ public sealed partial class MasterDatabase
                     return new MasterStep<ActionOpened>.SignedOut();
                 }
 
-                if (!OperatorActions.Built.Contains(asked.Kind) || OperatorActions.HasAddress(asked.Kind) != asked.Email is not null)
+                if (
+                    !OperatorActions.Built.Contains(asked.Kind)
+                    || OperatorActions.HasAddress(asked.Kind) != asked.Email is not null
+                    || (asked.IsTest && asked.Kind != OperatorActions.MakeTeam)
+                )
                 {
                     return Refuse<ActionOpened>("not an action the tool asks for");
                 }
@@ -53,7 +57,8 @@ public sealed partial class MasterDatabase
                         asked.Name,
                         asked.Reason,
                         asked.Hours,
-                        confirmationHash
+                        confirmationHash,
+                        asked.IsTest
                     )
                 );
                 if (asked.Email is { } email)
@@ -145,12 +150,23 @@ public sealed partial class MasterDatabase
                 held.TeamId,
                 held.TeamName,
                 held.Hours,
-                held.Reason
+                held.Reason,
+                held.IsTest
             )
         );
 }
 
-public sealed record ActionAsked(string Kind, Guid? TeamId, Guid? SupportPersonId, string? Name, string? OwnerName, string? Email, string? Reason, short? Hours);
+public sealed record ActionAsked(
+    string Kind,
+    Guid? TeamId,
+    Guid? SupportPersonId,
+    string? Name,
+    string? OwnerName,
+    string? Email,
+    string? Reason,
+    short? Hours,
+    bool IsTest = false
+);
 
 public sealed record ActionOpened(Guid Action, string Sentence);
 
@@ -171,7 +187,8 @@ public sealed record ActionRow(
     DateTime? StartedAt,
     DateTime? EndedAt,
     string? Outcome,
-    string? TeamName
+    string? TeamName,
+    bool IsTest
 );
 
 public sealed record ActionRecord(IReadOnlyList<ActionRow> Actions, IReadOnlyList<ListedPerson> SupportList);

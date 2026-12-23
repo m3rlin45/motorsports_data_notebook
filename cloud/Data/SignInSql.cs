@@ -8,7 +8,7 @@ internal static class SignInSql
     );
 
     internal static readonly Statement<RegistryRow, None> MakeRegistryRow = Statement<RegistryRow, None>.Of(
-        "insert into operator.team (id, name) values (@team, @Name)"
+        "insert into operator.team (id, name, is_test) values (@team, @Name, @IsTest)"
     );
 
     internal static readonly Statement<Anchor, None> MakeAnchor = Statement<Anchor, None>.Of(
@@ -1182,7 +1182,7 @@ internal static class SignInSql
                 where o.id = a.operator_id and o.iap_subject is not null and o.removed_at is null
             ) as is_live,
             a.operator_id, a.session_id, a.approved_with, a.iap_approved_at is not null as is_iap_approval,
-            a.asked_at, coalesce(a.iap_approved_at, a.approved_at) as approved_at
+            a.asked_at, coalesce(a.iap_approved_at, a.approved_at) as approved_at, a.is_test
         from operator.operator_action a
         left join operator.operator_action_address d on d.action_id = a.id
         where (a.iap_approved_at is not null or a.approved_at is not null) and a.started_at is null
@@ -1209,7 +1209,7 @@ internal sealed record Address(string Email);
 
 internal sealed record Taken(bool IsTaken);
 
-internal sealed record RegistryRow(Guid Team, string Name);
+internal sealed record RegistryRow(Guid Team, string Name, bool IsTest);
 
 internal sealed record Anchor(Guid Team);
 
@@ -1547,7 +1547,8 @@ internal sealed record ActionWaiting(
     Guid? ApprovedWith,
     bool IsIapApproval,
     DateTime AskedAt,
-    DateTime ApprovedAt
+    DateTime ApprovedAt,
+    bool IsTest
 );
 
 internal sealed record ActionStart(Guid Action, string Execution);

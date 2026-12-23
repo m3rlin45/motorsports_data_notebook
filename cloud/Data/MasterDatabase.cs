@@ -83,7 +83,7 @@ public sealed partial class MasterDatabase(MainDatabase database, TimeProvider? 
     private static MasterStep<T> Refuse<T>(string why) => new MasterStep<T>.Refused(why);
 }
 
-public sealed record RegisteredTeam(Guid Id, string Name, string Status);
+public sealed record RegisteredTeam(Guid Id, string Name, string Status, bool IsTest);
 
 public sealed record Home(string Name, IReadOnlyList<RegisteredTeam> Teams);
 

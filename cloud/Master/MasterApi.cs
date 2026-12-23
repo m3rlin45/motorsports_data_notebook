@@ -138,14 +138,14 @@ public static partial class MasterApi
                     () => master.HomeAsync(caller.Subject, session, cancel),
                     home =>
                         Results.Json(
-                            new HomeAnswer(caller.Email, [.. home.Teams.Select(team => new TeamAnswer(team.Id, team.Name, team.Status))]),
+                            new HomeAnswer(caller.Email, [.. home.Teams.Select(team => new TeamAnswer(team.Id, team.Name, team.Status, team.IsTest))]),
                             MasterJson.Strict.HomeAnswer
                         )
                 );
             }
         );
 
-        MapActions(api, logger, master, job);
+        MapActions(api, deployment, logger, master, job);
         if (deployment == Deployment.Staging)
         {
             MapHeldLink(api, logger, master);
@@ -209,7 +209,7 @@ internal sealed record SignedInAnswer(bool SignedIn);
 
 internal sealed record SignedOutAnswer(bool SignedOut);
 
-internal sealed record TeamAnswer(Guid Id, string Name, string Status);
+internal sealed record TeamAnswer(Guid Id, string Name, string Status, bool IsTest);
 
 internal sealed record HomeAnswer(string Name, IReadOnlyList<TeamAnswer> Teams);
 

@@ -40,7 +40,7 @@ internal static class MasterSql
     );
 
     internal static readonly Statement<None, RegisteredTeam> Teams = Statement<None, RegisteredTeam>.Of(
-        "select id, name, status from operator.team order by name, id"
+        "select id, name, status, is_test from operator.team order by name, id"
     );
 
     internal static readonly Statement<SupportPersonOnList, ListedName> NameOnList = Statement<SupportPersonOnList, ListedName>.Of(
@@ -66,8 +66,8 @@ internal static class MasterSql
     internal static readonly Statement<NewAction, None> AskAction = Statement<NewAction, None>.Of(
         """
         insert into operator.operator_action
-            (id, operator_id, session_id, kind, team_id, support_person_id, name, reason, hours, state, confirmation_hash)
-        values (@Id, @Operator, @Session, @Kind, @Team, @SupportPerson, @Name, @Reason, @Hours, '', @ConfirmationHash)
+            (id, operator_id, session_id, kind, team_id, support_person_id, name, reason, hours, state, confirmation_hash, is_test)
+        values (@Id, @Operator, @Session, @Kind, @Team, @SupportPerson, @Name, @Reason, @Hours, '', @ConfirmationHash, @IsTest)
         """
     );
 
@@ -81,7 +81,7 @@ internal static class MasterSql
     internal static readonly Statement<ActionToApprove, ActionHeld> HoldActionToApprove = Statement<ActionToApprove, ActionHeld>.Of(
         """
         select a.kind, a.name, a.support_person_id, d.email, d.owner_name, p.name as listed_name,
-            a.team_id, t.name as team_name, a.hours, a.reason
+            a.team_id, t.name as team_name, a.hours, a.reason, a.is_test
         from operator.operator_action a
         left join operator.operator_action_address d on d.action_id = a.id
         left join operator.support_person p on p.id = a.support_person_id and p.removed_at is null
@@ -113,7 +113,7 @@ internal static class MasterSql
             a.asked_at, a.confirmation_hash is not null and a.iap_approved_at is null
                 and now() - a.asked_at < interval '5 minutes' as is_waiting,
             a.iap_approved_at as approved_at, a.started_at, a.ended_at, a.outcome,
-            t.name as team_name
+            t.name as team_name, a.is_test
         from operator.operator_action a
         join operator.operator_account o on o.id = a.operator_id
         left join operator.support_person p on p.id = a.support_person_id
@@ -157,7 +157,8 @@ internal sealed record NewAction(
     string? Name,
     string? Reason,
     short? Hours,
-    byte[] ConfirmationHash
+    byte[] ConfirmationHash,
+    bool IsTest
 );
 
 internal sealed record NewActionAddress(Guid Action, string Email, string? OwnerName);
@@ -174,5 +175,6 @@ internal sealed record ActionHeld(
     Guid? TeamId,
     string? TeamName,
     short? Hours,
-    string? Reason
+    string? Reason,
+    bool IsTest
 );

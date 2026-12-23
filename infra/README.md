@@ -262,8 +262,14 @@ stored, so the same link cannot be sent again. The address is stored on the acti
 out of the job's execution arguments. The owner's invitation counts against the environment's
 day and the address's window. An existing account accepts with its own key.
 
-A test team is one whose registry row has `is_test`, set as the row is made and never changed. No
-command makes one yet. The database keeps test teams and the addresses under `inferno.invalid`,
+A test team is one whose registry row has `is_test`, set as the row is made and never changed. On
+staging alone, `/actions/make-team` takes `"isTest": true` and an owner's address under
+`inferno.invalid`. The page has no option for it, and a person can use the API. The action keeps the
+option, and its review and the list of actions say it. `make-team` refuses it outside staging too.
+The owner's invitation is [held](#mail) in the transaction that makes the team, never mailed, and
+does not count against the day. The operator's list of teams says which are test teams.
+
+The database keeps test teams and the addresses under `inferno.invalid`,
 a domain that cannot exist, to each other. A test team invites only such addresses, and no other
 team invites one. An account under the domain joins only a test team, and no other account joins
 one, by a support grant or a break-glass either. An account's address never moves into or out of
