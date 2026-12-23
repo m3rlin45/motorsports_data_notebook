@@ -21,7 +21,6 @@ RECORDED = {
         "largest end error (m)": 6.75,
     },
     LINES: {"missed": [3300.0], "false": [3301.8]},
-    EDGES: {"track part (m)": -0.13, "kerb part (m)": -0.22, "kerb stations inside": 1},
 }
 
 
@@ -54,27 +53,20 @@ def _row(text: str, name: str) -> str:
 def test_known_misses_at_their_recorded_figures_exit_0(monkeypatch, tmp_path):
     code, rep, text = _run(monkeypatch, tmp_path, _report(), copy.deepcopy(RECORDED))
     assert code == 0 and rep.passed
-    assert (
-        "Overall: pass with 4 known misses (width; " + KERB + "; " + LINES + "; " + EDGES + ")"
-        in text
-    )
+    assert "Overall: pass with 3 known misses (width; " + KERB + "; " + LINES + ")" in text
     assert "**FAIL**" not in text
     for k, name in enumerate(RECORDED):
         assert _row(text, name) == f"| {name} | threshold {k} | measured {k} | known miss |"
         assert rep.items[k + 1].passed is False
     assert _row(text, "centre-line length").endswith("| pass |")
     assert _row(text, "sector lines").endswith("| reported |")
-    assert text.count("Known miss '") == 4 and "KNOWN_MISSES" in text
+    assert text.count("Known miss '") == 3 and "KNOWN_MISSES" in text
     assert rep.notes[-1] == "Table: t.csv"  # the misses' notes come first
 
 
 @pytest.mark.parametrize(
     ("name", "figure", "value"),
     [
-        (EDGES, "track part (m)", -0.14),
-        (EDGES, "kerb part (m)", -0.226),
-        (EDGES, "kerb stations inside", 2),
-        (EDGES, "track part (m)", None),  # no edge read: worse
         ("width", "P5 (m)", 11.42),
         ("width", "P95 (m)", 15.01),
         (KERB, "largest end error (m)", 6.86),
@@ -91,13 +83,19 @@ def test_worse_than_recorded_is_a_fail(monkeypatch, tmp_path, name, figure, valu
     assert code == 1 and not rep.passed
     assert "Overall: **FAIL**" in text
     assert _row(text, name).endswith("| **FAIL** |")
-    assert sum(_row(text, n).endswith("| known miss |") for n in RECORDED) == 3
+    assert sum(_row(text, n).endswith("| known miss |") for n in RECORDED) == 2
     assert f"'{name}' is worse than its known miss" in text
+
+
+def test_resolved_pit_overlap_is_no_longer_a_known_miss(monkeypatch, tmp_path):
+    rep = _report()
+    rep.items.append(gates.GateItem(EDGES, False, "-0.13 m", "at least -0.10 m"))
+    code, _, text = _run(monkeypatch, tmp_path, rep, copy.deepcopy(RECORDED))
+    assert code == 1 and _row(text, EDGES).endswith("| **FAIL** |")
 
 
 def test_within_rounding_is_still_the_known_miss(monkeypatch, tmp_path):
     figs = copy.deepcopy(RECORDED)
-    figs[EDGES]["track part (m)"] = -0.134  # prints -0.13
     figs[KERB]["largest end error (m)"] = 6.84  # prints 6.8
     figs[LINES]["false"] = [3301.84]
     assert _run(monkeypatch, tmp_path, _report(), figs)[0] == 0
@@ -126,7 +124,7 @@ def test_a_known_miss_that_passes_says_its_entry_can_go(monkeypatch, tmp_path):
     assert _row(text, "width").endswith("| pass |")
     assert "Known miss 'width' now passes: its entry in KNOWN_MISSES" in text
     assert "can be removed" in text
-    assert "Overall: pass with 3 known misses (" + KERB + "; " in text
+    assert "Overall: pass with 2 known misses (" + KERB + "; " in text
 
 
 def test_a_known_miss_not_measured_stays_reported():

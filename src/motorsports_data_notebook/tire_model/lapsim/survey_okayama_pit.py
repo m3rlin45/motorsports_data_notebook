@@ -299,6 +299,7 @@ def survey_pit_lane(
     pit.meta["asphalt_y"] = float(np.median(asphalt_y))
     pit.meta["track_length_m"] = track.length
     correct_garage_shadow(pit, ortho)
+    complete_exit_join(pit, track_cols)
     pit.meta["lines_score"] = score_lines(pit)
     pit.meta["edge_clearance"] = edge_clearance(pit.columns, track_cols)
     return pit
@@ -419,6 +420,70 @@ def correct_garage_shadow(pit: sp.PitSurvey, ortho: sv.Ortho) -> None:
         for a, b in sp.open_runs(c["right_bridged"] > 0)
     ]
     pit.meta["garage_shadow"] = (float(s[idx[0]]), float(s[idx[-1]]))
+
+
+def complete_exit_join(pit: sp.PitSurvey, track_cols: dict[str, np.ndarray]) -> None:
+    """Intersect the first exit taper section at the island's tip.
+
+    The two photos place the end of the separating stripe within a metre
+    of the nominal mouth start. The taper crosses the preceding pit
+    station's normal just upstream of that start, which the initial join
+    search excludes. Extend the search one survey station and use the road
+    edge itself when it crosses that section within the pit asphalt.
+    """
+    c = pit.columns
+    entry, exit_ = pit.joins
+    runs = sp.open_runs(c["left_join"] > 0)
+    if len(runs) != 2 or runs[-1][0] == 0:
+        return
+    i = runs[-1][0] - 1
+    track = sp._Track(track_cols)
+    extended = sp.Join("exit", exit_.track_s_from_m - sv.DS_M, exit_.track_s_to_m)
+    pe, pn, ps = track.right_edge_between(extended)
+    th = c["heading_rad"][i : i + 1]
+    nx, ny = -np.sin(th), np.cos(th)
+    t, k = sp._cross(c["x_m"][i : i + 1], c["y_m"][i : i + 1], nx, ny, pe, pn)
+    if not np.isfinite(t[0]) or not -c["right_m"][i] < t[0] < c["left_m"][i]:
+        return
+    segment = min(int(k[0]), len(ps) - 2)
+    join_s = float(ps[segment] + (k[0] - segment) * (ps[segment + 1] - ps[segment]))
+    c["left_m"][i] = t[0]
+    c["left_x_m"][i] = c["x_m"][i] + nx[0] * t[0]
+    c["left_y_m"][i] = c["y_m"][i] + ny[0] * t[0]
+    c["width_m"][i] = c["left_m"][i] + c["right_m"][i]
+    c["left_join"][i] = 1
+    c["join_track_s_m"][i] = join_s
+    c["left_bridged"][i] = 1
+    c["left_wall"][i] = 0
+    start = min(exit_.track_s_from_m, join_s)
+    pit.joins = entry, sp.Join("exit", start, exit_.track_s_to_m)
+    pit.meta["joins"][-1].update(
+        track_s_from_m=round(start, 2), s_from_m=round(float(c["s_m"][i]), 2)
+    )
+    for flag, meta in (("left_bridged", pit.meta["bridges"]), ("left_wall", pit.meta)):
+        key = "left" if flag == "left_bridged" else flag
+        meta[key] = [
+            (round(float(c["s_m"][a]), 1), round(float(c["s_m"][b - 1]), 1))
+            for a, b in sp.open_runs(c[flag] > 0)
+        ]
+    # At such a narrow section derive_pit_table extends the DEM fit across
+    # the shared road to its left. The raw cross-section is still valid.
+    prof, err = sp.pit_profiles(
+        c["z_section_m"],
+        c["cross_slope"],
+        float(c["s_m"][1]),
+        c["left_m"],
+        c["join_track_s_m"],
+        track_cols,
+    )
+    c.update(
+        z_m=prof.z,
+        grade=prof.grade,
+        kappa_v_1_per_m=prof.kappa_v,
+        bank_rad=prof.bank,
+        twist_rad_per_m=prof.twist,
+    )
+    pit.meta["mouth_dz"] = err
 
 
 def edge_clearance(

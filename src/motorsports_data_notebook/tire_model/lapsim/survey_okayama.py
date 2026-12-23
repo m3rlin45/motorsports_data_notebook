@@ -535,6 +535,68 @@ KERB_REFERENCE: tuple[tuple[str, float, float, str], ...] = (
 )
 KERB_END_TOL_M = 3.0
 
+# Outer boundaries read on the 0.25 m iBox photo, comparing the aligned
+# GSI photo where clear. Each pair gives station (metres) and distance
+# outward from the original surveyed asphalt edge (metres). Picks include
+# the white end tapers and the two continuous outer red bands adjoining
+# alternating blocks. At the service-road junction keep the unjoined paint
+# out of the kerb footprint; at Mike Knight follow the taper beside the pit.
+# Unlike the red alternation reader, these are inspected traces.
+KERB_FOOTPRINTS = {
+    "left": (
+        (
+            (263, 0.55),
+            (266, 1.20),
+            (285, 1.15),
+            (302, 1.25),
+            (320, 1.30),
+            (351, 1.20),
+            (364, 1.10),
+            (367, 0.45),
+        ),
+        ((486, 0.40), (489, 1.15), (574, 1.15), (578, 0.60)),
+        (
+            (1158, 0.50),
+            (1162, 1.25),
+            (1230, 1.25),
+            (1268, 1.15),
+            (1274, 1.05),
+            (1295, 1.10),
+            (1299, 0.60),
+        ),
+        ((2082, 0.65), (2085, 1.30), (2099, 1.30), (2101, 1.05), (2129, 1.05), (2133, 0.55)),
+        ((2208, 0.45), (2209, 0.90), (2229, 0.90), (2235, 1.05), (2239, 1.05), (2242, 0.55)),
+        ((2335, 0.45), (2339, 1.10), (2378, 1.10), (2397, 1.00), (2400, 0.45)),
+        ((2681, 0.45), (2686, 0.90), (2700, 1.00), (2739, 1.00), (2747, 0.90), (2750, 0.45)),
+        ((2875, 0.55), (2878, 1.15), (2940, 1.15), (2946, 1.00), (2949, 0.60)),
+        ((3103, 0.60), (3106, 1.25), (3154, 1.25), (3173, 1.20), (3176, 0.65)),
+        ((3312, 1.05), (3316, 1.85), (3401, 1.80), (3406, 0.85)),
+    ),
+    "right": (
+        ((212, 0.45), (216, 1.00), (241, 1.00), (263, 0.95), (266, 0.55)),
+        (
+            (592, 0.50),
+            (596, 1.30),
+            (616, 1.30),
+            (630, 1.20),
+            (669, 1.20),
+            (673, 1.00),
+            (705, 1.00),
+            (709, 0.60),
+        ),
+        ((856, 0.55), (859, 1.15), (889, 1.15), (894, 0.50)),
+        ((1104, 0.55), (1109, 1.05), (1264, 1.05), (1267, 0.95), (1269, 0.55)),
+        ((2033, 0.60), (2037, 0.95), (2087, 0.95), (2092, 0.60)),
+        ((2235, 0.65), (2239, 1.85), (2288, 1.80), (2290, 1.20), (2291, 0.55)),
+        ((2314, 1.20), (2316, 1.00), (2323, 1.05), (2327, 0.60)),
+        ((2398, 0.65), (2401, 1.05), (2481, 1.05), (2485, 0.95), (2486, 0.65)),
+        ((2741, 0.50), (2745, 1.30), (2752, 1.25), (2779, 1.30), (2783, 0.75)),
+        ((2826, 0.45), (2830, 1.00), (2879, 0.95), (2881, 0.60)),
+        ((3067, 0.45), (3073, 1.00), (3104, 1.00), (3107, 0.65)),
+        ((3238, 0.50), (3242, 0.95), (3298, 0.95), (3301, 0.60)),
+    ),
+}
+
 BREAK_HALF_M = 5.0
 BREAK_STEP_M = 0.05
 BREAK_ALONG_M = 0.5
@@ -921,15 +983,6 @@ KNOWN_MISSES: dict[str, tuple[str, tuple[Bound, ...]]] = {
         "by the 1 m rule",
         (Bound("missed", "only", (3300.0,), 1), Bound("false", "only", (3301.8,), 1)),
     ),
-    "pit lane: edges off the track": (
-        "the left edge reads 0.13 m inside the track's edge at the exit mouth's start and "
-        "0.22 m inside the kerb's outer side at its tip; left standing, nothing adjusted",
-        (
-            Bound("track part (m)", "at least", -0.13, 2),
-            Bound("kerb part (m)", "at least", -0.22, 2),
-            Bound("kerb stations inside", "at most", 1),
-        ),
-    ),
 }
 
 
@@ -966,13 +1019,6 @@ def known_miss_figures(survey: sv.Survey, pit: Any) -> dict[str, dict[str, Any]]
             if not np.isfinite(r["off (m)"]) and not r["note"]
         ],
         "false": [ln["track_s_m"] for ln in sc["false"]],
-    }
-    ec = pit.meta["edge_clearance"]
-    tr, kb = ec["track"], ec.get("kerb")
-    figs["pit lane: edges off the track"] = {
-        "track part (m)": None if tr is None else tr[0],
-        "kerb part (m)": None if kb is None else kb[0],
-        "kerb stations inside": ec.get("kerb_inside"),
     }
     return figs
 
@@ -1206,6 +1252,8 @@ def check_okayama(
     report.items.append(
         _kerb_item(survey.meta.get("kerb_score"), survey.meta.get("kerb_threshold"))
     )
+    if "kerb_footprints" in survey.meta:
+        report.items.append(kerb_footprint_item(survey))
     report.items.append(_position_item(survey.meta.get("position")))
     report.items.append(_fuji_item(fuji))
     sv.reference_items(survey, report, fuji=False)
@@ -1303,8 +1351,10 @@ def run_survey_okayama(
     survey = sv.derive_table(gsi, walk, ge, gn, plane=PLANE)
     left_kerb, right_kerb, kerb_runs, kerb_threshold = kerb_pattern(survey, ortho)
     survey.columns["left_kerb_m"], survey.columns["right_kerb_m"] = left_kerb, right_kerb
-    sv.limit_columns(survey)
     survey.meta["kerb_score"] = kerb_score(kerb_runs)
+    refine_kerb_footprints(survey)
+    complete_exit_blend(survey)
+    sv.limit_columns(survey)
     survey.meta["kerb_threshold"] = kerb_threshold
     survey.meta["position"] = position_sensitivity(survey, gsi, walk, (ge, gn))
     heights = height_models(survey, grid)
@@ -1346,8 +1396,10 @@ def run_survey_okayama(
         "Edges: the inner side of the painted edge line or kerb (as Fuji's), found in the "
         "photo as the first surface beside the asphalt clearly brighter or more coloured than "
         "the asphalt at that station, placed at the half-rise of that step on the photo; kerbs "
-        "are outside the edge (left_kerb_m, right_kerb_m), read in the photo as the alternation "
-        "of their red and white blocks along the track. Not measured here, left empty: the "
+        "are outside the edge (left_kerb_m, right_kerb_m), detected by red alternation, "
+        "with outer footprints traced in the iBox photo and checked against aligned GSI. "
+        "The footprints include white tapers and contiguous painted margins. "
+        "The original red-block detector is checked independently. Left empty: the "
         "painted line's width (the limits take 0.26 m, Fuji's figure, flagged assumed), the "
         "kerbs' heights, the residual surface.",
         f"Where the pit exit's blend line cuts into the track (*_open: {open_txt}) the line is "
@@ -1530,6 +1582,94 @@ def kerb_pattern(
         med[has] = np.nanmedian(near[has], axis=1)
         out[side] = c[f"{side}_m"] + med
     return out["left"], out["right"], runs, threshold
+
+
+def refine_kerb_footprints(survey: sv.Survey) -> None:
+    """Use the inspected outer edges including end tapers and painted margins.
+
+    Keep the original detector's comparison in the gate independently.
+    Its modulation measures alternating red blocks, which need not cover
+    the entire kerb. The physical edge remains the inner asphalt boundary.
+    """
+    c = survey.columns
+    s = c["s_m"]
+    rows = []
+    for side, footprints in KERB_FOOTPRINTS.items():
+        edge = c[f"{side}_m"]
+        red = c[f"{side}_kerb_m"] - edge
+        refined = np.full(len(s), np.nan)
+        for footprint in footprints:
+            stations, widths = np.asarray(footprint).T
+            on = (s >= stations[0] - 0.5) & (s <= stations[-1] + 0.5)
+            refined[on] = np.interp(s[on], stations, widths)
+            prior = red[on & np.isfinite(red)]
+            rows.append(
+                {
+                    "side": side,
+                    "from (m)": float(s[on][0]),
+                    "to (m)": float(s[on][-1]),
+                    "median width (m)": float(np.median(refined[on])),
+                    "red reader median width (m)": (
+                        float(np.median(prior)) if prior.size else float("nan")
+                    ),
+                    "max width (m)": float(np.max(refined[on])),
+                }
+            )
+        c[f"{side}_kerb_m"] = edge + refined
+    survey.meta["kerb_footprints"] = rows
+
+
+def kerb_footprint_item(survey: sv.Survey) -> Any:
+    import pandas as pd
+
+    from .gates import GateItem, md_table
+
+    rows = survey.meta["kerb_footprints"]
+    c = survey.columns
+    counts = {}
+    valid = True
+    for side in ("left", "right"):
+        width = c[f"{side}_kerb_m"] - c[f"{side}_m"]
+        have = np.isfinite(width)
+        counts[side] = len(_runs_closed(have))
+        valid &= bool(np.all(width[have] > 0))
+        valid &= counts[side] == len(KERB_FOOTPRINTS[side])
+    return GateItem(
+        "kerb footprints",
+        valid,
+        f"{counts['left']} left, {counts['right']} right",
+        "each inspected strip continuous and of positive width",
+        "Outer edges read on iBox's native photo and compared with the aligned GSI image. "
+        "The original comparison list is of red blocks; report its score separately. "
+        "Footprint widths from the asphalt edge include the white tapers and margins. "
+        "These measurements describe the same images used to trace them.\n\n"
+        + md_table(pd.DataFrame(rows), floats="{:.2f}"),
+    )
+
+
+def complete_exit_blend(survey: sv.Survey) -> None:
+    """Carry the visible exit marking under the bridge to the cross-line.
+
+    Both orthophotos show the continuous stripe on either side of the
+    bridge (s 102–108 m) and its tip at the transverse line (s 152 m).
+    The original reader stops early when the transverse line masks it.
+    """
+    c = survey.columns
+    s = c["s_m"]
+    blend = c["right_blend_m"]
+    known = np.isfinite(blend)
+    bridge = (s >= 100.0) & (s < 109.0) & ~known
+    blend[bridge] = np.interp(s[bridge], s[known], blend[known])
+    last = np.flatnonzero(known & (s >= 145.0) & (s <= 148.5))[-1]
+    end = np.argmin(np.abs(s - 152.0))
+    # On both photos the inner edge of the stripe at the transverse line
+    # lies about 2.45 m right of the reference. Use the last observed
+    # station so the extension meets the existing line continuously.
+    tail = np.arange(last + 1, end + 1)
+    blend[tail] = np.interp(s[tail], [s[last], s[end]], [blend[last], 2.45])
+    c["width_lines_m"] = np.where(
+        np.isfinite(c["left_blend_m"]), c["left_blend_m"], c["left_m"]
+    ) + np.where(np.isfinite(blend), blend, c["right_m"])
 
 
 def kerb_score(runs: list[KerbRun]) -> dict[str, Any]:

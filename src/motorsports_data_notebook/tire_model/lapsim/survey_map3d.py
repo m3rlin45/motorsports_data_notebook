@@ -315,11 +315,11 @@ def build_track3d(
 
     strips = []
     width_err = 0.0
-    for st in strip_runs(table, f, kerbs_from_gsi=c.kerbs_from_gsi):
+    for st in strip_runs(table, f, kerbs_from_gsi=c.photo_kerbs):
         su = _unwrapped_s(t["s_m"], st.idx, f.length)
         k = simplify(su, st.widths, WIDTH_TOLERANCE_M)
         error = np.abs(np.interp(su, su[k], st.widths[k]) - st.widths)
-        if c.kerbs_from_gsi and st.kind == "kerb":
+        if c.photo_kerbs and st.kind == "kerb":
             while (bad := np.flatnonzero(error > WIDTH_TOLERANCE_M)).size:
                 k = np.union1d(k, bad)
                 error = np.abs(np.interp(su, su[k], st.widths[k]) - st.widths)
@@ -379,12 +379,13 @@ def build_track3d(
             if strips
             else "painted edge widths and kerb footprints are unresolved in the imagery"
         )
-    if c.kerbs_from_gsi and any(st["kind"] == "kerb" for st in strips):
+    if c.photo_kerbs and any(st["kind"] == "kerb" for st in strips):
         source = c.kerb_source or "GSI seamless imagery"
         meta["kerbs"] = GSI_KERB_NOTE.replace("GSI seamless imagery", source) + (
             ". The 3D surface follows the extended road plane"
         )
-        meta["paint"] = GSI_PAINT_NOTE
+        if c.kerbs_from_gsi:
+            meta["paint"] = GSI_PAINT_NOTE
         strip_description = (
             f"visible kerb footprints from {c.kerb_source or 'GSI imagery'} "
             "on the extended road plane"
@@ -632,7 +633,7 @@ def build_terrain(
     for side, sign in (("left", 1.0), ("right", -1.0)):
         edge = track.edge_offset(side, rs)
         outer_s = rs
-        if circ.kerbs_from_gsi:
+        if circ.photo_kerbs:
             kerb_stations = [st.s for st in track.strips if st.kind == "kerb" and st.side == side]
             if kerb_stations:
                 outer_s = np.unique(np.r_[rs, np.mod(np.concatenate(kerb_stations), lap)])
@@ -643,6 +644,9 @@ def build_terrain(
     if pit is not None:
         # The track's ring already includes the pit lane's shared edge.
         ps = np.arange(0.0, pit.length_m, RING_M)
+        if circ.layout_id == "okayama_gp":
+            # Keep the detailed taper and frontage corners on the ring.
+            ps = np.unique(np.r_[ps, pit.s])
         sec_p = pit.section(ps)
         on_join = {side: np.zeros(len(ps), bool) for side in ("left", "right")}
         for jn in pit.joins:

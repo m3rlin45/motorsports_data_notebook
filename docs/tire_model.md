@@ -607,8 +607,12 @@ source licenses, exceptions, reproduction commands and map exports.
 
 [Okayama][okayama] combines an open orthophoto with public elevation
 data. Follow [survey exceptions and attribution][survey], including
-accepted misses and local pit geometry. Survey coverage alone cannot
-supply the laps needed for a pressure entry.
+accepted misses and local pit geometry. The photo audit confirms the
+original inner asphalt edges and refines all 22 visible kerb
+footprints. A shared exit section resolves the pit-edge overlap,
+and the blend line extends under the bridge to its transverse
+stripe. The survey's geometry is checked by the source and map gates.
+Survey coverage alone cannot supply the laps needed for a pressure entry.
 
 #### B3. Shared track — `check-track-holdout`
 
