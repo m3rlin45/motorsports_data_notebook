@@ -3,12 +3,12 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
-namespace InfernoCloud.Tests;
+namespace InfernoCloud.TestTool;
 
-// A software authenticator for the tests (after the committee's prototype, #434's review): one discoverable
+// A software authenticator for the test tool and the tests (after the committee's prototype, #434's review): one discoverable
 // credential, ES256 or RS256, attestation "none", answering a registration's options and an assertion's as a
 // browser's `PublicKeyCredential.toJSON()` writes the answer. Each part of an answer can be set wrong, to plant
-// what a real authenticator or a page of another origin could send.
+// what a real authenticator or a page of another origin could send. An ES256 credential can be saved and used again.
 public sealed class SoftAuthenticator(bool rs256 = false)
 {
     public const byte Present = 0x01,
@@ -19,6 +19,14 @@ public sealed class SoftAuthenticator(bool rs256 = false)
 
     private readonly ECDsa? ec = rs256 ? null : ECDsa.Create(ECCurve.NamedCurves.nistP256);
     private readonly RSA? rsa = rs256 ? RSA.Create(2048) : null;
+
+    public SoftAuthenticator(SavedPasskey saved)
+        : this()
+    {
+        ec!.ImportPkcs8PrivateKey(saved.PrivateKey, out _);
+        CredentialId = saved.CredentialId;
+        UserHandle = saved.UserHandle;
+    }
 
     public byte[] CredentialId { get; } = RandomNumberGenerator.GetBytes(16);
 
@@ -145,6 +153,13 @@ public sealed class SoftAuthenticator(bool rs256 = false)
         );
     }
 
+    public SavedPasskey Save() =>
+        new(
+            CredentialId,
+            UserHandle ?? throw new InvalidOperationException("The credential was never registered."),
+            (ec ?? throw new InvalidOperationException("Only an ES256 credential is saved.")).ExportPkcs8PrivateKey()
+        );
+
     public static Guid UserHandleOf(JsonElement options) =>
         Guid.ParseExact(
             Encoding.UTF8.GetString(Base64Url.DecodeFromChars(options.GetProperty("user").GetProperty("id").GetString()!)),
@@ -183,3 +198,6 @@ public sealed class SoftAuthenticator(bool rs256 = false)
 
     private static string Encode(byte[] bytes) => Base64Url.EncodeToString(bytes);
 }
+
+/// <summary>A credential with its private key, as the tool's file keeps it (<see cref="UserFile"/>).</summary>
+public sealed record SavedPasskey(byte[] CredentialId, byte[] UserHandle, byte[] PrivateKey);

@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The client library of our services (#974, begun by #978): it refers to no project of the
+       services, so nothing of the database can come with it. -->
+  <PropertyGroup>
+    <RootNamespace>InfernoCloud.Client</RootNamespace>
+  </PropertyGroup>
+
+</Project>

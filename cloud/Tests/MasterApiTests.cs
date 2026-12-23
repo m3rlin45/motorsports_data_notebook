@@ -56,6 +56,8 @@ internal sealed class MasterSite : IAsyncDisposable
 
     public CapturedLog Log { get; } = new();
 
+    public HttpMessageHandler Handler() => factory.Server.CreateHandler();
+
     public async Task<MasterAnswer> PostAsync(
         string route,
         string body = "{}",
