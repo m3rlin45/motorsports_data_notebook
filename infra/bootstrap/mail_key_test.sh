@@ -168,6 +168,7 @@ expect "versions that cannot be listed: says what gcloud said" said "NOT_FOUND"
 fresh
 ADD_FAILS=yes expect "a key that is not added: fails" not run "$KEY" staging
 expect "a key that is not added: disables nothing" not called "disable"
+expect "a key that is not added: says a version may exist" said "a new version may exist; nothing was disabled. Look at the list of versions before uploading again."
 expect "a key that is not added: says what gcloud said" said "PERMISSION_DENIED"
 expect "a key that is not added: never prints the key" never_said "$KEY"
 expect "a key that is not added: versions as they were" test "$(enabled)" = "2 3 "

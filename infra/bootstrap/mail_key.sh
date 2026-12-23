@@ -62,7 +62,7 @@ before="$(awk -F'\t' 'toupper($2) == "ENABLED" { print $1 }' <<< "$listed")"
 
 if ! said="$(printf '%s' "$key" | gcloud secrets versions add "$SECRET" --project="$PROJECT_ID" --data-file=- --quiet 2>&1)"; then
   unset key
-  echo "${PROJECT_ID}: ${SECRET}: the key was not added; nothing was disabled:" >&2
+  echo "${PROJECT_ID}: ${SECRET}: the add failed, but a new version may exist; nothing was disabled. Look at the list of versions before uploading again. gcloud said:" >&2
   printf '%s\n' "$said" >&2
   exit 1
 fi
