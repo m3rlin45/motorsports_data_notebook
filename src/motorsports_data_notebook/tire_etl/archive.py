@@ -289,11 +289,14 @@ def build_session(
     verdict: dict,
 ) -> dict[str, list[dict]]:
     """Write one supplement and return its index rows."""
+    from .added_channels import store_channel
+
     sid = session["session_id"]
     registry = load_registry(root)
     vehicle = session["car"] if session["car"] != session.get("car_declared") else None
     names, profile, _ = session_channel_names(log, vehicle=vehicle)
     recordings, catalog = [], []
+    added = []
     for path, (part, offset) in zip(paths, _log_parts(log), strict=True):
         rid = recording_id(path)
         recordings.append(
@@ -308,16 +311,24 @@ def build_session(
             )
         )
         catalog.extend(log_catalog(part, names, registry, rid, sid))
+        for name, config in registry.items():
+            if not config.get("family"):
+                added.append((root, name, config, rid, part, names))
     supplement = _supplement(log, names, sid, base)
     path = root / "supplements" / f"{sid}.parquet"
-    if path.exists():
+    has_supplement = path.exists()
+    if has_supplement:
         stored_supplement = pq.read_table(path)
         _verify_supplement(stored_supplement, supplement, sid)
         supplement = stored_supplement
-    else:
+    # Check all existing sample files before writing any missing channels.
+    pending = [args for args in added if store_channel(*args, verify_only=True)]
+    if not has_supplement:
         write_timeseries(
             supplement, path, summary=timeseries_summary(supplement), compression_level=15
         )
+    for args in pending:
+        store_channel(*args)
     old_verdict = KinematicsVerdict.from_json(verdict)
     if not len(base) and not verdict:
         from .kinematics import validate_session

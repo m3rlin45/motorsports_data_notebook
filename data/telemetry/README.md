@@ -25,14 +25,15 @@ native timebases and session clock in seconds, without lap and stint columns.
 
 When a new decode disagrees with stored samples, the import reports an error
 for that session, retains its archive and manifest entry, and continues. The
-command exits nonzero if any session failed. To accept a changed decode,
-remove both of the following files for that session if present.
+command exits nonzero if any session failed. To accept a change to the base
+readings or supplement, remove both files for that session if present.
 
 - `../tire_dataset/timeseries/YYYY-MM/{session_id}.parquet`
 - `supplements/{session_id}.parquet`
 
 The error message names the paths. Then re-extract with `just tire-etl --force`
-and any applicable date or car filter.
+and any applicable date or car filter. For a mismatch in an added channel,
+check the registry and the reported channel file instead.
 
 Editing `laps.parquet` by hand changes lap times, stints and TPMS summaries on
 read. `on_track_s`, `moving_s`, `speed_kmh_mean` and `heat_proxy*` still
@@ -51,3 +52,74 @@ The backfill verifies the committed sample clocks and values against the
 recordings before writing the indexes. New imports through `just tire-etl`
 also write the indexes and a supplement. Re-extracting an unchanged
 recording preserves both sample files and validates their contents.
+
+## Added channels
+
+Register a channel in `channels.yaml` with its profile key (or literal logger
+name) and logged units. If the logger name varies by vehicle, map the key in
+the vehicle profiles. Then run, for example:
+
+~~~sh
+just telemetry-add rear_brake_bar
+~~~
+
+This uses the catalog to find recordings that contain the signal and stores
+its native, recording-local millisecond clock and values in
+`channels/<name>/<recording_id>.parquet`. The reader applies the recording's
+session offset. The command validates the units against the log. Re-running
+it verifies and preserves existing files, and new session imports include
+all added channels automatically.
+
+Use `--aim-root` to select the original-log directory. When this option is
+omitted, the command uses `AIM_ROOT` if set, otherwise `DEFAULT_AIM_ROOT`.
+
+## Reading a selection
+
+Use the simulation hold policy for the controls. This returns an Arrow table
+on a 20 Hz clock for each full KK-SII lap at Tsukuba 2000.
+
+~~~python
+from motorsports_data_notebook.telemetry import RAW, SIM, Telemetry, hash_fold
+
+tel = Telemetry.open()
+rec = tel.recordings.to_pandas()
+ids = rec.query("car == 'KK-SII' and layout_id == 'tsukuba_2000'").session_id
+car = tel.only(ids)
+laps = car.laps.to_pandas().query("lap_type == 'full'")
+channels = [
+    "speed_ms", "brake_bar", "rear_brake_bar", "throttle_pct",
+    "steer_deg", "engine_rpm", "long_g",
+]
+frame = car.using(SIM).frame(channels, laps, hz=20)
+~~~
+
+Use `car.samples(channels)` for corrected readings. The default corrections
+put speed, lateral and longitudinal acceleration, and yaw rate onto the
+selected motion sensor's clock. Use `car.using(RAW).samples(channels)` for
+the stored native readings. Each row carries its session, channel, session
+time in milliseconds, value and last fix.
+`car.in_laps(samples)` keeps readings inside current lap intervals and adds
+lap, stint and time from the lap start. RAW refuses resampling.
+
+- `car.using(RAW).native(session_id, family)` returns sparse native timebases
+  for a channel family, with current lap labels and discard status.
+- `car.alignment(session_id)` returns corrected motion together on its
+  selected sensor clock, with motion sources and lap labels.
+- `car.aligned(session_id, channels, t_session_s)` fills channels on a supplied
+  session clock in seconds using the reader's interpolation and hold policy.
+
+Split on recording dates before fitting anything that learns across sessions.
+For custom analyses, restrict the reader and include its fingerprint in cache
+keys. Pass held-out session IDs to `build_warmup_table` as `exclude_session_ids`
+or to the lap-simulation fold builders. These fits manage data access internally.
+
+~~~python
+fold = hash_fold(rec.date, k=10, seed=0)
+held_out = set(rec.loc[fold == 3, "session_id"])
+train = tel.only(rec.loc[~rec.session_id.isin(held_out), "session_id"])
+key = train.fingerprint()
+~~~
+
+`Settings(threads=..., memory_mb=..., temp_dir=...)` configures a reader.
+The memory budget limits concurrent sessions based on a 128 MB working
+estimate per session. The returned Arrow table must fit in memory.
