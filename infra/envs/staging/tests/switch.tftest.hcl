@@ -878,7 +878,7 @@ run "the_desks_environment_is_refused" {
 # invoker check on, so that only IAP's agent reaches the service; one instance at most; an account
 # of its own with a database login's two roles and no other, told the database, its login and the
 # environment; IAP's agent the only invoker; the pipeline's two grants, for its check, the test
-# operator's same two (#976), and no person's grant, which the owner makes by hand
+# operator's same two (#976) and the staging workflow's one to act as it (#979), and no person's grant, which the owner makes by hand
 # (infra/bootstrap/master_access.sh).
 run "the_master_tool_is_behind_iap" {
   command = plan
@@ -1018,6 +1018,16 @@ run "the_master_tool_is_behind_iap" {
       && google_service_account_iam_member.test_operator_signs_as_itself[0].member == "serviceAccount:test-operator@example.iam.gserviceaccount.com"
     )
     error_message = "Staging's test operator may not sign as itself, or may sign as another account."
+  }
+
+  assert {
+    condition = (
+      length(google_service_account_iam_member.staging_workflow_acts_as_test_operator) == 1
+      && google_service_account_iam_member.staging_workflow_acts_as_test_operator[0].service_account_id == "projects/example/serviceAccounts/test-operator@example.iam.gserviceaccount.com"
+      && google_service_account_iam_member.staging_workflow_acts_as_test_operator[0].role == "roles/iam.workloadIdentityUser"
+      && google_service_account_iam_member.staging_workflow_acts_as_test_operator[0].member == "principalSet://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/github/attribute.workflow_ref/m3rlin45/motorsports_data_notebook/.github/workflows/cloud-deploy-staging.yml@refs/heads/master"
+    )
+    error_message = "Something other than the staging deploy's workflow on master may act as the test operator, or it may do more."
   }
 
   assert {

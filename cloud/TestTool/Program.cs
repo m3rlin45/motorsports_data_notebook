@@ -5,8 +5,8 @@ namespace InfernoCloud.TestTool;
 /// <summary>
 /// Staging's test tool (#978): it makes test teams through the operator API and acts as their users
 /// with software passkeys. Each command is a call of <see cref="OperatorApi"/>, <see cref="TestUsers"/>
-/// or <see cref="FixtureBuilder"/>, which #979's run makes itself. It prints ids, roles and test
-/// addresses, and ends with 0, 1 where a step failed, or 2 where it was not told what to do.
+/// or <see cref="FixtureBuilder"/>, or the <see cref="AcceptanceRun"/> made of them (#979). It prints ids,
+/// roles and test addresses, and ends with 0, 1 where a step failed, or 2 where it was not told what to do.
 /// </summary>
 public static class TestToolProgram
 {
@@ -20,6 +20,7 @@ public static class TestToolProgram
           invite ADDRESS TEAM-ID ROLE NAME [NEW-ADDRESS]
                                                 a member invited by the account of ADDRESS
           recover ADDRESS                       a new passkey, by a recovery link
+          acceptance                            the acceptance run, with teams of its own, cleaned up after
         An address is under inferno.invalid; one left out is made up.
         """;
 
@@ -28,17 +29,28 @@ public static class TestToolProgram
         using var stop = new CancellationTokenSource();
         Console.CancelKeyPress += (_, press) =>
         {
-            press.Cancel = true;
+            // The first ends the run, which cleans up after itself; a second one does not wait for that.
+            press.Cancel = !stop.IsCancellationRequested;
             stop.Cancel();
         };
         using var handler = ServiceClient.Handler();
-        return await RunAsync(args, handler, new Gcloud("gcloud", TimeProvider.System).SignAsync, Console.Out, Console.Error, TimeProvider.System, stop.Token);
+        return await RunAsync(
+            args,
+            handler,
+            new Gcloud("gcloud", TimeProvider.System).SignAsync,
+            new Browser("node").VisitAsync,
+            Console.Out,
+            Console.Error,
+            TimeProvider.System,
+            stop.Token
+        );
     }
 
     public static async Task<int> RunAsync(
         string[] args,
         HttpMessageHandler handler,
         Func<CancellationToken, Task<Hidden>> sign,
+        Func<Hidden, string?, CancellationToken, Task<BrowserVisit>> browse,
         TextWriter output,
         TextWriter errors,
         TimeProvider clock,
@@ -51,6 +63,11 @@ public static class TestToolProgram
             if (args is ["--file", var given, ..])
             {
                 (path, args) = (given, args[2..]);
+            }
+
+            if (args is ["acceptance"])
+            {
+                return await AcceptAsync(handler, sign, browse, output, clock, cancel) ? 0 : 1;
             }
 
             var file = UserFile.Open(path);
@@ -117,6 +134,30 @@ public static class TestToolProgram
             errors.WriteLine($"The tool failed ({failed.GetType().Name}).");
             errors.WriteLine(failed.StackTrace);
             return 1;
+        }
+    }
+
+    // The run's users are of no use after it, so their passkeys are kept in a folder that goes with it, and the
+    // kept fixture stays as it is.
+    private static async Task<bool> AcceptAsync(
+        HttpMessageHandler handler,
+        Func<CancellationToken, Task<Hidden>> sign,
+        Func<Hidden, string?, CancellationToken, Task<BrowserVisit>> browse,
+        TextWriter output,
+        TimeProvider clock,
+        CancellationToken cancel
+    )
+    {
+        var folder = Directory.CreateTempSubdirectory("inferno-acceptance-");
+        try
+        {
+            var file = UserFile.Open(Path.Combine(folder.FullName, "users.json"));
+            var operators = new OperatorApi(handler, sign, clock);
+            return await new AcceptanceRun(handler, operators, new TestUsers(handler, operators, file, clock), file, browse, output, clock).RunAsync(cancel);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
         }
     }
 

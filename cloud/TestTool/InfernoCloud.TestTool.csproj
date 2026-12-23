@@ -9,6 +9,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Client\InfernoCloud.Client.csproj" />
+    <ProjectReference Include="..\..\uploader\Transport\Transport.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="browser.mjs" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

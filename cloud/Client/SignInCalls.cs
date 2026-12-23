@@ -62,6 +62,41 @@ public sealed class SignInCalls(ServiceClient service)
             cancel
         );
 
+    /// <param name="code">The uploader's pairing code, which holds nothing of its secret.</param>
+    public Task ApproveUploaderAsync(Hidden teamPass, string code, string name, CancellationToken cancel) =>
+        service.PostAsync(
+            "/api/members/device/approve",
+            new UploaderToApprove(teamPass, code, name),
+            ClientJson.Default.UploaderToApprove,
+            ClientJson.Default.Empty,
+            cancel
+        );
+
+    public Task RevokeUploaderAsync(Hidden teamPass, Guid uploader, CancellationToken cancel) =>
+        service.PostAsync(
+            "/api/members/device/revoke",
+            new UploaderToRevoke(teamPass, uploader),
+            ClientJson.Default.UploaderToRevoke,
+            ClientJson.Default.Empty,
+            cancel
+        );
+
+    /// <summary>The team's members and pending invitations, as its owner or an admin sees them.</summary>
+    public Task<MembersRead> ReadMembersAsync(Hidden teamPass, CancellationToken cancel) =>
+        service.PostAsync("/api/members/read", new MembersToRead(teamPass), ClientJson.Default.MembersToRead, ClientJson.Default.MembersRead, cancel);
+
+    public Task RemoveMemberAsync(Hidden teamPass, Guid membership, CancellationToken cancel) =>
+        service.PostAsync("/api/members/remove", new MemberToRemove(teamPass, membership), ClientJson.Default.MemberToRemove, ClientJson.Default.Empty, cancel);
+
+    public Task RevokeInvitationAsync(Hidden teamPass, Guid invitation, CancellationToken cancel) =>
+        service.PostAsync(
+            "/api/members/invitation/revoke",
+            new InvitationToRevoke(teamPass, invitation),
+            ClientJson.Default.InvitationToRevoke,
+            ClientJson.Default.Empty,
+            cancel
+        );
+
     /// <summary>Asks for a recovery's link. The answer is the same whether or not one was made.</summary>
     public Task AskRecoveryAsync(string address, CancellationToken cancel) =>
         service.PostAsync("/api/recovery/ask", new RecoveryToAsk(address), ClientJson.Default.RecoveryToAsk, ClientJson.Default.Empty, cancel);
@@ -100,6 +135,12 @@ public sealed record SignedInAccount(Hidden Pass, IReadOnlyList<TeamOfAccount> T
 
 public sealed record TeamOfAccount(Guid Id, string Name, string Role);
 
+public sealed record MembersRead(IReadOnlyList<MemberRead> Members, IReadOnlyList<InvitationRead> Invitations);
+
+public sealed record MemberRead(Guid Membership, string Role);
+
+public sealed record InvitationRead(Guid Invitation);
+
 internal sealed record Empty;
 
 internal sealed record ErrorAnswer(string Error);
@@ -119,6 +160,16 @@ internal sealed record CodeToMake(Hidden Pass, string Challenge);
 internal sealed record CodeGiven(Hidden Code);
 
 internal sealed record MemberToInvite(Hidden Pass, string Role, string Address, string Name, Guid? Person);
+
+internal sealed record UploaderToApprove(Hidden Pass, string Code, string Name);
+
+internal sealed record UploaderToRevoke(Hidden Pass, Guid Id);
+
+internal sealed record MembersToRead(Hidden Pass);
+
+internal sealed record MemberToRemove(Hidden Pass, Guid Membership);
+
+internal sealed record InvitationToRevoke(Hidden Pass, Guid Invitation);
 
 internal sealed record RecoveryToAsk(string Address);
 

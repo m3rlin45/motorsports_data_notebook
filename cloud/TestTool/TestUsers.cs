@@ -14,7 +14,8 @@ public sealed class TestUsers(HttpMessageHandler handler, OperatorApi operators,
 
     public static IReadOnlyList<string> InvitedRoles { get; } = ["admin", "engineer", "driver", "viewer"];
 
-    private readonly SignInCalls signIn = new(new ServiceClient("The sign-in service", Staging.SignInOrigin, handler, clock));
+    /// <summary>The sign-in service's calls, for what a member does with a pass.</summary>
+    public SignInCalls SignIn { get; } = new(new ServiceClient("The sign-in service", Staging.SignInOrigin, handler, clock));
 
     /// <summary>Makes the account of an address by its held invitation, with a passkey of its own. The team it joined.</summary>
     public async Task<Guid> EnrolAsync(string address, CancellationToken cancel)
@@ -22,7 +23,7 @@ public sealed class TestUsers(HttpMessageHandler handler, OperatorApi operators,
         address = Staging.TestAddress(address);
         var (team, token, opened) = await OpenAsync(address, hasAccount: false, cancel);
         var passkey = new SoftAuthenticator();
-        await signIn.AcceptInvitationAsync(team, token, opened.Ceremony, passkey.Register(opened.Options, Staging.SignInOrigin), Adult, cancel);
+        await SignIn.AcceptInvitationAsync(team, token, opened.Ceremony, passkey.Register(opened.Options, Staging.SignInOrigin), Adult, cancel);
         file.Keep(address, passkey);
         return team;
     }
@@ -33,7 +34,7 @@ public sealed class TestUsers(HttpMessageHandler handler, OperatorApi operators,
         address = Staging.TestAddress(address);
         var passkey = file.PasskeyOf(address);
         var (team, token, opened) = await OpenAsync(address, hasAccount: true, cancel);
-        await signIn.AcceptInvitationAsync(team, token, opened.Ceremony, passkey.Assert(opened.Options, Staging.SignInOrigin), null, cancel);
+        await SignIn.AcceptInvitationAsync(team, token, opened.Ceremony, passkey.Assert(opened.Options, Staging.SignInOrigin), null, cancel);
         return team;
     }
 
@@ -43,8 +44,8 @@ public sealed class TestUsers(HttpMessageHandler handler, OperatorApi operators,
     {
         address = Staging.TestAddress(address);
         var passkey = file.PasskeyOf(address);
-        var begun = await signIn.BeginSignInAsync(cancel);
-        var account = await signIn.FinishSignInAsync(begun.Id, passkey.Assert(begun.Options, Staging.SignInOrigin), cancel);
+        var begun = await SignIn.BeginSignInAsync(cancel);
+        var account = await SignIn.FinishSignInAsync(begun.Id, passkey.Assert(begun.Options, Staging.SignInOrigin), cancel);
         var picked = account.Teams.Where(each => team is null || each.Id == team).ToList();
         if (picked.Count != 1)
         {
@@ -54,7 +55,7 @@ public sealed class TestUsers(HttpMessageHandler handler, OperatorApi operators,
             );
         }
 
-        return new TeamPass(account.Account, picked[0].Id, picked[0].Role, await signIn.PickTeamAsync(account.Pass, picked[0].Id, cancel));
+        return new TeamPass(account.Account, picked[0].Id, picked[0].Role, await SignIn.PickTeamAsync(account.Pass, picked[0].Id, cancel));
     }
 
     /// <summary>Signs in to the web app: a pass, and a session made with it, which is the caller's to end.</summary>
@@ -62,26 +63,26 @@ public sealed class TestUsers(HttpMessageHandler handler, OperatorApi operators,
     {
         var pass = await PassAsync(address, team, cancel);
         var (verifier, challenge) = WebAppSession.NewVerifier();
-        var code = await signIn.MakeCodeAsync(pass.Pass, challenge, cancel);
+        var code = await SignIn.MakeCodeAsync(pass.Pass, challenge, cancel);
         return (pass, await WebAppSession.CreateAsync(new ServiceClient("The web app", Staging.WebOrigin, handler, clock), code, verifier, cancel));
     }
 
     /// <summary>Invites an address to the pass's team; <see cref="EnrolAsync"/> or <see cref="AcceptAsync"/> takes it up.</summary>
     public Task InviteAsync(TeamPass by, string role, string name, string address, CancellationToken cancel) =>
-        signIn.InviteMemberAsync(by.Pass, role, Staging.TestAddress(address), name, cancel);
+        SignIn.InviteMemberAsync(by.Pass, role, Staging.TestAddress(address), name, cancel);
 
     /// <summary>Recovers the account of an address by a held link: a new passkey, in the place of every one it had.</summary>
     public async Task RecoverAsync(string address, CancellationToken cancel)
     {
         address = Staging.TestAddress(address);
-        await signIn.AskRecoveryAsync(address, cancel);
+        await SignIn.AskRecoveryAsync(address, cancel);
         var token = await operators.RecoveryAsync(address, cancel);
         var opened = await OpenedAsync(
-            signIn.OpenRecoveryAsync(token, cancel),
+            SignIn.OpenRecoveryAsync(token, cancel),
             $"The newest recovery link held for {address} opens nothing. An account has three in 24 hours, and the service does not say when it makes no more."
         );
         var passkey = new SoftAuthenticator();
-        await signIn.FinishRecoveryAsync(token, opened.Id, passkey.Register(opened.Options, Staging.SignInOrigin), cancel);
+        await SignIn.FinishRecoveryAsync(token, opened.Id, passkey.Register(opened.Options, Staging.SignInOrigin), cancel);
         file.Keep(address, passkey);
     }
 
@@ -102,7 +103,7 @@ public sealed class TestUsers(HttpMessageHandler handler, OperatorApi operators,
     {
         var (team, token) = await operators.InvitationAsync(address, cancel);
         var opened = await OpenedAsync(
-            signIn.OpenInvitationAsync(team, token, cancel),
+            SignIn.OpenInvitationAsync(team, token, cancel),
             $"The newest invitation held for {address} opens nothing: it was accepted, replaced or revoked."
         );
         return opened.HasAccount == hasAccount ? (team, token, opened)

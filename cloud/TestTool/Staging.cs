@@ -30,4 +30,7 @@ public static class Staging
 }
 
 /// <summary>Why the tool stopped, in words that hold no key, link, pass, cookie or token.</summary>
-public sealed class ToolFailure(string message) : Exception(message);
+public class ToolFailure(string message) : Exception(message);
+
+/// <summary>The service account's way to the operator API is refused: a grant is missing, or is not in force yet.</summary>
+public sealed class NotAdmitted(string message) : ToolFailure(message);

@@ -134,6 +134,8 @@ if [[ "$url" == *master* ]]; then
   esac
   exit 0
 fi
+# What a stand-in left there serves from then on (the acceptance run's, below).
+if [[ -s "$CALLS.serves" ]]; then SERVING="$(cat "$CALLS.serves")"; fi
 case "$url" in
   */version)
     if [[ -n "${STALE_AT:-}" && "$url" == *"$STALE_AT"* ]]; then
@@ -719,7 +721,7 @@ report() {
   rm -f "$CALLS"
   PATH="$work/bin:$PATH" GITHUB_REPOSITORY=owner/repository GITHUB_REPOSITORY_OWNER=owner \
     GITHUB_SERVER_URL=https://github.example GITHUB_RUN_ID=123 \
-    bash "$ROOT/cloud/deploy/github/report.sh" staging "$COMMIT_A" "$1" check https://console.example/build \
+    bash "$ROOT/cloud/deploy/github/report.sh" "${2:-staging}" "$COMMIT_A" "$1" check https://console.example/build \
     > "$work/out" 2>&1
 }
 
@@ -740,6 +742,53 @@ expect "  and closes it" called "gh issue close 7 --repo owner/repository"
 export OPEN_ISSUE=""
 expect "a pass with no issue open runs" report passed
 expect_not "  and does nothing" test -s "$CALLS"
+
+expect "a failed acceptance run runs" report failed acceptance
+expect "  and opens an issue of its own" called "gh issue create --repo owner/repository --title Cloud acceptance run failing: staging"
+expect "  naming the step that failed" called "Failed at: \`check\`"
+expect_not "  and no run in Cloud Build" called "Cloud Build"
+
+
+# The acceptance run's own script (#979), with a stand-in for the tool: what it says is $TOOL_SAYS,
+# with $TOOL_FAILS set it fails, and staging serves the commit in $TOOL_LEAVES, if any, from then on.
+cat > "$work/bin/dotnet" <<'STUB'
+#!/usr/bin/env bash
+echo "dotnet $*" >> "$CALLS"
+echo "$TOOL_SAYS"
+echo -n "${TOOL_LEAVES:-}" > "$CALLS.serves"
+[[ -z "${TOOL_FAILS:-}" ]]
+STUB
+chmod +x "$work/bin/dotnet"
+
+accept() {
+  rm -f "$CALLS" "$CALLS.serves" "$work/github"
+  TOOL_SAYS="$1" TOOL_FAILS="${2:-}" TOOL_LEAVES="${3:-}" PATH="$work/bin:$PATH" GITHUB_OUTPUT="$work/github" \
+    bash "$ROOT/cloud/deploy/github/accept.sh" "$COMMIT_A" > "$work/out" 2>&1
+}
+gives() { [[ "$(cat "$work/github")" == "$(printf 'result=%s\nstep=%s' "$1" "${2:-}")" ]]; }
+
+export SERVING="$COMMIT_A"
+expect "the acceptance run passes" accept "passed fixture: ids"
+expect "  with the tool's command" called "-- acceptance"
+expect "  and says so to the workflow" gives passed
+expect_not "one that fails fails the job" accept $'passed fixture: ids\nfailed web-upload: why\nfailed clean-up: why' yes
+expect "  naming the first step that failed" gives failed web-upload
+expect_not "one whose tool says nothing fails the job" accept "" yes
+expect "  naming the tool" gives failed "the tool"
+expect "one that fails while another commit takes its place does not fail the job" accept "failed roles: why" yes "$COMMIT_B"
+expect "  and is superseded" gives superseded
+export SERVING="$COMMIT_B"
+expect "one for a commit that does not serve does not fail the job" accept "passed fixture: ids"
+expect "  and is superseded" gives superseded
+expect_not "  and the tool is not started" test -s "$CALLS"
+export SERVING="$COMMIT_A" STALE_AT="auth.staging" STALE="$COMMIT_B"
+expect "nor one whose sign-in service is another commit's" accept "passed fixture: ids"
+expect_not "  and the tool is not started" test -s "$CALLS"
+unset STALE_AT STALE
+export SERVING=""
+expect_not "one that cannot read what serves fails the job" accept "passed fixture: ids"
+expect "  naming the version" gives failed version
+rm -f "$CALLS.serves"
 
 
 # The seconds of an environment's own timeout, of the wait run.sh gives its pipeline, and of the
