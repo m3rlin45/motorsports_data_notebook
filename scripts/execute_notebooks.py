@@ -2,11 +2,13 @@
 """Execute all template notebooks to populate their outputs."""
 
 import sys
+import tempfile
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
 import nbformat
 from nbconvert.preprocessors import ClearOutputPreprocessor, ExecutePreprocessor
+from traitlets.config import Config
 
 EXECUTION_TIMEOUT = 300
 KERNEL_NAME = "python3"
@@ -23,15 +25,22 @@ def execute_notebook(notebook_path: Path) -> tuple[Path, str | None]:
         clear_preprocessor = ClearOutputPreprocessor()
         nb, _ = clear_preprocessor.preprocess(nb, {})
 
-        execute_preprocessor = ExecutePreprocessor(
-            timeout=EXECUTION_TIMEOUT,
-            kernel_name=KERNEL_NAME,
-        )
+        # A TCP port is chosen before the kernel starts and can be taken in between, so the kernel's
+        # channels are Unix sockets instead, beside its connection file in a directory of its own.
+        with tempfile.TemporaryDirectory(prefix="kernel-") as kernel_dir:
+            config = Config()
+            config.KernelManager.transport = "ipc"
+            config.KernelManager.connection_file = str(Path(kernel_dir) / "kernel.json")
+            execute_preprocessor = ExecutePreprocessor(
+                timeout=EXECUTION_TIMEOUT,
+                kernel_name=KERNEL_NAME,
+                config=config,
+            )
 
-        # Execute with cwd set to the notebook's directory (for data file access)
-        nb, _ = execute_preprocessor.preprocess(
-            nb, {"metadata": {"path": str(notebook_path.parent)}}
-        )
+            # Execute with cwd set to the notebook's directory (for data file access)
+            nb, _ = execute_preprocessor.preprocess(
+                nb, {"metadata": {"path": str(notebook_path.parent)}}
+            )
 
         with open(notebook_path, "w", encoding="utf-8") as f:
             nbformat.write(nb, f)
