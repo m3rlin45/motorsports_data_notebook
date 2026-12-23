@@ -53,7 +53,7 @@ import warnings
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from numba import njit  # type: ignore[import-not-found,unused-ignore]
@@ -63,6 +63,9 @@ from motorsports_data_notebook.track3d import track3d_from_dict
 from motorsports_data_notebook.tire_model.lapsim import survey as sv
 from motorsports_data_notebook.tire_model.lapsim import survey_map as smap
 from motorsports_data_notebook.tire_model.lapsim import survey_map3d as smap3d
+
+if TYPE_CHECKING:
+    from survey_previews import PhotoLayer
 
 REPO = Path(__file__).resolve().parents[1]
 WORK = REPO / "workspace" / "lapsim"
@@ -154,10 +157,6 @@ IMAGERY = {
         depth_scene=True,
     ),
 }
-
-MIYAGI_FILL_PHOTO = (
-    "uv run --extra app --extra tire-etl --extra tire-model python scripts/survey_sugo_previews.py"
-)
 
 W, H = 1920, 1080
 FPS = 30
@@ -521,27 +520,51 @@ def load_photo(
     return np.load(f, mmap_mode="r"), float(j["east0"]), float(j["north1"]), float(j["cell"])
 
 
-def load_miyagi_photo(
-    root: Path, xs: np.ndarray, ys: np.ndarray
-) -> tuple[np.ndarray, float, float, float]:
-    """Use the GSI crop's metre-aligned origin and keep the 20 cm output grid."""
-    from motorsports_data_notebook.tire_model.lapsim import survey_sugo_miyagi as miyagi
+def selected_source(layout: str, source: str | None, miyagi: bool) -> str | None:
+    """The historical --miyagi switch is an alias for SUGO's aligned layer."""
+    if not miyagi:
+        return source
+    if layout != "sugo" or source not in (None, "aligned"):
+        raise ValueError("--miyagi is available for SUGO only, as an alias for --source aligned")
+    return "aligned"
 
-    west, south, east, north = miyagi.MIYAGI_BOUNDS
+
+def route_coordinates(t, p) -> tuple[np.ndarray, np.ndarray]:
+    xs, ys = column(t, "x_m"), column(t, "y_m")
+    if p is not None:
+        xs, ys = np.r_[xs, column(p, "x_m")], np.r_[ys, column(p, "y_m")]
+    return xs, ys
+
+
+def load_selected_photo(
+    layout: str,
+    root: Path,
+    table: Path,
+    xs: np.ndarray,
+    ys: np.ndarray,
+    source: str,
+    *,
+    fetch: bool = False,
+) -> tuple[str, PhotoLayer]:
+    """Load the same native layer as the preview, with room for the 3D view."""
+    from survey_previews import load_photos
+
     margin = GSI_PHOTO_MARGIN_M
     bounds = (
-        max(west, math.floor(float(xs.min()) - margin)),
-        max(south, math.floor(float(ys.min()) - margin)),
-        min(east, math.ceil(float(xs.max()) + margin)),
-        min(north, math.ceil(float(ys.max()) + margin)),
+        math.floor(float(xs.min()) - margin),
+        math.floor(float(ys.min()) - margin),
+        math.ceil(float(xs.max()) + margin),
+        math.ceil(float(ys.max()) + margin),
     )
     try:
-        rgb, actual = miyagi.load_miyagi_crop(
-            root, bounds, aligned=True, resolution_m=miyagi.MIYAGI_CELL_M, offline=True
-        )
+        layers = load_photos(layout, root, bounds, offline=not fetch, table=table, source=source)
     except FileNotFoundError as err:
-        raise _missing(str(err), MIYAGI_FILL_PHOTO) from None
-    return rgb, actual[0], actual[3], miyagi.MIYAGI_CELL_M
+        cmd = (
+            "uv run --extra app --extra tire-etl --extra tire-model python "
+            f"scripts/survey_flythrough.py {layout} --fetch-photo --source {source}"
+        )
+        raise _missing(str(err), cmd) from None
+    return next(iter(layers.items()))
 
 
 def ground_surface(layout: str, root: Path, xs: np.ndarray, ys: np.ndarray):
@@ -983,18 +1006,23 @@ def build_terrain(
 
 
 def setup(
-    layout: str, rebuild: bool = False, rasters: bool = True, *, miyagi: bool = False
+    layout: str,
+    rebuild: bool = False,
+    rasters: bool = True,
+    *,
+    miyagi: bool = False,
+    source: str | None = None,
 ) -> None:
     """Read the tables (and, with ``rasters``, the photo and the ground) into :data:`S`."""
+    source = selected_source(layout, source, miyagi)
     c = smap.circuit(layout)
     table_path = smap.default_table_path(c)
     t = sv.read_table(table_path)
     p = smap.read_pit(table_path)
     S.layout, S.circuit, S.imagery = layout, c, IMAGERY[layout]
-    if miyagi:
-        if layout != "sugo":
-            raise ValueError("Miyagi imagery is available for SUGO only")
-        S.imagery = replace(S.imagery, photo="Miyagi 2023 (aligned)", fill_photo=MIYAGI_FILL_PHOTO)
+    S.photo_source = source
+    if layout == "sugo" and source == "aligned":
+        S.imagery = replace(S.imagery, photo="Miyagi 2023 (aligned)")
     S.t, S.p = t, p
     S.track, S.pit = Route(t, True), Route(p, False) if p is not None else None
     S.traits = table_traits(t, p)
@@ -1009,21 +1037,28 @@ def setup(
     if not rasters:
         return
     root = WORK / smap3d.terrain_cache(layout)
-    xs, ys = column(t, "x_m"), column(t, "y_m")
-    if p is not None:
-        xs, ys = np.r_[xs, column(p, "x_m")], np.r_[ys, column(p, "y_m")]
-    header = [r for r in table_path.read_text(encoding="utf-8").splitlines() if r.startswith("#")]
-    move = sv.photo_move(header) or (0.0, 0.0)
-    if miyagi:
-        S.rgb, S.oe0, S.on1, S.ocell = load_miyagi_photo(root, xs, ys)
+    xs, ys = route_coordinates(t, p)
+    layer = None
+    key = None
+    if source is not None:
+        key, layer = load_selected_photo(layout, root, table_path, xs, ys, source)
+        S.photo_source = key
+        photo = layer.raster
+        S.rgb, S.oe0, S.on1, S.ocell = photo.rgb, photo.bounds[0], photo.bounds[3], photo.cell
+        label = "Miyagi 2023 (aligned)" if layout == "sugo" and key == "aligned" else layer.label
+        S.imagery = replace(S.imagery, photo=label)
     else:
+        header = [
+            r for r in table_path.read_text(encoding="utf-8").splitlines() if r.startswith("#")
+        ]
+        move = sv.photo_move(header) or (0.0, 0.0)
         S.rgb, S.oe0, S.on1, S.ocell = load_photo(layout, root, rebuild, move)
     S.dem, S.right, (S.i_lo, S.i_hi, S.i_gamma) = load_ground(
         layout, root, S.oe0, S.on1, xs, ys, rebuild
     )
     S.polys, S.Q, S.QC, S.lines3d, S.kerb_overlays = build_scene(t, p, c.sf_s_m, S.approximate_gate)
     S.Qc = S.Q.mean(1)
-    untextured = C_FAR if layout in GSI_PHOTO_LAYOUTS else 0
+    untextured = C_FAR if layout in GSI_PHOTO_LAYOUTS or layer is not None else 0
     track_doc = (
         smap3d.build_track3d(t, pit=p, circuit=c, tolerance_m=0.0) if layout == "sugo" else None
     )
@@ -1067,12 +1102,15 @@ def setup(
     elif any_set(t, "height_interpolated"):
         S.closing += "\nFlagged heights and bank are fitted from the adjoining road."
     credit = c.credit_3d
-    if miyagi:
+    if layout == "sugo" and key == "aligned":
         credit = credit.replace("kerb widths:", "orthophoto & kerb widths:")
         S.closing += (
             "\nThe 20 cm Miyagi 2023 orthophoto is locally aligned to the GSI July 2022 aerial "
             "imagery for the video panels and terrain colours. The survey geometry stays in the GSI frame."
         )
+    elif layer is not None:
+        credit += f"; photo: {layer.label}"
+        S.closing += f"\nVideo photo: {layer.label}. {layer.credit}"
     S.f_credit = text_font(15, credit, "credit (credit_3d)")
     S.f_card = text_font(20, S.closing, "attribution")
     S.f_card_title = text_font(30, S.closing, "attribution")
@@ -1213,6 +1251,8 @@ def legend_notes() -> list[str]:
     )
     if S.layout == "sugo":
         note += " Terrain joins the road and kerb edges."
+    if S.photo_source is not None and S.layout not in GSI_PHOTO_LAYOUTS:
+        note += " Blank photo margins and untextured terrain mark unavailable imagery."
     if S.lower_crossing is not None:
         note += " Raised road heights: GPS fit; bank interpolated."
     elif S.layout == "motegi_full" and any_set(S.t, "height_interpolated"):
@@ -1789,28 +1829,54 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument(
         "--fetch-photo",
         action="store_true",
-        help="Cache the wider GSI photo mosaic for the selected circuit.",
+        help="Fetch the selected photo across the wider video window; rendering is offline.",
+    )
+    ap.add_argument(
+        "--source",
+        help="Photo layer key from survey_previews.py (or default for its first layer). "
+        "Omit to use the flythrough's original photo.",
     )
     ap.add_argument(
         "--miyagi",
         action="store_true",
-        help="Use the locally aligned 2023 Miyagi 20 cm photo (SUGO).",
+        help="Alias for SUGO --source aligned (the 2023 Miyagi 20 cm photo).",
     )
     args = ap.parse_args(argv)
-    if args.miyagi and (args.layout != "sugo" or args.fetch_photo):
-        ap.error("--miyagi is available for SUGO rendering; --fetch-photo caches GSI imagery")
+    try:
+        source = selected_source(args.layout, args.source, args.miyagi)
+    except ValueError as err:
+        ap.error(str(err))
     if args.fetch_photo:
-        if args.layout not in GSI_PHOTO_LAYOUTS:
-            ap.error("--fetch-photo is available for " + ", ".join(sorted(GSI_PHOTO_LAYOUTS)))
-        load_photo(args.layout, WORK / smap3d.terrain_cache(args.layout), True, fetch=True)
+        root = WORK / smap3d.terrain_cache(args.layout)
+        if source is None:
+            if args.layout not in GSI_PHOTO_LAYOUTS:
+                ap.error(
+                    "--fetch-photo requires --source or one of "
+                    + ", ".join(sorted(GSI_PHOTO_LAYOUTS))
+                )
+            load_photo(args.layout, root, True, fetch=True)
+        else:
+            table = smap.default_table_path(args.layout)
+            xs, ys = route_coordinates(sv.read_table(table), smap.read_pit(table))
+            try:
+                load_selected_photo(args.layout, root, table, xs, ys, source, fetch=True)
+            except ValueError as err:
+                ap.error(str(err))
         return
-    suffix = "_miyagi" if args.miyagi else ""
+    suffix = (
+        "_miyagi"
+        if args.layout == "sugo" and source == "aligned"
+        else (f"_{source}" if source is not None else "")
+    )
     out = args.out or DEFAULT_OUT_DIR / f"{args.layout}_flythrough{suffix}.mp4"
     t0 = time.time()
     at = parse_at(args.at)
     if not at:
         ffmpeg_exe()  # before the long setup
-    setup(args.layout, rebuild=args.rebuild_cache, miyagi=args.miyagi)
+    try:
+        setup(args.layout, rebuild=args.rebuild_cache, source=source)
+    except ValueError as err:
+        ap.error(str(err))
     print(f"set up in {time.time() - t0:.1f} s: {len(S.TV)} ground quads, {len(S.Q)} road quads")
     if at:
         folder = args.png_dir or out.parent
