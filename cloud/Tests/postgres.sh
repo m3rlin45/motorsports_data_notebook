@@ -6,8 +6,9 @@
 #   postgres.sh start    start it on 127.0.0.1 and print the connection string
 #   postgres.sh stop     stop it and delete its data
 #
-# Set INFERNO_TEST_POSTGRES_PORT to use a different port from the default, 54518, or
+# Set INFERNO_TEST_POSTGRES_PORT to use a different port from the default, 24518, or
 # INFERNO_TEST_POSTGRES_DATA to an absolute path to keep its data there and listen on a socket in it alone.
+# The default is below 32768, where Linux's range for outgoing connections starts, so that none takes it.
 # It needs PostgreSQL 18's own programs (initdb, pg_ctl), from the PATH or where Debian and Ubuntu
 # put them. It listens on the loopback address only and trusts every connection: it holds nothing.
 set -euo pipefail
@@ -30,7 +31,7 @@ fi
 
 case "${1:-}" in
   start)
-    port=${INFERNO_TEST_POSTGRES_PORT:-54518}
+    port=${INFERNO_TEST_POSTGRES_PORT:-24518}
     if [[ ! $port =~ ^[1-9][0-9]{0,4}$ ]] || (( port > 65535 )); then
       echo "postgres.sh: INFERNO_TEST_POSTGRES_PORT must be a decimal port from 1 to 65535" >&2
       exit 2
