@@ -431,7 +431,7 @@ function load(tab, name, hash) {
       (windowListeners[type] ??= []).push(listener);
     },
     async fetch(path, init) {
-      if (/^https:\/\//.test(path)) {
+      if (/^https:\/\//.test(path) || path === "/local-storage") {
         page.storageSent.push({ path, init });
         return browser.storagePut(path, init);
       }
@@ -1231,6 +1231,26 @@ test("file choice and drop hash valid files, report duplicates and reject invali
   assert.deepEqual(uploadRequests(page)[1].body, { id: uploadId });
   assert.equal(page.storageSent.length, 4);
   sentOnlyItsOwnMark(tab);
+});
+
+test("a browser at a desk sends its upload only to its own server", async () => {
+  const browser = new Browser();
+  browser.origin = "http://localhost:8080";
+  browser.signInHost = "http://localhost:8081";
+  browser.server.signInHostAnswer = [200, { signInHost: browser.signInHost }];
+  browser.server.uploadsEnabled = true;
+  browser.server.upload = (path) => path.endsWith("/init") ? [200, uploading] : [200, stored];
+  browser.storagePut = (url, request) => {
+    assert.equal(url, "/local-storage");
+    assert.equal(request.headers["X-Inferno-Upload-Session"], uploadUrl);
+    assert.equal(request.credentials, "omit");
+    return storageResponse(request.headers["Content-Range"].startsWith("bytes *") ? 308 : 200);
+  };
+  const tab = await signedInForUploads(browser);
+  chooseFiles(tab.page, [new File(["race"], "race.xrk")]);
+  await settle();
+  assert.equal(uploadRows(tab.page)[0].status.textContent, "Stored");
+  assert.equal(tab.page.storageSent.length, 2);
 });
 
 test("automatic retry probes the confirmed storage offset, then repeats only commit if its response was lost", async () => {

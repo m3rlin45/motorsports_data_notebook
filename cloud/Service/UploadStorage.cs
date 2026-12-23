@@ -187,6 +187,10 @@ public sealed partial class UploadStorage : IUploadStorage, IRawCleanupStorage
     private static StringContent ObjectMetadata() =>
         new("""{"contentType":"application/octet-stream","cacheControl":"no-transform"}""", Encoding.UTF8, "application/json");
 
+#if DEBUG
+    public Uri ValidateLocalSession(string url) => SessionUri(url);
+#endif
+
     private Uri SessionUri(string? url, string? expectedName = null)
     {
         if (
