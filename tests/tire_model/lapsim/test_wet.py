@@ -167,30 +167,48 @@ class TestWetTerms:
 class TestSolver:
     def test_a_wet_scale_alone_changes_no_lap_solved_to_its_lap_time(self):
         track = _oval_track()
-        target = sv.lap_time(track, CAR, 0.80)
+        target = sv.drive_laps(sv.Profile.from_track(track), sv.Cars.of([CAR]), [0.80]).lap_time_s[
+            0
+        ]
         scaled = replace(CAR, wet_scale=0.85)
-        dry = sv.solve_laps(track, CAR, [target])
-        wet_lap = sv.solve_laps(track, scaled, [target], wet=True)
-        assert wet_lap.u[0] == pytest.approx(dry.u[0] / 0.85, rel=1e-6)
+        dry = sv.solve_laps(sv.Profile.from_track(track), sv.Cars.of([CAR]), [target])
+        wet_lap = sv.solve_laps(
+            sv.Profile.from_track(track), sv.Cars.of([scaled]), [target], wet=True
+        )
+        assert wet_lap.use[0] == pytest.approx(dry.use[0] / 0.85, rel=1e-6)
         np.testing.assert_allclose(wet_lap.v_node_ms, dry.v_node_ms, atol=2e-4)
 
     def test_the_wet_braking_term_brakes_later_and_only_in_the_wet(self):
         track = _oval_track()
         car = replace(CAR, wet_scale=0.85, wet_brake=1.10)
         np.testing.assert_array_equal(
-            sv.drive_laps(track, car, [0.9]).v_node_ms, sv.drive_laps(track, CAR, [0.9]).v_node_ms
+            sv.drive_laps(sv.Profile.from_track(track), sv.Cars.of([car]), [0.9]).v_node_ms,
+            sv.drive_laps(sv.Profile.from_track(track), sv.Cars.of([CAR]), [0.9]).v_node_ms,
         )
-        target = sv.lap_time(track, CAR, 0.80)
-        plain = sv.solve_laps(track, replace(car, wet_brake=1.0), [target], wet=True)
-        termed = sv.solve_laps(track, car, [target], wet=True)
-        assert termed.ok[0] and termed.u[0] < plain.u[0]  # less cornering for the same lap time
+        target = sv.drive_laps(sv.Profile.from_track(track), sv.Cars.of([CAR]), [0.80]).lap_time_s[
+            0
+        ]
+        plain = sv.solve_laps(
+            sv.Profile.from_track(track),
+            sv.Cars.of([replace(car, wet_brake=1.0)]),
+            [target],
+            wet=True,
+        )
+        termed = sv.solve_laps(sv.Profile.from_track(track), sv.Cars.of([car]), [target], wet=True)
+        assert termed.ok[0] and termed.use[0] < plain.use[0]  # less cornering for the same lap time
         ds = track.ds_m
 
         def peak(v):
             return float(np.max(-(np.roll(v, -1) ** 2 - v**2) / (2 * ds * sv.G_MS2)))
 
         assert peak(termed.v_node_ms[0]) > peak(plain.v_node_ms[0]) * 1.03
-        one = sv.simulate_lap(track, car, float(termed.u[0]), wet=True)
+        one = (
+            sv.drive_laps(
+                sv.Profile.from_track(track), sv.Cars.of([car]), [float(termed.use[0])], wet=True
+            )
+            .steps()
+            .row(0)
+        )
         np.testing.assert_allclose(one.v_node_ms, termed.v_node_ms[0], atol=2e-4)
 
     def test_from_a_model_it_is_off_unless_asked_for(self):

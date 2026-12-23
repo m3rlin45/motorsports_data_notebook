@@ -113,10 +113,18 @@ class TestByHand:
 
     def test_a_lap_joins_its_end_to_its_start_once(self):
         road = ring()
-        here = circ.along(road, wave(road))
-        prof = sv.Profile.from_circuit(here, ds_m=2.0)
-        assert prof.n * prof.ds_m == pytest.approx(here.step.sum(), abs=1e-9)
-        assert (prof.kappa * prof.ds_m).sum() == pytest.approx(2.0 * np.pi, abs=1e-3)
+        line = wave(road)
+        for lines in (line, np.stack([line, np.full(len(line), 4.0)])):
+            here = circ.along(road, lines)
+            prof = sv.Profile.from_circuit(here, ds_m=2.0)
+            lengths = np.atleast_1d(here.step.sum(axis=-1))
+            assert prof.curvature.shape == (len(lengths), prof.n)
+            assert prof.length_m == pytest.approx(lengths, abs=1e-9)
+            assert (prof.curvature * prof.ds_m[:, None]).sum(axis=1) == pytest.approx(
+                np.full(len(lengths), 2.0 * np.pi), abs=1e-3
+            )
+            if len(lengths) == 2:
+                assert prof.ds_m[0] != prof.ds_m[1]
 
     def test_a_line_keeps_its_bends_and_spans_a_hole(self):
         road = flat()
@@ -136,11 +144,11 @@ def test_bank_and_grade_change_logged_and_simulated_g_alike():
     curve = 0.01 * np.sin(2.0 * np.pi * np.arange(n) / n)
     base = replace(sv.Profile.flat(curve, 2.0), bank=np.full(n, 0.02))
     for more in (replace(base, bank=base.bank + 0.01), replace(base, grade=base.grade + 0.01)):
-        sim = sv.simulate_lap(more, car, 0.9)
+        sim = sv.drive_laps(more, sv.Cars.of([car]), [0.9]).steps().row(0)
         v = sim.v_node_ms
-        node = circ.tire_lateral_g(v * v * curve / G_MS2, more.bank)  # as a logged lap reads it
+        node = circ.tire_lateral_g(v * v * curve / G_MS2, more.bank[0])  # as a logged lap reads it
         assert sim.lat_tyre_g == pytest.approx(0.5 * (node + np.roll(node, -1)), abs=1e-9)
-        logged = circ.tire_long_g((np.roll(v, -1) ** 2 - v**2) / 4.0 / G_MS2, more.grade)
+        logged = circ.tire_long_g((np.roll(v, -1) ** 2 - v**2) / 4.0 / G_MS2, more.grade[0])
         assert sim.long_sf_g == pytest.approx(logged, abs=1e-9)
 
 
@@ -216,8 +224,10 @@ def test_along_the_driven_line_is_the_committed_track(layout):
 def test_a_circuit_never_logged_gives_a_lap_time():
     c = circ.load_circuit("okayama_gp")
     car = sv.SolverCar.from_model(CarModel.load(CARS[0]))
-    lap = sv.simulate_lap(sv.Profile.from_circuit(circ.along(c, np.zeros(len(c.s)))), car, 0.9)
-    assert 80.0 < lap.lap_time_s < 140.0
+    laps = sv.drive_laps(
+        sv.Profile.from_circuit(circ.along(c, np.zeros(len(c.s)))), sv.Cars.of([car]), [0.9]
+    )
+    assert 80.0 < laps.lap_time_s[0] < 140.0
 
 
 def test_no_survey_is_no_circuit(tmp_path):

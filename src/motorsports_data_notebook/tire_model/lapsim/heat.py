@@ -12,7 +12,7 @@ import numpy as np
 from ..heat_input import DEFAULT_G_CLIP, ShareParams, share_heat_rate
 
 if TYPE_CHECKING:
-    from .solver import SimLap
+    from .solver import Steps
 
 CORNERS = ("fl", "fr", "rl", "rr")
 COVERAGE_MIN = 0.98
@@ -125,24 +125,23 @@ SIM_SERIES_HZ = 100.0
 
 
 def sim_series(
-    sim: "SimLap", *, hz: float = SIM_SERIES_HZ
+    sim: "Steps", *, hz: float = SIM_SERIES_HZ
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """A simulated lap as ``(t, v, lat_g, long_g)`` on an even clock from the lap's start: at each
     instant the values of the step the car is in.
     """
-    t = (np.arange(int(np.floor(sim.lap_time_s * hz))) + 0.5) / hz
+    t = (np.arange(int(np.floor(float(sim.lap_time_s) * hz))) + 0.5) / hz
     ends = np.cumsum(sim.dt_s)
     step = np.minimum(np.searchsorted(ends, t, side="right"), len(ends) - 1)
-    lat = sim.lat_g if sim.lat_tyre_g is None else sim.lat_tyre_g
-    return t, sim.v_ms[step], lat[step], sim.long_sf_g[step]
+    return t, sim.v_ms[step], sim.lat_tyre_g[step], sim.long_sf_g[step]
 
 
-def sim_heat(sim: "SimLap", share: ShareParams, *, hz: float = SIM_SERIES_HZ) -> np.ndarray:
+def sim_heat(sim: "Steps", share: ShareParams, *, hz: float = SIM_SERIES_HZ) -> np.ndarray:
     """Production's chain on a simulated lap: lap-mean heat rate per tyre
     (``fl, fr, rl, rr``; G·m/s), the seconds counted from the lap's
     start (:func:`sim_series`, :func:`bin_1s`, :func:`lap_heat`)."""
     t, v, lat, lng = sim_series(sim, hz=hz)
-    return lap_heat(bin_1s(t, v, lat, lng, 0.0, sim.lap_time_s), share)
+    return lap_heat(bin_1s(t, v, lat, lng, 0.0, float(sim.lap_time_s)), share)
 
 
 __all__ = [

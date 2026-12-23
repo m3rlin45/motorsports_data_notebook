@@ -45,30 +45,40 @@ class TestTable:
         assert np.allclose(np.diff(table.q), table.q[1] - table.q[0])  # even in q
         assert (np.diff(table.lap_time_s) < 0).all()
         track = _oval_track()
-        fastest = sv.simulate_lap(track, CAR, 1.0)
+        fastest = (
+            sv.drive_laps(sv.Profile.from_track(track), sv.Cars.of([CAR]), [1.0]).steps().row(0)
+        )
         assert table.fastest_lap_s == pytest.approx(fastest.lap_time_s, rel=1e-12)
         np.testing.assert_array_equal(table.v_node_ms[-1], fastest.v_node_ms)
 
     def test_a_knots_lap_is_the_lap_the_solver_drives(self, table):
         track = _oval_track()
         for k in (0, 5, pace.KNOTS - 1):
-            want = sv.simulate_lap(track, CAR, float(table.use[k]))
-            got = table.lap(k)
+            want = (
+                sv.drive_laps(
+                    sv.Profile.from_track(track), sv.Cars.of([CAR]), [float(table.use[k])]
+                )
+                .steps()
+                .row(0)
+            )
+            got = table.steps().row(k)
             for name in ("dt_s", "v_ms", "lat_g", "long_sf_g", "long_tyre_g"):
                 np.testing.assert_array_equal(getattr(got, name), getattr(want, name))
 
     def test_heat_and_use_between_the_knots_against_a_direct_solve(self, table):
         times = np.linspace(table.lap_time_s[-1], table.lap_time_s[0], 22)[1:-1]
-        use, laps = pace.direct(table, times)
+        laps = pace.direct(table, times)
+        use, steps = laps.use, laps.steps()
         other = replace(SHARE, p_f=0.55, g_transfer_front=1.5)
         for share in (SHARE, other):
-            want = np.vstack([heat.sim_heat(lap, share) for lap in laps])
+            want = np.vstack([heat.sim_heat(steps.row(i), share) for i in range(len(use))])
             got = table.heat(times, share)
             assert np.abs(np.log(got / want)).max() < 0.01
         read = np.array([table.use_at(float(t)) for t in times])
         assert np.abs(np.log(read / use)).max() < 0.01
         np.testing.assert_allclose(
-            table.heat(float(table.lap_time_s[4]), SHARE), heat.sim_heat(table.lap(4), SHARE)
+            table.heat(float(table.lap_time_s[4]), SHARE),
+            heat.sim_heat(table.steps().row(4), SHARE),
         )
 
     def test_the_shares_are_the_callers(self, table):
@@ -88,7 +98,11 @@ class TestTable:
 class TestStatus:
     def test_inside_and_outside_the_logged_range(self, table):
         def at(use):
-            return float(sv.lap_time(_oval_track(), CAR, use))
+            return float(
+                sv.drive_laps(
+                    sv.Profile.from_track(_oval_track()), sv.Cars.of([CAR]), [use]
+                ).lap_time_s[0]
+            )
 
         assert table.status(at(0.90)) == pace.OK
         slow = table.read(at(0.70), SHARE)
@@ -111,7 +125,11 @@ class TestStatus:
         got = pace.build_table(model, _oval_track())
         assert got.max_driver_lap_s < got.fastest_lap_s
         limit = sv.SolverCar.from_model(model, brake_use=False)
-        assert got.max_driver_lap_s == pytest.approx(sv.lap_time(_oval_track(), limit, 1.0))
+        assert got.max_driver_lap_s == pytest.approx(
+            sv.drive_laps(
+                sv.Profile.from_track(_oval_track()), sv.Cars.of([limit]), [1.0]
+            ).lap_time_s[0]
+        )
         between = got.read(0.5 * (got.max_driver_lap_s + got.fastest_lap_s), SHARE)
         assert between.status == pace.NO_SOLUTION  # until the knob has its cap
         assert between.max_driver_lap_s < between.lap_time_s < between.fastest_lap_s
@@ -162,9 +180,10 @@ class TestAboveAUseOfOne:
     def test_the_table_holds_to_a_direct_solve_above_one(self):
         _, table = self._capped()
         times = np.linspace(table.fastest_lap_s, float(table.lap_time_s[pace.KNOTS - 1]), 8)[1:-1]
-        use, laps = pace.direct(table, times)
-        assert (use > 1.0).all() and all(lap is not None for lap in laps)
-        want = np.vstack([heat.sim_heat(lap, SHARE) for lap in laps])
+        laps = pace.direct(table, times)
+        use, steps = laps.use, laps.steps()
+        assert (use > 1.0).all() and laps.ok.all()
+        want = np.vstack([heat.sim_heat(steps.row(i), SHARE) for i in range(len(use))])
         assert np.abs(np.log(table.heat(times, SHARE) / want)).max() < 0.01
 
 
@@ -178,7 +197,11 @@ class TestWetInTheSupport:
         assert got.support["wet_laps"] == 20 and "wettest logged day" in got.support["from"]
 
         def at(use):
-            return float(sv.lap_time(_oval_track(), CAR, use))
+            return float(
+                sv.drive_laps(
+                    sv.Profile.from_track(_oval_track()), sv.Cars.of([CAR]), [use]
+                ).lap_time_s[0]
+            )
 
         assert got.status(at(0.60)) == pace.OK  # a wet lap, read off the same table
         assert got.status(at(0.50)) == pace.OUTSIDE_SUPPORT  # wetter than the wettest logged day
@@ -247,7 +270,7 @@ class TestOutLap:
         n, ds = track.n, track.ds_m
         assert table.v_out_ms is not None and table.v_out_ms.shape == (pace.KNOTS, n - 200 + 1)
         for k in (0, pace.KNOTS - 1):
-            lap, flying = table.out_lap(k), table.lap(k)
+            lap, flying = table.out_steps().row(k), table.steps().row(k)
             assert lap.v_node_ms[0] == pytest.approx(15.0)
             assert lap.s_m[-1] + ds == pytest.approx((n - 200) * ds)
             same = np.concatenate([flying.v_node_ms[-299:], flying.v_node_ms[:1]])
@@ -260,7 +283,7 @@ class TestOutLap:
         part, hot = table.out_knots(SHARE)
         assert part.shape == (pace.KNOTS,) and hot.shape == (pace.KNOTS, 4)
         assert (np.diff(part) < 0).all()
-        np.testing.assert_allclose(hot[3], heat.sim_heat(table.out_lap(3), SHARE))
+        np.testing.assert_allclose(hot[3], heat.sim_heat(table.out_steps().row(3), SHARE))
         got = table.read_out(float(table.lap_time_s[3]), SHARE)
         assert got[0] == pytest.approx(part[3]) and got[1] == pytest.approx(hot[3])
         none = table.read_out(table.fastest_lap_s - 1.0, SHARE)
@@ -272,17 +295,17 @@ class TestOutLap:
         got = table.warm_up({"dry": float(table.use[3]), "wet": 0.3})
         use, lap = got["dry"]
         assert use == float(table.use[3])
-        np.testing.assert_allclose(lap.v_node_ms, table.out_lap(3).v_node_ms, rtol=1e-12)
-        assert lap.lap_time_s == pytest.approx(table.out_lap(3).lap_time_s)
+        np.testing.assert_allclose(lap.v_node_ms, table.out_steps().row(3).v_node_ms, rtol=1e-12)
+        assert lap.lap_time_s == pytest.approx(table.out_steps().row(3).lap_time_s)
         # below the table's slowest knot: slower than every knot's out-lap, begun at the join speed
         wet = got["wet"][1]
         assert wet.v_node_ms[0] == pytest.approx(15.0)
-        assert wet.lap_time_s > table.out_lap(0).lap_time_s
+        assert wet.lap_time_s > table.out_steps().row(0).lap_time_s
         assert table.warm_up({}) == {}
 
     def test_a_track_without_a_pit_exit_has_none(self, table, tmp_path):
         assert table.warm_up({"dry": 0.7}) == {}
-        assert table.v_out_ms is None and table.out_lap(0) is None
+        assert table.v_out_ms is None and table.out_steps() is None
         assert table.out_knots(SHARE) is None and table.read_out(60.0, SHARE) is None
         track, piped = self._piped()
         piped.save(tmp_path / "t.json")
@@ -300,7 +323,7 @@ class TestExport:
         got = table.export(SHARE)
         assert len(got["knots"]) == pace.KNOTS and got["fastest_lap_s"] == table.fastest_lap_s
         knot = got["knots"][4]
-        want = heat.sim_heat(table.lap(4), SHARE)
+        want = heat.sim_heat(table.steps().row(4), SHARE)
         assert [knot[f"q_{c}"] for c in ("fl", "fr", "rl", "rr")] == pytest.approx(list(want))
         assert knot["use"] == pytest.approx(table.use[4]) and knot["q"] == pytest.approx(table.q[4])
         assert knot["cornering_use"] == knot["braking_use"] == knot["use"]  # no cap, no driver
@@ -333,7 +356,9 @@ class TestUseRange:
                 "layout_id": "oval",
                 "basis": "dry",
                 "date": ["d1", "d1", "d2", "d2", "d3"],
-                "lap_time_s": [sv.lap_time(track, CAR, float(u)) for u in uses],
+                "lap_time_s": sv.drive_laps(
+                    sv.Profile.from_track(track), sv.Cars.of([CAR]), uses
+                ).lap_time_s,
             }
         )
         wet = rows.iloc[:1].assign(basis="wet", lap_time_s=rows["lap_time_s"].iloc[0] * 1.2)
@@ -359,7 +384,10 @@ class TestUseRange:
                         "layout_id": layout,
                         "basis": "dry",
                         "date": ["d1", "d1", "d2", "d2", "d3"],
-                        "lap_time_s": [sv.lap_time(track, CAR, float(u)) * f for u in uses],
+                        "lap_time_s": sv.drive_laps(
+                            sv.Profile.from_track(track), sv.Cars.of([CAR]), uses
+                        ).lap_time_s
+                        * f,
                     }
                 )
                 for layout, track, f in (("oval", oval, 1.0), ("small", small, 1.0), ("x", oval, 9))
@@ -401,11 +429,11 @@ def _use_range_whole(who, tracks, rows, car, basis="dry"):  # type: ignore[no-un
         recs = cg._records(grp)
         got = sv.solve_laps(
             cg.profile_of(drive, tracks[str(layout)]),
-            [cg._lap_car(drive, row) for row in recs],
+            sv.Cars.of([cg._lap_car(drive, row) for row in recs]),
             [float(row["lap_time_s"]) for row in recs],
             guess=cg.typical_use(who),
         )
-        use = np.asarray(got.u, float)[np.asarray(got.ok, bool)]
+        use = np.asarray(got.use, float)[np.asarray(got.ok, bool)]
         use = use[np.isfinite(use)]
         if use.size == 0:
             continue

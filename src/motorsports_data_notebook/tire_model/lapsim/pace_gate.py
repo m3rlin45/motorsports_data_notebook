@@ -33,11 +33,13 @@ def interpolation_error(
     table: pace.PaceTable, shares: dict[str, ShareParams], *, times: int = CHECK_TIMES
 ) -> dict:
     at = np.linspace(table.lap_time_s[-1], table.lap_time_s[0], times + 2)[1:-1]
-    use, laps = pace.direct(table, at)
-    solved = [i for i, lap in enumerate(laps) if lap is not None]
+    laps = pace.direct(table, at)
+    use = laps.use
+    steps = laps.steps()
+    solved = np.flatnonzero(laps.ok).tolist()
     by: dict[str, float] = {}
     for name, share in shares.items():
-        want = np.vstack([sim_heat(laps[i], share) for i in solved])  # type: ignore[arg-type]
+        want = np.vstack([sim_heat(steps.row(i), share) for i in solved])
         got = table.heat(at[solved], share)
         by[name] = float(np.abs(np.log(got / want)).max())
     read = np.array([table.use_at(float(t)) for t in at[solved]])
@@ -48,15 +50,17 @@ def interpolation_error(
         part = pace._out_profile(
             table.profile, pace._join_node(table.profile, table.pit), whole=False
         )
+        assert driven is not None
+        out_steps = sv.Steps.from_nodes(part, sv.Cars.of([table.driven]), driven)
         worst = 0.0
         for row, i in enumerate(solved):
-            lap = sv.lap_from_nodes(part, table.driven, driven[row], float(use[i]))  # type: ignore[index]
+            lap = out_steps.row(row)
             got_out = table.read_out(float(at[i]), share)
             assert got_out is not None
             worst = max(
                 worst,
                 float(np.abs(np.log(got_out[1] / sim_heat(lap, share))).max()),
-                abs(math.log(got_out[0] / lap.lap_time_s)),
+                abs(math.log(got_out[0] / float(lap.lap_time_s))),
             )
         out = worst
     return {
@@ -64,7 +68,7 @@ def interpolation_error(
         "heat_by": by,
         "out": out,
         "use": float(np.abs(np.log(read / use[solved])).max()) if solved else float("nan"),
-        "unsolved": len(laps) - len(solved),
+        "unsolved": len(use) - len(solved),
     }
 
 
