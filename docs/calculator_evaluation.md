@@ -59,7 +59,7 @@ no scored rows.
 Under the owner's #448 ruling (2026-12-15), exclude the held-out
 sessions and only those sessions from every fitted input.
 
-- Refit K, τ, κ, shares, compound multipliers, frame factor and
+- Refit K, τ, κ, shares, compound multipliers and
   typical use. Retain driver inputs, powertrain and air.
 - Rebuild affected layouts using remaining build verdicts, lines,
   curvature, grade, out-lap joins and GSI bank. Lay both training and
@@ -73,7 +73,7 @@ sessions and only those sessions from every fitted input.
 
 `--held-out-leak tracks cars compounds cleaning` restores selected old
 inputs to measure leakage. Keep `__leak-<name>` runs separate and quote
-the strict run. The sensor frame requires `tracks` leakage. The legacy
+the strict run. The legacy
 `tire-predict-holdout --inputs calculator` scores the fold's logged
 entries and `--inputs oracle` tests the thermal model with measured
 driving inputs. These are research diagnostics.
@@ -116,8 +116,8 @@ reuse identical folds. This took about twenty standing runs.
 Read `FH_draws_pressure_holdout_draws__draws__<hash>.md`. Each row has
 `draw`, `seed`, `n_per_bucket` and `fold`. Other sections pool draws.
 Run options are stored in the report and the saved rows' metadata
-(`holdout.options`). The row and report tags include the split, pace,
-sensor frame and leaks, plus a hash of changed fold and draw options.
+(`holdout.options`). The row and report tags include the split, pace
+and leaks, plus a hash of changed fold and draw options.
 
 1. Compare configurations within the same scheme on the same draws.
    Count and omit sessions missing from any draw. Report

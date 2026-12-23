@@ -495,29 +495,6 @@ class SurveyTrack:
         return s, d
 
 
-def tum_track(track: SurveyTrack, *, bounds: str = "limit", every: int = 1) -> str:
-    if bounds not in ("limit", "edge"):
-        raise ValueError(f"bounds must be 'limit' or 'edge', not {bounds!r}")
-    left = track.left_limit_m if bounds == "limit" else track.left_m
-    right = track.right_limit_m if bounds == "limit" else track.right_m
-    keep = np.arange(0, len(track.s), max(1, int(every)))
-    attribution = [
-        r[1:].strip()
-        for r in track.columns.get("__header__", [])  # type: ignore[union-attr]
-        if r.startswith("#")
-    ][:1]
-    lines = [
-        "# Fuji Speedway GP course, from data/lapsim/survey/fuji_gp.csv (#251): the reference "
-        f"line and the widths to the {'track limits' if bounds == 'limit' else 'asphalt edges'}, "
-        f"every {track.h * max(1, int(every)):.3f} m, EPSG:6676, closed, clockwise",
-        *(f"# {a}" for a in attribution),
-        "# x_m,y_m,w_tr_right_m,w_tr_left_m",
-    ]
-    for i in keep:
-        lines.append(f"{track.x[i]:.4f},{track.y[i]:.4f},{right[i]:.4f},{left[i]:.4f}")
-    return "\n".join(lines) + "\n"
-
-
 _GL_X, _GL_W = np.polynomial.legendre.leggauss(6)
 
 

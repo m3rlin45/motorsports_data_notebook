@@ -575,11 +575,9 @@ class TestCleanLapIndex:
         pd.testing.assert_frame_equal(changed, geo.clean_lap_index(root))
 
     def test_summary_counts(self, root):
-        import json
-
         geo._INDEX_CACHE.clear()
-        summary = json.loads(geo.index_summary_json(geo.clean_lap_index(root)))
-        assert summary["laps"] == 11
-        assert summary["clean"] == 7
-        assert summary["flagged_clean"] == 1
-        assert summary["in_build"] == 6
+        index = geo.clean_lap_index(root)
+        assert len(index) == 11
+        assert index["clean"].sum() == 7
+        assert (index["clean"] & index["flagged"]).sum() == 1
+        assert index["in_build"].sum() == 6

@@ -3,7 +3,6 @@ from __future__ import annotations
 import copy
 from pathlib import Path
 
-import numpy as np
 import pytest
 
 from motorsports_data_notebook.tire_model import sim_entries as se
@@ -99,7 +98,7 @@ class TestPlace:
         wet = next(r for r in raw if r["condition"] == "wet")
         assert _lookup_lap_time(got, TRACK, "r", "wet") == exp.lap_time_at(0.6)
         src = SimSource.of(exp, shares_of(model)["r"])
-        want = src.entry(np.ones(4), use=0.6).q
+        want = src.entry(use=0.6).q
         assert [wet["q_typ_by_corner"][c] for c in ("fl", "fr", "rl", "rr")] == list(want)
         assert [r["source"] for r in got[RAW_LAP] if r["car"] == "r"] == ["sim", "sim"]
         assert got["simulation"]["attribution"] == sx.ATTRIBUTION
@@ -134,9 +133,9 @@ class TestPlace:
         src = SimSource.of(exp.rounded(sx.DIGITS), shares_of(model)["r"])
         dry = _lookup_outlap(got, TRACK, "r", "dry", "fl")
         assert dry[0] == exp.rolling_s + src.warm_up["dry"][0]
-        assert dry[0] > src.entry(np.ones(4), use=0.9).out_s
+        assert dry[0] > src.entry(use=0.9).out_s
         wet = _lookup_outlap(got, TRACK, "r", "wet", "fl")
-        assert wet[0] == src.entry(np.ones(4), use=0.6).out_s
+        assert wet[0] == src.entry(use=0.6).out_s
         (cell,) = got["simulation"]["cells"]
         assert cell["out_lap_use"] == {"dry": 0.7}
         # the pooled car has no simulated row: no answer, not its logged out-lap

@@ -186,15 +186,6 @@ def main(argv: list[str] | None = None) -> int:
         help="Folds scored side by side (default: half the CPUs the process may use; a "
         "fold's fit and the solver use about two each).",
     )
-    p_holdout.add_argument(
-        "--heat-frame",
-        choices=("tyres", "sensor"),
-        default="tyres",
-        help="tyres (default): every fold fitted on heat rebuilt from GPS and the committed "
-        "track, the simulated laps served with no frame factor (#376). sensor: the pressure "
-        "model fitted on the sensor verdict's series, the simulated laps brought to it by a "
-        "frame factor (for comparison).",
-    )
     p_margins = sub.add_parser(
         "pressure-pace-margins",
         help="What `check-pressure-holdout --fastest F` would ask for at several fractions "
@@ -310,21 +301,6 @@ def main(argv: list[str] | None = None) -> int:
     p_map3.add_argument(
         "--offline", action="store_true", help="Read GSI terrain tiles only from the cache."
     )
-    p_tum = sub.add_parser(
-        "survey-export-tum",
-        help="The surveyed Fuji GP in the TUM racetrack format (x_m, y_m, w_tr_right_m, "
-        "w_tr_left_m along the reference line) from data/lapsim/survey/fuji_gp.csv, written to "
-        "workspace/lapsim/survey/fuji_gp_tum.csv (not committed).",
-    )
-    p_tum.add_argument("--table", type=Path, default=None, help="The survey table to read.")
-    p_tum.add_argument("--out", type=Path, default=None, help="Where the file goes.")
-    p_tum.add_argument(
-        "--bounds",
-        choices=("limit", "edge"),
-        default="limit",
-        help="Widths to the track limits (default) or to the asphalt's edges.",
-    )
-    p_tum.add_argument("--every", type=int, default=1, help="Keep every n-th station.")
     p_compare = sub.add_parser(
         "compare-pressure-holdouts",
         help="Two saved runs of check-pressure-holdout on the same folds, row for row, on the "
@@ -357,7 +333,6 @@ def main(argv: list[str] | None = None) -> int:
         "survey-okayama",
         "survey-map",
         "survey-map-3d",
-        "survey-export-tum",
     )
     frame = None if own_frame else model_frame(root)
     if frame is not None:
@@ -480,7 +455,6 @@ def _run(
             workers=args.workers,
             split=tuple(args.split),
             fastest=args.fastest,
-            heat_frame=args.heat_frame,
             draws=tuple(pressure_gate.holdout_draws(args.draws, args.n_per_bucket)),
             leaks=tuple(args.held_out_leak),
             ground_dir=workspace / "gsi",
@@ -533,18 +507,6 @@ def _run(
             terrain_out=args.terrain_out,
             layout=args.layout,
             fetch=not args.offline,
-        )
-    elif args.cmd == "survey-export-tum":
-        from . import survey_path
-
-        tr = survey_path.SurveyTrack.load(args.table)
-        out = args.out or workspace / "survey" / "fuji_gp_tum.csv"
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(survey_path.tum_track(tr, bounds=args.bounds, every=args.every))
-        report = gates.GateReport(gate="ST", title="Fuji GP in the TUM racetrack format")
-        report.notes.append(
-            f"Written {out}: {len(tr.s[:: max(1, args.every)])} points, widths to the "
-            f"{args.bounds}s; the table's attribution is in its header."
         )
     elif args.cmd == "compare-pressure-holdouts":
         import pandas as pd

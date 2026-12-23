@@ -22,8 +22,6 @@ class TestOpenLines:
         m = sp.moving_mean_open(a, 2)
         assert m[0] == pytest.approx(1.0) and m[5] == pytest.approx(5.0)
         assert m[-1] == pytest.approx(8.0)  # the window cut at the end
-        g = sp.grade_open(0.02 * np.arange(50.0), 1.0, 5.0)
-        assert np.allclose(g, 0.02)
 
     def test_runs_in_order(self):
         mask = np.array([True, True, False, True, False, True])
