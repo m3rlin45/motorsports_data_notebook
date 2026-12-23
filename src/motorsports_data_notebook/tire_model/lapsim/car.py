@@ -4,6 +4,7 @@ fitting again without it. See docs/tire_model.md §2.12 C2–C9.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from dataclasses import dataclass, field
@@ -17,6 +18,7 @@ from ...tire_etl.kinematics import G_MS2
 from ..heat_input import CAR_FACTS
 from ..warmup_table import CAR_FIT_ALIASES
 from ..weather_record import load_weather_record
+from . import circuit as circ
 from . import geometry as geo
 from . import limits as lim
 from . import samples as smp
@@ -201,11 +203,17 @@ class CarModel:
         return cls.from_json(json.loads(Path(path).read_text()))
 
 
+def inputs_signature(root: Path) -> str:
+    """What a car fit is read from: the dataset and the circuits' surveys."""
+    surveys = (circ.load_circuit(k) for k in sorted(geo.LAYOUTS))
+    parts = [geo._index_signature(root), *(c.fingerprint for c in surveys if c is not None)]
+    return hashlib.sha256(":".join(parts).encode()).hexdigest()
+
+
 def load_saved_car(root: Path, path: Path) -> CarModel | None:
-    """Read a saved C2 fit only while its dataset signature is current."""
+    """Read a saved C2 fit only while its dataset and surveys are current."""
     model = CarModel.load(path)
-    signature = model.meta.get("dataset_signature")
-    if signature != geo._index_signature(root):
+    if model.meta.get("dataset_signature") != inputs_signature(root):
         logger.warning("car fit %s is stale; rerun check-car-fit", path)
         return None
     return model
