@@ -134,6 +134,15 @@ IMAGERY = {
         gsi_photo=True,
         depth_scene=True,
     ),
+    "sugo": Imagery(
+        photo="GSI July 2022 aerial imagery",
+        ground="GSI DEM1A (1 m)",
+        intensity=False,
+        fill_photo="uv run python scripts/survey_flythrough.py sugo --fetch-photo",
+        fill_ground="just tire-lapsim survey-map-3d sugo --terrain",
+        gsi_photo=True,
+        depth_scene=True,
+    ),
 }
 
 W, H = 1920, 1080
@@ -459,9 +468,16 @@ def load_photo(
             )
 
             plane = smap.circuit(layout).plane
-            east, north, _, _ = seed_line(
-                REPO / "data/lapsim/tracks" / f"{layout}.json", plane=plane
-            )
+            seed = REPO / "data/lapsim/tracks" / f"{layout}.json"
+            if seed.exists():
+                east, north, _, _ = seed_line(seed, plane=plane)
+            else:
+                table_path = smap.default_table_path(layout)
+                table = sv.read_table(table_path)
+                pit = smap.read_pit(table_path)
+                east, north = table["x_m"], table["y_m"]
+                if pit is not None:
+                    east, north = np.r_[east, pit["x_m"]], np.r_[north, pit["y_m"]]
             try:
                 o = ortho_mosaic(
                     root, east, north, fetch=fetch, margin_m=GSI_PHOTO_MARGIN_M, plane=plane
@@ -1020,7 +1036,7 @@ def static_layer():
         q = S.track.at(float(s0))
         mx, my = mm_xy(q[0], q[1])
         d.ellipse((mx - 2, my - 2, mx + 2, my + 2), fill=(150, 150, 150))
-        gate = "B2 gate" if S.approximate_gate else "S/F"
+        gate = "B2 gate" if S.circuit.sf_label.startswith("B2 timing") else "S/F"
         d.text((mx + 4, my - 7), f"{s0}" if s0 else gate, font=font(11), fill=(150, 150, 150))
     legend(d)
     return img

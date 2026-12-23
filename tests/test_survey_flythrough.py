@@ -186,7 +186,9 @@ class TestPitLaneAcrossTheLapLine:
 
 
 class TestWhatTheTablesDecide:
-    @pytest.mark.parametrize("layout", ["suzuka_full", "motegi_full", "tsukuba_2000", "sodegaura"])
+    @pytest.mark.parametrize(
+        "layout", ["suzuka_full", "motegi_full", "tsukuba_2000", "sodegaura", "sugo"]
+    )
     def test_photo_kerbs_use_banked_road_plane_and_no_nominal_paint_surface(
         self, layout: str
     ) -> None:
@@ -367,3 +369,26 @@ def test_fuji_table_states_the_move() -> None:
     header = [r for r in path.read_text(encoding="utf-8").splitlines() if r.startswith("#")]
     move = fly.sv.photo_move(header)
     assert move is not None and 0.3 < move[0] < 0.7
+
+
+def test_sugo_photo_uses_the_survey_without_b2(tmp_path, monkeypatch):
+    from motorsports_data_notebook.tire_model.lapsim import survey_sodegaura
+
+    track = {"x_m": np.array([-5000.0, -4900.0]), "y_m": np.array([-206000.0, -206100.0])}
+    pit = {"x_m": np.array([-4800.0]), "y_m": np.array([-206050.0])}
+
+    def mosaic(root, east, north, *, fetch, margin_m, plane):
+        np.testing.assert_array_equal(east, [*track["x_m"], *pit["x_m"]])
+        np.testing.assert_array_equal(north, [*track["y_m"], *pit["y_m"]])
+        assert plane == fly.sv.PLANE_X
+        assert fetch and margin_m == fly.GSI_PHOTO_MARGIN_M
+        return fly.sv.Ortho(np.zeros((4, 5, 3), np.uint8), -5220.0, -205780.0, 0.5)
+
+    monkeypatch.setattr(fly, "REPO", tmp_path)
+    monkeypatch.setattr(fly, "cache_dir", lambda layout: tmp_path / "cache")
+    monkeypatch.setattr(fly.sv, "read_table", lambda path: track)
+    monkeypatch.setattr(fly.smap, "read_pit", lambda path: pit)
+    monkeypatch.setattr(survey_sodegaura, "ortho_mosaic", mosaic)
+    rgb, e0, n1, cell = fly.load_photo("sugo", tmp_path / "sugo", True, fetch=True)
+    assert rgb.shape == (4, 5, 3)
+    assert (e0, n1, cell) == (-5220.0, -205780.0, 0.5)

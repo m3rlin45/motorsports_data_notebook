@@ -36,6 +36,20 @@ class TestCoordinates:
         back = sv.jpc_to_latlon(*sv.latlon_to_jpc(lat, lon))
         assert np.max(np.abs(back[0] - lat)) < 1e-9 and np.max(np.abs(back[1] - lon)) < 1e-9
 
+    def test_plane_x_uses_40_degree_origin(self):
+        lat = np.array([38.141, 38.2, 40.2])
+        lon = np.array([140.773, 140.8, 140.5])
+        east, north = sv.latlon_to_jpc(lat, lon, sv.PLANE_X)
+        # EPSG:6678 with easting first; reference values computed using PROJ.
+        np.testing.assert_allclose(
+            east, [-5288.534149, -2919.487596, -28378.589176], atol=1e-3, rtol=0
+        )
+        np.testing.assert_allclose(
+            north, [-206357.962094, -199810.828862, 22258.373134], atol=1e-3, rtol=0
+        )
+        back = sv.jpc_to_latlon(east, north, sv.PLANE_X)
+        np.testing.assert_allclose(back, [lat, lon], atol=1e-9, rtol=0)
+
 
 class TestSheets:
     def test_extent_of_a_sheet(self):
