@@ -1,7 +1,7 @@
 """Quasi-steady-state lap solver in the ground frame. The pace knob scales tire grip only. Trapezoidal
 steps integrate squared speed forward under drive and backward under braking, then close the lap to
 itself. Per-step outputs preserve distance and time. See docs/tire_model.md §2.12 D1 for the
-equations and numba/NumPy parity.
+equations.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from functools import lru_cache
 import numpy as np
 
 from ...tire_etl.kinematics import G_MS2
-from . import _kernel, _tensor
+from . import _kernel
 from . import circuit as circ
 from .car import CarModel
 from .track import DrivenLine
@@ -35,10 +35,8 @@ SHIFT_LOSS_DEFAULT = True
 #: Apply an upshift's drive loss in a band just above shift speed, at this fraction of engine
 #: power.
 SHIFT_BAND_SHARE = 0.25
-USE_COMPILED = _kernel.HAVE_NUMBA
 #: Thread startup costs about 10 ms. Parallelize only above this many lap-node pairs.
 PARALLEL_MIN_NODES = 8000
-TENSOR_MAX_LAPS = 1024
 U_RANGE = (0.3, 2.5)
 U_TOL = 1e-7
 CORNER_DRAG_DEFAULT = True
@@ -453,16 +451,6 @@ def _passes(
     v_start: float | None,
     v_end: float | None,
 ) -> np.ndarray:
-    if not USE_COMPILED:
-        knobs, lanes = _handed(_lanes(profile, [car], wet), [car], np.array([float(u)]), wet)
-        _, v = _tensor.drive_lanes(
-            knobs,
-            *lanes,
-            closed=profile.closed,
-            v_start=float("nan") if v_start is None else float(v_start),
-            v_end=float("nan") if v_end is None else float(v_end),
-        )
-        return np.asarray(v[0])
     w = car.wet_scale if wet else 1.0
     knob, mu_y, mu_b = _knob(car, float(u), wet)
     mu = mu_y * knob * w
@@ -598,22 +586,13 @@ def solve_u_near(
     wet: bool = False,
 ) -> tuple[float, str]:
     profile = track if isinstance(track, Profile) else Profile.from_track(track)
-    if USE_COMPILED and profile.closed:
-        lanes = _lanes(profile, [car], wet)
-        kap, grd, kv, cos, gsb, ptabs, _, mu_y, mu_b, w, c, kc, be, ons, cst = lanes
-        u, status = _kernel._solve_u(
-            float(lap_time_s), float(guess), kap, grd, kv, cos, gsb, ptabs[0], mu_y[0], mu_b[0],
-            w[0], c[0], kc[0], be[0], ons[0], cst, np.empty(profile.n),
-        )  # fmt: skip
-        u, good = float(u), bool(status == _kernel.OK)
-    else:
-        us, found, _ = _tensor.solve_lanes(
-            np.array([float(lap_time_s)]),
-            np.array([float(guess)]),
-            *_lanes(profile, [car], wet),
-            closed=profile.closed,
-        )
-        u, good = float(us[0]), bool(found[0] == _kernel.OK)
+    lanes = _lanes(profile, [car], wet)
+    kap, grd, kv, cos, gsb, ptabs, _, mu_y, mu_b, w, c, kc, be, ons, cst = lanes
+    u, status = _kernel._solve_u(
+        float(lap_time_s), float(guess), kap, grd, kv, cos, gsb, ptabs[0], mu_y[0], mu_b[0],
+        w[0], c[0], kc[0], be[0], ons[0], cst, np.empty(profile.n),
+    )  # fmt: skip
+    u, good = float(u), bool(status == _kernel.OK)
     if good and u > car.use_cap:
         u, good = _solve_capped(profile, car, float(lap_time_s), wet)
     return u, "ok" if good else "no_root"
@@ -644,6 +623,8 @@ def _cars_of(cars: SolverCar | Sequence[SolverCar], laps: int) -> list[SolverCar
 
 
 def _lanes(profile: Profile, cars: list[SolverCar], wet: bool) -> tuple:
+    if not profile.closed:
+        raise ValueError("lanes are closed laps: drive an open path with simulate_lap")
     index: dict[SolverCar, int] = {}
     which = np.array([index.setdefault(car, len(index)) for car in cars], dtype=np.int64)
     cst = np.zeros(12)
@@ -696,23 +677,11 @@ def solve_laps(
     start = np.ascontiguousarray(np.broadcast_to(np.asarray(guess, dtype=float), (laps,)))
     if laps == 0:
         return LapBatch(np.empty(0), np.empty(0, dtype=bool), target, np.empty((0, profile.n)))
-    if USE_COMPILED and profile.closed:
-        spread = laps > 1 and laps * profile.n >= PARALLEL_MIN_NODES
-        run = _kernel.solve_lanes_parallel if spread else _kernel.solve_lanes
-        lanes = _lanes(profile, own, wet)
-        group, first = _bracket_groups(start, lanes)
-        u, status, v = run(target, start, group, first, nodes, *lanes)
-    else:
-        parts = [
-            _tensor.solve_lanes(
-                target[k : k + TENSOR_MAX_LAPS],
-                start[k : k + TENSOR_MAX_LAPS],
-                *_lanes(profile, own[k : k + TENSOR_MAX_LAPS], wet),
-                closed=profile.closed,
-            )
-            for k in range(0, laps, TENSOR_MAX_LAPS)
-        ]
-        u, status, v = (np.concatenate([part[k] for part in parts]) for k in range(3))
+    spread = laps > 1 and laps * profile.n >= PARALLEL_MIN_NODES
+    run = _kernel.solve_lanes_parallel if spread else _kernel.solve_lanes
+    lanes = _lanes(profile, own, wet)
+    group, first = _bracket_groups(start, lanes)
+    u, status, v = run(target, start, group, first, nodes, *lanes)
     ok = status == _kernel.OK
     u, v = np.array(u, dtype=float), np.array(v, dtype=float)
     for i, car in enumerate(own):
@@ -759,25 +728,17 @@ def drive_laps(
 ) -> LapBatch:
     """Many laps of one track, each at its own ``u`` (and its own car, as
     in :func:`solve_laps`): :func:`simulate_lap`'s node speeds and lap
-    times, side by side on the cores where the passes are compiled."""
+    times, side by side on the cores."""
     profile = track if isinstance(track, Profile) else Profile.from_track(track)
     us = np.ascontiguousarray(u, dtype=float)
     laps = len(us)
     own = _cars_of(cars, laps)
     if laps == 0:
         return LapBatch(us, np.empty(0, dtype=bool), np.empty(0), np.empty((0, profile.n)))
-    if USE_COMPILED and profile.closed:
-        spread = laps > 1 and laps * profile.n >= 10 * PARALLEL_MIN_NODES
-        run = _kernel.drive_lanes_parallel if spread else _kernel.drive_lanes
-        knobs, lanes = _handed(_lanes(profile, own, wet), own, us, wet)
-        t, v = run(knobs, *lanes)
-    else:
-        parts = []
-        for k in range(0, laps, TENSOR_MAX_LAPS):
-            some = own[k : k + TENSOR_MAX_LAPS]
-            knobs, lanes = _handed(_lanes(profile, some, wet), some, us[k : k + len(some)], wet)
-            parts.append(_tensor.drive_lanes(knobs, *lanes, closed=profile.closed))
-        t, v = (np.concatenate([part[k] for part in parts]) for k in range(2))
+    spread = laps > 1 and laps * profile.n >= 10 * PARALLEL_MIN_NODES
+    run = _kernel.drive_lanes_parallel if spread else _kernel.drive_lanes
+    knobs, lanes = _handed(_lanes(profile, own, wet), own, us, wet)
+    t, v = run(knobs, *lanes)
     return LapBatch(us, np.ones(laps, dtype=bool), np.asarray(t), v)
 
 

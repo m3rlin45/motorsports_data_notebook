@@ -840,7 +840,8 @@ straight drive V³(s) = P/c + (V₀³ − P/c) exp(−3cs), braking with drag,
 grade and crests. Require distance closure to 10⁻¹², Σ V·long·dt = 0,
 start-node independence, sign reversal on mirroring, <0.05% time
 change at half steps, combined-rule excess ≤0.005 and inverse solve to
-10⁻⁶ on the solvable range. Keep both solver implementations identical.
+10⁻⁶ on the solvable range. Node speeds stay within 10⁻⁹ m/s of those
+saved in `tests/tire_model/lapsim/solver_speeds.json`.
 
 The logged-lap heat check compares lap-based one-second bins to the
 stint's rolling bins. Original worst-tire mean absolute log differences
