@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from . import _kernel
-from . import bank as bankmod
+from . import circuit as circ
 from . import frame as frm
 from . import track as trk
 
@@ -103,8 +103,8 @@ def track_grid(track: TrackModel) -> TrackGrid:
         half=half,
         pad=pad,
         n=n,
-        left=bankmod.road_arrays(track)[0],
-        grade=np.nan_to_num(np.asarray(track.grade, float)),
+        left=track.surface[3],
+        grade=track.surface[1],
     )
     _GRIDS[id(track)] = (weakref.ref(track), grid)
     weakref.finalize(track, _GRIDS.pop, id(track), None)
@@ -285,8 +285,8 @@ def lay_on(
             g = track_grid(track)
             at = np.interp(s[on_line], track.s_m, g.left, period=track.length_m)
             up = np.interp(s[on_line], track.s_m, g.grade, period=track.length_m)
-            lat[on_line] = bankmod.to_tyres_frame(lat[on_line], at)
-            lng[on_line] = lng[on_line] + up
+            lat[on_line] = circ.tire_lateral_g(lat[on_line], at)
+            lng[on_line] = circ.tire_long_g(lng[on_line], up)
     lat[base.disc] = np.nan
     lng[base.disc] = np.nan
     if not np.array_equal(np.flatnonzero(np.isfinite(lat) & np.isfinite(lng)), base.idx):

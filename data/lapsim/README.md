@@ -6,7 +6,7 @@ raw tiles, fold tracks and caches belong under `workspace/lapsim/`.
 
 ## `tracks/`
 
-One file per layout, written by gate B2 (`just tire-lapsim check-track-truth`):
+One file per layout, written by gate B2 (`just tire-lapsim check-driven-line`):
 the reference line, the curvature the heat chain reads
 (`kappa_heat_1_per_m`), altitude and grade from the logs, the corners, the
 pit exit's join (`meta.pit`) and the road's bank (`bank_rad`, `bank_flag`,

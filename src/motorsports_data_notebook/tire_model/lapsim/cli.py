@@ -53,7 +53,7 @@ def main(argv: list[str] | None = None) -> int:
         help="Gate B1: lap geometry on one clock, the clean laps and the build population.",
     )
     p_truth = sub.add_parser(
-        "check-track-truth",
+        "check-driven-line",
         help="Gate B2: build every layout's track, check it against the inertial sensors "
         "and the GSI elevation model, and give it its bank from that model.",
     )
@@ -359,7 +359,7 @@ def _run(
 
     if args.cmd == "check-geometry":
         report = gates.check_geometry(root, cache_dir=workspace / "cache")
-    elif args.cmd == "check-track-truth":
+    elif args.cmd == "check-driven-line":
         ground = None
         if not args.no_dem:
             from .dem import GsiDem
@@ -367,7 +367,7 @@ def _run(
             ground = GsiDem(workspace / "gsi", fetch=not args.dem_offline)
         from .drawings import DRAWINGS
 
-        report = gates.check_track_truth(
+        report = gates.check_driven_line(
             root,
             cache_dir=workspace / "cache",
             tracks_dir=tracks,

@@ -7,6 +7,8 @@ from motorsports_data_notebook.tire_model.lapsim import survey as sv
 from motorsports_data_notebook.tire_model.lapsim import survey_motegi as sm
 from motorsports_data_notebook.tire_model.lapsim.survey_path import SurveyTrack
 
+from .test_survey_path import place
+
 TABLE = Path(__file__).resolve().parents[3] / "data/lapsim/survey/motegi_full.csv"
 
 
@@ -18,9 +20,9 @@ def test_plane_ix_closed_loop_and_inferred_limits():
     east, north = sv.latlon_to_jpc(c["lat"], c["lon"], sm.PLANE)
     np.testing.assert_allclose(east, track.x, atol=0.002, rtol=0)
     np.testing.assert_allclose(north, track.y, atol=0.002, rtol=0)
-    samples = track.path([0, track.length_m], 2.0)
-    for v in (samples.x, samples.y, samples.z):
-        np.testing.assert_allclose(v[0], v[1], atol=1e-6, rtol=0)
+    for v in place(track, np.array([0.0, track.length_m]), 2.0):
+        np.testing.assert_allclose(v[0], v[1], atol=1e-6)
+
     widening = (c["s_m"] >= 4290) & (c["s_m"] <= 4322)
     assert c["width_m"].min() > 10.5
     assert c["width_m"][~widening].max() < 15

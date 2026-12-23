@@ -24,6 +24,7 @@ from ...tire_etl.kinematics import G_MS2
 from ...tire_etl.kinematics import IMU_SOURCES as IMU_SOURCES
 from . import _kernel
 from . import geometry as geo
+from .circuit import Circuit, to_circuit
 
 logger = logging.getLogger(__name__)
 
@@ -576,6 +577,22 @@ class TrackModel:
     @property
     def n(self) -> int:
         return int(len(self.kappa_heat))
+
+    def place(self, circuit: Circuit) -> tuple[np.ndarray, np.ndarray]:
+        """Where the nodes are on ``circuit``: ``(s, d)``."""
+        lat, lon = geo.local_lat_lon(self.x_m, self.y_m, self.gate["lat"], self.gate["lon"])
+        ahead = (np.roll(a, -1) - np.roll(a, 1) for a in (self.x_m, self.y_m))
+        return to_circuit(circuit, lat, lon, np.arctan2(*ahead))[:2]
+
+    @property
+    def surface(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Curvature, grade, vertical curvature and bank at the nodes, zeros where there is none."""
+        arrays = (self.kappa_heat, self.grade, self.kappa_v, self.bank)
+        curvature, grade, vertical, bank = (
+            np.nan_to_num(np.asarray(a, float)) if len(a) == self.n else np.zeros(self.n)
+            for a in arrays
+        )
+        return curvature, grade, vertical, bank
 
     @property
     def s_m(self) -> np.ndarray:
