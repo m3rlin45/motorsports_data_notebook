@@ -1142,13 +1142,14 @@ def static_layer():
         sub = "same window · light from NW · black = missing height"
     d.text(
         (PANELS[0][0] + 6, 2),
-        f"{im.photo} {S.ocell:g} m, heading up (travel ↑, left on the left)",
+        f"{im.photo} {S.ocell:g} m",
         font=S.f_small,
         fill=(230, 230, 230),
     )
     d.text(
         (PANELS[0][0] + 6, 19),
-        "60 m across x 104 m along; yellow ticks = current station",
+        "heading up (travel ↑, left on the left); 60 m across x 104 m along; "
+        "yellow ticks = current station",
         font=font(12),
         fill=(170, 170, 170),
     )
