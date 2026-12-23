@@ -65,16 +65,15 @@ class Profile:
 
     @classmethod
     def from_track(cls, track: TrackModel, *, bank: bool = True) -> "Profile":
-        """The profile of ``track``, with its bank where it has one;
-        ``bank=False`` takes the road as flat."""
+        """The profile of ``track`` on its surveyed circuit; ``bank=False`` takes the road as
+        flat."""
         curvature, grade, vertical, left = track.surface
-        banked = bank and len(track.bank) == track.n
         return cls(
             ds_m=float(track.ds_m),
             kappa=curvature,
             grade=grade,
             kappa_v=vertical,
-            bank=left if banked else None,
+            bank=left if bank else None,
         )
 
     @classmethod

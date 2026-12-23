@@ -9,6 +9,7 @@ import pytest
 
 from motorsports_data_notebook.tire_model import heat_frame as hf
 from motorsports_data_notebook.tire_model.lapsim import car as cm
+from motorsports_data_notebook.tire_model.lapsim import circuit as circ
 from motorsports_data_notebook.tire_model.lapsim import fold_tracks as ft
 from motorsports_data_notebook.tire_model.lapsim import frame as frm
 from motorsports_data_notebook.tire_model.lapsim import geometry as geo
@@ -71,28 +72,31 @@ def test_the_fold_track_is_of_the_sessions_left(pair: tuple[Path, Path]) -> None
     assert tracks.of_fold({HELD})[LAYOUT_ID] is tracks.of_fold([HELD])[LAYOUT_ID]
 
 
-def test_a_session_left_is_laid_on_the_fold_track(pair: tuple[Path, Path]) -> None:
-    a, b = pair
-    laid = []
-    for root in (a, b):
-        own = _tracks(root)
-        with hf.using(hf.TYRES), hf.laid_on(own):
-            assert hf.heat_track(root, KEPT) is own[LAYOUT_ID]
-            laid.append(hf.load_heat_kinematics(root, KEPT))
-            again = hf.load_heat_kinematics(root, KEPT)  # laid once in the block
-        plain = hf.lay_heat(hf.heat_inputs(root, KEPT, hf.TYRES), own[LAYOUT_ID])
-        assert again is not None and plain is not None and again.equals(plain)
-    assert laid[0] is not None and laid[0].equals(laid[1])
-
-
-def test_a_layout_the_sessions_left_cannot_build_is_in_the_ground_frame(
-    pair: tuple[Path, Path],
+def test_a_changed_survey_is_not_read_from_the_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    a, _ = pair
-    with hf.using(hf.TYRES), hf.laid_on({LAYOUT_ID: None}):
-        assert hf.heat_track(a, KEPT) is None
-        assert KEPT in hf.fallbacks({KEPT})["ground_frame_layouts"][LAYOUT_ID]
-    assert KEPT not in hf.fallbacks({KEPT})["ground_frame_layouts"].get(LAYOUT_ID, [])
+    root = _dataset(tmp_path / "a", False)
+
+    def held(cache: str) -> np.ndarray:
+        tables = smp.car_tables(root, cache_dir=tmp_path / cache, tracks_dir=tmp_path / "tracks")
+        return np.asarray(tables.lateral[LAYOUT_ID])
+
+    before, load = held("kept"), circ.load_circuit
+    survey = Path(__file__).parents[3] / "data" / "lapsim" / "survey" / f"{LAYOUT_ID}.npz"
+    with np.load(survey) as kept:
+        arrays = dict(kept)
+    arrays["surface"][:, 3] += 0.05  # the tangent of the bank
+    np.savez(tmp_path / f"{LAYOUT_ID}.npz", **arrays)
+    for module in (circ, trk):
+        monkeypatch.setattr(module, "load_circuit", lambda layout: load(layout, tmp_path))
+    after = held("kept")
+    assert np.nanmax(np.abs(after - before)) > 0.01
+    np.testing.assert_array_equal(after, held("clean"))
+
+
+def test_a_sessions_heat_is_its_own(pair: tuple[Path, Path]) -> None:
+    a, b = (hf.load_heat_kinematics(root, KEPT) for root in pair)
+    assert a is not None and b is not None and a.equals(b)
 
 
 def test_the_lap_verdicts_are_made_without_the_held_out_session(
@@ -303,7 +307,7 @@ def test_the_mae_with_and_without_an_unknown_compound() -> None:
 
 
 def _laps_of(root: Path, sid: str) -> list[int]:
-    kin = hf.heat_inputs(root, sid, hf.TYRES).kin
+    kin = hf.load_heat_kinematics(root, sid)
     assert kin is not None
     return sorted({int(n) for n in kin.column("lap_num").to_pylist() if n is not None and n > 0})
 
@@ -314,20 +318,14 @@ def test_a_stints_clock_is_its_own_sessions(pair: tuple[Path, Path], tmp_path: P
     clocks, bins = [], []
     for root in pair:
         laps = _laps_of(root, KEPT)
-        own = _tracks(root)
         inputs = ss._read_inputs(str(root), KEPT, hf.TYRES)
-        kin = inputs.heat.kin.select(["t_session_s", "lap_num", "speed_ms"]).to_pandas()
+        kin = inputs.kin.select(["t_session_s", "lap_num", "speed_ms"]).to_pandas()
         clocks.append(ss._stint_clock(kin, inputs.tpms, inputs.surf, laps))
-        with (
-            hf.using(hf.TYRES),
-            hf.laid_on(own),
-            ss.reusing_sessions({}),
-            ss.storing_inputs(tmp_path / root.name),
-        ):
+        with ss.reusing_sessions({}), ss.storing_inputs(tmp_path / root.name):
             session = ss._SessionBins(root, KEPT)
-            assert session._on_fold() and session.has_series()
+            assert session.has_series()
             kept = session.bins(laps)
-        series = ss._laid_series(inputs, own[LAYOUT_ID])
+        series = ss._series(inputs)
         assert series is not None and kept is not None
         plain = ss._bin_stint(series, laps)
         assert plain is not None
@@ -346,41 +344,6 @@ def test_a_stints_clock_is_its_own_sessions(pair: tuple[Path, Path], tmp_path: P
             np.testing.assert_array_equal(bins[0][k], bins[1][k])
 
 
-def test_a_stints_speeds_are_read_off_its_clock_on_any_track(
-    pair: tuple[Path, Path], tmp_path: Path
-) -> None:
-    from motorsports_data_notebook.tire_model import statespace as ss
-
-    root = pair[1]
-    laps = _laps_of(root, KEPT)
-    inputs = ss._read_inputs(str(root), KEPT, hf.TYRES)
-    without = _tracks(root)
-    every = ft.FoldTracks(root, None, None).of_fold({"2026-01-11_s1"})  # HELD in it
-    assert track_identity(without[LAYOUT_ID]) != track_identity(every[LAYOUT_ID])
-    kept: dict = {}
-    got = []
-    for own in (without, every):
-        with (
-            hf.using(hf.TYRES),
-            hf.laid_on(own),
-            ss.reusing_sessions(kept),
-            ss.storing_inputs(tmp_path / "store"),
-        ):
-            session = ss._SessionBins(root, KEPT)
-            assert session._on_fold() and session.has_series()
-            speeds = session.speeds(laps)
-        series = ss._laid_series(inputs, own[LAYOUT_ID])
-        assert series is not None and speeds is not None
-        plain = ss._bin_stint(series, laps)
-        assert plain is not None
-        for k in ("v", "lap_end"):
-            np.testing.assert_array_equal(speeds[k], plain[k])
-        got.append(speeds)
-    assert any(k[0] == "speeds" for k in kept)
-    for k in ("v", "lap_end"):
-        np.testing.assert_array_equal(got[0][k], got[1][k])
-
-
 def test_pace_samples_of_the_laps_asked_are_those_of_every_lap(
     pair: tuple[Path, Path], tmp_path: Path
 ) -> None:
@@ -389,12 +352,7 @@ def test_pace_samples_of_the_laps_asked_are_those_of_every_lap(
 
     got = []
     for root in pair:
-        own = _tracks(root)
-        with (
-            hf.using(hf.TYRES),
-            hf.laid_on(own),
-            ss.storing_inputs(tmp_path / root.name),
-        ):
+        with ss.storing_inputs(tmp_path / root.name):
             ps._LAP_CACHE.clear()
             every = ps.load_lap_samples(root)
             asked = ps.LapSamplesOf(root)

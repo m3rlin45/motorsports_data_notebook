@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import numpy as np
 import pyarrow as pa
+import pytest
 
 from motorsports_data_notebook.tire_model.lapsim import circuit as circ
 from motorsports_data_notebook.tire_model.lapsim import geometry as geo
-from motorsports_data_notebook.tire_model.lapsim import track as trk
 from motorsports_data_notebook.tire_model.lapsim import tyres_frame as tf
 
 G = 9.80665
@@ -15,26 +15,15 @@ BANK = 0.05  # rad, the left (outer) side higher: leaning into the right turn
 GRADE = 0.02
 
 
-def _track(n: int = 628) -> trk.TrackModel:
-    length = 2 * np.pi * R
-    ds = length / n
-    s = np.arange(n) * ds
-    theta = s / R
-    return trk.TrackModel(
-        layout_key="circle",
-        track_canonical="circle",
-        length_m=float(length),
-        ds_m=float(ds),
-        kappa_heat=np.full(n, 1.0 / R),
-        x_m=R * np.sin(theta),
-        y_m=R * np.cos(theta),
-        alt_m=np.zeros(n),
-        grade=np.full(n, GRADE),
-        n_laps=np.ones(n, dtype=int),
-        kappa_se=np.zeros(n),
-        bank=np.full(n, BANK),
-        bank_flag=np.zeros(n, dtype=np.int64),
-    )
+@pytest.fixture
+def banked(monkeypatch):
+    """A surveyed circuit of the ring: its bank and grade on the line, flat 15 m or more off it."""
+
+    def under(geom):
+        on = np.abs(np.hypot(geom.x, geom.y) - R) <= tf.OFF_LINE_M
+        return np.where(on, BANK, 0.0), np.where(on, GRADE, 0.0), on
+
+    monkeypatch.setattr(tf, "under_fixes", under)
 
 
 def _geometry(t: np.ndarray, radius: np.ndarray | float = R, speed: np.ndarray | float = V):
@@ -61,35 +50,45 @@ def _geometry(t: np.ndarray, radius: np.ndarray | float = R, speed: np.ndarray |
     )
 
 
-class TestProjection:
-    def test_fixes_on_and_beside_the_line(self) -> None:
-        track = _track()
-        theta = np.linspace(0.1, 6.0, 50)
-        for radius, expect in ((R, 0.0), (R + 5.0, -5.0), (R - 5.0, 5.0)):
-            s, off = tf.project_session(track, radius * np.sin(theta), radius * np.cos(theta))
-            assert np.allclose(s, theta * R, atol=0.6)
-            # positive to the right of the direction of travel: the centre of a right turn
-            assert np.allclose(off, expect, atol=0.1)
+class TestUnderFixes:
+    def test_no_survey_is_flat_and_off_the_line(self) -> None:
+        for got in tf.under_fixes(_geometry(np.arange(0.0, 20.0, 0.04))):
+            assert not got.any()
 
-    def test_nan_fixes_stay_nan(self) -> None:
-        s, off = tf.project_session(_track(), np.array([np.nan, 0.0]), np.array([0.0, R]))
-        assert np.isnan(s[0]) and np.isnan(off[0]) and np.isfinite(s[1])
+    def test_the_surveyed_road_is_read_at_each_fix(self) -> None:
+        circuit = circ.load_circuit("fuji_gp")
+        assert circuit is not None
+        s = np.arange(100.0, 1500.0, 1.0)
+        d = np.where(s < 800.0, 2.0, 40.0)  # the second half well off the line
+        lat, lon, _ = circ.to_gps(circuit, s, d)
+        gate = geo.layout_gate("fuji_gp")
+        x, y = geo.local_xy(lat, lon, gate.lat, gate.lon).T
+        geom = _geometry(np.arange(len(s)) * 0.04)
+        geom.layout_id, geom.x, geom.y = "fuji_gp", x, y
+        geom.course = np.arctan2(np.gradient(x), np.gradient(y))
+        bank, grade, on = tf.under_fixes(geom)
+        near = s < 790.0
+        here = circ.at(circuit, s, d, circ.to_circuit(circuit, lat, lon, geom.course)[2])
+        assert on[near].all() and not on[s > 810.0].any()
+        assert np.allclose(bank[near], here.bank[near], atol=1e-6)
+        assert np.allclose(grade[near], here.grade[near], atol=1e-6)
+        assert not bank[~on].any() and not grade[~on].any()
 
 
 class TestSessionSeries:
-    def test_on_the_line_the_tyres_hold_less_on_a_bank_into_the_turn(self) -> None:
+    def test_on_the_line_the_tyres_hold_less_on_a_bank_into_the_turn(self, banked) -> None:
         t = np.arange(0.0, 20.0, 0.04)
-        series = tf.session_series(_geometry(t), _track())
+        series = tf.session_series(_geometry(t))
         inner = slice(25, -25)
         expect = circ.tire_lateral_g(V * V / R / G, BANK)
         assert series.on_line[inner].all()
         assert np.allclose(series.lat_g[inner], expect, rtol=1e-3)
         assert np.allclose(series.long_g[inner], GRADE, atol=1e-6)
 
-    def test_off_the_line_it_is_the_ground_frame_flat(self) -> None:
+    def test_off_the_line_it_is_the_ground_frame_flat(self, banked) -> None:
         t = np.arange(0.0, 20.0, 0.04)
         geom = _geometry(t, radius=R + 40.0)  # the pit lane, say: 40 m outside the line
-        series = tf.session_series(geom, _track())
+        series = tf.session_series(geom)
         inner = slice(25, -25)
         assert not series.on_line[inner].any()
         assert np.allclose(series.lat_g[inner], V * (V / R) / G, rtol=1e-3)
@@ -97,27 +96,27 @@ class TestSessionSeries:
 
     def test_no_track_is_the_ground_frame(self) -> None:
         t = np.arange(0.0, 20.0, 0.04)
-        series = tf.session_series(_geometry(t), None)
+        series = tf.session_series(_geometry(t))
         assert not series.on_line.any()
         assert np.allclose(series.lat_g[25:-25], V * V / R / G, rtol=1e-3)
 
-    def test_standing_still_and_a_discarded_fix(self) -> None:
+    def test_standing_still_and_a_discarded_fix(self, banked) -> None:
         t = np.arange(0.0, 20.0, 0.04)
         geom = _geometry(t)
         geom.speed[:100] = 0.0
         geom.course[:100] = np.nan  # the course is undefined at a standstill
         geom.discard[300] = True
-        series = tf.session_series(geom, _track())
+        series = tf.session_series(geom)
         assert np.allclose(series.lat_g[:90], circ.tire_lateral_g(0.0, BANK))
         assert np.allclose(series.long_g[:90], GRADE)
         assert np.isnan(series.lat_g[300]) and np.isnan(series.long_g[300])
 
-    def test_standing_off_the_line_is_zero(self) -> None:
+    def test_standing_off_the_line_is_zero(self, banked) -> None:
         t = np.arange(0.0, 20.0, 0.04)
         geom = _geometry(t, radius=R + 40.0)
         geom.speed[:100] = 0.0
         geom.course[:100] = np.nan
-        series = tf.session_series(geom, _track())
+        series = tf.session_series(geom)
         assert np.all(series.lat_g[:90] == 0.0) and np.all(series.long_g[:90] == 0.0)
 
 
@@ -163,7 +162,7 @@ class TestOnClock:
 
 
 class TestTyresKinematics:
-    def test_the_kinematics_clock_with_the_tyres_frame_series(self) -> None:
+    def test_the_kinematics_clock_with_the_tyres_frame_series(self, banked) -> None:
         t_gps = np.arange(0.0, 20.0, 0.04)
         geom = _geometry(t_gps)
         t = np.arange(1.0, 25.0, 0.01)  # an IMU clock, running past the GPS's end
@@ -180,7 +179,7 @@ class TestTyresKinematics:
                 "long_source": ["imu"] * len(t),
             }
         )
-        out = tf.laid_kinematics(geom, kin, _track())
+        out = tf.laid_kinematics(geom, kin)
         assert out is not None
         assert out.schema.names[: len(kin.schema.names)] == kin.schema.names
         lat = np.asarray(out.column("lat_g").to_numpy(zero_copy_only=False), float)
@@ -203,4 +202,4 @@ class TestTyresKinematics:
 
     def test_no_geometry_is_none(self) -> None:
         kin = pa.table({"t_session_s": [0.0], "speed_ms": [0.0]})
-        assert tf.laid_kinematics(None, kin, None) is None
+        assert tf.laid_kinematics(None, kin) is None

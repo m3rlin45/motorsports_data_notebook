@@ -27,10 +27,17 @@ into an angle (`lapsim/bank.py`, `lapsim/dem.py`).
   elevation model), Geospatial Information Authority of Japan; processed by
   this project. The tiles themselves are not redistributed here.
 
-Everything else in a track file comes from the cars' own logs. A lap
-simulated on these tracks, and anything computed from one (a pace table, a
-simulated entry of the tire pressure model), carries the bank in it and
-the same attribution.
+Everything else in a track file comes from the cars' own logs. Nothing
+reads this bank or the logged grade: both sims take them from the
+[surveys](survey/README.md).
+
+### Attribution: simulated laps
+
+A lap simulated on a surveyed circuit, and anything computed from one (a
+pace table, a simulated entry of the tire pressure model), carries the
+survey's attribution: GSI's photos and elevation tiles, and at Fuji also
+VIRTUAL SHIZUOKA, (c) Shizuoka Prefecture, CC BY 4.0. The text is
+`ATTRIBUTION` in `lapsim/sim_export.py`.
 
 ## `exports/`
 
@@ -43,8 +50,8 @@ to seven significant digits. A retrain reads the export as it stands and
 computes heat from the bins using the newly fitted force shares.
 
 `index.json` lists the files and records the export's date, commit and
-dataset size. It carries the Japanese and English GSI attribution for
-the processed elevation tiles used to bank the tracks.
+dataset size. It carries the surveys' attribution in Japanese and
+English.
 
 ## `cars/`
 

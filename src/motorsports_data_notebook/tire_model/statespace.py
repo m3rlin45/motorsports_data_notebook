@@ -147,36 +147,18 @@ class SessionSeries:
     surf: pd.DataFrame | None
 
 
-def _session_timeseries(root_str: str, session_id: str) -> SessionSeries | None:
-    from .heat_frame import current
-
-    return _series_on(str(root_str), str(session_id), current(), _placed(root_str, session_id))
-
-
 _SERIES: OrderedDict[tuple[str, ...], SessionSeries | None] = OrderedDict()
 _SERIES_KEPT = 4
 
 
-def _placed(root: Path | str, session_id: str) -> tuple[str, Any]:
-    from .heat_frame import HeatFrameError, heat_track
-    from .lapsim.tyres_frame import track_identity
+def _session_timeseries(root_str: str, session_id: str) -> SessionSeries | None:
+    from .heat_frame import current
 
-    try:
-        track = heat_track(Path(root), str(session_id))
-    except HeatFrameError:
-        return "unplaced", None
-    return track_identity(track), track
-
-
-def _series_on(
-    root_str: str, session_id: str, frame: str, placed: tuple[str, Any]
-) -> SessionSeries | None:
-    key = (root_str, session_id, frame, placed[0], session_fingerprint(root_str, session_id))
+    key = (str(root_str), str(session_id), current(), session_fingerprint(root_str, session_id))
     if key in _SERIES:
         _SERIES.move_to_end(key)
         return _SERIES[key]
-    got = _laid_series(_session_inputs(root_str, session_id, frame), placed[1])
-    _SERIES[key] = got
+    got = _SERIES[key] = _series(_session_inputs(*key[:3]))
     while len(_SERIES) > _SERIES_KEPT:
         _SERIES.popitem(last=False)
     return got
@@ -184,12 +166,10 @@ def _series_on(
 
 @dataclass
 class SessionInputs:
-    """One session's inputs to the fit that no track enters (the first of
-    the two steps of :class:`SessionSeries`): its heat inputs
-    (:func:`.heat_frame.heat_inputs`: kinematics, layout, GPS geometry) and
-    the masked TPMS and IR frames. None of them when it has no kinematics."""
+    """One session's kinematics as the fit reads them (:func:`.heat_frame.load_heat_kinematics`) and
+    its masked TPMS and IR frames, none without kinematics."""
 
-    heat: Any  # heat_frame.HeatInputs
+    kin: Any
     tpms: pd.DataFrame | None
     surf: pd.DataFrame | None
 
@@ -201,9 +181,9 @@ _STORE: dict[str, Path | None] = {"dir": None}
 
 @contextmanager
 def storing_inputs(directory: Path | None) -> Iterator[None]:
-    """Inside the block each session's :class:`SessionInputs` (of its own files alone: no track,
-    nothing of another session) is read once and kept as a file in ``directory``, written whole,
-    for every fold of every process of a run to read; None keeps nothing.
+    """Inside the block each session's :class:`SessionInputs` (of its own files and its circuit
+    alone) is read once and kept as a file in ``directory``, written whole, for every fold of every
+    process of a run to read; None keeps nothing.
     """
     before = _STORE["dir"]
     _STORE["dir"] = Path(directory) if directory is not None else None
@@ -218,6 +198,8 @@ def _session_inputs(root_str: str, session_id: str, frame: str) -> SessionInputs
     import os
     import pickle
 
+    from .heat_frame import TYRES, note_ground
+
     fingerprint = session_fingerprint(root_str, session_id)
     where = _STORE["dir"]
     if where is None:
@@ -226,6 +208,8 @@ def _session_inputs(root_str: str, session_id: str, frame: str) -> SessionInputs
     path = where / f"{name.hexdigest()[:32]}.pickle"
     if path.exists():
         got: SessionInputs = pickle.loads(path.read_bytes())
+        if frame == TYRES:
+            note_ground(Path(root_str), session_id)
         return got
     got = _read_inputs(root_str, session_id, frame)
     where.mkdir(parents=True, exist_ok=True)
@@ -236,12 +220,12 @@ def _session_inputs(root_str: str, session_id: str, frame: str) -> SessionInputs
 
 
 def _read_inputs(root_str: str, session_id: str, frame: str) -> SessionInputs:
-    from .heat_frame import heat_inputs
+    from .heat_frame import load_heat_kinematics
 
     root = Path(root_str)
-    heat = heat_inputs(root, session_id, frame)
-    if heat.kin is None or "lap_num" not in heat.kin.schema.names:
-        return SessionInputs(heat, None, None)
+    kin = load_heat_kinematics(root, session_id, frame)
+    if kin is None or "lap_num" not in kin.schema.names:
+        return SessionInputs(None, None, None)
     tpms = corrected_group(root, session_id, "tpms", TPMS_TS_COLUMNS)
     surface = [f"surf_temp_{c}_ch{i}_c" for c in CORNERS for i in range(1, 9)]
     surf = corrected_group(root, session_id, "surface", surface)
@@ -252,16 +236,12 @@ def _read_inputs(root_str: str, session_id: str, frame: str) -> SessionInputs:
         keep = ["t_session_s", "lap_num", *[c for c in channels if c in table.column_names]]
         return table.select(keep).to_pandas()
 
-    return SessionInputs(heat, frame_of(tpms, TPMS_TS_COLUMNS), frame_of(surf, surface))
+    return SessionInputs(kin, frame_of(tpms, TPMS_TS_COLUMNS), frame_of(surf, surface))
 
 
-def _laid_series(inputs: SessionInputs, track: Any) -> SessionSeries | None:
-    from .heat_frame import lay_heat
-
-    if inputs.heat.kin is None:
-        return None
-    kin = lay_heat(inputs.heat, track)
-    if kin is None or "lap_num" not in kin.schema.names:
+def _series(inputs: SessionInputs) -> SessionSeries | None:
+    kin = inputs.kin
+    if kin is None:
         return None
     kin_cols = [
         c
@@ -280,9 +260,8 @@ def _laid_series(inputs: SessionInputs, track: Any) -> SessionSeries | None:
     return SessionSeries(kin=kin_df, tpms=inputs.tpms, surf=inputs.surf)
 
 
-#: What is kept while a :func:`reusing_sessions` block is open (None:
-#: nothing): per session and track it is laid on, whether it has a series,
-#: each stint's :func:`_bin_stint` and what :func:`of_session` reads off it.
+#: What is kept while a :func:`reusing_sessions` block is open (None: nothing): per session,
+#: whether it has a series, each stint's :func:`_bin_stint` and what :func:`of_session` reads.
 _REUSE: dict[tuple, Any] | None = None
 
 
@@ -301,28 +280,17 @@ def reusing_sessions(memo: dict[tuple, Any] | None = None) -> Iterator[dict[tupl
         _REUSE = before
 
 
-def forget_laid_on(memo: dict[tuple, Any], identities: set[str]) -> None:
-    """Drop from ``memo`` (a :func:`reusing_sessions` memo) every session laid
-    on a track of ``identities`` (:func:`.lapsim.tyres_frame.track_identity`):
-    a fold's own tracks, once the fold is done with them."""
-    for key in [k for k in memo if len(k) > 4 and k[4] in identities]:
-        del memo[key]
-
-
 def _session_key(root: Path | str, session_id: str) -> tuple[str, ...]:
     from .heat_frame import current
 
-    return (str(Path(root).resolve()), str(session_id), current())
+    where = str(Path(root).resolve())
+    return where, str(session_id), current(), session_fingerprint(root, session_id)
 
 
 def of_session(root: Path | str, session_id: str, what: tuple, make: Callable[[], Any]) -> Any:
     if _REUSE is None:
         return make()
-    own = _session_key(root, session_id) + (
-        _placed(root, session_id)[0],
-        session_fingerprint(root, session_id),
-    )
-    key: tuple = ("of_session",) + own + tuple(what)
+    key: tuple = ("of_session",) + _session_key(root, session_id) + tuple(what)
     if key not in _REUSE:
         _REUSE[key] = make()
     return _REUSE[key]
@@ -344,105 +312,22 @@ def _copy_bins(binned: dict[str, Any]) -> dict[str, Any]:
 class _SessionBins:
     """One session's :func:`_bin_stint` as :func:`build_stint_series` and
     :func:`stint_speed_terms` read it: the series made only when a stint is
-    binned that is not already kept (:func:`reusing_sessions`), laid on the
-    track the key names."""
+    binned that is not already kept (:func:`reusing_sessions`)."""
 
     def __init__(self, root: Path | str, session_id: str) -> None:
-        from .heat_frame import current
-
         self.root, self.session_id = str(root), str(session_id)
-        self.frame = current()
-        self.placed = _placed(root, session_id)
-        self.key: tuple | None = None
-        if _REUSE is not None:
-            self.key = _session_key(root, session_id) + (
-                self.placed[0],
-                session_fingerprint(root, session_id),
-            )
+        self.key: tuple | None = None if _REUSE is None else _session_key(root, session_id)
 
     def _series(self) -> SessionSeries | None:
-        return _series_on(self.root, self.session_id, self.frame, self.placed)
-
-    def _on_fold(self) -> bool:
-        from .heat_frame import SENSOR, is_laid_on
-
-        return _REUSE is not None and self.frame != SENSOR and is_laid_on(self.placed[1])
-
-    def _inputs(self) -> SessionInputs:
-        return _session_inputs(self.root, self.session_id, self.frame)
-
-    def _laid_rows(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None:
-        from .heat_frame import laid_rows
-
-        return laid_rows(self.root, self.session_id, self.placed[1], lambda: self._inputs().heat)
-
-    def _fold_has_series(self) -> bool:
-        assert _REUSE is not None
-        if self._laid_rows() is None:  # laid first, as _laid_series lays it
-            return False
-        key = (
-            ("has_laps",)
-            + _session_key(self.root, self.session_id)
-            + (session_fingerprint(self.root, self.session_id),)
-        )
-        if key not in _REUSE:  # of the session's own files alone
-            kin = self._inputs().heat.kin
-            _REUSE[key] = kin is not None and "lap_num" in kin.schema.names
-        return bool(_REUSE[key])
-
-    def _fold_bins(self, lap_nums: list[int], *args: Any) -> dict[str, Any] | None:
-        """:func:`_bin_stint` of the session's series on a fold's track,
-        from its clock (kept for the run) and its laying (kept for the
-        block)."""
-        clock = self._fold_clock(lap_nums)
-        rows = self._laid_rows()
-        if clock is None or rows is None:
-            return None
-        lat, lng, _on, gone = rows
-        return _bin_on_clock(clock, lat, lng, gone, *args)
-
-    def _fold_clock(self, lap_nums: list[int]) -> dict[str, Any] | None:
-        """The stint's :func:`_stint_clock` (kept for the run) where the
-        session has a series on the fold's track, else None."""
-        assert _REUSE is not None
-        if not self._fold_has_series():
-            return None
-        key = (
-            ("clock",)
-            + _session_key(self.root, self.session_id)
-            + (tuple(lap_nums), session_fingerprint(self.root, self.session_id))
-        )
-        if key not in _REUSE:  # of the session's own files alone
-            got = self._inputs()
-            kin = got.heat.kin
-            cols = [c for c in ("t_session_s", "lap_num", "speed_ms") if c in kin.schema.names]
-            _REUSE[key] = _stint_clock(kin.select(cols).to_pandas(), got.tpms, got.surf, lap_nums)
-        return _REUSE[key]  # type: ignore[no-any-return]
-
-    def speeds(self, lap_nums: list[int]) -> dict[str, Any] | None:
-        """``v`` and ``lap_end`` of :meth:`bins` (all :func:`stint_speed_terms` reads)."""
-        if not (self.key is not None and _REUSE is not None and self._on_fold()):
-            return self.bins(lap_nums)
-        clock = self._fold_clock(lap_nums)
-        if clock is None or self._laid_rows() is None:
-            return None
-        key = (
-            ("speeds",)
-            + _session_key(self.root, self.session_id)
-            + (tuple(lap_nums), session_fingerprint(self.root, self.session_id))
-        )
-        if key not in _REUSE:  # of the stint's clock alone
-            _REUSE[key] = _clock_speed(clock)
-        return {"v": _REUSE[key].copy(), "lap_end": clock["lap_end"].copy()}
+        return _session_timeseries(self.root, self.session_id)
 
     def has_series(self) -> bool:
         if self.key is None or _REUSE is None:
             return self._series() is not None
-        known = _REUSE.get(("series",) + self.key)
-        if known is None:
-            known = self._fold_has_series() if self._on_fold() else self._series() is not None
-            _REUSE[("series",) + self.key] = known
-        return bool(known)
+        key = ("series",) + self.key
+        if key not in _REUSE:
+            _REUSE[key] = self._series() is not None
+        return bool(_REUSE[key])
 
     def bins(
         self,
@@ -462,16 +347,12 @@ class _SessionBins:
         key = ("bins",) + self.key
         key += (tuple(lap_nums), repr(heat), car, repr(geometry), load_exp, long_split)
         if key not in _REUSE:
-            if self._on_fold():
-                got = self._fold_bins(lap_nums, heat, car, geometry, load_exp, long_split)
-            else:
-                ts = self._series()
-                got = (
-                    None
-                    if ts is None
-                    else _bin_stint(ts, lap_nums, heat, car, geometry, load_exp, long_split)
-                )
-            _REUSE[key] = None if got is None else _copy_bins(got)
+            ts = self._series()
+            _REUSE[key] = (
+                None
+                if ts is None
+                else _bin_stint(ts, lap_nums, heat, car, geometry, load_exp, long_split)
+            )
         kept = _REUSE[key]
         return None if kept is None else _copy_bins(kept)
 
@@ -1886,7 +1767,7 @@ def stint_speed_terms(root: Path, laps_for_fit: pd.DataFrame) -> pd.DataFrame:
         if not session.has_series():
             continue
         lap_nums = [int(x) for x in grp["lap_num"]]
-        binned = session.speeds(lap_nums)
+        binned = session.bins(lap_nums)
         if binned is None:
             continue
         v = binned["v"]
