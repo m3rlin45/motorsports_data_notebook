@@ -76,9 +76,10 @@ public sealed class TestToolTests(TestCluster cluster) : HttpMessageHandler, IUp
     {
         var url = request.RequestUri!;
         return refuseUploader && url.AbsolutePath == "/api/upload/init" && request.Headers.Authorization is not null ? new(HttpStatusCode.Forbidden)
+            : url.Host is "storage.googleapis.com" or "127.0.0.1" || url.IsLoopback && url.AbsolutePath == "/local-storage"
+                ? new(request.Content?.Headers.ContentRange is { HasRange: false } ? HttpStatusCode.PermanentRedirect : HttpStatusCode.OK)
             : url.GetLeftPart(UriPartial.Authority) == here.SignInOrigin ? await new HttpMessageInvoker(signIn.Handler()).SendAsync(request, cancel)
             : url.GetLeftPart(UriPartial.Authority) == here.WebOrigin ? await new HttpMessageInvoker(web.Handler()).SendAsync(request, cancel)
-            : url.Host is "storage.googleapis.com" or "127.0.0.1" ? new(request.Content!.Headers.ContentRange is { HasRange: false } ? HttpStatusCode.PermanentRedirect : HttpStatusCode.OK)
             : new(HttpStatusCode.OK) { Content = JsonContent.Create(await RunJobAsync(request)) };
     }
 
