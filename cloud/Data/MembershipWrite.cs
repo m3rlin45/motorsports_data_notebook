@@ -12,7 +12,7 @@ namespace InfernoCloud.Data;
 /// </summary>
 /// <remarks>
 /// It is made from the statement's own factory, in the one expression
-/// <c>new(Statement&lt;TArguments, None&gt;.Of("…"))</c>, which is how the scan of the build tells a
+/// <c>new(Statement&lt;TArguments, None&gt;.Write(Security.Critical, "…"))</c>, which is how the scan of the build tells a
 /// statement made for it.
 /// </remarks>
 internal sealed class MembershipWrite<TArguments>
