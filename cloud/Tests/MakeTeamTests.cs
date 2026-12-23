@@ -187,6 +187,9 @@ public sealed class MakeTeamTests(TestCluster cluster)
         var read = Assert.IsType<InvitationLink>(InvitationLink.FromFragment(link[(link.IndexOf('#', StringComparison.Ordinal) + 1)..]));
         Assert.Equal(Convert.ToHexString(Assert.Single(tokens)), Convert.ToHexString(read.Token));
         Assert.Equal("registry 1, anchors 1, people 1, invitations 1, audit rows 1", await Rows());
+
+        string[] test = ["Beta", "Tess Owner", "tess@inferno.invalid", "--test", $"{Guid.CreateVersion7()}", new string('a', 64)];
+        Assert.Equal(0, (await Run(null, Deployment.Local, test, Cancel)).Code);
     }
 #endif
 
@@ -295,6 +298,38 @@ public sealed class MakeTeamTests(TestCluster cluster)
         await hand.RunAsync("update team.invitation set created_at = created_at - interval '25 hours' where email = @email", Cancel, ("email", Address));
         Assert.Equal(0, (await Run(mail, Deployment.Staging, ["Bravo", "Bo Owner", Address], Cancel)).Code);
         Assert.Single(mail.Sent);
+    }
+
+    // Staging mails 6 invitations a day, and 5 are made first.
+    [Fact]
+    public async Task TestTeamsAreMadeOutsideTheDaysMailAndTheCallersLinkOpensTheInvitation()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        for (var i = 1; i < MailDay.Staging.Invitations; i++)
+        {
+            Assert.Equal(0, (await Run(Deployment.Staging, $"Real {i}", "Ada Owner", $"ada{i}@example.com")).Code);
+        }
+
+        foreach (var (name, realOneIsMade) in new[] { ("Tango", true), ("Uniform", false) })
+        {
+            var link = new InvitationLink(Guid.CreateVersion7(), NewToken());
+            string[] test = [name, "Tess Owner", $"{name}@inferno.invalid", "--test", $"{link.Team}", Convert.ToHexStringLower(link.Hash)];
+            var (code, said) = await Run(null, Deployment.Staging, test, Cancel);
+            Assert.Equal(0, code);
+            Assert.EndsWith("make-team: it is a test team, so nothing is mailed.\n", said, StringComparison.Ordinal);
+
+            await using var database = Open();
+            Assert.IsType<InvitationOpening.Opened>(
+                await new SignInDatabase(database!).OpenInvitationAsync(
+                    new InvitationKey(link.Team, link.Hash),
+                    DateTimeOffset.UtcNow.AddMinutes(5),
+                    (_, _) => Task.FromResult(new RegistrationCeremony("{}", "{}")),
+                    World.NoSignIn,
+                    Cancel
+                )
+            );
+            Assert.Equal(realOneIsMade ? 0 : 1, (await Run(Deployment.Staging, "Bravo", "Bo Owner", Address)).Code);
+        }
     }
 
     [Theory]
@@ -627,6 +662,7 @@ public sealed class MakeTeamValidationTests
     [InlineData("Alpha", "Ada Owner", " ada@example.com", "the owner's address is not one")]
     [InlineData("Alpha", "Ada Owner", "adé@example.com", "the owner's address is not one")]
     [InlineData("Alpha", "Ada Owner", "Ada Owner <ada@example.com>", "the owner's address is not one")]
+    [InlineData("Alpha", "Ada Owner", "Ada@Inferno.Invalid", "a test team's owner has an address under inferno.invalid, and no other team's has")]
     public async Task ArgumentsThatAreNotPlainAreRefusedBeforeTheDatabase(string team, string owner, string address, string why)
     {
         var (code, said) = await RunAsync([team, owner, address], Deployment.Staging);
@@ -637,6 +673,23 @@ public sealed class MakeTeamValidationTests
         Assert.DoesNotContain(address, said, StringComparison.Ordinal);
     }
 
+    private const string Hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    [Theory]
+    [InlineData(null, "ada@inferno.invalid", Hash, "a test team is never made in production")]
+    [InlineData("production", "ada@inferno.invalid", Hash, "a test team is never made in production")]
+    [InlineData("staging", Address, Hash, "a test team's owner has an address under inferno.invalid")]
+    [InlineData("staging", "ada@inferno.invalid", "ABCD", "a test team's id is a UUID")]
+    public async Task ATestTeamIsRefusedBeforeTheDatabase(string? environment, string address, string hash, string why)
+    {
+        var deployment = Deployment.From(name => name == Deployment.Variable ? environment : null);
+
+        var (code, said) = await RunAsync(["Alpha", "Ada Owner", address, "--test", $"{Guid.CreateVersion7()}", hash], deployment);
+
+        Assert.Equal(1, code);
+        Assert.StartsWith($"make-team: refused: {why}", said, StringComparison.Ordinal);
+    }
+
     public static readonly TheoryData<string[]> NotThree = new([], ["Alpha", "Ada Owner"], ["Alpha", "Ada Owner", Address, "more"]);
 
     [Theory]
@@ -645,6 +698,6 @@ public sealed class MakeTeamValidationTests
     {
         var (code, said) = await RunAsync(arguments, Deployment.Staging);
 
-        Assert.Equal((2, "usage: make-team TEAM OWNER-NAME ADDRESS\n"), (code, said));
+        Assert.Equal((2, "usage: make-team TEAM OWNER-NAME ADDRESS [--test TEAM-ID TOKEN-HASH]\n"), (code, said));
     }
 }

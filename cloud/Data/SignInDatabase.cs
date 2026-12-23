@@ -25,7 +25,7 @@ public sealed partial class SignInDatabase(MainDatabase database)
     internal const string TeamMadeAction = "team made";
 
     /// <summary>Creates the team and owner invitation in one transaction for the make-team command.</summary>
-    /// <param name="team">Team and owner details, invitation hash and optional quota counts.</param>
+    /// <param name="team">Team and owner details, invitation hash, optional quota counts, and the id of a test team, which no other has.</param>
     /// <param name="beforeCommit">Receives the new IDs after writes and before commit, without access to the transaction.</param>
     /// <remarks>
     /// A send failure rolls everything back. A commit failure after sending leaves an unusable link
@@ -39,7 +39,10 @@ public sealed partial class SignInDatabase(MainDatabase database)
             {
                 if (team.Counts is { } counts)
                 {
-                    if ((await transaction.ReadOneAsync(SignInAcrossTeamsSql.Invitations, new Since(counts.DayFrom))).Count >= counts.PerEnvironment)
+                    if (
+                        team.TestTeam is null
+                        && (await transaction.ReadOneAsync(SignInAcrossTeamsSql.Invitations, new Since(counts.DayFrom))).Count >= counts.PerEnvironment
+                    )
                     {
                         return new TeamMaking.AtACount(true);
                     }
@@ -53,8 +56,8 @@ public sealed partial class SignInDatabase(MainDatabase database)
                     }
                 }
 
-                var made = new TeamMaking.Made(Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
-                await transaction.RunAsync(SignInSql.MakeRegistryRow, new RegistryRow(made.Team, team.Name));
+                var made = new TeamMaking.Made(team.TestTeam ?? Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
+                await transaction.RunAsync(SignInSql.MakeRegistryRow, new RegistryRow(made.Team, team.Name, team.TestTeam is not null));
                 await transaction.RunAsync(SignInSql.MakeAnchor, new Anchor(made.Team));
                 await transaction.RunAsync(SignInSql.MakePerson, new NewPerson(made.Team, made.Person, team.OwnerName));
                 await transaction.RunAsync(
@@ -209,7 +212,7 @@ public sealed partial class SignInDatabase(MainDatabase database)
                     return InvitationAcceptance.Refused.Instance;
                 }
 
-                if (await transaction.ReadOptionalAsync(SignInSql.MakeAccount, new NewAccount(passkey.Account, closed.Email, born, declared.Country)) is null)
+                if (await transaction.ReadOptionalAsync(SignInSql.MakeAccount, new NewAccount(invitation.Team, passkey.Account, closed.Email, born, declared.Country)) is null)
                 {
                     transaction.Abandon();
                     return InvitationAcceptance.Refused.Instance;
@@ -781,7 +784,8 @@ public sealed partial class SignInDatabase(MainDatabase database)
     /// <see cref="AddressChangeToMake.EnvironmentFrom"/> on. Then the account's changes neither
     /// made nor ended are ended, and the new one is written: where the address can be had, with
     /// it, its link to be mailed to it; where it cannot (an account has it, the asker's own
-    /// included, or a team has a pending invitation to it, which would make an account of it),
+    /// included, or a team has a pending invitation to it, which would make an account of it; or
+    /// it is a test address and the account no test user's, or the other way round),
     /// ended as it is written, with no address, and mailed to nobody.
     /// </summary>
     /// <remarks>
@@ -817,7 +821,10 @@ public sealed partial class SignInDatabase(MainDatabase database)
 
                 await transaction.RunAsync(SignInSql.EndAddressChanges, new AccountId(user));
                 var id = Guid.CreateVersion7();
-                if (await AddressIsHadAsync(transaction, change.Address))
+                if (
+                    (await transaction.ReadOneAsync(SignInSql.AddressOfAccount, new AccountId(user))).IsTest != TestAddresses.Has(change.Address)
+                    || await AddressIsHadAsync(transaction, change.Address)
+                )
                 {
                     await transaction.RunAsync(
                         SignInSql.MakeEndedAddressChange,
@@ -1198,7 +1205,8 @@ public sealed record NewTeam(
     string OwnerAddress,
     byte[] TokenHash,
     DateTimeOffset ExpiresAt,
-    InvitationCounts? Counts = null
+    InvitationCounts? Counts = null,
+    Guid? TestTeam = null
 );
 
 public sealed record InvitationCounts(DateTimeOffset DayFrom, DateTimeOffset AddressFrom, int PerEnvironment, int PerAddress);

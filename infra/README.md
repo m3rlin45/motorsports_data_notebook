@@ -262,6 +262,13 @@ stored, so the same link cannot be sent again. The address is stored on the acti
 out of the job's execution arguments. The owner's invitation counts against the environment's
 day and the address's window. An existing account accepts with its own key.
 
+On staging or at a desk, `make-team TEAM OWNER-NAME ADDRESS --test TEAM-ID TOKEN-HASH` makes a test team.
+The caller chooses its id and the invitation's token, passes the token's SHA-256 in lower-case hex,
+and builds the link itself. A team's `is_test` is set as it is made, an account's is copied from the
+team whose invitation makes it, and neither changes. Triggers keep test users and test teams to each
+other, support access and break-glass included. A test user's address is under `inferno.invalid`,
+nobody else's is, and no mail goes there. Test teams' invitations are outside the day's count.
+
 ### Mail
 
 Resend is send-only, in Tokyo. Send from `noreply@` on the environment's web origin host.

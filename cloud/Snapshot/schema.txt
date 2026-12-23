@@ -125,11 +125,13 @@ account.user_account
   column created_at timestamp with time zone not null default now()
   column birth_date date
   column country text
+  column is_test boolean not null default false
   constraint user_account_birth_date_floor CHECK ((birth_date >= '1900-01-01'::date))
   constraint user_account_country_code CHECK ((country ~ '^[A-Z]{2}$'::text))
   constraint user_account_email_key UNIQUE (email)
   constraint user_account_email_lower CHECK ((email = lower(email)))
   constraint user_account_pkey PRIMARY KEY (id)
+  constraint user_account_test_address CHECK ((is_test = (email ~~ '%@inferno.invalid'::text)))
 
 account.user_security_event
   column id uuid not null default uuidv7()
@@ -346,6 +348,7 @@ operator.team
   column deleted_at timestamp with time zone
   column purge_after timestamp with time zone
   column deleted_by uuid
+  column is_test boolean not null default false
   constraint team_pkey PRIMARY KEY (id)
 
 setup.script

@@ -328,7 +328,7 @@ cloud-run-signin:
 # Make a team in the database of a desk's cloud-run-signin (running in another terminal); the desk
 # prints the owner's invitation, whose link opens cloud-run's page (running in a third) in a browser
 # on this machine.
-cloud-local-make-team TEAM OWNER ADDRESS:
+cloud-local-make-team TEAM OWNER ADDRESS *TEST:
     #!/usr/bin/env bash
     set -euo pipefail
     cd cloud
@@ -336,7 +336,7 @@ cloud-local-make-team TEAM OWNER ADDRESS:
     INFERNO_ENVIRONMENT=local DATABASE_HOST="${DATABASE_HOST:-127.0.0.1}" \
         DATABASE_PORT="${DATABASE_PORT:-${INFERNO_TEST_POSTGRES_PORT:-54518}}" \
         DATABASE_NAME="${DATABASE_NAME:-inferno_test}" DATABASE_USER="${DATABASE_USER:-signin@example.iam}" \
-        dotnet run --project SignIn/InfernoCloud.SignIn.csproj -- make-team {{quote(TEAM)}} {{quote(OWNER)}} {{quote(ADDRESS)}}
+        dotnet run --project SignIn/InfernoCloud.SignIn.csproj -- make-team {{quote(TEAM)}} {{quote(OWNER)}} {{quote(ADDRESS)}} {{TEST}}
 
 # OpenTofu's formatting, validity and plan tests for both environments (reads no state), and the deploy scripts.
 # Needs tofu and shellcheck on the PATH; CI runs the same checks (build-cloud.yml), with ShellCheck 0.12.0,
