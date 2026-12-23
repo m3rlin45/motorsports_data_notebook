@@ -114,7 +114,20 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
                 await World.EnterAsync(connection, a.Hash, Cancel);
                 try
                 {
-                    await connection.RunAsync(string.Format(statement, table), Cancel, ("a", a.Team), ("b", b.Team));
+                    // Contents do not show a lock, and the commit releases it: so no row of the other
+                    // team's comes back, and before the commit a second connection can lock them all.
+                    Assert.Null(
+                        await connection.ScalarAsync<object?>(string.Format(statement, table), Cancel, ("a", a.Team), ("b", b.Team))
+                    );
+                    var locked = await look.ScalarAsync<long>(
+                        $"""
+                        select (select count(*) from team.{table} where team_id = @b)
+                             - (select count(*) from (select from team.{table} where team_id = @b for update skip locked) free)
+                        """,
+                        Cancel,
+                        ("b", b.Team)
+                    );
+                    Assert.True(locked == 0, $"team.{table}, to {what}: {locked} of the other team's rows are locked.");
                     await transaction.CommitAsync(Cancel);
                 }
                 catch (PostgresException refused)
