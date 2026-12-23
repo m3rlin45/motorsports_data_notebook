@@ -483,7 +483,7 @@ def load_photo(
             )
 
             plane = smap.circuit(layout).plane
-            seed = REPO / "data/lapsim/tracks" / f"{layout}.json"
+            seed = REPO / "data/lapsim/driven_lines" / f"{layout}.json"
             if layout == "autopolis":
                 from motorsports_data_notebook.tire_model.lapsim.survey_autopolis import (
                     seed_line as autopolis_seed_line,

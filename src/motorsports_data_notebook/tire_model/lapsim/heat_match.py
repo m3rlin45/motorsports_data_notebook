@@ -252,7 +252,7 @@ def fold_track_name(car: str, layout_id: str) -> str:
     return f"{layout_id}__without_{ho.CLASS_OF.get(car, car).replace(' ', '-')}__rung5"
 
 
-def laid_track(own: trk.TrackModel, other: trk.TrackModel) -> trk.TrackModel:
+def laid_track(own: trk.DrivenLine, other: trk.DrivenLine) -> trk.DrivenLine:
     """``own`` with the curvature of ``other`` (the same layout from other cars' laps) laid on its
     nodes, so that a lap driven on it has its speed where the logged laps have theirs.
     """
@@ -264,8 +264,8 @@ def laid_track(own: trk.TrackModel, other: trk.TrackModel) -> trk.TrackModel:
 def transfer_laps(
     tables: smp.CarTables,
     rows: pd.DataFrame,
-    tracks: dict[str, trk.TrackModel],
-    others: dict[str, trk.TrackModel],
+    tracks: dict[str, trk.DrivenLine],
+    others: dict[str, trk.DrivenLine],
     car: str,
     full: cg.Drive,
     share: ShareParams,
@@ -479,7 +479,7 @@ def band_rows(index: pd.DataFrame, cars: tuple[str, ...]) -> pd.DataFrame:
 
 def band_heat(
     rows: pd.DataFrame,
-    tracks: dict[str, trk.TrackModel],
+    tracks: dict[str, trk.DrivenLine],
     full: dict[str, cg.Drive | None],
     shares: dict[str, ShareParams],
 ) -> pd.DataFrame:
@@ -916,7 +916,7 @@ def report_items(
                 if not path.exists():
                     missing_track = True
                     continue
-                donor = trk.TrackModel.load(path)
+                donor = trk.DrivenLine.load(path)
                 if donor.meta.get("dataset_signature") != geo._index_signature(root):
                     missing_track = True
                     continue

@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     import pyarrow as pa
 
-    from .lapsim.track import TrackModel
+    from .lapsim.track import DrivenLine
 
 SENSOR = "sensor"
 TYRES = "tyres"
@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 _STATE: dict[str, Any] = {"frame": TYRES, "tracks_dir": None}
 # per (dataset root, tracks dir): session -> layout, and layout -> track (or None)
 _LAYOUTS: dict[str, dict[str, str]] = {}
-_TRACKS: dict[tuple, "TrackModel | None"] = {}
+_TRACKS: dict[tuple, "DrivenLine | None"] = {}
 # what fell back, this process: layout -> sessions in the ground frame; session -> why left out
 _GROUND: dict[str, set[str]] = {}
 _LEFT_OUT: dict[str, str] = {}
@@ -48,7 +48,7 @@ def note_ground(root: Path, session_id: str) -> None:
     from .lapsim.circuit import load_circuit
     from .lapsim.geometry import LAYOUTS
 
-    layout = session_layout(root, session_id)
+    layout = layout_of_session(root, session_id)
     if layout in LAYOUTS and load_circuit(layout) is None:
         _GROUND.setdefault(layout, set()).add(session_id)
 
@@ -96,7 +96,7 @@ def model_frame(root: Path) -> str:
 
 
 def default_tracks_dir() -> Path:
-    """The committed tracks (``data/lapsim/tracks``)."""
+    """The committed driven lines (``data/lapsim/driven_lines``)."""
     from .lapsim.cli import default_tracks
 
     return default_tracks()
@@ -124,7 +124,7 @@ def _tracks_dir() -> Path:
     return Path(got) if got is not None else default_tracks_dir()
 
 
-def session_layout(root: Path, session_id: str) -> str | None:
+def layout_of_session(root: Path, session_id: str) -> str | None:
     """The layout a session was driven on (the ``sessions`` table)."""
     files = sorted((Path(root) / "sessions").glob("*.parquet"))
     key = repr(
@@ -154,18 +154,18 @@ def session_layout(root: Path, session_id: str) -> str | None:
     return _LAYOUTS[key].get(str(session_id))
 
 
-def layout_track(layout_id: str, tracks_dir: Path | None = None) -> "TrackModel | None":
+def layout_track(layout_id: str, tracks_dir: Path | None = None) -> "DrivenLine | None":
     """The committed dry track of ``layout_id`` (``<tracks_dir>/<layout>.json``),
     read once; None where there is none. Never built here: a fit must not
     write a track."""
-    from .lapsim.track import TrackModel
+    from .lapsim.track import DrivenLine
 
     base = Path(tracks_dir) if tracks_dir is not None else _tracks_dir()
     path = base / f"{layout_id}.json"
     stamp = (path.stat().st_mtime_ns, path.stat().st_size) if path.exists() else None
     key = (str(base.resolve()), str(layout_id), stamp)
     if key not in _TRACKS:
-        _TRACKS[key] = TrackModel.load(path) if path.exists() else None
+        _TRACKS[key] = DrivenLine.load(path) if path.exists() else None
     return _TRACKS[key]
 
 
@@ -194,7 +194,7 @@ def load_heat_kinematics(
             )
     if kin is None or frame == SENSOR:
         return kin
-    layout = session_layout(root, sid)
+    layout = layout_of_session(root, sid)
     if layout is None:
         _left_out(sid, "no layout in the sessions table")
         return None

@@ -175,7 +175,7 @@ class TestLadder:
         saved = sorted(p.name for p in (tmp_path / "folds").glob("*.json"))
         assert f"{LAYOUT_ID}__without_KK-F__rung4.json" in saved
         assert f"{LAYOUT_ID}__without_KK-F__rung4__speed.json" in saved
-        donor = trk.TrackModel.load(tmp_path / "folds" / f"{LAYOUT_ID}__without_KK-F__rung4.json")
+        donor = trk.DrivenLine.load(tmp_path / "folds" / f"{LAYOUT_ID}__without_KK-F__rung4.json")
         assert donor.meta["built_from"]["cars"] == ["KK-SII"]
 
     def test_per_lap_metric_is_near_zero_on_one_track(self, tmp_path):

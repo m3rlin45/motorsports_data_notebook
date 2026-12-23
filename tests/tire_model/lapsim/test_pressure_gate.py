@@ -1031,24 +1031,8 @@ def test_a_failure_in_the_parent_stops_the_run_at_once(
             split=(),
             heat_frame="sensor",
             workers=2,
-            ground_dir=tmp_path / "gsi",
         )
     assert time.monotonic() - t0 < 120
-
-
-def test_a_strict_run_has_banked_fold_tracks_or_stops(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="ground_dir"):
-        pg._run_folds(
-            [["s0"]],
-            dict,
-            root=tmp_path,
-            cache_dir=None,
-            tracks_dir=None,
-            folds_dir=None,
-            split=(),
-            heat_frame="tyres",
-            workers=1,
-        )
 
 
 def test_a_fold_runs_its_linear_algebra_on_one_thread() -> None:
@@ -1418,27 +1402,6 @@ def test_a_session_the_shipped_model_does_not_answer_is_listed_with_why(
     assert not rep.passed and none.passed is False
 
 
-def test_a_strict_run_without_the_tiles_stops_before_it_starts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import shutil
-
-    from motorsports_data_notebook.tire_model.heat_frame import default_tracks_dir
-
-    tracks = tmp_path / "tracks"
-    tracks.mkdir()
-    shutil.copy(default_tracks_dir() / "tsukuba_2000.json", tracks)
-
-    def never(root):  # type: ignore[no-untyped-def]
-        raise AssertionError("the run started")
-
-    monkeypatch.setattr(pg, "load_production", never)
-    with pytest.raises(pg.StrictInputError, match="just tire-lapsim check-driven-line"):
-        pg.check_pressure_holdout(
-            tmp_path, tracks_dir=tracks, ground_dir=tmp_path / "gsi", workers=1
-        )
-
-
 def test_a_strict_run_that_simulates_needs_every_build_layout_committed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1448,19 +1411,15 @@ def test_a_strict_run_that_simulates_needs_every_build_layout_committed(
     tracks = tmp_path / "tracks"
     tracks.mkdir()
     (tracks / "here.json").write_text("{}")
-    monkeypatch.setattr(pg.trk.TrackModel, "load", staticmethod(lambda path: None))
-    monkeypatch.setattr(
-        "motorsports_data_notebook.tire_model.lapsim.bank.road_bank", lambda t, g: None
-    )
     monkeypatch.setattr(pg.geo, "clean_lap_index", lambda root, cache_dir=None: pd.DataFrame())
     monkeypatch.setattr(
         pg.smp, "build_laps", lambda index: pd.DataFrame({"layout_id": ["here", "nowhere"]})
     )
-    kwargs = {"cache_dir": None, "tracks_dir": tracks, "ground_dir": tmp_path / "gsi"}
+    kwargs = {"cache_dir": None, "tracks_dir": tracks}
     with pytest.raises(pg.StrictInputError, match="no committed track for nowhere"):
         pg.check_strict_inputs(tmp_path, **kwargs)
     with pytest.raises(pg.StrictInputError, match="nowhere"):
-        pg.check_pressure_holdout(tmp_path, tracks_dir=tracks, ground_dir=tmp_path, workers=1)
+        pg.check_pressure_holdout(tmp_path, tracks_dir=tracks, workers=1)
 
 
 def _fill_fails(job: tuple) -> int:
@@ -1541,7 +1500,6 @@ def test_a_failed_fill_stops_the_run_at_once(
             split=(),
             heat_frame="tyres",
             workers=2,
-            ground_dir=tmp_path / "gsi",
         )
     assert time.monotonic() - t0 < 60  # 40 fits of 5 s on 2 workers would take 100 s
 
@@ -1581,7 +1539,6 @@ def test_a_strict_fold_through_the_real_pool_gets_no_inferred_label(
         tmp_path,
         cache_dir=tmp_path,
         workers=2,
-        ground_dir=tmp_path,
         leaks=leaks,
     )
     _, tag = pg.holdout_options(leaks=leaks)

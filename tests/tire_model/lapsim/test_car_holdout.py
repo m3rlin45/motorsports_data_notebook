@@ -90,7 +90,7 @@ class TestLateralHeatBySide:
             [np.zeros(n_str), np.full(90, 1 / 60.0), np.zeros(n_str), np.full(60, -1 / 90.0)]
         )
         track = replace(_oval_track(), kappa_heat=kappa, length_m=len(kappa) * ds)
-        for name in ("x_m", "y_m", "alt_m", "grade", "kappa_se", "kappa_v"):
+        for name in ("x_m", "y_m", "alt_m", "kappa_se"):
             setattr(track, name, np.zeros(len(kappa)))
         track.n_laps = np.ones(len(kappa), dtype=int)
         track.corners = trk.corner_table(kappa, ds)
