@@ -202,7 +202,7 @@ def wet_heat_items(
 ) -> list[GateItem]:
     from . import heat_match as hm
 
-    obs = hm.observed(root, laps, shares, tracks_dir=tracks_dir, cache_dir=cache_dir)
+    obs = hm.observed(root, laps, shares)
     got = wet_heat(laps, obs)
     if got.empty:
         return []

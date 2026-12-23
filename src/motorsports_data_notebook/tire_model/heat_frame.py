@@ -187,7 +187,7 @@ def layout_track(layout_id: str, tracks_dir: Path | None = None) -> "TrackModel 
             logger.warning(
                 "tyres' frame: no committed track for layout %s in %s: its sessions are in the "
                 "ground frame (bank and grade 0). Build it with `just tire-lapsim "
-                "check-track-truth` (gate B2) and commit it to data/lapsim/tracks/.",
+                "check-driven-line` (gate B2) and commit it to data/lapsim/tracks/.",
                 layout_id,
                 base,
             )

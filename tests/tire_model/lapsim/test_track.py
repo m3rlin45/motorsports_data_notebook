@@ -419,7 +419,7 @@ class TestWetBasis:
     def test_gate_builds_and_compares_the_wet_track(self, root, tmp_path):
         from motorsports_data_notebook.tire_model.lapsim import gates
 
-        report = gates.check_track_truth(root, tracks_dir=tmp_path / "tracks", layouts=(LAYOUT_ID,))
+        report = gates.check_driven_line(root, tracks_dir=tmp_path / "tracks", layouts=(LAYOUT_ID,))
         item = {i.name: i for i in report.items}["Wet tracks"]
         assert item.passed is True
         assert "1 of 1 layouts" in item.measured

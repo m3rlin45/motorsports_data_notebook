@@ -5,7 +5,7 @@ import pytest
 
 from motorsports_data_notebook.tire_model.lapsim import survey_strips as ss
 
-from .test_survey_path import straight
+from .test_survey_path import place, straight
 
 
 def test_section_planes_recover_a_line():
@@ -50,12 +50,12 @@ def test_level_ties_the_datum():
     npt = 400 * 14 * 25
     s = np.sort(rng.uniform(0, tr.length_m, npt))
     d = rng.uniform(-7, 7, npt)
-    p = tr.path(s, d, d1=0.0, d2=0.0)
+    x, y, plane = place(tr, s, d)
     sag = 0.1 * np.exp(-0.5 * ((s - 200) / 40) ** 2)
     left, right = d > -2, d < 2
     src = np.where(left & right, rng.integers(1, 3, npt), np.where(left, 1, 2))
-    z = p.z - sag + np.where(src == 1, 0.015, -0.015) + rng.normal(0, 0.005, npt)
-    pts = ss.GroundPoints(p.x, p.y, z, src.astype(int), np.zeros(npt, int))
+    z = plane - sag + np.where(src == 1, 0.015, -0.015) + rng.normal(0, 0.005, npt)
+    pts = ss.GroundPoints(x, y, z, src.astype(int), np.zeros(npt, int))
     true = -0.1 * np.exp(-0.5 * ((tr.s - 200) / 40) ** 2)
     band = np.where(np.abs(tr.s - 300) < 10, -0.015, 0.0)
     dem = true + 0.005 + band

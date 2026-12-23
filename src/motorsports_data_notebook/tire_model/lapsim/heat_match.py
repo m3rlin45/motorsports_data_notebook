@@ -29,14 +29,7 @@ SIM_MODELS = ("fit", "low_power", "other_car")
 OTHER_LAYOUTS = "other_layouts"
 
 
-def observed(
-    root: Path,
-    laps: pd.DataFrame,
-    shares: dict[str, ShareParams],
-    *,
-    tracks_dir: Path | None = None,
-    cache_dir: Path | None = None,
-) -> pd.DataFrame:
+def observed(root: Path, laps: pd.DataFrame, shares: dict[str, ShareParams]) -> pd.DataFrame:
     """Per lap of ``laps`` (``car, session_id, lap_num``): production's
     heat (``q_<tyre>``, with ``source`` and ``hole``) and the lap's heat
     in the tyres' frame (``t_<tyre>``)."""
@@ -51,7 +44,7 @@ def observed(
     cols = ["session_id", "lap_num", "source", "hole"] + [f"q_{c}" for c in CORNERS]
     if sensor.empty:
         return pd.DataFrame(columns=cols + [f"t_{c}" for c in CORNERS])
-    frame = hg.tyres_frame_lap_heat(root, keyed, own, tracks_dir=tracks_dir, cache_dir=cache_dir)
+    frame = hg.tyres_frame_lap_heat(root, keyed, own)
     return sensor[cols].merge(frame, on=["session_id", "lap_num"], how="left")
 
 
@@ -802,7 +795,7 @@ def report_items(
         bands = band_rows(transfer["index"], tuple(transfer["full"]))
     seen_keys = ["car", "session_id", "lap_num"]
     every = pd.concat([laps[seen_keys], bands[seen_keys]] if len(bands) else [laps[seen_keys]])
-    obs = observed(root, every, shares, tracks_dir=tracks_dir, cache_dir=cache_dir)
+    obs = observed(root, every, shares)
     errs = errors(laps, obs)
     yard = cell_yardsticks(laps, obs, lap_time)
     if errs.empty or yard.empty:
