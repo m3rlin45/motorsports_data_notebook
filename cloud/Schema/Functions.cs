@@ -337,6 +337,9 @@ public sealed record Function(
                 deleted := deleted + counted;
                 delete from operator.operator_enrolment e where now() - e.expires_at > interval '1 day';
                 get diagnostics counted = row_count;
+                deleted := deleted + counted;
+                delete from operator.held_mail h where now() - h.created_at > interval '1 day';
+                get diagnostics counted = row_count;
                 return deleted + counted;
             end
 
@@ -701,6 +704,30 @@ public sealed record Function(
 
             """
         ),
+        // Mail held for a test address (#977): of a kind that is held, to an address under the test
+        // domain, with its link. This and no check, as a check's refusal quotes the row, and so the
+        // link, in the server's log. It runs before the table's "not null" too, whose refusal
+        // quotes the row as well, and so refuses a null itself.
+        new(
+            Roles.OperatorSchema,
+            "held_mail_test_address",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            $"""
+
+            begin
+                if new.kind in ('{HeldMail.Invitation}', '{HeldMail.Recovery}', '{HeldMail.AddressChange}')
+                   and new.address like '%@{TestAddresses.Domain}'
+                   and new.link is not null and new.id is not null and new.created_at is not null then
+                    return new;
+                end if;
+                raise exception 'held mail %: only a link to an address under {TestAddresses.Domain} is held', new.id using errcode = '23514';
+            end
+
+            """
+        ),
         // Which ceremonies the job runner deletes: those its sweep takes (SystemSql.SweepCeremony),
         // expired over an hour ago or used over an hour ago, and no other, so that a runner taken
         // over cannot end a sign-in, a registration or a recovery under way (#702). The runner's
@@ -938,6 +965,15 @@ public sealed record Trigger(string Schema, string Table, string Name, string Cr
             "CREATE TRIGGER user_account_test_address BEFORE UPDATE OF email ON account.user_account "
                 + "FOR EACH ROW EXECUTE FUNCTION account.user_account_test_address()",
             WithColumn: TestTeamFlag
+        ),
+        new(
+            Roles.OperatorSchema,
+            "held_mail",
+            "held_mail_test_address",
+            "create trigger held_mail_test_address before insert or update on operator.held_mail "
+                + "for each row execute function operator.held_mail_test_address()",
+            "CREATE TRIGGER held_mail_test_address BEFORE INSERT OR UPDATE ON operator.held_mail "
+                + "FOR EACH ROW EXECUTE FUNCTION operator.held_mail_test_address()"
         ),
         new(
             Roles.TeamSchema,

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests master_access.sh against a stand-in for gcloud: what it asks, and that it never prints the
-# person's address, not even in what gcloud answers. A stand-in proves what the script asks for,
+# address it is given, not even in what gcloud answers. A stand-in proves what the script asks for,
 # not that IAP then does it.
 #
 #   infra/bootstrap/master_access_test.sh
@@ -38,11 +38,12 @@ cat > "$work/bin/gcloud" <<'STUB'
 echo "gcloud $*" >> "$CALLS"
 case "$1 $2 $3" in
   "config get-value account") [[ -n "${ACCOUNT:-}" ]] && echo "$ACCOUNT" || echo "(unset)" ;;
-  "iap web add-iam-policy-binding" | "iap web remove-iam-policy-binding")
+  "iap web add-iam-policy-binding" | "iap web remove-iam-policy-binding" | \
+    "iam service-accounts add-iam-policy-binding" | "iam service-accounts remove-iam-policy-binding")
     member=""
     for argument in "$@"; do [[ "$argument" != --member=* ]] || member="${argument#--member=}"; done
-    if [[ -n "${FAILS:-}" ]]; then
-      echo "ERROR: (gcloud.iap.web.$3) PERMISSION_DENIED: $member" >&2
+    if [[ "${FAILS:-}" == yes || "${FAILS:-}" == "$1" ]]; then
+      echo "ERROR: (gcloud.$1.$2.$3) PERMISSION_DENIED: $member" >&2
       exit 1
     fi
     printf 'bindings:\n- members:\n  - %s\n  role: roles/iap.httpsResourceAccessor\netag: x\n' "$member"
@@ -69,6 +70,7 @@ expect "grant: IAP's web user role, on the master service alone, in Tokyo" \
 expect "grant: says so" said "inferno-racing-staging: the person may pass IAP to the master tool"
 expect "grant: never prints the address, nor the policy gcloud answers" not said "$ADDRESS"
 expect "grant: asks nothing of the project's own policy" not called "projects add-iam-policy-binding"
+expect "grant: gives a person no right on a service account" not called "iam service-accounts"
 
 expect "grant ADDRESS: grants the address given" run grant production other@example.com
 expect "grant ADDRESS: on production" called "--project=inferno-racing-prod "
@@ -105,8 +107,34 @@ expect "grant: without the address" not said "$ADDRESS"
 FAILS=yes expect "revoke: a refusal of gcloud's fails the run" not run revoke staging
 expect "revoke: without the address" not said "$ADDRESS"
 
-expect "a service account is refused" not run grant staging pipeline@inferno-racing-staging.iam.gserviceaccount.com
-expect "  and nothing is granted" not called "iap web"
+readonly ROBOT="robot@project.iam.gserviceaccount.com"
+readonly THROUGH="--project=inferno-racing-staging --resource-type=cloud-run --service=master --region=asia-northeast1 --member=serviceAccount:$ROBOT --role=roles/iap.httpsResourceAccessor --condition=None --quiet"
+readonly SIGNS="$ROBOT --project=inferno-racing-staging --member=serviceAccount:$ROBOT --role=roles/iam.serviceAccountTokenCreator --condition=None --quiet"
+
+expect "grant staging: a service account is granted" run grant staging "$ROBOT"
+expect "  IAP's web user role, as a service account" called "gcloud iap web add-iam-policy-binding $THROUGH"
+expect "  and the right to sign as itself" called "gcloud iam service-accounts add-iam-policy-binding $SIGNS"
+expect "  saying so" said "inferno-racing-staging: the service account may pass IAP to the master tool"
+expect "  never printing it" not said "$ROBOT"
+ACCOUNT="$ROBOT" expect "grant staging: the signed-in account may be a service account" run grant staging
+expect "  and is granted as one" called "gcloud iap web add-iam-policy-binding $THROUGH"
+expect "revoke staging: a service account's grants are removed" run revoke staging "$ROBOT"
+expect "  IAP's" called "gcloud iap web remove-iam-policy-binding $THROUGH"
+expect "  and the right to sign as itself" called "gcloud iam service-accounts remove-iam-policy-binding $SIGNS"
+expect "  never printing it" not said "$ROBOT"
+FAILS=iap expect "revoke staging: a refusal of the first fails the run" not run revoke staging "$ROBOT"
+expect "  without the address" said "PERMISSION_DENIED: serviceAccount:the service account's address"
+expect "  in any line" not said "$ROBOT"
+expect "  and the second is still removed" called "gcloud iam service-accounts remove-iam-policy-binding $SIGNS"
+FAILS=iam expect "grant staging: a refusal of the second fails the run" not run grant staging "$ROBOT"
+expect "  without the address" not said "$ROBOT"
+expect "  and it is not said to pass" not said "may pass IAP"
+
+for action in grant revoke; do
+  expect "$action production: a service account is refused" not run "$action" production "$ROBOT"
+  expect "  saying why" said "outside staging the grant is a person's"
+  expect "  and nothing is asked" not called "gcloud"
+done
 expect "a name that is not an address is refused" not run grant staging owner
 expect "  and nothing is granted" not called "iap web"
 ACCOUNT="" expect "with nobody signed in and no address, refused" not run grant staging

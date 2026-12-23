@@ -2,7 +2,9 @@ namespace InfernoCloud.Data;
 
 public sealed partial class SignInDatabase
 {
-    public async Task<SignInStep<Inviting>> InviteMemberAsync(MemberToInvite invite, Func<Inviting.Made, Task> beforeCommit, CancellationToken cancel)
+    // `beforeCommit` mails the invitation and answers null, or answers the link of one that is held in place of being
+    // mailed (#977), which is then written in this transaction.
+    public async Task<SignInStep<Inviting>> InviteMemberAsync(MemberToInvite invite, Func<Inviting.Made, Task<string?>> beforeCommit, CancellationToken cancel)
     {
         // The transaction's own cancellation, which follows the caller's until it is let go.
         using var asker = new CancellationTokenSource();
@@ -144,7 +146,11 @@ public sealed partial class SignInDatabase
                 // nothing of the caller's reaches the transaction again.
                 following.Dispose();
                 asker.Token.ThrowIfCancellationRequested();
-                await beforeCommit(made);
+                if (await beforeCommit(made) is { } link)
+                {
+                    await HoldMailAsync(transaction, HeldMail.Invitation, invite.Address, link);
+                }
+
                 return new SignInStep<Inviting>.Done(made);
             },
             asker.Token

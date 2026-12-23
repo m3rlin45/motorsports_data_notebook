@@ -301,6 +301,15 @@ The UTC daily quotas live in `cloud/SignIn/MailDay.cs`. Production has 40 recove
 including break-glass mail. Staging has 10 (five), two with notices and six. Both environments
 share Resend's 100-per-day and 3,000-per-month allowance. A refused send is not queued.
 
+On staging alone, mail to an address under `inferno.invalid` is held and never sent. The sign-in
+service writes an invitation's, a recovery's or an address change's link to `operator.held_mail`,
+with its kind, address and time, and cannot read it back. A message without a link is dropped.
+An operator reads the newest link for an address and a kind through the master tool's
+`/held-link` route, which no page uses. The link is in clear: it lives a day in the table, as the
+route refuses an older one and `guard.operator_forget()` deletes it, and seven days in the backups.
+Held mail does not count against staging's daily quotas. It does not exercise real delivery:
+Resend, its key and the messages' text are left out. Production has the table and never writes it.
+
 ### Sign-in, invitation and recovery contracts
 
 - The browser begins with a discoverable passkey ceremony. Active invitations are single
@@ -677,6 +686,21 @@ session lasts ten minutes and is bound to the Google subject in IAP's signed ass
 Every operator request requires the matching IAP identity. Legacy master keys and sessions
 cannot grant live access. Signing out ends the application session. Revoke the IAP grant
 to prevent further operator requests once the IAM change takes effect.
+
+On staging, and only there, a service account that passes IAP is an operator too, with everything
+a person can do, approving its own requests included (#976). IAP's assertion must give it a
+service account's address and a subject of Google's own realm (`accounts.google.com:` and digits).
+It sends what the page sends (`Origin`, `X-Inferno` and the session cookie), with the token it
+signs for IAP in `Authorization`. Everywhere else a service account reaches `/health` and
+`/version` alone.
+
+OpenTofu declares one for the tests, `test-operator`, in staging only and used for nothing else,
+with the IAP grant and the right to sign as itself. `master_access.sh` gives and takes the same
+two grants for another service account, on staging only.
+
+The costs: whatever can act as an admitted service account can add a support person, make real
+teams and open a break-glass into a real staging team. Staging's pipeline account passes IAP
+for its check, so it is an operator there too.
 
 The pipeline first checks that IAP refuses an unauthenticated request, then signs a JWT with
 the pipeline identity for the candidate's address and uses it for its check. A bare Cloud

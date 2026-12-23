@@ -396,6 +396,15 @@ public static class Policies
         new(Roles.OperatorSchema, "operator_session", Roles.GuardOwner, "delete"),
         new(Roles.OperatorSchema, "operator_enrolment", Roles.GuardOwner, "select", "expires_at"),
         new(Roles.OperatorSchema, "operator_enrolment", Roles.GuardOwner, "delete"),
+        // The mail held for test addresses (#977): the sign-in service adds to it and reads nothing back, the time
+        // is the database's own, the master tool reads it, and the guard's deletion is by age alone.
+        new(Roles.OperatorSchema, "held_mail", Roles.SignIn, "insert", "id"),
+        new(Roles.OperatorSchema, "held_mail", Roles.SignIn, "insert", "kind"),
+        new(Roles.OperatorSchema, "held_mail", Roles.SignIn, "insert", "address"),
+        new(Roles.OperatorSchema, "held_mail", Roles.SignIn, "insert", "link"),
+        new(Roles.OperatorSchema, "held_mail", Roles.Master, "select"),
+        new(Roles.OperatorSchema, "held_mail", Roles.GuardOwner, "select", "created_at"),
+        new(Roles.OperatorSchema, "held_mail", Roles.GuardOwner, "delete"),
     ];
 
     public static readonly TableGrant[] Withdrawn =

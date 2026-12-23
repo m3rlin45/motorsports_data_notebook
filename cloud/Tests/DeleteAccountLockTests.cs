@@ -487,7 +487,7 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
         return hash;
     }
 
-    private async Task<SignInStep<Inviting>> DeeInvitesAsync(byte[] pass, Func<Inviting.Made, Task> mailed)
+    private async Task<SignInStep<Inviting>> DeeInvitesAsync(byte[] pass, Func<Inviting.Made, Task<string?>> mailed)
     {
         var now = DateTimeOffset.UtcNow;
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
@@ -534,6 +534,7 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
                 mails++;
                 reached.SetResult();
                 await go.Task;
+                return null;
             }
         );
         await reached.Task.WaitAsync(Ends, Cancel);
@@ -567,7 +568,7 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
                 _ =>
                 {
                     mails++;
-                    return Task.CompletedTask;
+                    return Task.FromResult<string?>(null);
                 }
             );
             await RecoveryLockTests.WaitingAsync(cluster, 2);

@@ -159,6 +159,14 @@ account.webauthn_ceremony
   constraint webauthn_ceremony_recovery_fkey FOREIGN KEY (recovery_id) REFERENCES account.recovery(id) ON DELETE CASCADE
   constraint webauthn_ceremony_user_id_fkey FOREIGN KEY (user_id) REFERENCES account.user_account(id) ON DELETE CASCADE
 
+operator.held_mail
+  column id uuid not null default uuidv7()
+  column kind text not null
+  column address text not null
+  column link text not null
+  column created_at timestamp with time zone not null default now()
+  constraint held_mail_pkey PRIMARY KEY (id)
+
 operator.operator_account
   column id uuid not null default uuidv7()
   column name text not null

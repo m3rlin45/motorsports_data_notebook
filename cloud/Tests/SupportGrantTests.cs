@@ -400,7 +400,7 @@ public sealed class SupportGrantTests(TestCluster cluster)
                             100,
                             100
                         ),
-                        _ => Task.CompletedTask,
+                        _ => Task.FromResult<string?>(null),
                         Cancel
                     )
                 )

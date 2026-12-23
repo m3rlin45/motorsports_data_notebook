@@ -53,7 +53,7 @@ public sealed class InviteMemberLockTests(TestCluster cluster)
                 100,
                 scoped
             ),
-            _ => Task.CompletedTask,
+            _ => Task.FromResult<string?>(null),
             Cancel
         );
     }

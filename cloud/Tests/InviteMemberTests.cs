@@ -41,7 +41,7 @@ public sealed class InviteMemberTests(TestCluster cluster)
         int perAddress = 100,
         DateTimeOffset? dayFrom = null,
         DateTimeOffset? addressFrom = null,
-        Func<Inviting.Made, Task>? beforeCommit = null,
+        Func<Inviting.Made, Task<string?>>? beforeCommit = null,
         CancellationToken? cancel = null,
         string name = "Val Viewer"
     )
@@ -63,7 +63,7 @@ public sealed class InviteMemberTests(TestCluster cluster)
                 perTeam,
                 perAddress
             ),
-            beforeCommit ?? (_ => Task.CompletedTask),
+            beforeCommit ?? (_ => Task.FromResult<string?>(null)),
             cancel ?? Cancel
         );
         return Assert.IsType<SignInStep<Inviting>.Done>(step).Made;
@@ -171,6 +171,7 @@ public sealed class InviteMemberTests(TestCluster cluster)
             {
                 await caller.CancelAsync();
                 await Task.Delay(50, Cancel);
+                return null;
             },
             cancel: caller.Token
         );

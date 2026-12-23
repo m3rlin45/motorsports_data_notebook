@@ -164,6 +164,15 @@ run "the_switch_and_the_slot_asked_for_make_one_slot" {
     )
     error_message = "Production must have no raw upload storage resources, IAM grants or startup setting yet."
   }
+
+  assert {
+    condition = (
+      length(google_service_account.test_operator) == 0
+      && length(google_iap_web_cloud_run_service_iam_member.test_operator_through_iap) == 0
+      && length(google_service_account_iam_member.test_operator_signs_as_itself) == 0
+    )
+    error_message = "Production must have no test operator and none of its grants."
+  }
 }
 
 run "off_means_absent" {

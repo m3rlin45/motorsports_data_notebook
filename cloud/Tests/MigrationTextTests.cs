@@ -192,6 +192,9 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
             values ('00000000-0000-7000-8000-0000000000e1', repeat('d', 64));
             insert into operator.raw_scan (one) values (true);
             """,
+        [19] = """
+            insert into operator.held_mail (kind, address, link) values ('recovery', 'seeded@inferno.invalid', 'a seeded link');
+            """,
     };
 
     // What the gate makes, as the server's superuser, before a file runs, and takes away after: a record of what

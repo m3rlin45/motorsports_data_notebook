@@ -479,7 +479,7 @@ public sealed class BreakGlassTests(TestCluster cluster)
                     Invitations.PerTeam,
                     Invitations.PerAddress
                 ),
-                _ => Task.CompletedTask,
+                _ => Task.FromResult<string?>(null),
                 Cancel
             );
             return Assert.IsType<SignInStep<Inviting>.Done>(step).Made;

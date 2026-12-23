@@ -9,7 +9,8 @@ using Microsoft.Extensions.Logging;
 namespace InfernoCloud.Master;
 
 /// <summary>
-/// The master tool's JSON API. A verified human IAP caller opens a ten-minute operator session.
+/// The master tool's JSON API. A verified IAP caller that may operate the tool
+/// (<see cref="IapCaller.MayOperate"/>) opens a ten-minute operator session.
 /// Each subsequent request must present both a verified assertion for the same subject and the
 /// session cookie. The database keeps only the cookie token's SHA-256. All routes require the
 /// master origin and write header through <see cref="ApiRoutes"/>.
@@ -31,6 +32,7 @@ public static partial class MasterApi
     public const string BreakGlassEndRoute = "/actions/break-glass/end";
     public const string ActionApproveRoute = "/actions/approve";
     public const string ActionRunRoute = "/actions/run";
+    public const string HeldLinkRoute = "/held-link";
 
     public static IReadOnlyList<string> Routes { get; } =
         [
@@ -47,6 +49,9 @@ public static partial class MasterApi
             ActionRunRoute,
         ];
 
+    /// <summary>Mapped on staging alone.</summary>
+    public static IReadOnlyList<string> StagingRoutes { get; } = [HeldLinkRoute];
+
     internal static void MapMasterApi(this WebApplication app, Deployment deployment, MainDatabase database)
     {
         var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("InfernoCloud.Master.Api");
@@ -56,7 +61,7 @@ public static partial class MasterApi
         app.UseApiChecks(deployment.MasterOrigin);
         var api = app.MapPagesGroup();
         api.AddEndpointFilter((context, next) =>
-            IapAssertion.CallerOf(context.HttpContext) is { IsHuman: true }
+            IapAssertion.CallerOf(context.HttpContext) is { } caller && caller.MayOperate(deployment)
                 ? next(context)
                 : ValueTask.FromResult<object?>(Results.StatusCode(StatusCodes.Status403Forbidden))
         );
@@ -141,6 +146,10 @@ public static partial class MasterApi
         );
 
         MapActions(api, logger, master, job);
+        if (deployment == Deployment.Staging)
+        {
+            MapHeldLink(api, logger, master);
+        }
     }
 
     private static IapCaller CallerOf(HttpContext http) =>

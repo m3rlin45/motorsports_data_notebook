@@ -877,8 +877,9 @@ run "the_desks_environment_is_refused" {
 # Each line is a rule that a later change could drop without any plan complaining: IAP on and the
 # invoker check on, so that only IAP's agent reaches the service; one instance at most; an account
 # of its own with a database login's two roles and no other, told the database, its login and the
-# environment; IAP's agent the only invoker; the pipeline's two grants, for its check,
-# and no person's grant, which the owner makes by hand (infra/bootstrap/master_access.sh).
+# environment; IAP's agent the only invoker; the pipeline's two grants, for its check, the test
+# operator's same two (#976), and no person's grant, which the owner makes by hand
+# (infra/bootstrap/master_access.sh).
 run "the_master_tool_is_behind_iap" {
   command = plan
 
@@ -897,6 +898,14 @@ run "the_master_tool_is_behind_iap" {
     values = {
       email  = "master@example.iam.gserviceaccount.com"
       member = "serviceAccount:master@example.iam.gserviceaccount.com"
+    }
+  }
+
+  override_resource {
+    target = google_service_account.test_operator
+    values = {
+      email  = "test-operator@example.iam.gserviceaccount.com"
+      member = "serviceAccount:test-operator@example.iam.gserviceaccount.com"
     }
   }
 
@@ -985,6 +994,30 @@ run "the_master_tool_is_behind_iap" {
       && google_service_account_iam_member.pipeline_signs_as_itself[0].member == "serviceAccount:pipeline@example.iam.gserviceaccount.com"
     )
     error_message = "The pipeline may not sign as itself, or may sign as another account."
+  }
+
+  assert {
+    condition = (
+      length(google_service_account.test_operator) == 1
+      && google_service_account.test_operator[0].account_id == "test-operator"
+      && length(google_iap_web_cloud_run_service_iam_member.test_operator_through_iap) == 1
+      && google_iap_web_cloud_run_service_iam_member.test_operator_through_iap[0].project == "123456789012"
+      && google_iap_web_cloud_run_service_iam_member.test_operator_through_iap[0].location == "asia-northeast1"
+      && google_iap_web_cloud_run_service_iam_member.test_operator_through_iap[0].cloud_run_service_name == "master"
+      && google_iap_web_cloud_run_service_iam_member.test_operator_through_iap[0].role == "roles/iap.httpsResourceAccessor"
+      && google_iap_web_cloud_run_service_iam_member.test_operator_through_iap[0].member == "serviceAccount:test-operator@example.iam.gserviceaccount.com"
+    )
+    error_message = "Staging's test operator is not one account granted passage through IAP to the master tool alone."
+  }
+
+  assert {
+    condition = (
+      length(google_service_account_iam_member.test_operator_signs_as_itself) == 1
+      && google_service_account_iam_member.test_operator_signs_as_itself[0].service_account_id == "projects/example/serviceAccounts/test-operator@example.iam.gserviceaccount.com"
+      && google_service_account_iam_member.test_operator_signs_as_itself[0].role == "roles/iam.serviceAccountTokenCreator"
+      && google_service_account_iam_member.test_operator_signs_as_itself[0].member == "serviceAccount:test-operator@example.iam.gserviceaccount.com"
+    )
+    error_message = "Staging's test operator may not sign as itself, or may sign as another account."
   }
 
   assert {

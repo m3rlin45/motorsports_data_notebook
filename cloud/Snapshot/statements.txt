@@ -195,6 +195,20 @@ MasterSql.NameOnList
   text
     | select name from operator.support_person where id = @Person and removed_at is null
 
+MasterSql.NewestHeldLink
+  file Data/MasterSql.cs
+  arguments HeldMailOf
+    @Address text
+    @Kind text
+    @team uuid
+  row HeldLink
+    link text
+  text
+    | select link from operator.held_mail
+    | where address = @Address and kind = @Kind and now() - created_at < interval '1 day'
+    | order by created_at desc, id desc
+    | limit 1
+
 MasterSql.SupportList
   file Data/MasterSql.cs
   arguments None
@@ -242,7 +256,8 @@ SignInAcrossTeamsSql.Invitations
   row Counted
     count bigint
   text
-    | select (select count(*) from team.invitation where created_at >= @From)
+    | select (select count(*) from team.invitation i where i.created_at >= @From
+    |         and not exists (select from operator.team t where t.id = i.team_id and t.is_test))
     |     + (select count(*) from account.user_security_event where kind = 'told of a break-glass' and at >= @From) as count
 
 SignInAcrossTeamsSql.InvitationsToAddress
@@ -507,7 +522,9 @@ SignInSql.AddressChanges
   row Counted
     count bigint
   text
-    | select count(*) as count from account.address_change where created_at >= @From
+    | select count(*) as count from account.address_change c
+    | where c.created_at >= @From
+    |     and not exists (select from account.user_account u where u.id = c.user_id and u.email like '%@inferno.invalid')
 
 SignInSql.AddressChangesOfAccount
   file Data/SignInSql.cs
@@ -1080,6 +1097,18 @@ SignInSql.HoldActingMember
     | join operator.team o on o.id = @team and o.status = 'active'
     | where m.team_id = @team and m.user_id = @User and (m.ends_at is null or m.ends_at > now())
     | for share of m
+
+SignInSql.HoldMail
+  file Data/SignInSql.cs
+  arguments MailToHold
+    @Address text
+    @Id uuid
+    @Kind text
+    @Link text
+    @team uuid
+  row None
+  text
+    | insert into operator.held_mail (id, kind, address, link) values (@Id, @Kind, @Address, @Link)
 
 SignInSql.HoldOwnerOfMarkedTeam
   file Data/SignInSql.cs
@@ -2041,7 +2070,9 @@ SignInSql.Recoveries
   row Counted
     count bigint
   text
-    | select count(*) as count from account.recovery where created_at >= @From
+    | select count(*) as count from account.recovery r
+    | where r.created_at >= @From
+    |     and not exists (select from account.user_account u where u.id = r.user_id and u.email like '%@inferno.invalid')
 
 SignInSql.RecoveriesOfAccount
   file Data/SignInSql.cs

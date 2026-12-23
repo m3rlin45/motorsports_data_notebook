@@ -43,7 +43,7 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
 
     private static string RecoveryBody(string address) => new JsonObject { ["address"] = address }.ToJsonString();
 
-    private static async Task<Answer> PostAskAsync(SignInSite site, ManualClock clock, string path, string body)
+    internal static async Task<Answer> PostAskAsync(SignInSite site, ManualClock clock, string path, string body)
     {
         var floor = clock.GetUtcNow() + SignIn.Asks.Floor;
         var answering = site.PostAsync(path, body);

@@ -151,6 +151,25 @@ public sealed class OperatorActionTests(TestCluster cluster)
     }
 
     [Fact]
+    public async Task OnStagingAServiceAccountApprovesTheActionItAskedFor()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var job = new InProcessActionJob(cluster);
+        await using var site = new MasterSite(cluster, job);
+        var account = await OperatorAsync(site, IapSigner.Shared.Assertion(email: IapSigner.Pipeline, subject: IapSigner.PipelineSubject));
+        Assert.Equal(IapSigner.PipelineSubject, await ScalarAsync<string>("select iap_subject from operator.operator_account"));
+
+        var asked = await site.PostAsync(MasterApi.MakeTeamRoute, MakeTeamBody(), account.Session, assertion: account.Assertion);
+        Assert.Equal(HttpStatusCode.OK, asked.Status);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await ApproveAsync(site, account with { Assertion = null }, asked)).Status);
+        Assert.Equal(HttpStatusCode.OK, (await ApproveAsync(site, account, asked)).Status);
+
+        var (exit, said) = Assert.Single(job.Runs);
+        Assert.True(exit == 0, said);
+        Assert.Equal(1L, await ScalarAsync<long>("select count(*) from operator.team where name = 'New Team'"));
+    }
+
+    [Fact]
     public async Task APersonIsPutOnTheSupportListAndTakenOff()
     {
         await World.DeployAsync(cluster, Cancel);

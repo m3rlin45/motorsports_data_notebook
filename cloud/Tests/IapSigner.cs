@@ -19,6 +19,8 @@ internal sealed class IapSigner
 
     public const string Pipeline = "pipeline@inferno-racing-staging.iam.gserviceaccount.com";
 
+    public const string PipelineSubject = "accounts.google.com:100000000000000000001";
+
     public static IapSigner Shared { get; } = new();
 
     private readonly ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);

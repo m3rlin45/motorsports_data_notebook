@@ -48,6 +48,7 @@ public static class Catalog
         $"{Roles.OperatorSchema}.operator_action",
         $"{Roles.OperatorSchema}.operator_action_address",
         $"{Roles.OperatorSchema}.raw_scan",
+        $"{Roles.OperatorSchema}.held_mail",
         Migrator.VersionTable,
         Migrator.PolicyTable,
         $"{Roles.SetupSchema}.script",

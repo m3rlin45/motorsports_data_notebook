@@ -23,6 +23,7 @@ internal sealed class MasterSamples : SampleFile
             Reads(MasterSql.NameOnList, new SupportPersonOnList(world.SupportPerson), new ListedName("Support of the list")),
             Reads(MasterSql.SupportList, None.Value, new ListedPerson(world.SupportPerson, "Support of the list")),
             Reads(MasterSql.TeamOnRegistry, new TeamAt(world.A.Team), new ListedName("alpha")),
+            Reads(MasterSql.NewestHeldLink, new HeldMailOf(one.HeldAddress, HeldMail.Recovery), new HeldLink(one.HeldLink)),
             Writes(
                 MasterSql.AskAction,
                 new NewAction(Guid.CreateVersion7(), one.Account, one.Session, "make team", null, null, "Team three", null, null, World.MadeUp()),

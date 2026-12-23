@@ -6,7 +6,8 @@
 # IAP is on the service itself, with no load balancer, at no charge (generally available since
 # 2026-03-13). The operator reaches the tool at its own run.app address. The IAP grant on that
 # service is the person's operator authorization. The owner makes human grants using
-# infra/bootstrap/master_access.sh. The pipeline's IAP grant is for service checks.
+# infra/bootstrap/master_access.sh. The pipeline's IAP grant is for service checks; on staging, where
+# the tool admits service accounts (#976; test_operator.tf), it makes the pipeline an operator too.
 #
 # The service signs in to the database as itself (database.tf's list of programs; the role
 # master_role, cloud/Schema/Roles.cs). The deploy step gives it Cloud Run's database socket.
