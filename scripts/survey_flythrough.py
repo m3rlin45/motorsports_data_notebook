@@ -50,7 +50,7 @@ import re
 import subprocess
 import time
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -59,6 +59,7 @@ import numpy as np
 from numba import njit  # type: ignore[import-not-found,unused-ignore]
 from PIL import Image, ImageDraw, ImageFont
 
+from motorsports_data_notebook.track3d import track3d_from_dict
 from motorsports_data_notebook.tire_model.lapsim import survey as sv
 from motorsports_data_notebook.tire_model.lapsim import survey_map as smap
 from motorsports_data_notebook.tire_model.lapsim import survey_map3d as smap3d
@@ -143,7 +144,20 @@ IMAGERY = {
         gsi_photo=True,
         depth_scene=True,
     ),
+    "sugo": Imagery(
+        photo="GSI July 2022 aerial imagery",
+        ground="GSI DEM1A (1 m)",
+        intensity=False,
+        fill_photo="uv run python scripts/survey_flythrough.py sugo --fetch-photo",
+        fill_ground="just tire-lapsim survey-map-3d sugo --terrain",
+        gsi_photo=True,
+        depth_scene=True,
+    ),
 }
+
+MIYAGI_FILL_PHOTO = (
+    "uv run --extra app --extra tire-etl --extra tire-model python scripts/survey_sugo_previews.py"
+)
 
 W, H = 1920, 1080
 FPS = 30
@@ -468,16 +482,22 @@ def load_photo(
             )
 
             plane = smap.circuit(layout).plane
+            seed = REPO / "data/lapsim/tracks" / f"{layout}.json"
             if layout == "autopolis":
                 from motorsports_data_notebook.tire_model.lapsim.survey_autopolis import (
                     seed_line as autopolis_seed_line,
                 )
 
                 east, north, _, _ = autopolis_seed_line()
+            elif seed.exists():
+                east, north, _, _ = seed_line(seed, plane=plane)
             else:
-                east, north, _, _ = seed_line(
-                    REPO / "data/lapsim/tracks" / f"{layout}.json", plane=plane
-                )
+                table_path = smap.default_table_path(layout)
+                table = sv.read_table(table_path)
+                pit = smap.read_pit(table_path)
+                east, north = table["x_m"], table["y_m"]
+                if pit is not None:
+                    east, north = np.r_[east, pit["x_m"]], np.r_[north, pit["y_m"]]
             try:
                 o = ortho_mosaic(
                     root, east, north, fetch=fetch, margin_m=GSI_PHOTO_MARGIN_M, plane=plane
@@ -499,6 +519,29 @@ def load_photo(
         )
     j = json.loads(fj.read_text())
     return np.load(f, mmap_mode="r"), float(j["east0"]), float(j["north1"]), float(j["cell"])
+
+
+def load_miyagi_photo(
+    root: Path, xs: np.ndarray, ys: np.ndarray
+) -> tuple[np.ndarray, float, float, float]:
+    """Use the GSI crop's metre-aligned origin and keep the 20 cm output grid."""
+    from motorsports_data_notebook.tire_model.lapsim import survey_sugo_miyagi as miyagi
+
+    west, south, east, north = miyagi.MIYAGI_BOUNDS
+    margin = GSI_PHOTO_MARGIN_M
+    bounds = (
+        max(west, math.floor(float(xs.min()) - margin)),
+        max(south, math.floor(float(ys.min()) - margin)),
+        min(east, math.ceil(float(xs.max()) + margin)),
+        min(north, math.ceil(float(ys.max()) + margin)),
+    )
+    try:
+        rgb, actual = miyagi.load_miyagi_crop(
+            root, bounds, aligned=True, resolution_m=miyagi.MIYAGI_CELL_M, offline=True
+        )
+    except FileNotFoundError as err:
+        raise _missing(str(err), MIYAGI_FILL_PHOTO) from None
+    return rgb, actual[0], actual[3], miyagi.MIYAGI_CELL_M
 
 
 def ground_surface(layout: str, root: Path, xs: np.ndarray, ys: np.ndarray):
@@ -865,23 +908,19 @@ def chase_height(route: Route, camera_s: float, crossing: float | None) -> float
     return 2.8 + 7.2 * f * f * (3 - 2 * f)
 
 
-def build_terrain(dem, rgb, oe0, on1, ocell, centre_pts, untextured=0, ground_routes=()):
-    """The 3D ground: :data:`GROUND_BLOCK` quads of the ground grid within
-    :data:`GROUND_REACH` of the lines, in the photo's mean colour, shaded."""
+def build_terrain(
+    dem, rgb, oe0, on1, ocell, centre_pts, untextured=0, ground_routes=(), track_doc=None
+):
+    """The 3D ground within :data:`GROUND_REACH` of the lines, on a
+    :data:`GROUND_BLOCK` grid in the photo's mean colour, shaded.
+    With a track document, join the grid to the surveyed road and pit rings.
+    """
     from scipy.spatial import cKDTree
 
     cell = GROUND_BLOCK
     k = int(round(cell / dem.cell))
     a = dem.values
     r, c = a.shape[0] // k, a.shape[1] // k
-    with warnings.catch_warnings():  # a block with no height is NaN
-        warnings.simplefilter("ignore", RuntimeWarning)
-        zz = np.nanmean(a[: r * k, : c * k].reshape(r, k, c, k), axis=(1, 3))
-    EE, NN = np.meshgrid(
-        dem.east0 + (np.arange(c) + 0.5) * cell, dem.north1 - (np.arange(r) + 0.5) * cell
-    )
-    if ground_routes:
-        zz = ground_under_roads(EE, NN, zz, ground_routes)
     ko = int(round(cell / ocell))
     r0 = int(round((on1 - dem.north1) / ocell))
     c0 = int(round((dem.east0 - oe0) / ocell))
@@ -894,20 +933,46 @@ def build_terrain(dem, rgb, oe0, on1, ocell, centre_pts, untextured=0, ground_ro
         col[bi0:bi1, bj0:bj1] = (
             o.astype(np.float32).reshape(bi1 - bi0, ko, bj1 - bj0, ko, 3).mean(axis=(1, 3))
         )
-    ii, jj = np.meshgrid(np.arange(r - 1), np.arange(c - 1), indexing="ij")
-    i, j = ii.ravel(), jj.ravel()
-    v = np.stack(
-        [
-            np.stack([EE[a_, b_], NN[a_, b_], zz[a_, b_]], 1)
-            for a_, b_ in ((i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j))
-        ],
-        1,
-    )
-    ok = np.all(np.isfinite(v), axis=(1, 2))
-    d, _ = cKDTree(centre_pts).query(v[:, :, :2].mean(1))
-    ok &= d < GROUND_REACH
-    v = v[ok]
-    colr = (col[i, j] + col[i, j + 1] + col[i + 1, j + 1] + col[i + 1, j])[ok] / 4
+    if track_doc is not None:
+        # Join steep hillsides to the surveyed road/kerb rings, as in the
+        # packaged 3D terrain. Capping coarse grid vertices still allows
+        # triangles between them to rise through the asphalt.
+        mesh = smap3d.build_terrain(track_doc, dem, grid_m=cell, crop_m=GROUND_REACH)
+        track = track3d_from_dict(track_doc)
+        meta = json.loads(bytes(mesh["meta"]))
+        lat, lon = track.to_latlon(mesh["x"] / meta["xy_scale"], mesh["y"] / meta["xy_scale"])
+        east, north = sv.latlon_to_jpc(lat, lon, smap.circuit(track.layout_id).plane)
+        vertices = np.c_[east, north, meta["z_base_m"] + mesh["z"] / meta["z_scale"]]
+        # The depth renderer accepts quads; a repeat of the last vertex
+        # renders a single triangle with the same shading and depth test.
+        v = vertices[mesh["tri"][:, [0, 1, 2, 2]]]
+        mid = v[:, :3].mean(axis=1)
+        ci = np.clip(((mid[:, 0] - dem.east0) / cell).astype(int), 0, c - 1)
+        ri = np.clip(((dem.north1 - mid[:, 1]) / cell).astype(int), 0, r - 1)
+        colr = col[ri, ci]
+    else:
+        with warnings.catch_warnings():  # a block with no height is NaN
+            warnings.simplefilter("ignore", RuntimeWarning)
+            zz = np.nanmean(a[: r * k, : c * k].reshape(r, k, c, k), axis=(1, 3))
+        EE, NN = np.meshgrid(
+            dem.east0 + (np.arange(c) + 0.5) * cell, dem.north1 - (np.arange(r) + 0.5) * cell
+        )
+        if ground_routes:
+            zz = ground_under_roads(EE, NN, zz, ground_routes)
+        ii, jj = np.meshgrid(np.arange(r - 1), np.arange(c - 1), indexing="ij")
+        i, j = ii.ravel(), jj.ravel()
+        v = np.stack(
+            [
+                np.stack([EE[a_, b_], NN[a_, b_], zz[a_, b_]], 1)
+                for a_, b_ in ((i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j))
+            ],
+            1,
+        )
+        ok = np.all(np.isfinite(v), axis=(1, 2))
+        d, _ = cKDTree(centre_pts).query(v[:, :, :2].mean(1))
+        ok &= d < GROUND_REACH
+        v = v[ok]
+        colr = (col[i, j] + col[i, j + 1] + col[i + 1, j + 1] + col[i + 1, j])[ok] / 4
     nrm = np.cross(v[:, 1] - v[:, 0], v[:, 3] - v[:, 0])
     nrm /= np.linalg.norm(nrm, axis=1, keepdims=True)
     nrm *= np.sign(nrm[:, 2:3])
@@ -917,13 +982,19 @@ def build_terrain(dem, rgb, oe0, on1, ocell, centre_pts, untextured=0, ground_ro
     return v, np.clip(colr * shade[:, None] * 0.95, 0, 255).astype(np.uint8)
 
 
-def setup(layout: str, rebuild: bool = False, rasters: bool = True) -> None:
+def setup(
+    layout: str, rebuild: bool = False, rasters: bool = True, *, miyagi: bool = False
+) -> None:
     """Read the tables (and, with ``rasters``, the photo and the ground) into :data:`S`."""
     c = smap.circuit(layout)
     table_path = smap.default_table_path(c)
     t = sv.read_table(table_path)
     p = smap.read_pit(table_path)
     S.layout, S.circuit, S.imagery = layout, c, IMAGERY[layout]
+    if miyagi:
+        if layout != "sugo":
+            raise ValueError("Miyagi imagery is available for SUGO only")
+        S.imagery = replace(S.imagery, photo="Miyagi 2023 (aligned)", fill_photo=MIYAGI_FILL_PHOTO)
     S.t, S.p = t, p
     S.track, S.pit = Route(t, True), Route(p, False) if p is not None else None
     S.traits = table_traits(t, p)
@@ -943,13 +1014,19 @@ def setup(layout: str, rebuild: bool = False, rasters: bool = True) -> None:
         xs, ys = np.r_[xs, column(p, "x_m")], np.r_[ys, column(p, "y_m")]
     header = [r for r in table_path.read_text(encoding="utf-8").splitlines() if r.startswith("#")]
     move = sv.photo_move(header) or (0.0, 0.0)
-    S.rgb, S.oe0, S.on1, S.ocell = load_photo(layout, root, rebuild, move)
+    if miyagi:
+        S.rgb, S.oe0, S.on1, S.ocell = load_miyagi_photo(root, xs, ys)
+    else:
+        S.rgb, S.oe0, S.on1, S.ocell = load_photo(layout, root, rebuild, move)
     S.dem, S.right, (S.i_lo, S.i_hi, S.i_gamma) = load_ground(
         layout, root, S.oe0, S.on1, xs, ys, rebuild
     )
     S.polys, S.Q, S.QC, S.lines3d, S.kerb_overlays = build_scene(t, p, c.sf_s_m, S.approximate_gate)
     S.Qc = S.Q.mean(1)
     untextured = C_FAR if layout in GSI_PHOTO_LAYOUTS else 0
+    track_doc = (
+        smap3d.build_track3d(t, pit=p, circuit=c, tolerance_m=0.0) if layout == "sugo" else None
+    )
     S.TV, S.TC = build_terrain(
         S.dem,
         S.rgb,
@@ -958,7 +1035,8 @@ def setup(layout: str, rebuild: bool = False, rasters: bool = True) -> None:
         S.ocell,
         np.c_[xs, ys],
         untextured,
-        ground_routes=(t, p) if S.depth_scene else (),
+        ground_routes=(t, p) if S.depth_scene and track_doc is None else (),
+        track_doc=track_doc,
     )
     S.TVc = S.TV.mean(1)
     if S.depth_scene:
@@ -988,10 +1066,17 @@ def setup(layout: str, rebuild: bool = False, rasters: bool = True) -> None:
         )
     elif any_set(t, "height_interpolated"):
         S.closing += "\nFlagged heights and bank are fitted from the adjoining road."
-    S.f_credit = text_font(15, c.credit_3d, "credit (credit_3d)")
+    credit = c.credit_3d
+    if miyagi:
+        credit = credit.replace("kerb widths:", "orthophoto & kerb widths:")
+        S.closing += (
+            "\nThe 20 cm Miyagi 2023 orthophoto is locally aligned to the GSI July 2022 aerial "
+            "imagery for the video panels and terrain colours. The survey geometry stays in the GSI frame."
+        )
+    S.f_credit = text_font(15, credit, "credit (credit_3d)")
     S.f_card = text_font(20, S.closing, "attribution")
     S.f_card_title = text_font(30, S.closing, "attribution")
-    S.credit = wrap(c.credit_3d.replace("; ", ";  "), S.f_credit, V3_W - 16)
+    S.credit = wrap(credit.replace("; ", ";  "), S.f_credit, V3_W - 16)
     S.mm_box = (632, 772, 952, 1072)
     x0, y0, x1, y1 = S.mm_box
     sc = min((x1 - x0 - 20) / np.ptp(xs), (y1 - y0 - 20) / np.ptp(ys))
@@ -1040,7 +1125,7 @@ def static_layer():
         q = S.track.at(float(s0))
         mx, my = mm_xy(q[0], q[1])
         d.ellipse((mx - 2, my - 2, mx + 2, my + 2), fill=(150, 150, 150))
-        gate = "B2 gate" if S.circuit.sf_label.startswith("B2") else "S/F"
+        gate = "B2 gate" if S.circuit.sf_label.startswith("B2 timing") else "S/F"
         if S.layout == "autopolis":
             gate = "Finish"
         d.text((mx + 4, my - 7), f"{s0}" if s0 else gate, font=font(11), fill=(150, 150, 150))
@@ -1126,6 +1211,8 @@ def legend_notes() -> list[str]:
         f"{S.imagery.ground} on an {GROUND_BLOCK:g} m grid, photo colours. "
         "Sources: the band under the 3D view; the closing card."
     )
+    if S.layout == "sugo":
+        note += " Terrain joins the road and kerb edges."
     if S.lower_crossing is not None:
         note += " Raised road heights: GPS fit; bank interpolated."
     elif S.layout == "motegi_full" and any_set(S.t, "height_interpolated"):
@@ -1597,9 +1684,10 @@ def closing_card():
     d = ImageDraw.Draw(img)
     d.text((160, 110), "Sources", font=S.f_card_title, fill=(235, 235, 235))
     y = 170
-    for ln in wrap(S.closing, S.f_card, W - 320):
-        d.text((160, y), ln, font=S.f_card, fill=(235, 235, 235))
-        y += 32
+    for paragraph in S.closing.splitlines():
+        for ln in wrap(paragraph, S.f_card, W - 320):
+            d.text((160, y), ln, font=S.f_card, fill=(235, 235, 235))
+            y += 32
     return img
 
 
@@ -1703,18 +1791,26 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="Cache the wider GSI photo mosaic for the selected circuit.",
     )
+    ap.add_argument(
+        "--miyagi",
+        action="store_true",
+        help="Use the locally aligned 2023 Miyagi 20 cm photo (SUGO).",
+    )
     args = ap.parse_args(argv)
+    if args.miyagi and (args.layout != "sugo" or args.fetch_photo):
+        ap.error("--miyagi is available for SUGO rendering; --fetch-photo caches GSI imagery")
     if args.fetch_photo:
         if args.layout not in GSI_PHOTO_LAYOUTS:
             ap.error("--fetch-photo is available for " + ", ".join(sorted(GSI_PHOTO_LAYOUTS)))
         load_photo(args.layout, WORK / smap3d.terrain_cache(args.layout), True, fetch=True)
         return
-    out = args.out or DEFAULT_OUT_DIR / f"{args.layout}_flythrough.mp4"
+    suffix = "_miyagi" if args.miyagi else ""
+    out = args.out or DEFAULT_OUT_DIR / f"{args.layout}_flythrough{suffix}.mp4"
     t0 = time.time()
     at = parse_at(args.at)
     if not at:
         ffmpeg_exe()  # before the long setup
-    setup(args.layout, rebuild=args.rebuild_cache)
+    setup(args.layout, rebuild=args.rebuild_cache, miyagi=args.miyagi)
     print(f"set up in {time.time() - t0:.1f} s: {len(S.TV)} ground quads, {len(S.Q)} road quads")
     if at:
         folder = args.png_dir or out.parent
