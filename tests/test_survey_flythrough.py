@@ -187,7 +187,16 @@ class TestPitLaneAcrossTheLapLine:
 
 class TestWhatTheTablesDecide:
     @pytest.mark.parametrize(
-        "layout", ["suzuka_full", "motegi_full", "tsukuba_2000", "sodegaura", "autopolis", "sugo"]
+        "layout",
+        [
+            "suzuka_full",
+            "motegi_full",
+            "tsukuba_2000",
+            "sodegaura",
+            "autopolis",
+            "sugo",
+            "okayama_gp",
+        ],
     )
     def test_photo_kerbs_use_banked_road_plane_and_no_nominal_paint_surface(
         self, layout: str
@@ -292,6 +301,7 @@ class TestWhatTheTablesDecide:
         fly.setup("okayama_gp", rasters=False)
         T = fly.S.traits
         assert fly.S.direction == "clockwise"
+        assert fly.S.depth_scene and not fly.S.approximate_gate and not fly.S.show_paint_surface
         assert not T.paint_measured and not T.kerb_kinds and not T.uncertain and T.kerbs
         assert T.paint_m == pytest.approx(0.26)
         assert {"island"}.isdisjoint(T.limit_types)
@@ -493,6 +503,51 @@ def test_sugo_hills_join_the_road_and_kerbs(monkeypatch) -> None:
         x = station[0] - np.sin(heading) * offset
         y = station[1] + np.cos(heading) * offset
         assert float(ground(x, y)) == pytest.approx(hill(x, y), abs=0.15)
+
+
+def test_okayama_terrain_joins_the_track_and_pit(monkeypatch) -> None:
+    from matplotlib.tri import LinearTriInterpolator, Triangulation
+    from scipy.spatial import cKDTree
+
+    fly.setup("okayama_gp", rasters=False)
+    t, p = fly.S.t, fly.S.p
+    cell = fly.GROUND_CELL
+    xs, ys = fly.route_coordinates(t, p)
+    e0, n1 = xs.min() - 70, ys.max() + 70
+    rows = math.ceil((np.ptp(ys) + 140) / fly.GROUND_BLOCK) * 4
+    cols = math.ceil((np.ptp(xs) + 140) / fly.GROUND_BLOCK) * 4
+
+    # A banked roadside hillside and raised ground along the pit apron.
+    centre = np.c_[xs, ys]
+    e, n = np.meshgrid(e0 + (np.arange(cols) + 0.5) * cell, n1 - (np.arange(rows) + 0.5) * cell)
+    xy = np.stack((e, n), axis=-1)
+    _, near = cKDTree(centre).query(xy)
+    z = np.r_[t["z_m"], p["z_m"]][near]
+    heading = np.r_[t["heading_rad"], p["heading_rad"]][near]
+    dx, dy = np.moveaxis(xy - centre[near], -1, 0)
+    side = -dx * np.sin(heading) + dy * np.cos(heading)
+    z += np.r_[np.tan(t["bank_rad"]), np.tan(p["bank_rad"])][near] * side
+    z += 0.2 * np.maximum(0.0, np.abs(side) - 4.0)
+    dem = fly.sv.Raster(z, e0, n1, cell)
+    rgb = np.full((rows, cols, 3), 120, np.uint8)
+    monkeypatch.setattr(fly, "GROUND_REACH", 40.0)
+    monkeypatch.setattr(fly, "load_photo", lambda *args: (rgb, e0, n1, cell))
+    monkeypatch.setattr(fly, "load_ground", lambda *args: (dem, dem, (250.0, 300.0, 1.0)))
+    monkeypatch.setattr(fly, "text_font", lambda size, *args: fly.font(size))
+    fly.setup("okayama_gp")
+    assert np.all(fly.S.TV[:, 2] == fly.S.TV[:, 3])  # triangles of the joined mesh
+    verts, ii = np.unique(fly.S.TV[:, :3].reshape(-1, 3), axis=0, return_inverse=True)
+    ground = LinearTriInterpolator(
+        Triangulation(verts[:, 0], verts[:, 1], ii.reshape(-1, 3)), verts[:, 2]
+    )
+    fractions = np.linspace(0.005, 0.995, 97)
+    for table, start, end in ((t, 700, 850), (p, 300, 645)):
+        sel = (table["s_m"] >= start) & (table["s_m"] <= end)
+        left = fly.offset_points(table, table["left_m"])[sel]
+        right = fly.offset_points(table, -table["right_m"])[sel]
+        points = right[:, None, :] + (left - right)[:, None, :] * fractions[None, :, None]
+        delta = ground(points[..., 0], points[..., 1]) - points[..., 2]
+        assert delta.filled(-np.inf).max() < 0.05
 
 
 def test_sugo_miyagi_photo_grid_and_route_coverage(tmp_path, monkeypatch):

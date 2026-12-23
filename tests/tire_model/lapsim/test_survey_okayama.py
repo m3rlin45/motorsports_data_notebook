@@ -362,3 +362,14 @@ class TestCommittedTable:
     def test_heights_against_the_drawing(self, table):
         z = table["z_m"]
         assert 243.0 < z.min() < 247.0 and 274.0 < z.max() < 278.0
+
+
+def test_committed_pit_exit_blend_is_continuous_to_cross_line():
+    table = sv.read_table(TABLE)
+    s = table["s_m"]
+    on = (s >= 73.0) & (s <= 152.5)
+    blend = table["right_blend_m"][on]
+    assert np.isfinite(blend).all()
+    assert np.all(np.abs(np.diff(blend)) < 0.3)
+    assert blend[-1] == pytest.approx(2.45, abs=0.05)
+    assert np.all(blend <= table["right_m"][on] + 0.05)

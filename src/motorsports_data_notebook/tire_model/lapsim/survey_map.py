@@ -115,6 +115,11 @@ class Circuit:
     kerbs_from_gsi: bool = False
     kerb_source: str | None = None
 
+    @property
+    def photo_kerbs(self) -> bool:
+        """Preserve the sampled widths of footprints measured in photographs."""
+        return self.kerbs_from_gsi or self.kerb_source is not None
+
 
 FUJI = Circuit(
     layout_id=LAYOUT_ID,
@@ -180,6 +185,7 @@ OKAYAMA = Circuit(
     report="O",
     source=CombinedSource(survey_okayama.run_survey_okayama),
     paint_note=OKAYAMA_PAINT,
+    kerb_source="the Okayama iBox orthophoto",
 )
 
 _GSI_PHOTO = (
@@ -800,7 +806,7 @@ def build_outline(
     paint: list[dict[str, Any]] = []
     kerbs: list[dict[str, Any]] = []
     extra = {"left": np.zeros(n), "right": np.zeros(n)}
-    for strip in strip_runs(table, f, kerbs_from_gsi=c.kerbs_from_gsi):
+    for strip in strip_runs(table, f, kerbs_from_gsi=c.photo_kerbs):
         w = strip.widths
         doc = _strip_doc(
             f.out(strip.side, strip.idx, 0 * w),
@@ -902,13 +908,14 @@ def build_outline(
     if c.paint_note:
         meta["paint"] = c.paint_note
     contents = c.contents
-    if c.kerbs_from_gsi and kerbs:
+    if c.photo_kerbs and kerbs:
         source = c.kerb_source or "GSI seamless imagery"
         meta["kerbs"] = GSI_KERB_NOTE.replace("GSI seamless imagery", source)
-        meta["paint"] = GSI_PAINT_NOTE
-        meta["limits"] = (
-            "the outer kerb edge where mapped, with an assumed paint allowance elsewhere"
-        )
+        if c.kerbs_from_gsi:
+            meta["paint"] = GSI_PAINT_NOTE
+            meta["limits"] = (
+                "the outer kerb edge where mapped, with an assumed paint allowance elsewhere"
+            )
         contents += f", and visible kerb footprints traced from {source}"
     return {
         "format": FORMAT,
