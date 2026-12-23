@@ -33,6 +33,7 @@ from . import pressure as pr
 from . import samples as smp
 from . import served as srv
 from . import track as trk
+from .circuit import load_circuit
 from .gates import GateItem, GateReport, md_table
 
 logger = logging.getLogger(__name__)
@@ -89,10 +90,8 @@ _TYRES_SOURCES = (
     "lapsim/geometry.py",
     "lapsim/frame.py",
     "lapsim/circuit.py",
-    "lapsim/bank.py",
     "lapsim/track.py",
     "lapsim/_kernel.py",
-    "lapsim/session_lay.py",
 )
 _FIT_SIDECARS = (
     "sensor_blacklist.yaml",
@@ -221,16 +220,13 @@ def _fit_signature(root: Path) -> str:
 
 
 def _tyres_signature() -> str:
-    from ..heat_frame import default_tracks_dir
-
     h = hashlib.sha256(b"heat-frame:tyres")
     src = Path(__file__).resolve().parent.parent
     for name in _TYRES_SOURCES:
         h.update((src / name).read_bytes())
-    tracks = default_tracks_dir()
-    for f in sorted(tracks.glob("*.json")) if tracks.exists() else []:
-        h.update(f.name.encode())
-        h.update(f.read_bytes())
+    for layout in sorted(geo.LAYOUTS):
+        circuit = load_circuit(layout)
+        h.update(f"{layout}:{None if circuit is None else circuit.fingerprint}".encode())
     return h.hexdigest()
 
 
@@ -244,9 +240,8 @@ def fold_model(
     the frame in force (:mod:`..heat_frame`).
     """
     from ..cleaning import holding_out
-    from ..heat_frame import SENSOR, current, laid_tracks
+    from ..heat_frame import SENSOR, current
     from ..validate import _fit_fold
-    from .tyres_frame import track_identity
 
     heat_frame = current()
     without = () if "cleaning" in leaks else tuple(ids)
@@ -255,8 +250,6 @@ def fold_model(
         sig = _fit_signature(root) + ("" if heat_frame == SENSOR else _tyres_signature())
         if "cleaning" not in leaks:  # a fold cleaned on the threshold of its sessions left
             sig += "\ncleaning=strict"
-        if heat_frame != SENSOR:
-            sig += "".join(f"\n{k}={track_identity(v)}" for k, v in sorted(laid_tracks().items()))
         key = hashlib.sha256(("\n".join(sorted(ids)) + sig).encode()).hexdigest()
         path = Path(cache_dir) / "pressure_folds" / f"{key[:24]}.json"
         if path.exists():
@@ -3007,8 +3000,7 @@ def holdout_rows(
     it before the strict holdout (none by default: strict): without
     ``tracks`` the simulated entry is driven on
     ``fold_tracks`` (the fold's own, built without its sessions, None where
-    the sessions left cannot support one; the heat is laid on them by the
-    caller, :func:`..heat_frame.laid_on`), without ``cars`` the car is
+    the sessions left cannot support one), without ``cars`` the car is
     made of the sessions left alone (:func:`fold_sim`, :func:`fold_drive`,
     reading each session's signals from ``signals``), without
     ``cleaning`` the drifting tyres are flagged on the threshold of the
@@ -3567,7 +3559,7 @@ def compare_holdouts(a: pd.DataFrame, b: pd.DataFrame, names: tuple[str, str]) -
     """Two runs of the holdout on the same folds, row for row
     (`lapsim compare-pressure-holdouts`): what a change to the fit does
     to the shipped model (the cars fitted apart against pooled, say). Per
-    raw car, per raw car and condition and over every car, the served
+    raw car, per raw car and condition or circuit and over every car, the served
     arm's MAE and bias in the two runs on the rows both have, and the
     change session by session (:func:`paired_by_session`, with its
     standard error by session and by date) over every car, per condition
@@ -3584,7 +3576,7 @@ def compare_holdouts(a: pd.DataFrame, b: pd.DataFrame, names: tuple[str, str]) -
     rep = GateReport("FHC", f"two holdouts on the same rows: {names[0]} against {names[1]}")
     a, b = (x[x["arm"] == HOLDOUT_ARM] for x in (a, b))
     keys = _row_keys(a) + ["arm"]
-    extra = [c for c in ("raw_car", "condition") if c in a.columns]
+    extra = [c for c in ("raw_car", "condition", "track") if c in a.columns]
     both = a[keys + extra + ["resid_bar"]].merge(
         b[keys + ["resid_bar"]], on=keys, suffixes=("_a", "_b")
     )
@@ -3660,6 +3652,8 @@ def compare_holdouts(a: pd.DataFrame, b: pd.DataFrame, names: tuple[str, str]) -
             + md_table(_table(["raw_car", "arm"]), floats="{:.4f}")
             + "\n\n**Per raw car and condition.**\n\n"
             + md_table(_table(["raw_car", "condition", "arm"]), floats="{:.4f}")
+            + "\n\n**Per raw car and circuit.**\n\n"
+            + md_table(_table(["raw_car", *extra[2:], "arm"]), floats="{:.4f}")
             + "\n\n**Session by session** (each session's change in its mean absolute residual, "
             "`b` less `a`, in mbar: the mean over the sessions, its standard error by session "
             "and by date (the sessions of one date taken together, as they move together), and "
@@ -3928,8 +3922,8 @@ def _fit_job(job: tuple) -> tuple[int, dict[str, Any], float, dict | None, float
     run leaks ``tracks`` (then None: the committed tracks)."""
     import time
 
-    from ..heat_frame import laid_on, using
-    from ..statespace import forget_laid_on, reusing_sessions, storing_inputs
+    from ..heat_frame import using
+    from ..statespace import reusing_sessions, storing_inputs
 
     k, root, cache_dir, tracks_dir, folds_dir, ids, split, heat_frame, leaks, ground_dir = job[:10]
     store_dir = job[10] if len(job) > 10 else None
@@ -3957,22 +3951,19 @@ def _fit_job(job: tuple) -> tuple[int, dict[str, Any], float, dict | None, float
     with (
         one_blas_thread(),
         using(heat_frame, tracks_dir),
-        laid_on(fold_tracks or {}),
         reusing_sessions(state["memo"]),
         storing_inputs(Path(store_dir) / "inputs" if store_dir else None),
     ):
         model = fold_model(root, ids, cache_dir, leaks=leaks)
-    forget_laid_on(state["memo"], _identities(fold_tracks))
     return k, model, time.perf_counter() - t1, fold_tracks, t1 - t0
 
 
 def _score_job(job: tuple) -> tuple[int, pd.DataFrame, pd.DataFrame, dict[str, float]]:
     """One fold of the holdout scored in a worker on its fit: ``(k, rows,
     sessions, timings)`` of :func:`holdout_rows`, every heat (the
-    simulation's logged laps among them) in the run's frame, laid on the
-    fold's own tracks unless the run leaks ``tracks``."""
-    from ..heat_frame import laid_on, using
-    from ..statespace import forget_laid_on, reusing_sessions, storing_inputs
+    simulation's logged laps among them) in the run's frame."""
+    from ..heat_frame import using
+    from ..statespace import reusing_sessions, storing_inputs
 
     k, root, cache_dir, tracks_dir, folds_dir, ids, model, labels = job[:8]
     split, heat_frame, leaks, ground_dir, store_dir = job[8:13]
@@ -3994,7 +3985,6 @@ def _score_job(job: tuple) -> tuple[int, pd.DataFrame, pd.DataFrame, dict[str, f
     with (
         one_blas_thread(),
         using(heat_frame, tracks_dir),
-        laid_on(fold_tracks or {}),
         reusing_sessions(state["memo"]),
         storing_inputs(Path(store_dir) / "inputs" if store_dir else None),
         trk.keeping_traces(state["traces"], store=_traces_store(store_dir)),
@@ -4011,14 +4001,7 @@ def _score_job(job: tuple) -> tuple[int, pd.DataFrame, pd.DataFrame, dict[str, f
             fold_tracks=fold_tracks,
             signals=state["signals"],
         )
-    forget_laid_on(state["memo"], _identities(fold_tracks))
     return k, rows, notes, timings
-
-
-def _identities(tracks: dict | None) -> set[str]:
-    from .tyres_frame import track_identity
-
-    return {track_identity(t) for t in (tracks or {}).values() if t is not None}
 
 
 def holdout_options(
@@ -4312,30 +4295,29 @@ def strict_text(leaks: tuple[str, ...] | frozenset[str]) -> str:
         )
     if "tracks" in leaks:
         out.append(
-            "Tracks: the heat of every session is laid on the committed tracks (built from "
-            "every session's laps); the simulated entry is driven on a track whose curvature "
+            "Tracks: which laps are build laps is judged against every session; the simulated "
+            "entry is driven on a track whose curvature "
             "is from the sessions left, laid on the committed one's nodes."
         )
     else:
         out.append(
-            "Tracks: every layout where the fold holds sessions out has a track of the fold's "
-            "own, built as gate B2 builds one from the sessions left (the lap index's build "
-            "verdicts made without the held-out sessions; line, curvature, grade, the pit exit "
-            "from the out-laps left, the bank read along the line), and every session of the "
-            "layout, trained on or held out, is laid on it; the simulated entry is driven on "
-            "it. Where the sessions left cannot support a track, the layout's sessions are in "
-            "the ground frame and have no simulated entry."
+            "Driven lines: every layout where the fold holds sessions out has a driven line of "
+            "the fold's own, built as gate B2 builds one from the sessions left (the lap index's "
+            "build verdicts made without the held-out sessions; line, curvature, the pit exit "
+            "from the out-laps left), and the simulated entry is driven on it. Where the sessions "
+            "left cannot support one, the layout's sessions have no simulated entry. Bank, grade "
+            "and vertical curvature are the surveyed circuit's, a fixed input."
         )
     if "cars" in leaks:
         out.append(
             "Car: fitted on the sample tables without the held-out sessions, those tables "
-            "laid on the committed tracks; which laps are build laps is judged against every "
+            "placed on the committed tracks; which laps are build laps is judged against every "
             "session; the day's shift point and gears are from every session."
         )
     else:
         out.append(
             "Car: made of the sessions left alone: the lap index's verdicts, the sample tables "
-            "(laid on the fold's tracks), its limit, braking use and typical use, and the "
+            "(placed on the fold's driven lines), its limit, braking use and typical use, and the "
             "day's shift point and gears (a day with no session left has none, as a day never "
             "logged)."
         )
@@ -4400,7 +4382,7 @@ def report_strictness(
     lines.append(
         f"{own_track['session_id'].nunique()} held-out sessions on a track of the fold's own "
         f"({len(own_track)} with each draw), {no_track['session_id'].nunique()} on none "
-        f"({len(no_track)} with each draw; ground frame, no simulated entry)"
+        f"({len(no_track)} with each draw; no simulated entry)"
     )
     n_draws = int(rows["draw"].nunique()) if "draw" in rows.columns else 1
     if table:
@@ -4573,8 +4555,7 @@ def check_pressure_holdout(
     sessions are out of everything the prediction for them rests on): each
     layout where a fold holds sessions out has a track of the fold's own
     (:mod:`.fold_tracks`, its bank read from the elevation tiles in
-    ``ground_dir``) that every session of the layout is laid on and the
-    simulated entry is driven on; the car is made of the sessions left
+    ``ground_dir``) that the simulated entry is driven on; the car is made of the sessions left
     alone (:func:`fold_sim`); a held-out session's compound is the one
     the driver would type, or none (:func:`holdout_rows`). ``leaks`` (of
     :data:`LEAKS`) put back what the holdout had before, component by

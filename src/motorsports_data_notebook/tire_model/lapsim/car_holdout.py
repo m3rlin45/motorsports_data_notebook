@@ -575,7 +575,7 @@ def run_folds(
     lap_time = rows.set_index(["session_id", "lap_num"])["lap_time_s"]
     layouts = {k: Layout.of(v) for k, v in tracks.items() if k in set(best_all["layout_id"])}
     other_car = cg.Drive(other, air=air) if isinstance(other, cm.CarModel) else other
-    any_bank = any(len(t.bank) for t in tracks.values())
+    any_bank = any(t.surface[3].any() for t in tracks.values())
     use_tracks = {k: v.track for k, v in layouts.items()}
     use_laps = cg.car_use_laps(own, lap_time, car, use_tracks)
     use_flat = cg.car_use_laps(own, lap_time, car, use_tracks, bank=False) if any_bank else {}

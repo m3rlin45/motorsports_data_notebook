@@ -10,10 +10,21 @@ from motorsports_data_notebook.tire_model.lapsim import geometry as geo
 from motorsports_data_notebook.tire_model.lapsim import samples as smp
 from motorsports_data_notebook.tire_model.lapsim import track as trk
 
-from ._synthetic import LAYOUT_ID, LENGTH_M, RADIUS_M, speed_at, write_dataset, write_model_json
+from ._synthetic import (  # noqa: F401
+    LAYOUT_ID,
+    LENGTH_M,
+    RADIUS_M,
+    no_survey,
+    speed_at,
+    write_dataset,
+    write_model_json,
+)
 
 G = 9.80665
 DT = 0.04
+GATE = {"lat": 35.0, "lon": 139.0}
+
+pytestmark = pytest.mark.usefixtures("no_survey")
 
 
 def _signals(n=500, **over):
@@ -237,6 +248,7 @@ class TestApexRows:
             grade=np.zeros(n),
             n_laps=np.ones(n, dtype=int),
             kappa_se=np.zeros(n),
+            gate=dict(GATE),
             corners=[
                 {"s_in": 100.0, "s_apex": 200.0, "s_out": 300.0, "sign": -1, "kappa_apex": -0.02},
                 {"s_in": 760.0, "s_apex": 790.0, "s_out": 40.0, "sign": 1, "kappa_apex": 0.01},
@@ -273,10 +285,9 @@ class TestApexRows:
         track = self._track()
         n = track.n
         track.kappa_heat = np.where((track.s_m >= 100) & (track.s_m <= 300), -0.02, 0.0)
-        track.grade = np.full(n, 0.03)
-        track.kappa_v = np.full(n, 1e-4)
-        track.bank = np.full(n, -0.05)  # the right side higher: into the left corner
-        track.bank[(track.s_m > 195) & (track.s_m < 205)] = -0.5  # a spike the median leaves out
+        bank = np.full(n, -0.05)  # the right side higher: into the left corner
+        bank[(track.s_m > 195) & (track.s_m < 205)] = -0.5  # a spike the median leaves out
+        track.surface = (track.kappa_heat, np.full(n, 0.03), np.full(n, 1e-4), bank)
         s, _, lap_of = _where()
         lat = np.where((s >= 100) & (s <= 300), -1.2, 0.0)
         speed = np.full(500, 25.0)
@@ -313,20 +324,6 @@ class TestApexRows:
         )
         whole = smp.apex_rows(sig, self._track(), s, lap_of)
         assert len(got) > 10 and got.equals(whole)
-
-    def test_a_sessions_lateral_in_the_tyres_frame(self):
-        track = self._track()
-        track.bank = np.full(track.n, 0.04)  # the left side higher
-        s, _, _ = _where()
-        s[:10] = np.nan  # before the first lap
-        lat = np.full(500, 0.8)
-        got = smp.in_tyres_frame(_signals(lat_g=lat), track, s)
-        assert got[100] == pytest.approx(0.8 * math.cos(0.04) - math.sin(0.04))  # a right turn
-        assert got[0] == pytest.approx(0.8)
-        left = smp.in_tyres_frame(_signals(lat_g=-lat), track, s)
-        assert left[100] == pytest.approx(-(0.8 * math.cos(0.04) + math.sin(0.04)))
-        track.bank = np.zeros(0)
-        assert np.array_equal(smp.in_tyres_frame(_signals(lat_g=lat), track, s), lat)
 
 
 def _dataset(tmp_path, **kwargs):
