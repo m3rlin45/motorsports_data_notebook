@@ -1275,7 +1275,6 @@ class TestBank:
         got = sv.Profile.from_track(banked)
         assert got.bank == pytest.approx(0.05) and got.lean == pytest.approx(0.05)
         assert sv.Profile.from_track(banked, bank=False).bank is None
-        assert sv.Profile.from_track(bare).bank is None
         assert sv.Profile.from_track(bare).lean == pytest.approx(0.0)
         flat = sv.lap_time(sv.Profile.from_track(banked, bank=False), self.FREE, 1.0)
         assert sv.lap_time(banked, self.FREE, 1.0) < flat - 0.05

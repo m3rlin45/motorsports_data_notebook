@@ -766,6 +766,8 @@ class TestRedoingTheComparisons:
         assert "calculator" not in text  # an older run's other arms are not compared
         assert "| KK-F | all | 2 | 2 | 10.00 |" in text  # 10 mbar worse on both its sessions
         assert "per session +10.00 ± 0.00 (session) / 0.00 (date) mbar" in text
+        by_circuit = text.split("**Per raw car and circuit.**")[1].split("**")[0]
+        assert "| KK-F | tsukuba | served |" in by_circuit
         empty = pg.compare_holdouts(a, b.assign(fold=9), ("pooled", "split"))
         assert not empty.passed
 
