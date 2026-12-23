@@ -11,7 +11,7 @@ internal sealed class MakeTeamSamples : SampleFile
         return
         [
             Reads(SignInSql.AccountOfAddress, new Address(a.OwnerAddress), new Taken(true)),
-            Writes(SignInSql.MakeRegistryRow, new RegistryRow(Guid.CreateVersion7(), "charlie"), 1),
+            Writes(SignInSql.MakeRegistryRow, new RegistryRow(Guid.CreateVersion7(), "charlie", false), 1),
             Writes(SignInSql.MakeAnchor, new Anchor(Guid.CreateVersion7()), 1),
             Writes(SignInSql.MakePerson, new NewPerson(a.Team, Guid.CreateVersion7(), "New in alpha"), 1),
             Writes(

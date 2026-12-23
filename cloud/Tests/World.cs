@@ -52,15 +52,16 @@ internal static class World
 
     public static byte[] MadeUp() => SHA256.HashData(Guid.NewGuid().ToByteArray());
 
-    public static async Task<TeamOf> MakeTeamAsync(TestCluster cluster, string name, CancellationToken cancel)
+    public static async Task<TeamOf> MakeTeamAsync(TestCluster cluster, string name, CancellationToken cancel, bool isTest = false)
     {
+        var address = isTest ? $"{name}@{TestAddresses.Domain}" : OwnerAddress(name);
         var invited = MadeUp();
         TeamMaking.Made team;
         await using (var database = cluster.Service(TestCluster.Logins.SignIn))
         {
             team = Assert.IsType<TeamMaking.Made>(
                 await new SignInDatabase(database).MakeTeamAsync(
-                    new NewTeam(name, $"Owner of {name}", OwnerAddress(name), invited, DateTimeOffset.UtcNow.AddDays(7)),
+                    new NewTeam(name, $"Owner of {name}", address, invited, DateTimeOffset.UtcNow.AddDays(7), TestTeam: isTest ? Guid.CreateVersion7() : null),
                     Unmailed,
                     cancel
                 )
@@ -135,7 +136,7 @@ internal static class World
             Assert.Equal((team.Team, name, "owner"), (only.Id, only.Name, only.Role));
 
             var page = Assert.IsType<SignInStep<AccountPage>.Done>(await signIn.ReadAccountAsync(pass, SignIn.SignInApi.EventsShown, cancel)).Made;
-            Assert.Equal((OwnerAddress(name), "passkey used, enrolled"), (page.Address, string.Join(", ", page.Events.Select(each => each.Kind))));
+            Assert.Equal((address, "passkey used, enrolled"), (page.Address, string.Join(", ", page.Events.Select(each => each.Kind))));
             Assert.IsType<SignInStep<PassOfTeam>.Done>(await signIn.PickTeamAsync(pass, team.Team, teamPass, cancel));
             Assert.IsType<SignInStep<PassOfTeam>.Done>(
                 await signIn.MakeCodeAsync(teamPass, new CodeToMake(code, challenge, DateTimeOffset.UtcNow.AddSeconds(60)), cancel)

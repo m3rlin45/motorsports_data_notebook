@@ -102,6 +102,7 @@ public sealed class MembershipTests(TestCluster cluster)
         Task Insert() =>
             SignIn(async connection =>
             {
+                await connection.RunAsync("insert into account.user_account (id, email) values (@user, 'support@example.com')", Cancel, ("user", user));
                 await connection.RunAsync("insert into team.person (team_id, id, name) values (@team, @person, 'Support')", Cancel, ("team", team.Team), ("person", person));
                 await connection.RunAsync(
                     $"""
@@ -137,6 +138,7 @@ public sealed class MembershipTests(TestCluster cluster)
         {
             // Who acts is what the writer says of itself for the transaction.
             await connection.RunAsync("select set_config('audit.actor_id', @actor, true), set_config('audit.actor_kind', 'user', true)", Cancel, ("actor", actor.ToString()));
+            await connection.RunAsync("insert into account.user_account (id, email) values (@user, 'driver@example.com')", Cancel, ("user", user));
             await connection.RunAsync("insert into team.person (team_id, id, name) values (@team, @person, 'A driver')", Cancel, ("team", team.Team), ("person", person));
             await connection.RunAsync(
                 "insert into team.membership (team_id, id, person_id, user_id, role, scoped) values (@team, @id, @person, @user, 'driver', true)",
@@ -214,7 +216,11 @@ public sealed class MembershipTests(TestCluster cluster)
     [InlineData("update account.sign_in set user_id = uuidv7()", PostgresErrorCodes.ForeignKeyViolation, "sign_in_user_id_fkey")]
     [InlineData("delete from team.person", PostgresErrorCodes.RestrictViolation, "membership_person_fkey")]
     [InlineData(
-        "insert into team.membership (team_id, person_id, user_id, role) select team_id, person_id, uuidv7(), 'viewer' from team.membership",
+        """
+        insert into account.user_account (email) values ('viewer@alpha.example');
+        insert into team.membership (team_id, person_id, user_id, role)
+        select m.team_id, m.person_id, a.id, 'viewer' from team.membership m join account.user_account a on a.email = 'viewer@alpha.example'
+        """,
         PostgresErrorCodes.UniqueViolation,
         "membership_person_key"
     )]

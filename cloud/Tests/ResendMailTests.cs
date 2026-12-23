@@ -28,6 +28,16 @@ public sealed class ResendMailTests
     private static readonly string Send = $"POST {ResendMail.Emails}";
 
     [Fact]
+    public async Task NothingIsSentToATestAddress()
+    {
+        var (mail, resend) = Sender();
+        using var _ = mail;
+
+        Assert.Null(await mail.SendAsync(InvitationMail.Compose(Deployment.Production, "ada@inferno.invalid", "Alpha", "Ada Owner", Link), Cancel));
+        Assert.DoesNotContain(Send, Calls(resend));
+    }
+
+    [Fact]
     public async Task ASendReadsTheKeyOnceAndPostsTheFields()
     {
         var (mail, resend) = Sender();

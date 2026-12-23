@@ -96,6 +96,11 @@ public sealed partial class SignInDatabase
                     return Refuse<BreakGlassOpened>($"the team is {registered.Status}, and a break-glass is opened on an active team only");
                 }
 
+                if (registered.IsTest != listed.IsTest)
+                {
+                    return Refuse<BreakGlassOpened>(TestTeamsApart);
+                }
+
                 if (await transaction.ReadOptionalAsync(SignInSql.HoldTeam, new TeamAt(team)) is null)
                 {
                     return Refuse<BreakGlassOpened>("the team has no owner, so it can take no member");

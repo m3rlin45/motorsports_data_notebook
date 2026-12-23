@@ -27,7 +27,7 @@ internal sealed class EnrolmentSamples : SampleFile
                 new InvitationOf(a.Team, world.Invitation),
                 new ClosedInvitation(a.InvitedAddress, "driver", world.InvitedPerson, false, null, world.OwnerPerson)
             ),
-            Reads(SignInSql.MakeAccount, new NewAccount(made, "new@charlie.example", World.Adult.BirthDate, World.Adult.Country), new AccountRow(made)),
+            Reads(SignInSql.MakeAccount, new NewAccount(a.Team, made, "new@charlie.example", World.Adult.BirthDate, World.Adult.Country), new AccountRow(made)),
             // The first account has no passkey.
             Writes(
                 SignInSql.AddFirstPasskey,

@@ -8,6 +8,8 @@ namespace InfernoCloud.Data;
 // away; and the list itself, which the operator's command support-person keeps.
 public sealed partial class SignInDatabase
 {
+    private const string TestTeamsApart = "a test user enters a test team alone, and nobody else enters one";
+
     /// <summary>
     /// Support let in to a team, with a team's pass, in one transaction (#434 B9). The reason and
     /// the hours are held to <see cref="SupportGrants"/> first. A plain read of the pass names the
@@ -72,6 +74,11 @@ public sealed partial class SignInDatabase
                 if (!(await transaction.ReadOneAsync(SignInSql.AccountExists, new AccountId(listed.UserId))).IsTaken)
                 {
                     return Refuse<SupportGranted>("the support person's account is gone");
+                }
+
+                if ((await transaction.ReadOneAsync(SignInSql.TeamInRegistry, new TeamAt(team))).IsTest != listed.IsTest)
+                {
+                    return Refuse<SupportGranted>(TestTeamsApart);
                 }
 
                 if (await HoldMembersStepAsync(transaction, pass, [new AccountHold(listed.UserId, SignInSql.HoldAccount)]) is not { } actor)
