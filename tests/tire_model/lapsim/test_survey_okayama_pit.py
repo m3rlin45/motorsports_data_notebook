@@ -448,11 +448,9 @@ class TestBridgedStations:
         ws = np.arange(-13.0, 87.0)
         s = np.arange(0.0, 70.0)
         br = [sv.Bridge("left", 20.0, 30.0, "test", 0.0)]
-        got = sp.bridged_stations(br, ws, s, ds, True)
+        got = sp.bridged_stations(br, ws, s, ds)
         assert np.flatnonzero(got["left"]).tolist() == list(range(7, 17))
         assert not got["right"].any()
-        old = sp.bridged_stations(br, ws, s, ds, False)
-        assert np.flatnonzero(old["left"]).tolist() == list(range(20, 30))
 
 
 class TestWallAlong:
