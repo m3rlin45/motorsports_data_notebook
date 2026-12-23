@@ -32,6 +32,11 @@ public sealed class WebServer
         {
             app.UseLocalPages(pages);
         }
+
+        if (deployment == Deployment.Local && app.Services.GetService<IUploadStorage>() is UploadStorage storage)
+        {
+            LocalStorage.Map(app, storage, app.Services.GetRequiredService<HttpClient>());
+        }
 #endif
 
         if (deployment is not null && app.Services.GetService<MainDatabase>() is { } database)

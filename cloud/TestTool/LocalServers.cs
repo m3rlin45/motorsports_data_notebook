@@ -1,6 +1,3 @@
-using System.Net;
-using System.Net.Http.Json;
-
 namespace InfernoCloud.TestTool;
 
 /// <summary>Sends what the uploader and the page ask of staging's fixed addresses to the servers of a local run, and all else nowhere.</summary>
@@ -8,7 +5,7 @@ public sealed class LocalServers(HttpMessageHandler servers) : DelegatingHandler
 {
     private const string Testbench = "http://127.0.0.1:18736";
 
-    /// <summary>Which server is not running and how to start it, or null. Makes the Testbench's bucket, unless an earlier run did (a conflict).</summary>
+    /// <summary>Which server is not running and how to start it, or null.</summary>
     public async Task<string?> MissingAsync(bool storage)
     {
         using var http = new HttpClient(this, disposeHandler: false);
@@ -19,8 +16,9 @@ public sealed class LocalServers(HttpMessageHandler servers) : DelegatingHandler
             (server, start) = ("the web server", "just cloud-run");
             await http.GetAsync($"{Site.Local.Web}/health");
             (server, start) = ("the Storage Testbench", "uploader/Testbench/start.sh");
-            using var made = storage ? await http.PostAsJsonAsync($"{Testbench}/storage/v1/b?project=local", new { name = Site.Bucket }) : null;
-            return made is null or { IsSuccessStatusCode: true } or { StatusCode: HttpStatusCode.Conflict } ? null : $"{server} made no bucket";
+            using var answer = storage ? await http.GetAsync($"{Testbench}/storage/v1/b?project=local") : null;
+            answer?.EnsureSuccessStatusCode();
+            return null;
         }
         catch (HttpRequestException)
         {

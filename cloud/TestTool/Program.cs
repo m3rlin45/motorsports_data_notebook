@@ -14,8 +14,7 @@ public static class TestToolProgram
             AccessTokenAsync,
             arguments => OutputOfAsync("just", ["cloud-local-make-team", .. arguments]),
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "inferno"),
-            (services, user, name, content) => Browser.UploadAsync(services.Site, user, name, content, null, page =>
-                services.Site == Site.Staging ? Task.CompletedTask : page.RouteAsync($"{Site.Storage}/**", route => Browser.ForwardAsync(route, services.Handler, services.Site.Web))),
+            (services, user, name, content) => Browser.UploadAsync(services.Site, user, name, content, null, _ => Task.CompletedTask),
             Console.Out
         );
 

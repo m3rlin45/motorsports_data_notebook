@@ -1,5 +1,5 @@
 // Browser uploads keep the file, its hash and any resumable session URI in this page's memory.
-// All API requests use the mark the page read the team with. The URI is only sent to Cloud Storage.
+// All API requests use the mark the page read the team with. Storage PUTs at a desk go to Testbench.
 "use strict";
 
 const maxUploadSize = 256 * 1024 * 1024;
@@ -333,9 +333,12 @@ async function storagePut(row, session, range, body) {
   // refuses even those responses, so use normal handling and reject any actual redirect.
   let response;
   try {
-    response = await fetch(row.url, {
+    const desk = location.origin === "http://localhost:8080";
+    const headers = { "Content-Range": range, "Content-Type": "application/octet-stream" };
+    if (desk) headers["X-Inferno-Upload-Session"] = row.url;
+    response = await fetch(desk ? "/local-storage" : row.url, {
       method: "PUT",
-      headers: { "Content-Range": range, "Content-Type": "application/octet-stream" },
+      headers,
       body,
       credentials: "omit",
       redirect: "follow",

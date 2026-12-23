@@ -1021,8 +1021,10 @@ although a storage URL can still accept incoming bytes until cancellation or pro
 or the build's, then uses the product's own routes with a software passkey. Each user is kept in
 their own file under `~/.local/share/inferno/`. With `--local` first, each does the same against
 `just cloud-run-signin` and `just cloud-run`, both running, without gcloud; files go in `local/` there.
-`--local acceptance` also needs `uploader/Testbench/start.sh`, where the local web server keeps its
-uploads. It proves nothing of Google Cloud, such as IAM or storage's CORS answers.
+For browser uploads at a desk and `--local acceptance`, also run `uploader/Testbench/start.sh`.
+The Debug web server creates its bucket and forwards the page's resumable PUTs to Testbench on
+loopback through `/local-storage`, with the validated session URL in a header outside URL logs.
+This run proves nothing of Google Cloud, such as IAM or storage's CORS answers.
 
 The acceptance run makes two teams, uploads a file from the page in a headless Chrome and one
 with the uploader's transport, and checks that the second team reaches neither. After a failure

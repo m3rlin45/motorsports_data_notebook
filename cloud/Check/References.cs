@@ -55,6 +55,7 @@ public static class References
         "UseLocalPages",
         "DeskMail",
         "LocalStorage",
+        "ValidateLocalSession",
     ];
 
     private static readonly string[] DeskStrings =
@@ -67,6 +68,7 @@ public static class References
         "http://localhost:8080",
         "http://localhost:8081",
         "http://127.0.0.1:18736",
+        "/local-storage",
         "Inferno Racing (desk)",
         "noreply@desk.example",
         "mail, printed at a desk in place of sending it:",
