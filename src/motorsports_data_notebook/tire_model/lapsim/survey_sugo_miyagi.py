@@ -10,7 +10,6 @@ import hashlib
 import io
 import math
 import zipfile
-from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 
@@ -18,6 +17,7 @@ import numpy as np
 
 from . import survey as sv
 from . import survey_sugo as ss
+from .survey_imagery import Bounds, Displacement, crop as _crop, displacement_grid
 
 MIYAGI_ATTRIBUTION = (
     "Miyagi Prefecture 2023 orthophotos (10QD8841–10QD8844), CC BY 4.0; "
@@ -41,9 +41,6 @@ MIYAGI_SHEETS = {
 MIYAGI_CELL_M = 0.2
 MIYAGI_BOUNDS = (-6000.0, -207000.0, -4000.0, -205500.0)
 MIYAGI_SHAPE = (3750, 5000)
-
-Bounds = tuple[float, float, float, float]
-Displacement = Callable[[np.ndarray], np.ndarray]
 
 
 def _read_sheet(archive: Path, code: str) -> sv.Ortho:
@@ -112,49 +109,6 @@ def load_miyagi_mosaic(cache_dir: Path, *, offline: bool = False) -> sv.Ortho:
     return sv.Ortho(rgb, west, north, MIYAGI_CELL_M)
 
 
-def _crop(
-    photo: sv.Ortho,
-    bounds: Bounds,
-    resolution_m: float,
-    displacement: Displacement | None = None,
-) -> tuple[np.ndarray, Bounds]:
-    """Bilinear RGB sampling at pixel centres on the requested north-up grid.
-
-    The optional inverse displacement maps GSI east/north pixel centres to
-    Miyagi source coordinates (source = destination + displacement). Out-of-
-    coverage samples are black. Work in small strips to limit memory use.
-    """
-    from scipy.ndimage import map_coordinates
-
-    west, south, east, north = bounds
-    if not all(math.isfinite(value) for value in (*bounds, resolution_m)) or not (
-        west < east and south < north and resolution_m > 0
-    ):
-        raise ValueError("Bounds and pixel size must define a positive raster")
-    w = max(1, math.ceil((east - west) / resolution_m - 1e-9))
-    h = max(1, math.ceil((north - south) / resolution_m - 1e-9))
-    actual = (west, north - h * resolution_m, west + w * resolution_m, north)
-    x = west + (np.arange(w) + 0.5) * resolution_m
-    y = north - (np.arange(h) + 0.5) * resolution_m
-    rgb = np.empty((h, w, 3), np.uint8)
-    rows = max(1, 32768 // w)
-    for r0 in range(0, h, rows):
-        r1 = min(r0 + rows, h)
-        pe, pn = np.meshgrid(x, y[r0:r1])
-        if displacement is not None:
-            delta = displacement(np.column_stack((pe.ravel(), pn.ravel())))
-            pe += delta[:, 0].reshape(pe.shape)
-            pn += delta[:, 1].reshape(pn.shape)
-        u = (pe - photo.east0) / photo.cell - 0.5
-        v = (photo.north1 - pn) / photo.cell - 0.5
-        ph, pw = photo.rgb.shape[:2]
-        inside = (u >= -0.5) & (u <= pw - 0.5) & (v >= -0.5) & (v <= ph - 0.5)
-        for c in range(3):
-            rgb[r0:r1, :, c] = map_coordinates(photo.rgb[..., c], [v, u], order=1, mode="nearest")
-        rgb[r0:r1][~inside] = 0
-    return rgb, actual
-
-
 def load_gsi_crop(
     cache_dir: Path, bounds: Bounds, *, resolution_m: float = 0.5, offline: bool = False
 ) -> tuple[np.ndarray, Bounds]:
@@ -192,7 +146,8 @@ def load_miyagi_crop(
 def _controls(cache_dir: Path, offline: bool) -> tuple[np.ndarray, dict[str, object]]:
     from ...tire_etl.paths import repo_root
     from .survey_path import SurveyTrack
-    from .survey_sugo_registration import measure_controls
+    from .survey_registration import station_stride
+    from .survey_sugo_registration import STATION_INTERVAL_M, measure_controls
 
     tables = repo_root() / "data/lapsim/survey"
     road = SurveyTrack.load(tables / "sugo.csv").columns
@@ -209,7 +164,10 @@ def _controls(cache_dir: Path, offline: bool) -> tuple[np.ndarray, dict[str, obj
         "miyagi_cell_m": miyagi.cell,
         "miyagi_sheet_sha256": MIYAGI_SHEETS,
         "candidate_windows_before_exclusions": 3
-        * sum(len(table["s_m"][::5]) for table in (road, pit)),
+        * sum(
+            len(table["s_m"][:: station_stride(table["s_m"], STATION_INTERVAL_M)])
+            for table in (road, pit)
+        ),
     }
     return controls, metadata
 
@@ -222,86 +180,43 @@ FIELD_CELL_M = 2.0
 @lru_cache(maxsize=1)
 def registration_displacement(cache_dir: Path, *, offline: bool = False) -> Displacement:
     """Fit from photo correspondences and return an inverse displacement in metres."""
-    from scipy.ndimage import map_coordinates
     from threadpoolctl import threadpool_limits  # type: ignore[import-untyped]
 
     from .survey_sugo_registration import fit_displacement
 
     controls, _ = _controls(cache_dir, offline)
-    west, south, east, north = MIYAGI_BOUNDS
-    x = np.arange(west, east + FIELD_CELL_M / 2, FIELD_CELL_M)
-    y = np.arange(north, south - FIELD_CELL_M / 2, -FIELD_CELL_M)
-    field = np.empty((len(y), len(x), 2))
-    # Bound the intermediate pairwise weight array irrespective of output size.
-    rows = max(1, 8192 // len(x))
     with threadpool_limits(limits=1):
         predict = fit_displacement(controls)
-        for r0 in range(0, len(y), rows):
-            r1 = min(r0 + rows, len(y))
-            gx, gy = np.meshgrid(x, y[r0:r1])
-            points = np.column_stack((gx.ravel(), gy.ravel()))
-            field[r0:r1] = predict(points).reshape(gx.shape + (2,))
-
-    def interpolate(points: np.ndarray) -> np.ndarray:
-        u = (points[:, 0] - west) / FIELD_CELL_M
-        v = (north - points[:, 1]) / FIELD_CELL_M
-        return np.column_stack(
-            [map_coordinates(field[..., c], [v, u], order=1, mode="nearest") for c in range(2)]
-        )
-
-    return interpolate
+    return displacement_grid(predict, MIYAGI_BOUNDS, FIELD_CELL_M)
 
 
 def registration_report(cache_dir: Path, *, offline: bool = False) -> dict[str, object]:
     """Re-measure image controls and assess out-of-sample relative alignment."""
-    from .survey_sugo_registration import (
-        MATERN_RIDGE,
-        MATERN_SCALE_M,
-        PRIOR_WEIGHT,
-        SIGMA_M,
-        assess_controls,
-        predict_displacement,
-    )
+    from . import survey_registration
+    from .survey_sugo_registration import ROAD_REGIONS
 
     controls, metadata = _controls(cache_dir, offline)
-    report = assess_controls(controls)
     displacement = registration_displacement(cache_dir, offline=offline)
-    error = displacement(controls[:, :2]) - predict_displacement(controls[:, :2], controls)
-    # Check the local scale and orientation of the inverse warp around the
-    # course. A nonpositive determinant would indicate a folded image.
     east, north = ss.seed_line()
-    x = np.arange(east.min() - 45.0, east.max() + 45.0, FIELD_CELL_M)
-    y = np.arange(north.min() - 45.0, north.max() + 45.0, FIELD_CELL_M)
-    gx, gy = np.meshgrid(x, y)
-    field = displacement(np.column_stack((gx.ravel(), gy.ravel()))).reshape(gx.shape + (2,))
-    dy, dx = np.gradient(field, FIELD_CELL_M, FIELD_CELL_M, axis=(0, 1))
-    determinant = (1 + dx[..., 0]) * (1 + dy[..., 1]) - dx[..., 1] * dy[..., 0]
+    bounds = (
+        float(east.min() - 45.0),
+        float(north.min() - 45.0),
+        float(east.max() + 45.0),
+        float(north.max() + 45.0),
+    )
     return {
         **metadata,
         "gsi": GSI_ATTRIBUTION,
         "miyagi": MIYAGI_ATTRIBUTION,
         "crs": "EPSG:6678",
-        "method": "Regularized Matérn-3/2 image displacement around the global mean",
-        "inverse_mapping": "source Miyagi east/north = destination GSI east/north + displacement",
-        "matern_scale_m": MATERN_SCALE_M,
-        "matern_ridge": MATERN_RIDGE,
-        "gaussian_baseline": {"sigma_m": SIGMA_M, "prior_weight": PRIOR_WEIGHT},
-        "field_grid_m": FIELD_CELL_M,
-        "field_interpolation_max_error_m": float(np.max(np.linalg.norm(error, axis=1))),
-        "field_max_displacement_m": float(np.max(np.linalg.norm(field, axis=2))),
-        "field_jacobian_determinant_range": [float(determinant.min()), float(determinant.max())],
-        "controls": controls.tolist(),
-        "control_columns": [
-            "east_m",
-            "north_m",
-            "de_m",
-            "dn_m",
-            "pit_flag",
-            "station_m",
-            "peak_ncc",
-            "heading_rad",
-        ],
-        "assessment": report,
+        **survey_registration.registration_report(
+            controls,
+            displacement,
+            bounds,
+            cell_m=FIELD_CELL_M,
+            road_regions=ROAD_REGIONS,
+            inverse_mapping="source Miyagi east/north = destination GSI east/north + displacement",
+        ),
     }
 
 
