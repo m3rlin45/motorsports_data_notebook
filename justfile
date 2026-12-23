@@ -239,16 +239,14 @@ cs-publish-linux:
 cloud-build:
     cd cloud && dotnet build InfernoCloud.slnx
 
-# The tests of the roles script and of the migration runner need a real PostgreSQL 18: this starts
-# a throwaway one (cloud/Tests/postgres.sh; needs initdb and pg_ctl), runs the tests and stops it.
-# Set INFERNO_TEST_POSTGRES_PORT to give another worktree a different port from the default, 54518.
-cloud-test:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    INFERNO_TEST_POSTGRES="$(cloud/Tests/postgres.sh start)"
-    trap 'cloud/Tests/postgres.sh stop' EXIT
-    export INFERNO_TEST_POSTGRES
-    (cd cloud && dotnet test InfernoCloud.slnx)
+# Every cloud test, in CI's shards side by side, each on a throwaway PostgreSQL 18 of its own (needs
+# initdb and pg_ctl; cloud/Tests/run-suite.sh). The servers take free ports, so worktrees can run it at
+# the same time, and are stopped and deleted however it ends. It prints each failed test and where the
+# logs are. As many shards run at once as the machine has processors and memory for: INFERNO_TEST_JOBS=4
+# makes it four. `just cloud-test OperatorActionTests` runs a part, on one server: any
+# `dotnet test --filter` expression.
+cloud-test FILTER="": cloud-build
+    cloud/Tests/run-suite.sh {{quote(FILTER)}}
 
 # The committed snapshot of the schema and of the statements (cloud/Snapshot; #443 K10.4, K10.5), written
 # afresh: the schema of a database migrated from empty on a throwaway PostgreSQL (as cloud-test starts
