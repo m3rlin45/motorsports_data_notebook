@@ -114,21 +114,21 @@ class TestAltitudeCheck:
 
     def test_flat_track_on_flat_ground(self, root):
         ground = _FlatGround(geo.layout_gate(LAYOUT_ID))
-        report = gates.check_track_truth(root, layouts=(LAYOUT_ID,), dem=ground)
+        report = gates.check_driven_line(root, layouts=(LAYOUT_ID,), dem=ground)
         item = {i.name: i for i in report.items}["Altitude against the GSI DEM"]
         assert item.passed is True
         assert "0 bridge notches" in item.measured
 
     def test_a_bridge_is_masked_and_listed(self, root):
         ground = _FlatGround(geo.layout_gate(LAYOUT_ID), dip_at=(100.0, 0.0))
-        report = gates.check_track_truth(root, layouts=(LAYOUT_ID,), dem=ground)
+        report = gates.check_driven_line(root, layouts=(LAYOUT_ID,), dem=ground)
         item = {i.name: i for i in report.items}["Altitude against the GSI DEM"]
         assert item.passed is True
         assert "1 bridge notches" in item.measured
         assert "-6" in item.detail
 
     def test_without_a_model_the_check_is_not_measured(self, root, tmp_path):
-        report = gates.check_track_truth(root, layouts=(LAYOUT_ID,), tracks_dir=tmp_path / "tracks")
+        report = gates.check_driven_line(root, layouts=(LAYOUT_ID,), tracks_dir=tmp_path / "tracks")
         items = {i.name: i for i in report.items}
         item = items["Altitude against the GSI DEM"]
         assert item.passed is None and item.measured == "not measured"
@@ -138,7 +138,7 @@ class TestAltitudeCheck:
 
     def test_the_track_gets_its_bank_from_the_model(self, root, tmp_path):
         ground = _TiltedGround(geo.layout_gate(LAYOUT_ID), 0.04)
-        report = gates.check_track_truth(
+        report = gates.check_driven_line(
             root, layouts=(LAYOUT_ID,), dem=ground, tracks_dir=tmp_path / "tracks"
         )
         item = {i.name: i for i in report.items}["Bank from the GSI DEM"]

@@ -22,6 +22,7 @@ from .survey_okayama import ATTRIBUTION as OKAYAMA_ATTRIBUTION
 from .survey_pit import PIT_OSM_WAY, PIT_OSM_WAY_VERSION, open_runs
 from .survey_sodegaura import ATTRIBUTION as SODEGAURA_ATTRIBUTION
 from .survey_sodegaura import PLANE as SODEGAURA_PLANE
+from .survey_path import write_circuit
 from .survey_suzuka import ATTRIBUTION as SUZUKA_ATTRIBUTION
 from .survey_suzuka import PLANE as SUZUKA_PLANE
 from .survey_tsukuba import ATTRIBUTION as TSUKUBA_ATTRIBUTION
@@ -872,6 +873,8 @@ def run_survey_map(
         table, pit=read_pit(table_path), circuit=c, pit_seed=pit_seed_of(table_path)
     )
     path = write_outline(doc, out)
+    if out is None:
+        write_circuit(table_path, c.plane)
     outline = outline_from_dict(json.loads(path.read_text(encoding="utf-8")))
     size = path.stat().st_size
     f = doc["features"]

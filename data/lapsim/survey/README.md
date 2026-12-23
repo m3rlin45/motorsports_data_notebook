@@ -24,8 +24,6 @@ source and processing credits in headers, assets, figures and exports.
 Column definitions, precision, flags and reference systems belong in the
 CSV headers. Keep readers NumPy-only for Pyodide. SciPy belongs in the
 builders. Label laps shifted with `fit_to_outline` as aligned to the survey.
-Do not introduce a survey dependency in simulation gates, the solver or
-the pressure model without the owner's decision.
 
 ## Format 3 and coordinate conventions
 
@@ -43,17 +41,28 @@ crosses itself, lower road first.
   positive in a sag; `centre_m` and the blend lines are offsets positive to
   the left; `left_m`, `right_m`, the limits, kerbs and islands are distances
   outward from the reference line.
-- **Any line on the track** is the reference line and an offset `d(s)`:
-  `lapsim/survey_path.py` (numpy only) reads the table
-  (`SurveyTrack.load()`) and gives a line's position, arc length,
-  heading, curvature, height, grade, vertical curvature and bank and its
-  distance to each edge and limit (`path(s, d)`), and a point's `(s, d)`
-  (`locate`). Between two stations the reference line is a clothoid
-  (curvature linear in `s`) that the stations' heading and curvature agree
-  with, and the road across a station is a plane, height
-  `z_m + d·tan(bank_rad)`. A line's curvature as the lap simulation's tracks
-  read it (`kappa_heat`, the heading's change over 10 m) is
-  `PathSample.curvature_over(10.0)`.
+- **Between two stations** the reference line is a clothoid (curvature
+  linear in `s`) that the stations' heading and curvature agree with
+  (`SurveyTrack.reference(s)`), and the road across a station is a plane,
+  height `z_m + d·tan(bank_rad)`.
+
+### The circuit files: `<layout_id>.npz`
+
+`lapsim/circuit.py` reads a circuit from one file per layout, which
+`survey-map` writes from the table (`survey_path.write_circuit`). A line is
+its offset `d` from the reference line at every station.
+
+- `surface` has one row per station: curvature, grade, vertical curvature,
+  the tangent of the bank, the limits to the left and right (m), and the
+  change per meter of the curvature and of that tangent. Signs are the
+  table's.
+- `gps` has latitude, longitude and height at each station as `a + b·d`.
+- `ds` is the stations' spacing in the map plane and `scale` the ground
+  meters per meter of it, 7 to 10 parts in 100,000 over 1.
+- `along` gives the curvature, grade, vertical curvature, bank and distance
+  to each limit under a line, `at` the same at any point, and `to_circuit`
+  and `to_gps` go between GPS and `(s, d)`. A distance to a limit is
+  negative when over it.
 
 Preserve the physical edge at the inner side of the paint, kerb or verge.
 A blend line inside an opening is a marking (`*_blend_m`, `*_open`).
@@ -131,9 +140,8 @@ must support the plane alone.
   merge areas) and −10.5 to +8.0 m on the pit lane.
 - **What a cell holds.**
   - `residual_mm` (int16): the median height of the ground points in the
-    cell above the plane `z_m + d·tan(bank_rad)`, which is the height
-    `path()` gives at the point's own `(s, d)`. The point's `s` and `d`
-    come from `locate`. The empty marker is −32768. A cell is empty off
+    cell above the plane `z_m + d·tan(bank_rad)` at the point's own
+    `(s, d)`. The empty marker is −32768. A cell is empty off
     the surface (beyond the outermost limit, kerb or island) or with fewer
     than 5 points.
   - `count` (uint8, capped at 255) and `spread_mm` (uint8: the points'
@@ -147,11 +155,7 @@ must support the plane alone.
 
 - **Reading it.** Use `SurveyTrack.residual(s, d)` (bilinear between
   cells' centres, renormalised over the cells that have a value; NaN off
-  the grid, in an empty cell or with no grid), or
-  `path(s, d, surface="residual")`. The latter gives `z` = plane +
-  residual (the plane where there is none) and the residual itself in
-  `PathSample.residual`; grade, vertical curvature and bank stay the
-  plane's. `track.residuals` is the grid (`ResidualGrid`: `d`,
+  the grid, in an empty cell or with no grid). `track.residuals` is the grid (`ResidualGrid`: `d`,
   `kind_mask("asphalt")`, `meta`). `survey_path.read_residual(path)` reads
   a file on its own (numpy, no pickles).
 

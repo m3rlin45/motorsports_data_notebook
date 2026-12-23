@@ -15,6 +15,7 @@ import numpy as np
 
 from ...tire_etl.kinematics import G_MS2
 from . import _kernel, _tensor
+from . import circuit as circ
 from .car import CarModel
 from .track import TrackModel
 
@@ -66,16 +67,28 @@ class Profile:
     def from_track(cls, track: TrackModel, *, bank: bool = True) -> "Profile":
         """The profile of ``track``, with its bank where it has one;
         ``bank=False`` takes the road as flat."""
-        n = track.n
-        kv = track.kappa_v if len(track.kappa_v) == n else np.zeros(n)
-        banked = bank and len(track.bank) == n
+        curvature, grade, vertical, left = track.surface
+        banked = bank and len(track.bank) == track.n
         return cls(
             ds_m=float(track.ds_m),
-            kappa=np.nan_to_num(np.asarray(track.kappa_heat, float)),
-            grade=np.nan_to_num(np.asarray(track.grade, float)),
-            kappa_v=np.nan_to_num(np.asarray(kv, float)),
-            bank=np.nan_to_num(np.asarray(track.bank, float)) if banked else None,
+            kappa=curvature,
+            grade=grade,
+            kappa_v=vertical,
+            bank=left if banked else None,
         )
+
+    @classmethod
+    def from_circuit(cls, here: circ.Here, *, ds_m: float = 2.0) -> "Profile":
+        """A lap of one line of :func:`.circuit.along` at equal steps of about ``ds_m``, the interval
+        from the last station to the first included once."""
+        assert here.step is not None and here.vertical_curvature is not None
+        end = np.concatenate([[0.0], np.cumsum(here.step)])
+        n = int(round(end[-1] / ds_m))
+        kappa, grade, vertical, bank = (
+            np.interp(np.arange(n) * (end[-1] / n), end, np.append(a, a[0]))
+            for a in (here.curvature, here.grade, here.vertical_curvature, here.bank)
+        )
+        return cls(ds_m=float(end[-1] / n), kappa=kappa, grade=grade, kappa_v=vertical, bank=bank)
 
     @classmethod
     def flat(cls, kappa: np.ndarray, ds_m: float, *, closed: bool = True) -> "Profile":
@@ -379,13 +392,9 @@ class SimLap:
 def _road(profile: Profile) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     kap = np.abs(profile.kappa)
     grd = np.ascontiguousarray(profile.grade, dtype=float)
-    kv = np.ascontiguousarray(profile.kappa_v, dtype=float)
-    cos = 1.0 / np.sqrt(1.0 + profile.grade**2)
-    if profile.bank is None:
-        return kap, grd, kv, cos, np.zeros(profile.n)
     lean = profile.lean
-    sin_b, cos_b = np.sin(lean), np.cos(lean)
-    return kap * cos_b, grd, kv + kap * sin_b, cos * cos_b, G_MS2 * sin_b
+    fixed, per_v2 = circ.load_terms(kap, grd, profile.kappa_v, lean)
+    return kap * np.cos(lean), grd, per_v2, fixed, G_MS2 * np.sin(lean)
 
 
 def corner_speed_limit(profile: Profile, mu: float) -> np.ndarray:
@@ -530,12 +539,8 @@ def lap_from_nodes(profile: Profile, car: SolverCar, v: np.ndarray, u: float) ->
     lat = 0.5 * (v_i * v_i * profile.kappa[first] + v_j * v_j * profile.kappa[nxt]) / G_MS2
     lat_tyre = lat
     if profile.bank is not None:
-        # signed as the curvature: what the tyres hold of it, the bank's share off
-        kap, _, _, _, gsb = _road(profile)
-        side = np.where(profile.kappa >= 0.0, 1.0, -1.0)
-        hold_i = side[first] * (v_i * v_i * kap[first] - gsb[first])
-        hold_j = side[nxt] * (v_j * v_j * kap[nxt] - gsb[nxt])
-        lat_tyre = 0.5 * (hold_i + hold_j) / G_MS2
+        held = circ.tire_lateral_g(v * v * profile.kappa / G_MS2, profile.bank)
+        lat_tyre = 0.5 * (held[first] + held[nxt])
     drag = car.c_drag * 0.5 * (v_i * v_i + v_j * v_j) / G_MS2
     return SimLap(
         s_m=first * profile.ds_m,
@@ -544,8 +549,8 @@ def lap_from_nodes(profile: Profile, car: SolverCar, v: np.ndarray, u: float) ->
         v_ms=v_mid,
         lat_g=lat,
         long_kin_g=kin,
-        long_sf_g=kin + grade,
-        long_tyre_g=kin + grade + drag,
+        long_sf_g=circ.tire_long_g(kin, grade),
+        long_tyre_g=circ.tire_long_g(kin, grade) + drag,
         v_node_ms=v,
         u=float(u),
         lat_tyre_g=lat_tyre,
@@ -817,19 +822,10 @@ def combined_use(sim: SimLap, profile: Profile, car: SolverCar, *, wet: bool = F
     n = profile.n
     first = np.arange(n) if profile.closed else np.arange(n - 1)
     nxt = np.roll(np.arange(n), -1) if profile.closed else np.arange(1, n)
-    cos = 1.0 / np.sqrt(1.0 + (0.5 * (profile.grade[first] + profile.grade[nxt])) ** 2)
-    load = cos + sim.v_ms**2 * 0.5 * (profile.kappa_v[first] + profile.kappa_v[nxt]) / G_MS2
-    lat = np.abs(sim.lat_g)
-    if profile.bank is not None and sim.lat_tyre_g is not None:
-        lean = 0.5 * (profile.lean[first] + profile.lean[nxt])
-        bend = 0.5 * (np.abs(profile.kappa[first]) + np.abs(profile.kappa[nxt]))
-        load = (
-            cos * np.cos(lean)
-            + sim.v_ms**2
-            * (0.5 * (profile.kappa_v[first] + profile.kappa_v[nxt]) + bend * np.sin(lean))
-            / G_MS2
-        )
-        lat = np.abs(sim.lat_tyre_g)
+    surface = (np.abs(profile.kappa), profile.grade, profile.kappa_v, profile.lean)
+    fixed, per_v2 = circ.load_terms(*(0.5 * (a[first] + a[nxt]) for a in surface))
+    load = fixed + sim.v_ms**2 * per_v2 / G_MS2
+    lat = np.abs(sim.lat_g if sim.lat_tyre_g is None else sim.lat_tyre_g)
     knob, mu_y, mu_b = _knob(car, sim.u, wet)
     a_y = mu_y * knob * w * load
     a_b = mu_b * knob * w * load

@@ -1431,7 +1431,7 @@ def test_a_strict_run_without_the_tiles_stops_before_it_starts(
         raise AssertionError("the run started")
 
     monkeypatch.setattr(pg, "load_production", never)
-    with pytest.raises(pg.StrictInputError, match="just tire-lapsim check-track-truth"):
+    with pytest.raises(pg.StrictInputError, match="just tire-lapsim check-driven-line"):
         pg.check_pressure_holdout(
             tmp_path, tracks_dir=tracks, ground_dir=tmp_path / "gsi", workers=1
         )

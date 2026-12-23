@@ -546,7 +546,7 @@ def write_report(report: GateReport, out_dir: Path) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     slug = {
         "B1": "geometry",
-        "B2": "track_truth",
+        "B2": "driven_line",
         "B3": "track_holdout",
         "C0": "frame",
         "C1": "envelope_samples",
@@ -795,7 +795,22 @@ def wet_against_dry(wet, dry, shares: dict) -> dict:  # type: ignore[no-untyped-
     return out
 
 
-def check_track_truth(
+def outside_limits(model: Any, circuit: Any) -> list[dict]:
+    """Every stretch of a driven line past a limit of its circuit, and how far."""
+    from . import circuit as circ
+
+    s, d = model.place(circuit)
+    here = circ.at(circuit, s, d)
+    rows = []
+    for side, room in (("left", here.to_left), ("right", here.to_right)):
+        edges = np.flatnonzero(np.diff(np.r_[False, room < 0.0, False].astype(int)))
+        for a, b in edges.reshape(-1, 2):
+            row = {"layout": model.layout_key, "side": side, "s_from_m": s[a], "s_to_m": s[b - 1]}
+            rows.append({**row, "over_m": -room[a:b].min()})
+    return rows
+
+
+def check_driven_line(
     root: Path,
     *,
     cache_dir: Path | None = None,
@@ -810,8 +825,9 @@ def check_track_truth(
     from ...tire_etl.kinematics import G_MS2
     from . import bank as bankmod
     from . import track as trk
+    from .circuit import load_circuit
 
-    rep = GateReport("B2", "the track profile (`lapsim check-track-truth`)")
+    rep = GateReport("B2", "the track profile (`lapsim check-driven-line`)")
     assembly, inertial, apex, low, side, grade_rows, fills, by_year = [], [], [], [], [], [], [], []
     dem_rows: list[dict] = []
     notches: list[dict] = []
@@ -821,6 +837,7 @@ def check_track_truth(
     pit_rows: list[dict] = []
     draw_rows: list[dict] = []
     draw_detail: list[str] = []
+    outside: list[dict] = []
     index = geo.clean_lap_index(root, cache_dir=cache_dir)
     try:
         from . import holdout
@@ -840,6 +857,9 @@ def check_track_truth(
             bank_rows.append({"layout": layout, "basis": "dry", **_bank_row(banked.info)})
         if tracks_dir is not None:
             model.save(Path(tracks_dir) / f"{layout}.json")
+        circuit = load_circuit(layout)
+        if circuit is not None:
+            outside += outside_limits(model, circuit)
         ds, n = model.ds_m, model.n
         cars = np.array([lap.car for lap in build.laps])
         days = np.array([lap.date for lap in build.laps])
@@ -1123,6 +1143,12 @@ def check_track_truth(
             f"{asm['reproject_g'].max():.4f} g rms",
             f"≤ {REPROJECT_MAX_G} g rms",
         )
+    )
+    out = pd.DataFrame(outside, columns=["layout", "side", "s_from_m", "s_to_m", "over_m"])
+    worst_m = f", {out['over_m'].max():.1f} m at most" if len(out) else ""
+    text = f"past a limit on {len(out)} stretches{worst_m}"
+    rep.items.append(
+        GateItem("Track limits", None, text, "reported", md_table(out, floats="{:.4g}"))
     )
     ine = pd.DataFrame(inertial)
     if ine.empty:
