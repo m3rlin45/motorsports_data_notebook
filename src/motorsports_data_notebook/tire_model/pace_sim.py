@@ -46,72 +46,19 @@ class LapSamples:
 
 
 _SAMPLE_CACHE: dict[tuple[str, ...], dict[tuple[str, int], LapSamples]] = {}
-_SAMPLE_FOLD: dict[str, Any] = {"tracks": None, "sessions": {}, "laps": {}}
 _LAP_CACHE: dict[tuple[str, ...], tuple[dict[tuple[str, int], LapSamples], set[int]]] = {}
 
 
 def _session_samples(
     root: Path, session_id: str, frame: str, laps: set[int] | None = None
 ) -> dict[tuple[str, int], LapSamples]:
-    from .heat_frame import (
-        SENSOR,
-        HeatFrameError,
-        heat_track,
-        is_laid_on,
-        lay_heat,
-        laid_rows,
-        load_heat_kinematics,
-        resolve,
-    )
-
+    from .heat_frame import HeatFrameError, load_heat_kinematics
     from .statespace import _STORE, _session_inputs
 
     out: dict[tuple[str, int], LapSamples] = {}
     try:
-        lay = None
-        if _STORE["dir"] is not None and laps is not None and resolve(frame) != SENSOR:
-            # on a fold's track: the session's own part kept for the run (no
-            # inputs read again), laid once in the block, only these laps taken
-            fold_track = heat_track(Path(root), session_id, frame)
-            if is_laid_on(fold_track):
-                from .lapsim.session_lay import session_lay
-
-                def heat() -> Any:
-                    return _session_inputs(str(root), session_id, frame).heat
-
-                lay = session_lay(str(Path(root).resolve()), session_id, heat)
-        if lay is not None:
-            rows = None
-            if lay.has_kin:
-                assert fold_track is not None
-                rows = laid_rows(str(root), session_id, fold_track, heat)
-            if rows is None or "lap_num" not in lay.pace_kin.schema.names:
-                kin = None
-            else:
-                from .lapsim.tyres_frame import with_laid
-
-                mine = _of_laps(lay.pace_kin, laps)  # type: ignore[arg-type]
-                kin = with_laid(lay.pace_kin.filter(pa.array(mine)), tuple(r[mine] for r in rows))
-        elif _STORE["dir"] is not None:  # the session's own part read once a run
-            got = _session_inputs(str(root), session_id, frame).heat
-            track = (
-                None
-                if got.kin is None or got.frame == SENSOR
-                else heat_track(Path(root), session_id, got.frame)
-            )
-            if laps is not None and got.frame != SENSOR and is_laid_on(track):
-                # on a fold's track: laid once in the block, only these laps taken
-                assert track is not None
-                rows = laid_rows(str(root), session_id, track, lambda: got)
-                if rows is None or "lap_num" not in got.kin.schema.names:
-                    kin = None
-                else:
-                    from .lapsim.tyres_frame import with_laid
-
-                    mine = _of_laps(got.kin, laps)
-                    kin = with_laid(got.kin.filter(pa.array(mine)), tuple(r[mine] for r in rows))
-            else:
-                kin = got.kin if got.kin is None or got.frame == SENSOR else lay_heat(got, track)
+        if _STORE["dir"] is not None:  # read once a run
+            kin = _session_inputs(str(root), session_id, frame).kin
         else:
             kin = load_heat_kinematics(Path(root), session_id, frame)
         if kin is None or not set(_TS_COLUMNS).issubset(kin.schema.names):
@@ -156,53 +103,36 @@ def load_lap_samples(root: Path) -> dict[tuple[str, int], LapSamples]:
 class LapSamplesOf:
     """What :func:`load_lap_samples` returns, a session read only when one
     of its laps is asked for (:meth:`get`): a lap's samples are of its own
-    session's kinematics alone, laid on the track in place for its layout,
-    so they are the same read alone as read with every other session's."""
+    session's kinematics alone, so they are the same read alone as read with every other session's.
+    """
 
     def __init__(self, root: Path) -> None:
-        from .heat_frame import SENSOR, current, laid_tracks
+        from .heat_frame import current
 
         self.root = Path(root)
         self.frame = current()
         self.rkey = str(self.root.resolve())
-        self.over = laid_tracks() if self.frame != SENSOR else {}
-        if self.over:
-            from .lapsim.tyres_frame import track_identity
-
-            ident = tuple(sorted((k, track_identity(v)) for k, v in self.over.items()))
-            if _SAMPLE_FOLD["tracks"] != (self.rkey, self.frame, ident):
-                _SAMPLE_FOLD.update(tracks=(self.rkey, self.frame, ident), sessions={}, laps={})
         self.reader = tire_telemetry(root)
         self.sessions = sorted(set(self.reader.laps["session_id"].to_pylist()))
         self._known = set(self.sessions)
 
     def of_session(self, sid: str) -> dict[tuple[str, int], LapSamples]:
         """Every lap's samples of the session ``sid``."""
-        from .heat_frame import session_layout
-
-        on_fold = bool(self.over) and session_layout(self.root, sid) in self.over
-        store: dict[Any, dict[tuple[str, int], LapSamples]] = (
-            _SAMPLE_FOLD["sessions"] if on_fold else _SAMPLE_CACHE
-        )
         key = (self.rkey, self.frame, sid, session_fingerprint(self.root, sid))
-        if key not in store:
-            store[key] = _session_samples(self.root, sid, self.frame)
-        return store[key]
+        if key not in _SAMPLE_CACHE:
+            _SAMPLE_CACHE[key] = _session_samples(self.root, sid, self.frame)
+        return _SAMPLE_CACHE[key]
 
     def want(self, laps: Iterable[tuple[str, int]]) -> None:
         """Read the samples of ``laps`` (session, lap number), each session
         once for all of its laps asked; :meth:`get` then hands them out."""
-        from .heat_frame import session_layout
-
         by_session: dict[str, set[int]] = {}
         for sid, num in laps:
             if str(sid) in self._known:
                 by_session.setdefault(str(sid), set()).add(int(num))
         for sid, nums in sorted(by_session.items()):
-            on_fold = bool(self.over) and session_layout(self.root, sid) in self.over
-            store = _SAMPLE_FOLD["laps"] if on_fold else _LAP_CACHE
             key = (self.rkey, self.frame, sid, session_fingerprint(self.root, sid))
-            done = store.setdefault(key, ({}, set()))
+            done = _LAP_CACHE.setdefault(key, ({}, set()))
             new = nums - done[1]
             if new:
                 done[0].update(_session_samples(self.root, sid, self.frame, new))
@@ -215,13 +145,8 @@ class LapSamplesOf:
         if sid not in self._known:
             return None
         self.want([lap])
-        from .heat_frame import session_layout
-
-        on_fold = bool(self.over) and session_layout(self.root, sid) in self.over
-        store = _SAMPLE_FOLD["laps"] if on_fold else _LAP_CACHE
-        return store[(self.rkey, self.frame, sid, session_fingerprint(self.root, sid))][0].get(
-            (sid, int(lap[1]))
-        )
+        key = (self.rkey, self.frame, sid, session_fingerprint(self.root, sid))
+        return _LAP_CACHE[key][0].get((sid, int(lap[1])))
 
 
 def _lap_samples(lap: pd.DataFrame) -> LapSamples | None:

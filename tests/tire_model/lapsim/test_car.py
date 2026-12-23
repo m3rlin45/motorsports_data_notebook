@@ -10,7 +10,7 @@ from motorsports_data_notebook.tire_model.lapsim import car as cm
 from motorsports_data_notebook.tire_model.lapsim import geometry as geo
 from motorsports_data_notebook.tire_model.lapsim import samples as smp
 
-from ._synthetic import write_dataset, write_model_json
+from ._synthetic import no_survey, write_dataset, write_model_json  # noqa: F401
 
 G = 9.80665
 P_TRUE = 70.0
@@ -751,6 +751,7 @@ class TestFit:
 
 
 class TestTableClauses:
+    @pytest.mark.usefixtures("no_survey")
     def test_report_on_a_synthetic_dataset(self, tmp_path, monkeypatch):
         geo._INDEX_CACHE.clear()
         sessions = {

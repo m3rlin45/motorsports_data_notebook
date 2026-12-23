@@ -165,13 +165,11 @@ def main(argv: list[str] | None = None) -> int:
         choices=["tracks", "cars", "compounds", "cleaning"],
         help="For measurement only: put back a leak the strict holdout closes, to measure what "
         "it was worth. These exist for nothing else; the holdout is the run without them. "
-        "`tracks`: lay the heat on the committed tracks (built from every session's laps, the "
-        "held-out ones among them) and drive the simulated entry on the old fold track; "
+        "`tracks`: drive the simulated entry on the old fold track, its nodes the committed one's; "
         "`cars`: make the car with the held-out sessions in its lap verdicts, sample tables "
         "and shift points; `compounds`: give a held-out session without a label the compound "
         "the production EM inferred from its own temperatures; `cleaning`: read the threshold "
         "that masks a tyre losing gas over every session's tyres, the held-out ones among them. "
-        "The sensor heat frame is strict in none of this: it runs only with `tracks` leaked. "
         "The rows go to files of their own (`__leak-<name>`).",
     )
     p_holdout.add_argument(

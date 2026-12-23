@@ -108,16 +108,13 @@ class TestLoadHeatKinematics:
         with hf.using(hf.SENSOR):
             assert hf.load_heat_kinematics(Path("."), "s").equals(kin)
 
-    def test_tyres_rebuilds_from_the_sessions_layout_and_track(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_tyres_rebuilds_from_the_sessions_layout(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from motorsports_data_notebook.tire_model.lapsim import tyres_frame as tf
 
         kin = _kin()
         seen: dict = {}
         _mock_motion(monkeypatch, kin)
         monkeypatch.setattr(hf, "session_layout", lambda root, sid: "tsukuba_2000")
-        monkeypatch.setattr(hf, "layout_track", lambda layout: f"track:{layout}")
         monkeypatch.setattr(hf, "_GROUND", {})
 
         from motorsports_data_notebook.tire_model.lapsim import geometry as geo
@@ -125,23 +122,15 @@ class TestLoadHeatKinematics:
         def geometry(root, sid, layout):  # type: ignore[no-untyped-def]
             return f"geometry:{sid}:{layout}"
 
-        def fake(geom, table, track):  # type: ignore[no-untyped-def]
-            seen.update(geom=geom, track=track, table=table)
+        def fake(geom, table):  # type: ignore[no-untyped-def]
+            seen.update(geom=geom, table=table)
             return "rebuilt"
 
-        # what is of the session alone, then its laying on the track
         monkeypatch.setattr(geo, "load_session_geometry", geometry)
         monkeypatch.setattr(tf, "laid_kinematics", fake)
         got = hf.load_heat_kinematics(Path("."), "s")  # the default frame
         assert got == "rebuilt"
-        assert seen == {
-            "geom": "geometry:s:tsukuba_2000",
-            "track": "track:tsukuba_2000",
-            "table": kin,
-        }
-        inputs = hf.heat_inputs(Path("."), "s")
-        assert (inputs.layout, inputs.geom, inputs.kin) == ("tsukuba_2000", seen["geom"], kin)
-        assert hf.heat_track(Path("."), "s") == "track:tsukuba_2000"
+        assert seen == {"geom": "geometry:s:tsukuba_2000", "table": kin}
         # an explicit frame wins over the one in force
         with hf.using(hf.TYRES):
             assert hf.load_heat_kinematics(Path("."), "s", hf.SENSOR).equals(kin)
@@ -173,32 +162,23 @@ class TestFallbacks:
         why = hf.fallbacks()["left_out_sessions"]["s"]
         assert "new_circuit" in why and "geometry" in why
 
-    def test_no_committed_track_is_the_ground_frame_and_said_so(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    def test_no_survey_is_the_ground_frame_and_said_so(
+        self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        from motorsports_data_notebook.tire_model.lapsim import circuit
+        from motorsports_data_notebook.tire_model.lapsim import geometry as geo
         from motorsports_data_notebook.tire_model.lapsim import tyres_frame as tf
 
         monkeypatch.setattr(hf, "session_layout", lambda root, sid: "tsukuba_2000")
-        monkeypatch.setattr(hf, "_TRACKS", {})
-        seen: dict = {}
-
-        from motorsports_data_notebook.tire_model.lapsim import geometry as geo
-
-        def fake(geom, table, track):  # type: ignore[no-untyped-def]
-            seen["track"] = track
-            return table
-
         monkeypatch.setattr(geo, "load_session_geometry", lambda *a: "geometry")
-        monkeypatch.setattr(tf, "laid_kinematics", fake)
-        with caplog.at_level("WARNING"), hf.using(hf.TYRES, tracks_dir=tmp_path):
-            assert hf.load_heat_kinematics(Path("."), "s") is not None
-            assert hf.load_heat_kinematics(Path("."), "t") is not None
-        assert seen["track"] is None  # the ground frame
-        assert caplog.text.count("no committed track for layout tsukuba_2000") == 1
-        got = hf.fallbacks()
-        assert got["ground_frame_layouts"] == {"tsukuba_2000": ["s", "t"]}
+        monkeypatch.setattr(tf, "laid_kinematics", lambda geom, table: table)
+        assert hf.load_heat_kinematics(Path("."), "r") is not None  # surveyed: nothing to say
+        assert hf.fallbacks()["ground_frame_layouts"] == {}
+        monkeypatch.setattr(circuit, "load_circuit", lambda layout: None)
+        assert hf.load_heat_kinematics(Path("."), "s") is not None
+        assert hf.load_heat_kinematics(Path("."), "t") is not None
+        assert hf.fallbacks()["ground_frame_layouts"] == {"tsukuba_2000": ["s", "t"]}
         assert hf.fallbacks({"t"})["ground_frame_layouts"] == {"tsukuba_2000": ["t"]}
-        assert list(tmp_path.iterdir()) == []  # never built
 
     def test_a_root_without_a_sessions_table_is_an_error_not_a_skip(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -217,7 +197,6 @@ class TestFallbacks:
         from motorsports_data_notebook.tire_model.lapsim import tyres_frame as tf
 
         monkeypatch.setattr(hf, "session_layout", lambda root, sid: "tsukuba_2000")
-        monkeypatch.setattr(hf, "layout_track", lambda layout: None)
         from motorsports_data_notebook.tire_model.lapsim import geometry as geo
 
         monkeypatch.setattr(geo, "load_session_geometry", lambda *a: None)
@@ -246,10 +225,9 @@ class TestFitAndScoreFollowTheFrame:
 
         def fake(root, sid, frame=None):  # type: ignore[no-untyped-def]
             calls.append(str(frame))
-            return hf.HeatInputs(str(sid), str(frame), _kin())
+            return _kin()
 
-        monkeypatch.setattr(hf, "heat_inputs", fake)
-        monkeypatch.setattr(hf, "lay_heat", lambda inputs, track: inputs.kin)
+        monkeypatch.setattr(hf, "load_heat_kinematics", fake)
         monkeypatch.setattr(ss, "corrected_group", lambda *a, **k: None)
         monkeypatch.setattr(ss, "session_fingerprint", lambda *a: "test")
         ss._SERIES.clear()
