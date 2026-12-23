@@ -45,7 +45,7 @@ jobs:
     needs: gate
     if: needs.gate.outputs.passed == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 85
     # One run at a time. A commit that waits while a newer one arrives is dropped by GitHub, and
     # the run itself refuses a commit older than the one serving (cloud/deploy/steps/order.sh).
     concurrency:

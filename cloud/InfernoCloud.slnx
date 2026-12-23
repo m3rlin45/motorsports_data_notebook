@@ -8,4 +8,5 @@
   <Project Path="Service/InfernoCloud.Service.csproj" />
   <Project Path="SignIn/InfernoCloud.SignIn.csproj" />
   <Project Path="Tests/InfernoCloud.Tests.csproj" />
+  <Project Path="TestTool/InfernoCloud.TestTool.csproj" />
 </Solution>

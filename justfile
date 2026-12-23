@@ -325,6 +325,11 @@ cloud-run-signin:
     INFERNO_ENVIRONMENT=local INFERNO_PAGES="$PWD/signin_web" PORT=8081 \
         dotnet run --project SignIn/InfernoCloud.SignIn.csproj
 
+# Staging's test tool (infra/README.md, The test tool): new-team NAME, sign-in ADDRESS or acceptance.
+[positional-arguments]
+cloud-test-tool *ARGS:
+    @dotnet run --project cloud/TestTool -- "$@"
+
 # Make a team in the database of a desk's cloud-run-signin (running in another terminal); the desk
 # prints the owner's invitation, whose link opens cloud-run's page (running in a third) in a browser
 # on this machine.
