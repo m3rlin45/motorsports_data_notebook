@@ -256,3 +256,33 @@ test("a passkey the service did not take is not kept, and a fresh ceremony is op
   assert.equal(page.shown("saved"), false);
   assert.deepEqual(page.sent.map((request) => request.path), ["/api/recovery/open", "/api/recovery/finish", "/api/recovery/open"]);
 });
+
+test("recovery protection distinguishes a refused change from a committed or uncertain recovery", async () => {
+  for (const [error, message, retry] of [
+    ["protection-not-applied", /Previous access may remain in effect/, true],
+    ["protection-incomplete", /Your change was made.*Do not repeat the change/, false],
+    ["protection-unknown", /uncertain.*before trying again/, false],
+  ]) {
+    const page = load("recovery", {
+      hash: `#${token}`,
+      answers: {
+        "/api/recovery/open": answer(200, { ceremony: "c-1", options, address: "ada@example.com" }),
+        "/api/recovery/finish": answer(503, { error }),
+      },
+      create: async () => credential,
+    });
+    await settle();
+
+    page.found.get("save").fire("click");
+    await settle();
+    assert.match(page.text("problem"), message);
+    assert.equal(page.shown("recovering"), false);
+    assert.equal(page.shown("saved"), false);
+    assert.equal(page.shown("retry"), retry);
+    assert.equal(page.shown("check-account"), !retry);
+    assert.equal(page.found.get("save").disabled, true);
+    page.found.get("save").fire("click");
+    await settle();
+    assert.deepEqual(page.sent.map((request) => request.path), ["/api/recovery/open", "/api/recovery/finish"]);
+  }
+});

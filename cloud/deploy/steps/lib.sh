@@ -134,6 +134,7 @@ command_of() {
     support-person) echo "signin/InfernoCloud.SignIn.dll,support-person" ;;
     operator-action) echo "signin/InfernoCloud.SignIn.dll,operator-action" ;;
     jobs) echo "jobs/InfernoCloud.Jobs.dll,run" ;;
+    security-ledger) echo "signin/InfernoCloud.SignIn.dll,security-ledger" ;;
     break-glass) echo "signin/InfernoCloud.SignIn.dll,break-glass" ;;
     master) echo "master/InfernoCloud.Master.dll" ;;
     # Temporary staging proof of the mail key restrictions.

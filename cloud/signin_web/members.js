@@ -300,6 +300,12 @@ async function change(pass, path, body, done, said = {}, refusedRereads = false)
     await reread();
     return;
   }
+  const protection = protectionFailure(answered);
+  if (protection !== null) {
+    await reread();
+    problem(protection);
+    return;
+  }
   if (answered?.status !== 200) {
     problem(said[answered?.status] ?? messages.unavailable);
     await reread();

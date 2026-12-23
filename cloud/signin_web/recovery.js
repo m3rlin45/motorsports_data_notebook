@@ -95,6 +95,19 @@ async function finish(used, credential) {
     }
     return undefined;
   }
+  const protection = protectionFailure(answered);
+  if (protection !== null) {
+    keeper.reset();
+    show("recovering", false);
+    problem(protection);
+    if (answered.body.error === "protection-not-applied") {
+      forget(credential, used.options);
+      show("retry", true);
+    } else {
+      show("check-account", true);
+    }
+    return undefined;
+  }
   if (answered.status !== 400) {
     problem(messages.unavailable);
     return keeper.renew();
@@ -106,6 +119,7 @@ async function finish(used, credential) {
 
 function start() {
   show("retry", false);
+  show("check-account", false);
   problem(null);
   if (token === null) {
     show("opening", false);
