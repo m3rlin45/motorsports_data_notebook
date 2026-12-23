@@ -533,7 +533,7 @@ expect "  saying so" said "this environment has no database; nothing to rehearse
 expect_not "  and asking Google Cloud for nothing" called "gcloud"
 
 steps="$(sed -n 's/^  - id: //p' "$ROOT/cloud/deploy/staging.yaml" | tr '\n' ' ')"
-expect "staging's run rehearses just before it marks the image" grep --quiet " rehearse mark $" <<< " $steps"
+expect "staging's run rehearses, marks the image and ends with the acceptance run" grep --quiet " rehearse mark acceptance $" <<< " $steps"
 steps="$(sed -n 's/^  - id: //p' "$ROOT/cloud/deploy/production.yaml" | tr '\n' ' ')"
 expect_not "production's run does not rehearse" grep --quiet " rehearse " <<< " $steps "
 
@@ -665,9 +665,7 @@ echo "$COMMIT_B is serving" > "$work/workspace/run/superseded"
 expect "a superseded run's mark passes" step mark
 expect_not "  and tags nothing" called "gcloud"
 
-last_step="$(grep '^  - id: ' "$ROOT/cloud/deploy/staging.yaml" | tail -1)"
-expect "mark is the last step of staging's run" test "$last_step" = "  - id: mark"
-expect_not "production's run marks nothing" grep --quiet "mark.sh" "$ROOT/cloud/deploy/production.yaml"
+expect_not "production's run marks nothing and has no acceptance run" grep --quiet "mark.sh\|acceptance" "$ROOT/cloud/deploy/production.yaml"
 
 
 fresh staging

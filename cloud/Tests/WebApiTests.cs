@@ -45,6 +45,8 @@ internal sealed class WebSite : IAsyncDisposable
 
     public HttpClient Client { get; }
 
+    public HttpMessageHandler Handler() => factory.Server.CreateHandler();
+
     public EveryLogLine Log { get; } = new();
 
     public IEnumerable<RouteEndpoint> Routes =>

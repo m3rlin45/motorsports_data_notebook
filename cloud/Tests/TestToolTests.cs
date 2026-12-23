@@ -1,0 +1,171 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using InfernoCloud.Data;
+using InfernoCloud.Service;
+using InfernoCloud.SignIn;
+using InfernoCloud.TestTool;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Playwright;
+
+namespace InfernoCloud.Tests;
+
+// The test tool against the real services, with this class in the place of Cloud Run, of Cloud Storage and, unless
+// INFERNO_TEST_CHROME names a Chrome, of the browser.
+[Collection(DatabaseCollection.Name)]
+public sealed class TestToolTests(TestCluster cluster) : HttpMessageHandler, IUploadStorage, IAsyncLifetime
+{
+    private readonly DirectoryInfo folder = Directory.CreateTempSubdirectory("test-tool-");
+    private SignInSite signIn = null!;
+    private WebSite web = null!;
+    private bool refuseUploader;
+
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    public async ValueTask InitializeAsync()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        signIn = new SignInSite(cluster, uploadsEnabled: true);
+        web = new WebSite(cluster, WebSite.Calling(signIn), services => services.AddSingleton<IUploadStorage>(this));
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await web.DisposeAsync();
+        await signIn.DisposeAsync();
+        folder.Delete(recursive: true);
+    }
+
+    private async Task<(int Exit, string Said)> RunAsync(params string[] args)
+    {
+        await using var said = new StringWriter();
+        var exit = await TestToolProgram.RunAsync(args, this, () => Task.FromResult("a-token"), folder.FullName, BrowseAsync, said);
+        Assert.All(folder.GetFiles(), file => Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, file.UnixFileMode));
+        return (exit, said.ToString());
+    }
+
+    private async Task BrowseAsync(TestUser user, string name, byte[] content)
+    {
+        if (Environment.GetEnvironmentVariable("INFERNO_TEST_CHROME") is { Length: > 0 } chrome)
+        {
+            await Browser.UploadAsync(user, name, content, chrome, page => page.Context.RouteAsync("**/*", ServeAsync));
+            return;
+        }
+
+        var staging = new Staging(this, () => throw new InvalidOperationException(), folder.FullName);
+        var session = await staging.SignInAsync(user);
+        var file = new { name, size = content.Length, sha256 = Convert.ToHexStringLower(SHA256.HashData(content)), modifiedMs = 0 };
+        var begun = await staging.PostAsync(Staging.Web, "/api/upload/init", file, session);
+        await staging.PostAsync(Staging.Web, "/api/upload/commit", new { id = begun.GetProperty("id") }, session);
+    }
+
+    // To Chrome: the pages from their folders, as Hosting serves them, and the rest as the tool is answered.
+    private async Task ServeAsync(IRoute route)
+    {
+        var url = new Uri(route.Request.Url);
+        if (route.Request.Method == "GET")
+        {
+            var page = url.AbsolutePath == "/" ? "/index.html" : Path.HasExtension(url.AbsolutePath) ? url.AbsolutePath : $"{url.AbsolutePath}.html";
+            await route.FulfillAsync(new() { Path = $"{AppContext.BaseDirectory}/cloud/{(url.Host.StartsWith("auth.", StringComparison.Ordinal) ? "signin_web" : "web")}{page}" });
+            return;
+        }
+
+        using var request = new HttpRequestMessage(new HttpMethod(route.Request.Method), url) { Content = new ByteArrayContent(route.Request.PostDataBuffer ?? []) };
+        foreach (var (name, value) in route.Request.Headers)
+        {
+            _ = request.Headers.TryAddWithoutValidation(name, value) || request.Content.Headers.TryAddWithoutValidation(name, value);
+        }
+
+        using var answer = await SendAsync(request, Cancel);
+        var headers = answer.Headers.Append(new("Access-Control-Allow-Origin", [Staging.Web])).ToDictionary(each => each.Key, each => each.Value.First());
+        await route.FulfillAsync(new() { Status = (int)answer.StatusCode, Headers = headers, ContentType = "application/json", BodyBytes = await answer.Content.ReadAsByteArrayAsync(Cancel) });
+    }
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
+    {
+        var url = request.RequestUri!;
+        return refuseUploader && url.AbsolutePath == "/api/upload/init" && request.Headers.Authorization is not null ? new(HttpStatusCode.Forbidden)
+            : url.Host.EndsWith(".inferno.racing", StringComparison.Ordinal) ? await new HttpMessageInvoker(url.Host.StartsWith("auth.", StringComparison.Ordinal) ? signIn.Handler() : web.Handler()).SendAsync(request, cancel)
+            : url.Host == "storage.googleapis.com" ? new(request.Content!.Headers.ContentRange!.HasRange ? HttpStatusCode.OK : HttpStatusCode.PermanentRedirect)
+            : new(HttpStatusCode.OK) { Content = JsonContent.Create(await RunJobAsync(request)) };
+    }
+
+    private async Task<object> RunJobAsync(HttpRequestMessage request)
+    {
+        Assert.Equal("Bearer a-token", request.Headers.Authorization?.ToString());
+        if (request.Method == HttpMethod.Get)
+        {
+            return new { done = true };
+        }
+
+        var body = JsonElement.Parse(await request.Content!.ReadAsStringAsync(Cancel));
+        var args = body.GetProperty("overrides").GetProperty("containerOverrides")[0].GetProperty("args").Deserialize<string[]>()!;
+        Assert.Equal(["signin/InfernoCloud.SignIn.dll", "make-team"], args[..2]);
+        var open = () => cluster.Service(TestCluster.Logins.SignIn, ConnectionBudget.Command);
+        Assert.Equal(0, await MakeTeamCommand.RunAsync(args[2..], Deployment.Staging, open, null, TextWriter.Null, TimeProvider.System, () => [], Cancel));
+        return new { name = "an-operation" };
+    }
+
+    Task<string> IUploadStorage.StartAsync(Guid teamId, Guid id, long size, CancellationToken cancel) =>
+        Task.FromResult($"https://storage.googleapis.com/upload/storage/v1/b/{Staging.Bucket}/o?uploadType=resumable&upload_id={id}");
+
+    Task IUploadStorage.CommitAsync(Guid teamId, Guid id, long size, string sha256, CancellationToken cancel) => Task.CompletedTask;
+
+    Task IUploadStorage.CancelAsync(string url, CancellationToken cancel) => Task.CompletedTask;
+
+    private async Task CheckCleanAsync(string said)
+    {
+        // Every secret of a run is 32 bytes or more, so at least 43 characters in a row: longer than an id.
+        Assert.DoesNotMatch("@|://|[A-Za-z0-9_+/=-]{37,}", said);
+        await using var look = cluster.AsSuperuser();
+        Assert.Equal(0, await look.ScalarAsync<long>(
+            "select (select count(*) from team.raw_file where state in ('stored', 'uploading')) + (select count(*) from team.device where revoked_at is null)", Cancel));
+    }
+
+    [Fact]
+    public async Task ANewTeamsOwnerSignsInAgainFromTheFile()
+    {
+        var (exit, said) = await RunAsync("new-team", "Alpha");
+        Assert.True(exit == 0, said);
+        var made = Regex.Match(said, "^passed new-team: team (\\S+), owner (\\S+)\\s*$");
+        foreach (var _ in new[] { 1, 2 })
+        {
+            Assert.Equal((0, $"passed sign-in: team {made.Groups[1]} as owner{Environment.NewLine}"), await RunAsync("sign-in", made.Groups[2].Value));
+        }
+    }
+
+    [Fact]
+    public async Task TheAcceptanceRunPassesTwiceInARow()
+    {
+        foreach (var _ in new[] { 1, 2 })
+        {
+            var (exit, said) = await RunAsync("acceptance");
+            Assert.True(exit == 0, said);
+            Assert.Equal("teams page-upload uploader other-team revoke clean-up purge purge clean-up", string.Join(' ', Regex.Matches(said, "(?m)^passed ([a-z-]+): ").Select(line => line.Groups[1])));
+            await CheckCleanAsync(said);
+        }
+    }
+
+    [Fact]
+    public async Task ARefusedUploadFailsTheRunWhichStillCleansUp()
+    {
+        refuseUploader = true;
+        var (exit, said) = await RunAsync("acceptance");
+        Assert.True(exit == 1, said);
+        Assert.Matches("failed uploader: uploader \\S+ ended with Revoked\\s+passed revoke: .*\\s+passed clean-up: .*\\s+passed purge: ", said);
+        await CheckCleanAsync(said);
+    }
+
+    [Fact]
+    public async Task TheProductionBuildOfTheUploaderIsRefused()
+    {
+        string[] arguments = ["msbuild", $"{AppContext.BaseDirectory}/../../../../TestTool/InfernoCloud.TestTool.csproj", "-t:PrepareForBuild", "-p:UploaderEnvironment=Production"];
+        using var build = Process.Start(new ProcessStartInfo("dotnet", arguments) { RedirectStandardOutput = true })!;
+        Assert.Contains("uses the staging build of the uploader alone", await build.StandardOutput.ReadToEndAsync(Cancel), StringComparison.Ordinal);
+        await build.WaitForExitAsync(Cancel);
+        Assert.NotEqual(0, build.ExitCode);
+    }
+}

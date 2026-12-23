@@ -1,6 +1,7 @@
 **/bin/
 **/obj/
 Tests/
+TestTool/
 web/
 signin_web/
 deploy/

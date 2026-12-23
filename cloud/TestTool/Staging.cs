@@ -1,0 +1,105 @@
+using System.Buffers.Text;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using InfernoCloud.Tests;
+
+namespace InfernoCloud.TestTool;
+
+/// <summary>Why a step failed, in words that hold no address, link or secret.</summary>
+public sealed class Failure(string message) : Exception(message);
+
+/// <summary>The sign-in service's pass for the team, and the web app's session.</summary>
+public sealed record Session(string Pass, string Cookie, string Mark);
+
+/// <summary>Staging's services, asked as their own pages ask them.</summary>
+public sealed class Staging(HttpMessageHandler handler, Func<Task<string>> accessToken, string folder)
+{
+    public const string Web = "https://staging.inferno.racing";
+    public const string SignIn = "https://auth.staging.inferno.racing";
+    public const string Bucket = "inferno-racing-staging-raw";
+
+    private readonly HttpClient http = new(handler);
+
+    public async Task<TestUser> NewTeamAsync(string name)
+    {
+        var (team, secret) = (Guid.CreateVersion7(), RandomNumberGenerator.GetBytes(32));
+        var (address, token) = ($"owner-{team:N}@inferno.invalid", Base64Url.EncodeToString(secret));
+        await RunMakeTeamAsync(name, "Test owner", address, "--test", $"{team}", Convert.ToHexStringLower(SHA256.HashData(secret)));
+
+        var opened = await PostAsync(SignIn, "/api/invitation/open", new { team, token });
+        var (ceremony, passkey) = (opened.GetProperty("ceremony"), new SoftAuthenticator());
+        var credential = JsonElement.Parse(passkey.Register(opened.GetProperty("options"), SignIn));
+        await PostAsync(SignIn, "/api/invitation/accept", new { team, token, ceremony, credential, birthDate = "1985-07-21", country = "JP" });
+        var user = new TestUser(address, team, passkey.CredentialId, passkey.UserHandle!, passkey.PrivateKey);
+        user.Save(folder);
+        return user;
+    }
+
+    public async Task<Session> SignInAsync(TestUser user)
+    {
+        var begun = await PostAsync(SignIn, "/api/sign-in/begin", new { });
+        user.Count++;
+        user.Save(folder);
+        var credential = JsonElement.Parse(new SoftAuthenticator(user).Assert(begun.GetProperty("options"), SignIn, user.Count));
+        var account = await PostAsync(SignIn, "/api/sign-in/finish", new { ceremony = begun.GetProperty("ceremony"), credential });
+        var picked = await PostAsync(SignIn, "/api/sign-in/team", new { pass = account.GetProperty("pass"), team = user.Team });
+        var pass = picked.GetProperty("pass").GetString()!;
+
+        var verifier = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+        var challenge = Base64Url.EncodeToString(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
+        var made = await PostAsync(SignIn, "/api/sign-in/code", new { pass, challenge });
+        var (created, headers) = await SendAsync(Request(Web, "/api/session/create", new { code = made.GetProperty("code"), verifier }));
+        return new Session(pass, headers.GetValues("Set-Cookie").Single().Split(';')[0], created.GetProperty("mark").GetString()!);
+    }
+
+    public async Task<JsonElement> PostAsync(string origin, string path, object body, Session? session = null, HttpStatusCode expected = HttpStatusCode.OK)
+    {
+        var request = Request(origin, path, body);
+        if (session is not null)
+        {
+            request.Headers.Add("Cookie", session.Cookie);
+            request.Headers.Add("X-Inferno-Session", session.Mark);
+        }
+
+        return (await SendAsync(request, expected)).Body;
+    }
+
+    private async Task RunMakeTeamAsync(params string[] arguments)
+    {
+        string[] args = ["signin/InfernoCloud.SignIn.dll", "make-team", .. arguments];
+        var operation = await AskCloudRunAsync(HttpMethod.Post, "projects/inferno-racing-staging/locations/asia-northeast1/jobs/make-team:run", Json(new { overrides = new { containerOverrides = new[] { new { args } } } }));
+        for (var asked = 0; !operation.TryGetProperty("done", out var done) || !done.GetBoolean(); asked++)
+        {
+            await Task.Delay(asked < 60 ? TimeSpan.FromSeconds(Math.Min(asked, 5)) : throw new Failure("the job make-team did not end in time"));
+            operation = await AskCloudRunAsync(HttpMethod.Get, operation.GetProperty("name").GetString()!);
+        }
+
+        if (operation.TryGetProperty("error", out _))
+        {
+            throw new Failure("the job make-team failed, and its log says why");
+        }
+    }
+
+    private async Task<JsonElement> AskCloudRunAsync(HttpMethod method, string what, HttpContent? body = null)
+    {
+        var token = await accessToken();
+        var request = new HttpRequestMessage(method, $"https://run.googleapis.com/v2/{what}") { Content = body, Headers = { { "Authorization", $"Bearer {token}" } } };
+        return (await SendAsync(request)).Body;
+    }
+
+    private async Task<(JsonElement Body, HttpResponseHeaders Headers)> SendAsync(HttpRequestMessage request, HttpStatusCode expected = HttpStatusCode.OK)
+    {
+        using var answer = await http.SendAsync(request);
+        return answer.StatusCode == expected
+            ? (JsonElement.Parse(await answer.Content.ReadAsStringAsync()), answer.Headers)
+            : throw new Failure($"{request.RequestUri!.AbsolutePath} answered {(int)answer.StatusCode}, not {(int)expected}");
+    }
+
+    private static HttpRequestMessage Request(string origin, string path, object body) =>
+        new(HttpMethod.Post, origin + path) { Content = Json(body), Headers = { { "Origin", origin }, { "X-Inferno", "1" } } };
+
+    private static StringContent Json(object body) => new(JsonSerializer.Serialize(body), new MediaTypeHeaderValue("application/json"));
+}
