@@ -35,8 +35,8 @@ run as the export and carry its ``made``, so a car file and the export
 cannot disagree. Gate C2's cars (``workspace/lapsim/cars/``) are that
 gate's own and are not these.
 
-The tracks carry the road's bank from GSI's elevation tiles, so the export
-and every simulated entry made from it carry GSI's attribution
+The laps are driven on the surveyed circuits, so the export and every
+simulated entry made from it carry the surveys' attribution
 (``data/lapsim/README.md``; :data:`ATTRIBUTION`).
 """
 

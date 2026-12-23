@@ -8,32 +8,9 @@ from typing import Any
 
 import pandas as pd
 
-from . import bank as bankmod
 from . import geometry as geo
 from . import pit as pitmod
 from . import track as trk
-from .dem import GsiDem
-
-
-class MissingTileError(FileNotFoundError):
-    """A ground elevation tile a fold track's bank needs is not on disk."""
-
-
-class OfflineGround(GsiDem):
-    """The ground elevation model from the tiles on disk alone: a tile
-    that is not there raises :class:`MissingTileError` (nothing is
-    fetched)."""
-
-    def __init__(self, cache_dir: Path) -> None:
-        super().__init__(cache_dir, fetch=False)
-
-    def tile(self, layer: str, z: int, x: int, y: int) -> Any:
-        if (layer, z, x, y) not in self._tiles and not self._path(layer, z, x, y).exists():
-            raise MissingTileError(
-                f"the ground elevation tile {layer}/{z}/{x}/{y} is not in {self.cache_dir}: "
-                "a fold track's bank reads the tiles on disk only"
-            )
-        return super().tile(layer, z, x, y)
 
 
 def held_layouts(sessions: pd.DataFrame, held: Iterable[str]) -> set[str]:
@@ -53,8 +30,7 @@ def fold_track(
     layout: str,
     index: pd.DataFrame,
     held: Iterable[str],
-    ground: GsiDem | None,
-) -> trk.TrackModel | None:
+) -> trk.DrivenLine | None:
     gone = set(map(str, held))
     with geo.training_without(root, gone):
         try:
@@ -63,10 +39,8 @@ def fold_track(
             return None
         model = build.model
         model.meta["pit"] = pitmod.pit_exit(root, build, exclude_session_ids=gone)
-    if ground is not None:
-        bankmod.attach(model, ground)
     model.meta.pop("fit_at_utc", None)  # a function of its laps alone, not of when
-    return trk.TrackModel.from_json(model.to_json())
+    return trk.DrivenLine.from_json(model.to_json())
 
 
 class FoldTracks:
@@ -75,18 +49,16 @@ class FoldTracks:
         self,
         root: Path,
         cache_dir: Path | None,
-        ground: GsiDem | None,
         store: Path | None = None,
     ) -> None:
         self.root = Path(root)
         self.cache_dir = cache_dir
-        self.ground = ground
         self.store = None if store is None else Path(store)
-        self._built: dict[tuple, trk.TrackModel | None] = {}
+        self._built: dict[tuple, trk.DrivenLine | None] = {}
 
     def _stored(
-        self, key: tuple[str, frozenset[str]], build: Callable[[], trk.TrackModel | None]
-    ) -> trk.TrackModel | None:
+        self, key: tuple[str, frozenset[str]], build: Callable[[], trk.DrivenLine | None]
+    ) -> trk.DrivenLine | None:
         import hashlib
         import os
         import pickle
@@ -108,7 +80,7 @@ class FoldTracks:
         os.replace(part, path)
         return track
 
-    def of_fold(self, held: Iterable[str]) -> dict[str, trk.TrackModel | None]:
+    def of_fold(self, held: Iterable[str]) -> dict[str, trk.DrivenLine | None]:
         """Per layout where ``held`` were driven and that has a committed track, the fold's track
         (None: the sessions left cannot support one).
         """
@@ -120,14 +92,14 @@ class FoldTracks:
         if not layouts:
             return {}
         index = geo.clean_lap_index(self.root, cache_dir=self.cache_dir, without=held)
-        out: dict[str, trk.TrackModel | None] = {}
+        out: dict[str, trk.DrivenLine | None] = {}
         sig = geo._index_signature(self.root)
         for layout in sorted(layouts):
             key = (layout, sessions_left(index, layout))
             memo_key = (*key, sig)
             if memo_key not in self._built:
                 self._built[memo_key] = self._stored(
-                    key, lambda: fold_track(self.root, layout, index, held, self.ground)
+                    key, lambda: fold_track(self.root, layout, index, held)
                 )
             out[layout] = self._built[memo_key]
         return out
@@ -183,8 +155,6 @@ def fill_traces(
 __all__ = [
     "FoldTracks",
     "fill_traces",
-    "MissingTileError",
-    "OfflineGround",
     "fold_track",
     "held_layouts",
     "sessions_left",

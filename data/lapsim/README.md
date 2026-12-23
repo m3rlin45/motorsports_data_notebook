@@ -4,32 +4,15 @@ See [the model](../../docs/tire_model.md) §2.12 and the
 [evaluation workflow](../../docs/calculator_evaluation.md). Reports,
 raw tiles, fold tracks and caches belong under `workspace/lapsim/`.
 
-## `tracks/`
+## `driven_lines/`
 
 One file per layout, written by gate B2 (`just tire-lapsim check-driven-line`):
 the reference line, the curvature the heat chain reads
-(`kappa_heat_1_per_m`), altitude and grade from the logs, the corners, the
-pit exit's join (`meta.pit`) and the road's bank (`bank_rad`, `bank_flag`,
-`meta.bank`). `<layout>__wet.json` is the line driven on wet days, where a
-layout has the laps for one. A track is rebuilt by running the gate; the
-tracks from restricted sets of laps stay under `workspace/lapsim/tracks/folds/`.
-
-### Attribution: the road's bank
-
-The bank (the cross-slope of the road at each node of a track) is derived
-from the elevation tiles of the Geospatial Information Authority of Japan
-(GSI): the 5 m elevation model, read across the driven line and processed
-into an angle (`lapsim/bank.py`, `lapsim/dem.py`).
-
-- 出典：国土地理院ウェブサイト（地理院タイル：https://maps.gsi.go.jp/development/ichiran.html）
-- 「地理院タイル（標高タイル（基盤地図情報数値標高モデル））を加工して作成」
-- Source: GSI Tiles (elevation tiles, Fundamental Geospatial Data digital
-  elevation model), Geospatial Information Authority of Japan; processed by
-  this project. The tiles themselves are not redistributed here.
-
-Everything else in a track file comes from the cars' own logs. Nothing
-reads this bank or the logged grade: both sims take them from the
-[surveys](survey/README.md).
+(`kappa_heat_1_per_m`), the logged altitude (Suzuka's survey reads it), the
+corners and the pit exit's join (`meta.pit`), all from the cars' own logs.
+Bank, grade, vertical curvature and the limits are the [surveys'](survey/README.md).
+`<layout>__wet.json` is the line driven on wet days, where a layout has the
+laps for one. A driven line is rebuilt by running the gate; those from restricted sets of laps stay under `workspace/lapsim/tracks/folds/`.
 
 ### Attribution: simulated laps
 
@@ -76,8 +59,8 @@ Never edit these files by hand.
 | `exports` | the export files solved with this car |
 
 `index.json` lists the files (per car its raw cars and exports), with the
-run's `made` and GSI's attribution (above: a car's limit and use are read
-on the banked tracks). It is the cars' own: the export's index is what a
+run's `made` and the surveys' attribution (above: a car's limit and use are
+read on the surveyed circuits). It is the cars' own: the export's index is what a
 retrain reads, and it is not changed by the cars.
 
 Gate C2 (`check-car-fit`) writes its own car files to

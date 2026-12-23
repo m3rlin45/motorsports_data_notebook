@@ -255,7 +255,7 @@ def strict_comparison(
     laps_held: list[trk.LapRecord],
     layout: str,
     share: ShareParams,
-) -> tuple[dict, trk.TrackModel, np.ndarray]:
+) -> tuple[dict, trk.DrivenLine, np.ndarray]:
     """The same comparison with each side built on its own reference line:
     the result of :func:`compare_profiles`, the donor's track and the
     held-out group's speed trace (on its own track's bins)."""
