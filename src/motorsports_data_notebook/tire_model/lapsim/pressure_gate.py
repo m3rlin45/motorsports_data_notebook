@@ -53,6 +53,15 @@ SIM_ARMS: dict[str, dict] = {
     "other_car": {"use_cap": False, "use_fast": FREE_KNOB},
 }
 _FIT_SOURCES = (
+    "../telemetry/__init__.py",
+    "../telemetry/corrections.py",
+    "../telemetry/folds.py",
+    "../telemetry/reader.py",
+    "../profiles.py",
+    "../suspension.py",
+    "../_types.py",
+    "../roll_gradient.py",
+    "../corners.py",
     "../tire_etl/kinematics.py",
     "../tire_etl/dataset.py",
     "../tire_etl/amedas.py",
@@ -518,10 +527,13 @@ def donor_track(
     path = None
     if folds is not None:
         path = folds / (f"{stem}.json" if whole else f"{stem}__not_{without_date}.json")
+    signature = geo._index_signature(sim.root)
     other = None
     if path is not None and path.exists():
         other = trk.TrackModel.load(path)
-        if int((other.meta.get("built_from") or {}).get("n_laps") or 0) != len(left):
+        if other.meta.get("dataset_signature") != signature or int(
+            (other.meta.get("built_from") or {}).get("n_laps") or 0
+        ) != len(left):
             other = None  # not of these laps (the dataset has moved on): built again
     if other is None:
         gone = set(laps["session_id"]) - set(left["session_id"])
@@ -534,7 +546,8 @@ def donor_track(
             inertial=False,
             n_boot=0,
         ).model
-        if path is not None and not whole:
+        if path is not None:
+            other.meta["dataset_signature"] = signature
             other.save(path)
     laid = hm.laid_track(sim.tracks[layout_id], other)
     laid.meta = {
@@ -707,14 +720,16 @@ def track_without(sim: Sim, layout_id: str, held: set[str]) -> trk.TrackModel:
     gone = set(own.loc[own["session_id"].astype(str).isin(held), "session_id"])
     if not gone:
         return sim.tracks[layout_id]
-    other = trk.build_track_model(
-        sim.root,
-        layout_id,
-        exclude_session_ids=gone,
-        cache_dir=sim.cache_dir,
-        inertial=False,
-        n_boot=0,
-    ).model
+    index = geo.clean_lap_index(sim.root, cache_dir=sim.cache_dir)
+    with geo.training_without(sim.root, held):
+        other = trk.build_track_model(
+            sim.root,
+            layout_id,
+            exclude_session_ids=gone,
+            index=index,
+            inertial=False,
+            n_boot=0,
+        ).model
     return hm.laid_track(sim.tracks[layout_id], other)
 
 
@@ -838,7 +853,8 @@ def held_out_drive(
     ranged.meta = {**drive.model.meta, "use_range": cg.use_range(drive, sim.tracks, rows, family)}
     drive = drive.but(model=ranged)
     left = _fed_left(sim.fed, sim.fed_wet, sim.outs, family, held, sim.tracks)
-    return drive, fed_uses(drive, sim.tracks, *left, root=sim.root), rows
+    with geo.training_without(sim.root, held):
+        return drive, fed_uses(drive, sim.tracks, *left, root=sim.root), rows
 
 
 LEAKS = ("tracks", "cars", "compounds", "cleaning")
@@ -858,7 +874,11 @@ class SignalStore:
         spans = tuple(
             (float(a), float(b)) for a, b in zip(clean_laps["t_start_s"], clean_laps["t_end_s"])
         )
-        key = hashlib.sha256(repr((session_id, layout_id, spans)).encode()).hexdigest()[:32]
+        key = hashlib.sha256(
+            repr(
+                (session_id, layout_id, spans, trk.session_signature(self.root, session_id))
+            ).encode()
+        ).hexdigest()[:32]
         if self.directory is None:
             if key not in self._kept:
                 self._kept[key] = smp.session_signals(self.root, session_id, layout_id, clean_laps)
@@ -924,7 +944,8 @@ def fold_sim(
     if families is not None:
         wanted = {str(f) for f in families}
         redo = redo[[cm.family_of(str(car)) in wanted for car in redo["car"]]]
-    new = cm.as_families(smp.assemble_tables(redo, _one))
+    with geo.training_without(sim.root, held):
+        new = cm.as_families(smp.assemble_tables(redo, _one))
     changed = set(fold_tracks)
 
     def _merge(base: pd.DataFrame, own: pd.DataFrame) -> pd.DataFrame:
@@ -998,7 +1019,8 @@ def fold_drive(
     }
     drive = drive.but(model=ranged)
     left = _fed_left(fold.fed, fold.fed_wet, sim.outs, family, held, fold.tracks)
-    return drive, fed_uses(drive, fold.tracks, *left, root=sim.root), fold.rows
+    with geo.training_without(sim.root, held):
+        return drive, fed_uses(drive, fold.tracks, *left, root=sim.root), fold.rows
 
 
 def seen_cell(
@@ -3922,7 +3944,7 @@ def _worker(
 
     split_pooling(tuple(split))
     key: tuple = (str(root), str(cache_dir), str(tracks_dir), str(folds_dir), tuple(split))
-    key += (heat_frame, str(ground_dir), str(store_dir))
+    key += (heat_frame, str(ground_dir), str(store_dir), geo._index_signature(root))
     with using(heat_frame, tracks_dir):
         if _WORKER.get("key") != key:
             _WORKER.clear()

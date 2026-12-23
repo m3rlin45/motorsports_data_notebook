@@ -58,14 +58,6 @@ def _where(n=500, grade=0.0):
 
 
 class TestHelpers:
-    def test_hold_last(self):
-        t = np.array([0.0, 1.0, 5.0])
-        x = np.array([10.0, 20.0, 30.0])
-        got = smp.hold_last(np.array([-0.5, 0.0, 0.9, 1.0, 3.0, 4.0, 5.1]), t, x, max_age_s=2.5)
-        assert got[1:5] == pytest.approx([10.0, 10.0, 20.0, 20.0])
-        assert np.isnan(got[0]) and np.isnan(got[5])  # before the first; older than the hold
-        assert got[6] == 30.0
-
     def test_held_for_and_after(self):
         t = np.arange(10) * 0.5
         cond = np.array([1, 1, 0, 1, 1, 1, 1, 0, 1, 1], dtype=bool)

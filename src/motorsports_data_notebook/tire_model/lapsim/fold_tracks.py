@@ -55,12 +55,14 @@ def fold_track(
     held: Iterable[str],
     ground: GsiDem | None,
 ) -> trk.TrackModel | None:
-    try:
-        build = trk.build_track_model(root, layout, index=index, n_boot=0)
-    except ValueError:
-        return None
-    model = build.model
-    model.meta["pit"] = pitmod.pit_exit(root, build, exclude_session_ids=set(map(str, held)))
+    gone = set(map(str, held))
+    with geo.training_without(root, gone):
+        try:
+            build = trk.build_track_model(root, layout, index=index, n_boot=0)
+        except ValueError:
+            return None
+        model = build.model
+        model.meta["pit"] = pitmod.pit_exit(root, build, exclude_session_ids=gone)
     if ground is not None:
         bankmod.attach(model, ground)
     model.meta.pop("fit_at_utc", None)  # a function of its laps alone, not of when
@@ -80,7 +82,7 @@ class FoldTracks:
         self.cache_dir = cache_dir
         self.ground = ground
         self.store = None if store is None else Path(store)
-        self._built: dict[tuple[str, frozenset[str]], trk.TrackModel | None] = {}
+        self._built: dict[tuple, trk.TrackModel | None] = {}
 
     def _stored(
         self, key: tuple[str, frozenset[str]], build: Callable[[], trk.TrackModel | None]
@@ -91,19 +93,18 @@ class FoldTracks:
 
         if self.store is None:
             return build()
-        name = hashlib.sha256(repr((key[0], sorted(key[1]))).encode()).hexdigest()[:40]
+        stored_key = (key[0], sorted(key[1]), geo._index_signature(self.root))
+        name = hashlib.sha256(repr(stored_key).encode()).hexdigest()[:40]
         path = self.store / f"{name}.pickle"
         if path.exists():
             kept_key, track = pickle.loads(path.read_bytes())
-            if kept_key != (key[0], sorted(key[1])):
+            if kept_key != stored_key:
                 raise RuntimeError(f"fold track store: {path} holds another key")
             return track  # type: ignore[no-any-return]
         track = build()
         self.store.mkdir(parents=True, exist_ok=True)
         part = path.with_name(f"{path.name}.{os.getpid()}.part")
-        part.write_bytes(
-            pickle.dumps(((key[0], sorted(key[1])), track), protocol=pickle.HIGHEST_PROTOCOL)
-        )
+        part.write_bytes(pickle.dumps((stored_key, track), protocol=pickle.HIGHEST_PROTOCOL))
         os.replace(part, path)
         return track
 
@@ -120,13 +121,15 @@ class FoldTracks:
             return {}
         index = geo.clean_lap_index(self.root, cache_dir=self.cache_dir, without=held)
         out: dict[str, trk.TrackModel | None] = {}
+        sig = geo._index_signature(self.root)
         for layout in sorted(layouts):
             key = (layout, sessions_left(index, layout))
-            if key not in self._built:
-                self._built[key] = self._stored(
+            memo_key = (*key, sig)
+            if memo_key not in self._built:
+                self._built[memo_key] = self._stored(
                     key, lambda: fold_track(self.root, layout, index, held, self.ground)
                 )
-            out[layout] = self._built[key]
+            out[layout] = self._built[memo_key]
         return out
 
 
@@ -170,9 +173,10 @@ def fill_traces(
                     return {int(n): None for n in outlaps[layout][sid]}
                 return pitmod.every_outlap(root, sid, layout, g)
 
-            trk.stored(("laps", root_key, sid, layout, slope), laps_of)
+            sig = trk.session_signature(root, sid)
+            trk.stored(("laps", root_key, sid, layout, slope, sig), laps_of)
             if sid in outlaps[layout]:
-                trk.stored(("outlaps", root_key, sid, layout), outlaps_of)
+                trk.stored(("outlaps", root_key, sid, layout, sig), outlaps_of)
     return len(mine)
 
 

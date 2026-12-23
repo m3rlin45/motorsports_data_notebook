@@ -1360,6 +1360,7 @@ def check_car_fit(
                 }
             )
         if cars_dir is not None:
+            model.meta["dataset_signature"] = geo._index_signature(root)
             model.save(Path(cars_dir) / f"{car_name.replace(' ', '_')}.json")
         ladders.append(era_ladder(car_name, best, refs, work["days"], compounds))
         own_brake = tables.brake[tables.brake["car"] == car_name]
