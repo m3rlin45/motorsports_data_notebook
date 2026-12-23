@@ -28,6 +28,19 @@ if [ -e "$RUN_DIR/superseded" ]; then
   exit 0
 fi
 
+# Enter the staging vault's separate root with the discovered channel.
+staging_vault_root() {
+  if [ "$ENVIRONMENT" != staging ] || [ ! -s "$RUN_DIR/vault-channel" ]; then
+    echo "the staging vault needs its vault-channel step to pass first" >&2
+    return 1
+  fi
+  TF_VAR_notification_channel="$(cat "$RUN_DIR/vault-channel")"
+  export TF_VAR_notification_channel
+  # Always use the root's monitoring default, even with inherited settings.
+  unset TF_VAR_enable_monitoring
+  cd infra/envs/staging-vault
+}
+
 # Read OpenTofu's service or site list. Capture it before looping so a missing list fails the step.
 read_list() {
   if [ ! -s "$RUN_DIR/$1" ]; then

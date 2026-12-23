@@ -341,11 +341,14 @@ jobs:
 
       - name: Validate each environment, and test what its plan holds
         run: |
-          for environment in staging production; do
-            tofu -chdir="infra/envs/$environment" init -backend=false -input=false -lockfile=readonly
-            tofu -chdir="infra/envs/$environment" validate
-            tofu -chdir="infra/envs/$environment" test
+          for root in envs/staging envs/production envs/staging-vault envs/vault; do
+            tofu -chdir="infra/$root" init -backend=false -input=false -lockfile=readonly
+            tofu -chdir="infra/$root" validate
+            tofu -chdir="infra/$root" test
           done
+
+      - name: Exercise the vault workflows with local backup and rehearsal fixtures
+        run: python3 infra/modules/vault/tests/workflows.py
 
       # The runner's own ShellCheck is whatever its image has; a newer one warns of more. The
       # version is pinned here, by the release's checksum, and cloud-infra-check says when a desk's
