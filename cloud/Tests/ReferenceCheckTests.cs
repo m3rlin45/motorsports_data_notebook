@@ -78,6 +78,8 @@ public sealed class ReferenceCheckTests
                 "InfernoCloud.Data holds the name HostVariable",
                 "InfernoCloud.Data holds the name PortVariable",
                 "InfernoCloud.Server holds the literal \"INFERNO_PAGES\"",
+                "InfernoCloud.Server holds the literal \"http://127.0.0.1:18736\"",
+                "InfernoCloud.Server holds the name LocalStorage",
                 "InfernoCloud.Service holds the literal \"Inferno Racing (desk)\"",
                 "InfernoCloud.Service holds the literal \"http://localhost:8080\"",
                 "InfernoCloud.Service holds the literal \"http://localhost:8081\"",

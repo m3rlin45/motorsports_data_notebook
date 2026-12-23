@@ -6,7 +6,7 @@ namespace InfernoCloud.TestTool;
 public static class Browser
 {
     /// <param name="chrome">A Chrome to use, or null for the one Playwright installs.</param>
-    public static async Task UploadAsync(TestUser user, string name, byte[] content, string? chrome, Func<IPage, Task> prepare)
+    public static async Task UploadAsync(Site site, TestUser user, string name, byte[] content, string? chrome, Func<IPage, Task> prepare)
     {
         // As root, which is Cloud Build, Playwright installs the system's libraries too.
         string[] install = ["install", "--only-shell", "chromium", .. Environment.IsPrivilegedProcess ? (string[])["--with-deps"] : []];
@@ -25,16 +25,31 @@ public static class Browser
         var options = new { protocol = "ctap2", transport = "internal", hasResidentKey = true, hasUserVerification = true, isUserVerified = true };
         var added = await devTools.SendAsync("WebAuthn.addVirtualAuthenticator", new() { ["options"] = options });
         var (credentialId, userHandle, privateKey) = (user.CredentialId, user.UserHandle, user.PrivateKey);
-        var credential = new { credentialId, userHandle, privateKey, rpId = new Uri(Site.Staging.SignIn).Host, isResidentCredential = true, signCount = user.Count };
+        var credential = new { credentialId, userHandle, privateKey, rpId = new Uri(site.SignIn).Host, isResidentCredential = true, signCount = user.Count };
         await devTools.SendAsync("WebAuthn.addCredential", new() { ["authenticatorId"] = added!.Value.GetProperty("authenticatorId"), ["credential"] = credential });
         user.Count += 10;
 
-        await page.GotoAsync(Site.Staging.Web);
+        await page.GotoAsync(site.Web);
         await page.ClickAsync("#sign-in");
-        await page.WaitForURLAsync($"{Site.Staging.SignIn}/**");
+        await page.WaitForURLAsync($"{site.SignIn}/**");
         await page.ClickAsync("#sign-in");
         await page.Locator("#uploads").WaitForAsync();
         await page.SetInputFilesAsync("#upload-input", new FilePayload { Name = name, MimeType = "application/octet-stream", Buffer = content });
         await page.Locator("#upload-files [role=status]", new() { HasTextString = "Stored" }).WaitForAsync();
+    }
+
+    /// <summary>Answers the page's request to another origin with what the handler answers.</summary>
+    public static async Task ForwardAsync(IRoute route, HttpMessageHandler handler, string pageOrigin)
+    {
+        using var request = new HttpRequestMessage(new HttpMethod(route.Request.Method), route.Request.Url) { Content = new ByteArrayContent(route.Request.PostDataBuffer ?? []) };
+        foreach (var (name, value) in route.Request.Headers)
+        {
+            _ = request.Headers.TryAddWithoutValidation(name, value) || request.Content.Headers.TryAddWithoutValidation(name, value);
+        }
+
+        using var http = new HttpMessageInvoker(handler, disposeHandler: false);
+        using var answer = await http.SendAsync(request, CancellationToken.None);
+        var headers = answer.Headers.Append(new("Access-Control-Allow-Origin", [pageOrigin])).ToDictionary(each => each.Key, each => each.Value.First());
+        await route.FulfillAsync(new() { Status = (int)answer.StatusCode, Headers = headers, ContentType = "application/json", BodyBytes = await answer.Content.ReadAsByteArrayAsync() });
     }
 }

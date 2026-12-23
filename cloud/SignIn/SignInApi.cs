@@ -1323,7 +1323,7 @@ public static partial class SignInApi
             }
         );
         MapTeamDeletion(api, signIn, logger);
-        var uploadsEnabled = deployment == Deployment.Staging && app.Configuration[UploadStorage.Variable] is { Length: > 0 };
+        var uploadsEnabled = deployment.TakesUploads && app.Configuration[UploadStorage.Variable] is { Length: > 0 };
         MapViews(api, signIn, logger, uploadsEnabled);
         if (uploadsEnabled)
         {

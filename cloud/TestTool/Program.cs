@@ -14,22 +14,30 @@ public static class TestToolProgram
             AccessTokenAsync,
             arguments => OutputOfAsync("just", ["cloud-local-make-team", .. arguments]),
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "inferno"),
-            (user, name, content) => Browser.UploadAsync(user, name, content, null, _ => Task.CompletedTask),
+            (services, user, name, content) => Browser.UploadAsync(services.Site, user, name, content, null, page =>
+                services.Site == Site.Staging ? Task.CompletedTask : page.RouteAsync($"{Site.Storage}/**", route => Browser.ForwardAsync(route, services.Handler, services.Site.Web))),
             Console.Out
         );
 
     public static async Task<int> RunAsync(
         string[] args, HttpMessageHandler handler, Func<Task<string>> accessToken, Func<string[], Task> makeLocally,
-        string folder, Func<TestUser, string, byte[], Task> browse, TextWriter output)
+        string folder, Func<Services, TestUser, string, byte[], Task> browse, TextWriter output)
     {
-        if (Built(nameof(UploaderEnvironment.AppOrigin)) != Site.Staging.Web || Built(nameof(UploaderEnvironment.StorageBucket)) != "inferno-racing-staging-raw")
+        if (Built(nameof(UploaderEnvironment.AppOrigin)) != Site.Staging.Web || Built(nameof(UploaderEnvironment.StorageBucket)) != Site.Bucket)
         {
             throw new InvalidOperationException("The uploader's code is not the staging build.");
         }
 
         var (site, asked) = args is ["--local", .. var rest] ? (Site.Local, rest) : (Site.Staging, args);
         folder = site == Site.Local ? Path.Combine(folder, "local") : folder;
-        var services = new Services(site, handler, accessToken, makeLocally, folder);
+        var local = new LocalServers(handler);
+        if (site == Site.Local && await local.MissingAsync(storage: asked is ["acceptance"]) is { } missing)
+        {
+            output.WriteLine($"failed servers: {missing}");
+            return 1;
+        }
+
+        var services = new Services(site, site == Site.Local ? local : handler, accessToken, makeLocally, folder);
         return asked switch
         {
             ["new-team", var name] => await StepAsync(output, "new-team", async () =>
@@ -42,8 +50,8 @@ public static class TestToolProgram
                 var read = await services.PostAsync(site.Web, "/api/session/read", new { }, await services.SignInAsync(TestUser.Load(folder, address)));
                 return $"team {read.GetProperty("team").GetProperty("id").GetGuid()} as {read.GetProperty("role").GetString()}";
             }),
-            ["acceptance"] when site == Site.Staging => await new Acceptance(services, handler, browse, output).RunAsync(),
-            _ => await StepAsync(output, "usage", () => throw new Failure("[--local] new-team NAME | [--local] sign-in ADDRESS | acceptance")),
+            ["acceptance"] => await new Acceptance(services, browse, output).RunAsync(),
+            _ => await StepAsync(output, "usage", () => throw new Failure("[--local] new-team NAME | sign-in ADDRESS | acceptance")),
         }
             ? 0
             : 1;

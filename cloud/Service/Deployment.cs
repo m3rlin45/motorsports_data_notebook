@@ -56,6 +56,10 @@ public sealed record Deployment(
             "http://localhost:8082",
             null
         );
+
+    public bool TakesUploads => this == Staging || this == Local;
+#else
+    public bool TakesUploads => this == Staging;
 #endif
 
 #if DEBUG

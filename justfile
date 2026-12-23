@@ -302,7 +302,7 @@ cloud-run:
         export DATABASE_HOST=127.0.0.1 DATABASE_PORT="${INFERNO_TEST_POSTGRES_PORT:-54518}" \
             DATABASE_NAME=inferno_test DATABASE_USER=server@example.iam
     fi
-    INFERNO_ENVIRONMENT=local INFERNO_PAGES="$PWD/web" PORT=8080 \
+    INFERNO_ENVIRONMENT=local INFERNO_RAW_BUCKET=inferno-racing-staging-raw INFERNO_PAGES="$PWD/web" PORT=8080 \
         dotnet run --project Server/InfernoCloud.Server.csproj
 
 # Run the sign-in service at a desk (INFERNO_ENVIRONMENT=local, which exists in a Debug build only, as
@@ -322,10 +322,10 @@ cloud-run-signin:
         DATABASE_PORT="$(sed -n 's/.*Port=\([0-9]*\).*/\1/p' <<<"$INFERNO_TEST_POSTGRES")"
         export DATABASE_PORT
     fi
-    INFERNO_ENVIRONMENT=local INFERNO_PAGES="$PWD/signin_web" PORT=8081 \
+    INFERNO_ENVIRONMENT=local INFERNO_RAW_BUCKET=inferno-racing-staging-raw INFERNO_PAGES="$PWD/signin_web" PORT=8081 \
         dotnet run --project SignIn/InfernoCloud.SignIn.csproj
 
-# The test tool (infra/README.md): [--local] new-team NAME, [--local] sign-in ADDRESS, or acceptance, on staging.
+# The test tool (infra/README.md), on staging or with --local first at a desk: new-team NAME, sign-in ADDRESS, acceptance.
 [positional-arguments]
 cloud-test-tool *ARGS:
     @dotnet run --project cloud/TestTool -- "$@"

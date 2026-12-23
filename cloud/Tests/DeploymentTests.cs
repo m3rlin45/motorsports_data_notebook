@@ -100,6 +100,14 @@ public sealed class DeploymentTests
             Deployment.From(Told("local"))
         );
 
+    [Fact]
+    public void OnlyADesksUploadsGoToTheLocalStorage()
+    {
+        Assert.Equal((true, true, false), (Deployment.Local.TakesUploads, Deployment.Staging.TakesUploads, Deployment.Production.TakesUploads));
+        Assert.IsType<LocalStorage>(WebServer.StorageHandler(Deployment.Local));
+        Assert.IsType<SocketsHttpHandler>(WebServer.StorageHandler(Deployment.Staging));
+    }
+
     private const string Known = "(staging, production, local)";
 #else
     [Fact]

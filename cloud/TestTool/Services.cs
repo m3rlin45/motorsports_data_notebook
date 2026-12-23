@@ -17,6 +17,9 @@ public sealed record Session(string Pass, string Cookie, string Mark);
 /// <summary>Where the services are.</summary>
 public sealed record Site(string Web, string SignIn)
 {
+    public const string Storage = "https://storage.googleapis.com";
+    public const string Bucket = "inferno-racing-staging-raw";
+
     public static Site Staging { get; } = new("https://staging.inferno.racing", "https://auth.staging.inferno.racing");
 
     public static Site Local { get; } = new("http://localhost:8080", "http://localhost:8081");
@@ -26,6 +29,10 @@ public sealed record Site(string Web, string SignIn)
 public sealed class Services(Site site, HttpMessageHandler handler, Func<Task<string>> accessToken, Func<string[], Task> makeLocally, string folder)
 {
     private readonly HttpClient http = new(handler);
+
+    public Site Site => site;
+
+    public HttpMessageHandler Handler => handler;
 
     public async Task<TestUser> NewTeamAsync(string name)
     {
