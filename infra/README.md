@@ -980,9 +980,11 @@ gcloud scheduler jobs resume jobs-hourly --location=asia-northeast1
 
 ## Checks without Google Cloud
 
-`just cloud-test` runs CI's shards side by side, each on a PostgreSQL of its own that uses no port.
-The other recipes' PostgreSQL listens on `127.0.0.1:54518` by default. For parallel worktrees,
-choose an unused port, for example `INFERNO_TEST_POSTGRES_PORT=54519 just cloud-snapshot`.
+`just cloud-test` runs CI's shards side by side, each on a PostgreSQL of its own that uses no port,
+and `just cloud-snapshot` starts one the same way. `just cloud-run-signin`'s PostgreSQL listens on
+`127.0.0.1:24518` by default. If that port is taken, for example by another
+worktree, set `INFERNO_TEST_POSTGRES_PORT` to an unused one below 32768, the same for
+`cloud-run-signin`, `cloud-run` and `cloud-local-make-team`.
 
 ```bash
 just cloud-test          # The services' tests
