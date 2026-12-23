@@ -41,9 +41,11 @@ internal sealed class WebSite : IAsyncDisposable
         Client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
     }
 
-    public static ISignInService Calling(SignInSite site) => new SignInClient(site.Handler(), Deployment.Staging, SignInClient.Timeout);
+    public static ISignInService Calling(SignInSite site, Deployment? here = null) => new SignInClient(site.Handler(), here ?? Deployment.Staging, SignInClient.Timeout);
 
     public HttpClient Client { get; }
+
+    public HttpMessageHandler Handler() => factory.Server.CreateHandler();
 
     public EveryLogLine Log { get; } = new();
 

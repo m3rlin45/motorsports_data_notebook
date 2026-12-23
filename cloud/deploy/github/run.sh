@@ -22,7 +22,7 @@ readonly TOPIC="deploy-requests"
 # (cloud/deploy/<environment>.yaml) and ten minutes more, so that a run is never given up on while
 # Cloud Build still lets it run. cloud/deploy/tests/deploy_test.sh holds the two together.
 case "$ENVIRONMENT" in
-  staging) readonly PIPELINE_WAIT=2400 ;;
+  staging) readonly PIPELINE_WAIT=3000 ;;
   production) readonly PIPELINE_WAIT=4200 ;;
   *)
     echo "run.sh: no environment '${ENVIRONMENT}'" >&2
