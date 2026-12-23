@@ -18,6 +18,7 @@ from . import frame as frm
 from . import geometry as geo
 from . import track as trk
 from .gates import GateItem, GateReport, md_table
+from .tyres_frame import under_fixes
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +105,7 @@ class Signals:
     #: The accelerometer's longitudinal, as ``lat_acc``; None: not read.
     long_acc: np.ndarray | None = None
     lat_tyre: np.ndarray | None = None
+    grade: np.ndarray | None = None  # the circuit's at each fix, NaN off it
 
     @property
     def lat_tyre_g(self) -> np.ndarray:
@@ -191,6 +193,8 @@ def session_signals(
         frame_lat_zero_g=record.lat_zero_g if record.fitted else np.nan,
         frame_long_zero_g=record.long_zero_g if record.fitted else np.nan,
     )
+    bank, grade, on = under_fixes(geom)
+    grade[~on & on.any()] = np.nan
     return Signals(
         geom=geom,
         lat_g=lat_g,
@@ -203,21 +207,16 @@ def session_signals(
         lat_acc=lat_acc,
         info=info,
         long_acc=long_acc,
+        lat_tyre=circ.tire_lateral_g(lat_g, bank),
+        grade=grade,
     )
-
-
-def in_tyres_frame(sig: Signals, track: trk.TrackModel, s: np.ndarray) -> np.ndarray:
-    at = np.zeros(len(s))
-    ok = np.isfinite(s)
-    at[ok] = np.interp(s[ok], track.s_m, track.surface[3], period=track.length_m)
-    return circ.tire_lateral_g(sig.lat_g, at)
 
 
 def track_position(
     sig: Signals, track: trk.TrackModel, laps: pd.DataFrame
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """``(s, grade, lap_num)`` per fix: distance along ``track`` (m, within
-    ``[0, length)``) and the track's grade there, for the fixes inside the
+    ``[0, length)``) and the circuit's grade there, for the fixes inside the
     laps of ``laps`` (``lap_num, t_start_s, t_end_s``); NaN and −1 elsewhere."""
     geom = sig.geom
     n = len(geom)
@@ -236,10 +235,8 @@ def track_position(
         along, _ = trk.project_onto(xr, yr, x, y, guess, closed=True)
         s[i0:i1] = np.mod(along, length)
         lap_of[i0:i1] = int(lap_num)
-    grade = np.full(n, np.nan)
-    ok = np.isfinite(s)
-    grade[ok] = np.interp(s[ok], track.s_m, track.grade, period=length)
-    return s, grade, lap_of
+    grade = np.zeros(n) if sig.grade is None else sig.grade
+    return s, np.where(np.isfinite(s), grade, np.nan), lap_of
 
 
 def _f32(a: np.ndarray) -> np.ndarray:
@@ -583,11 +580,7 @@ def tables_on(
     :func:`session_signals`, of the session's own files alone): its laps
     placed on ``track``, the grade read there and the samples taken.
     ``sig`` is left as it is."""
-    from copy import copy
-
-    sig = copy(sig)
     s, grade, lap_of = track_position(sig, track, laps)
-    sig.lat_tyre = in_tyres_frame(sig, track, s)
     basis = dict(zip(laps["lap_num"].astype(int), laps["basis"]))
     out = {
         "throttle": throttle_samples(sig, s, grade, lap_of),
@@ -706,6 +699,8 @@ def _tables_signature(root: Path, tracks_dir: Path | None, layouts: list[str]) -
         if f is not None and f.exists():
             st = f.stat()
             h.update(f"{f.name}:{st.st_mtime_ns}:{st.st_size};".encode())
+        circuit = circ.load_circuit(key)
+        h.update(circuit.fingerprint.encode() if circuit is not None else b"no survey")
     return h.hexdigest()
 
 
@@ -1128,7 +1123,6 @@ __all__ = [
     "coast_samples",
     "held_after",
     "held_for",
-    "in_tyres_frame",
     "lateral_level",
     "load_track",
     "runs",

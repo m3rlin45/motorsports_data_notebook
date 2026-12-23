@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
+import pytest
 
 from motorsports_data_notebook.tire_model.lapsim import geometry as geo
 from motorsports_data_notebook.tire_etl.archive import telemetry_root
@@ -22,6 +23,15 @@ LENGTH_M = 2 * STRAIGHT_M + 2 * math.pi * RADIUS_M
 LAYOUT_ID = "tsukuba_2000"
 DT_S = 0.04
 START_S_M = -150.0  # the recording starts this far before the gate
+
+
+@pytest.fixture
+def no_survey(monkeypatch):
+    """The synthetic sessions' layout without its survey: a flat road under every lap."""
+    from motorsports_data_notebook.tire_model.lapsim import circuit, track
+
+    for module in (circuit, track):
+        monkeypatch.setattr(module, "load_circuit", lambda layout_id, folder=None: None)
 
 
 def stadium(s: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:

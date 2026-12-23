@@ -60,11 +60,15 @@ Under the owner's #448 ruling (2026-12-15), exclude the held-out
 sessions and only those sessions from every fitted input.
 
 - Refit K, τ, κ, shares, compound multipliers and
-  typical use. Retain driver inputs, powertrain and air.
-- Rebuild affected layouts using remaining build verdicts, lines,
-  curvature, grade, out-lap joins and GSI bank. Lay both training and
-  held-out sessions on these tracks. Where no track can be built, use
-  ground-frame heat without a simulated entry.
+  typical use. Retain driver inputs, powertrain, air and the surveyed
+  circuits.
+- The survey is a fixed input by the owner's decision (#789). A fold gives
+  the same circuit whichever sessions it holds out. Logged laps are in
+  it: the edges at Tsukuba, Sodegaura, Suzuka and Motegi were searched for
+  along a line from logged laps, and Suzuka also uses logged elevations.
+- Rebuild affected driven lines using remaining build verdicts, lines,
+  curvature and out-lap joins. Where no line can be built, there is no
+  simulated entry.
 - Rebuild sample tables, car limits, braking use and setup from sessions
   left. A day with no remaining session has no observed setup.
 - Estimate the gas-loss threshold on training tires. Score with human
@@ -234,7 +238,8 @@ the cost per raw car of pooling.
 | the shipping rules | `tire_model/lapsim/served.py` |
 | an entry, placing it in a fold's model, the recommended cold pressure | `tire_model/lapsim/pressure.py` |
 | the folds, every report above | `tire_model/lapsim/pressure_gate.py` |
-| a fold's own tracks, and laying a session on them | `tire_model/lapsim/fold_tracks.py`, `session_lay.py` |
+| a fold's own driven lines | `tire_model/lapsim/fold_tracks.py` |
+| the surveyed circuit, and a session's fixes on it | `tire_model/lapsim/circuit.py`, `tyres_frame.py` |
 | the cleaning threshold of the sessions left | `tire_model/cleaning.py` (`holding_out`) |
 | a pace table as the laps the heat chain reads | `tire_model/lapsim/export.py`, `pace.py` |
 | the fed use (the lap an entry stands for) | `tire_model/lapsim/car_gate.py` (`fed_use`) |

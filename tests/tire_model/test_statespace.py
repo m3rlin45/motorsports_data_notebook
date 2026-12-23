@@ -424,9 +424,9 @@ class TestReusingSessions:
         bins = [k for k in memo if k[0] == "bins"]
         frames = {k[3] for k in bins}
         assert frames == {heat_frame.SENSOR}
-        x_laps = {k[6] for k in bins if k[2] == "s_x"}
+        x_laps = {k[5] for k in bins if k[2] == "s_x"}
         assert x_laps == {tuple(range(6)), tuple(range(5))}
-        assert len({k[7] for k in bins}) == 2  # the fit's heat input and the speed terms'
+        assert len({k[6] for k in bins}) == 2  # the fit's heat input and the speed terms'
 
     def test_a_warm_memo_carries_nothing_of_a_held_out_session(self, tmp_path: Path) -> None:
         import pickle
@@ -455,25 +455,11 @@ class TestReusingSessions:
         fresh = pickle.loads((tmp_path / "fresh.pkl").read_bytes())
         _same(fresh, warm)
 
-    def test_a_session_laid_on_another_track_is_another_entry(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_a_tracks_identity_is_of_all_it_holds(self) -> None:
         from motorsports_data_notebook.tire_model.lapsim import tyres_frame
 
         from tests.tire_model.lapsim.test_car_gate import _oval_track
 
-        laps = _three_sessions(tmp_path)
-        current = ["track-a"]
-        monkeypatch.setattr(ss, "_placed", lambda root, sid: (current[0], None))
-        monkeypatch.setattr(ss, "session_fingerprint", lambda *a: "test")
-        with ss.reusing_sessions() as memo:
-            ss.stint_speed_terms(tmp_path, laps)
-            n = len(memo)
-            ss.stint_speed_terms(tmp_path, laps)
-            assert len(memo) == n
-            current[0] = "track-b"
-            ss.stint_speed_terms(tmp_path, laps)
-            assert {k[4] for k in memo if k[0] == "bins"} == {"track-a", "track-b"}
         assert tyres_frame.track_identity(None) == "none"
         track = _oval_track()
         same = _oval_track()
@@ -486,7 +472,7 @@ class TestReusingSessions:
         same.grade = same.grade + 1e-9
         assert tyres_frame.track_identity(same) == before
 
-    def test_of_session_is_kept_per_track_in_a_block_only(
+    def test_of_session_is_kept_in_a_block_only(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         made: list[int] = []
@@ -495,8 +481,6 @@ class TestReusingSessions:
             made.append(1)
             return {"n": len(made)}
 
-        current = ["track-a"]
-        monkeypatch.setattr(ss, "_placed", lambda root, sid: (current[0], None))
         monkeypatch.setattr(ss, "session_fingerprint", lambda *a: "test")
         assert ss.of_session(tmp_path, "s", ("x",), make) == {"n": 1}
         assert ss.of_session(tmp_path, "s", ("x",), make) == {"n": 2}  # nothing kept
@@ -504,53 +488,6 @@ class TestReusingSessions:
             assert ss.of_session(tmp_path, "s", ("x",), make) == {"n": 3}
             assert ss.of_session(tmp_path, "s", ("x",), make) == {"n": 3}
             assert ss.of_session(tmp_path, "s", ("y",), make) == {"n": 4}
-            current[0] = "track-b"  # laid on another track: made again
-            assert ss.of_session(tmp_path, "s", ("x",), make) == {"n": 5}
-
-    def test_a_series_is_laid_on_the_track_its_key_names(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        import pyarrow as pa
-
-        kin = pa.table(
-            {
-                "t_session_s": [0.0, 1.0],
-                "lap_num": [1, 1],
-                "speed_ms": [20.0, 21.0],
-                "lat_g": [0.5, 0.6],
-                "long_g": [0.0, 0.1],
-            }
-        )
-        tracks = {"a": object(), "b": object()}
-        current = ["a"]
-        laid: list[object] = []
-
-        def lay(inputs, track):  # type: ignore[no-untyped-def]
-            laid.append(track)
-            scale = 1.0 if track is tracks["a"] else 2.0
-            return kin.set_column(3, "lat_g", pa.array([0.5 * scale, 0.6 * scale]))
-
-        monkeypatch.setattr(
-            heat_frame, "heat_inputs", lambda r, s, f=None: heat_frame.HeatInputs(s, f, kin)
-        )
-        monkeypatch.setattr(heat_frame, "lay_heat", lay)
-        monkeypatch.setattr(heat_frame, "heat_track", lambda r, s, f=None: tracks[current[0]])
-        monkeypatch.setattr(
-            "motorsports_data_notebook.tire_model.lapsim.tyres_frame.track_identity",
-            lambda t: "none" if t is None else ("id-a" if t is tracks["a"] else "id-b"),
-        )
-        monkeypatch.setattr(ss, "corrected_group", lambda *a, **k: None)
-        monkeypatch.setattr(ss, "session_fingerprint", lambda *a: "test")
-        monkeypatch.setattr(ss, "_SERIES", OrderedDict())
-        with heat_frame.using(heat_frame.TYRES):
-            a = ss._session_timeseries(str(tmp_path), "s")
-            current[0] = "b"
-            b = ss._session_timeseries(str(tmp_path), "s")
-            current[0] = "a"
-            a2 = ss._session_timeseries(str(tmp_path), "s")
-        assert laid == [tracks["a"], tracks["b"]]  # a again: kept under its own key
-        assert a is a2 and list(a.kin["lat_g"]) == [0.5, 0.6]
-        assert list(b.kin["lat_g"]) == [1.0, 1.2]
 
     def test_no_kinematics_without_a_sessions_table_is_none_in_a_block(
         self, tmp_path: Path
@@ -588,20 +525,6 @@ def test_stored_inputs_are_the_ones_read(tmp_path: Path, monkeypatch: pytest.Mon
     _same(plain, first)
     _same(plain, again)
     assert ss._STORE["dir"] is None
-
-
-def test_a_folds_own_tracks_are_forgotten_after_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    laps = _three_sessions(tmp_path)
-    current = ["committed"]
-    monkeypatch.setattr(ss, "_placed", lambda root, sid: (current[0], None))
-    with ss.reusing_sessions() as memo:
-        ss.stint_speed_terms(tmp_path, laps)
-        current[0] = "fold-own"
-        ss.stint_speed_terms(tmp_path, laps)
-        ss.forget_laid_on(memo, {"fold-own"})
-        assert {k[4] for k in memo if len(k) > 4} == {"committed"}
 
 
 def _solver_stints(seed: int = 0) -> list[ss.StintSeries]:

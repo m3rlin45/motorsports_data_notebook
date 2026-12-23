@@ -491,7 +491,7 @@ JGD2011 plane rectangular VI (EPSG:6674). The start is the approximate B2
 timing gate. The [operator's 5,807 m lap](https://www.suzukacircuit.jp/eng/course_s/)
 and the 5,755 m median dry driving line follow different paths. The latter
 comes from 164 laps over 11 days and guides the search for the edges.
-The survey leaves the simulator's driving line and tyre model unchanged.
+The survey leaves the simulator's driven line unchanged.
 
 **Photo date and edge checks.** The [GSI image index](https://maps.gsi.go.jp/xyz/seamlessphoto_spec/11/1800/812.geojson)
 dates the local government photography to October–December 2023. At zoom 18

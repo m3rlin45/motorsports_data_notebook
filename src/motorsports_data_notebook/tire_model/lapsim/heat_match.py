@@ -724,7 +724,7 @@ def transfer_item(
         + "; ".join(f"**{a}** {ARM_NAMES[a]}" for a in ARMS)
         + ". The track from other cars is gate B3's saved track of the layout built without "
         "the car's class, its curvature laid on the own track's nodes (the bank and the grade "
-        "stay the own track's). Everything here is in the tyres' frame (simulated heat over "
+        "are the surveyed circuit's). Everything here is in the tyres' frame (simulated heat over "
         "the logged lap's own heat there, no factor).\n\n**Each arm against real laps.** A "
         "cell is a car at a layout at a level of pace on one tyre, passing when the arm's lap "
         "is no further from the logged lap than a logged lap of another day and like lap time "

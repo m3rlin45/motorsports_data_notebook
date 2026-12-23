@@ -18,6 +18,7 @@ from . import limits as lim
 from . import samples as smp
 from . import solver as sv
 from . import track as trk
+from .circuit import tire_lateral_g
 from .gates import GateItem, GateReport, md_table
 
 logger = logging.getLogger(__name__)
@@ -778,6 +779,9 @@ def signals_from_sim(
         lat_acc=nan.copy(),
         info=info,
     )
+    if profile.bank is not None:
+        bank = np.interp(s, np.arange(n) * profile.ds_m, profile.bank, period=length)
+        sig.lat_tyre = tire_lateral_g(lat_g, bank)
     if car.geared:  # the channels a logged car with an ECU would have
         gear, rpm = car.gear_and_rpm(speed)
         sig.gear = np.asarray(car.gear_numbers, float)[gear]
@@ -798,7 +802,6 @@ def simulated_tables(
         for k, u in enumerate(RECOVERY_U):
             sim = sv.simulate_lap(profile, car, u)
             sig, s, grade, lap_of = signals_from_sim(sim, profile, car)
-            sig.lat_tyre = smp.in_tyres_frame(sig, track, s)
             got = {
                 "throttle": smp.throttle_samples(sig, s, grade, lap_of),
                 "coast": smp.coast_samples(sig, s, grade, lap_of),
@@ -943,7 +946,7 @@ def plant_limit(
                 kappa[span] = profile.kappa[span] / w[k]
             sim = sv.simulate_lap(replace(profile, kappa=kappa), car, 1.0)
             sig, s, _, lap_of = signals_from_sim(sim, profile, car)
-            tyre = smp.in_tyres_frame(sig, track, s)
+            tyre = sig.lat_tyre_g
             for name in ("clean", "noisy"):
                 with_noise = name == "noisy"
                 sd = noise_g if with_noise else 0.0
@@ -1360,7 +1363,7 @@ def check_car_fit(
                 }
             )
         if cars_dir is not None:
-            model.meta["dataset_signature"] = geo._index_signature(root)
+            model.meta["dataset_signature"] = cm.inputs_signature(root)
             model.save(Path(cars_dir) / f"{car_name.replace(' ', '_')}.json")
         ladders.append(era_ladder(car_name, best, refs, work["days"], compounds))
         own_brake = tables.brake[tables.brake["car"] == car_name]

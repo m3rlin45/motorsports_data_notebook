@@ -12,6 +12,7 @@ from collections import OrderedDict
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from functools import cached_property
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Sequence
@@ -24,7 +25,7 @@ from ...tire_etl.kinematics import G_MS2
 from ...tire_etl.kinematics import IMU_SOURCES as IMU_SOURCES
 from . import _kernel
 from . import geometry as geo
-from .circuit import Circuit, to_circuit
+from .circuit import Circuit, along, load_circuit, to_circuit, to_line
 
 logger = logging.getLogger(__name__)
 
@@ -584,13 +585,18 @@ class TrackModel:
         ahead = (np.roll(a, -1) - np.roll(a, 1) for a in (self.x_m, self.y_m))
         return to_circuit(circuit, lat, lon, np.arctan2(*ahead))[:2]
 
-    @property
+    @cached_property
     def surface(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        """Curvature, grade, vertical curvature and bank at the nodes, zeros where there is none."""
-        arrays = (self.kappa_heat, self.grade, self.kappa_v, self.bank)
-        curvature, grade, vertical, bank = (
-            np.nan_to_num(np.asarray(a, float)) if len(a) == self.n else np.zeros(self.n)
-            for a in arrays
+        """Curvature, and the surveyed circuit's grade, vertical curvature and bank under the line,
+        at the nodes; zeros where there is no survey."""
+        curvature, circuit = np.nan_to_num(self.kappa_heat), load_circuit(self.layout_key)
+        if circuit is None:
+            return curvature, np.zeros(self.n), np.zeros(self.n), np.zeros(self.n)
+        s, d = self.place(circuit)
+        here = along(circuit, to_line(circuit, s, d))
+        grade, vertical, bank = (
+            np.interp(s, circuit.s, np.asarray(a), period=circuit.length)
+            for a in (here.grade, here.vertical_curvature, here.bank)
         )
         return curvature, grade, vertical, bank
 

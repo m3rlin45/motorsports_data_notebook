@@ -474,7 +474,8 @@ class TestFolds:
 
     def test_the_layout_folds_carry_the_flat_road_and_the_heat(self, monkeypatch):
         tables, rows, tracks = _sim_dataset(monkeypatch)
-        tracks["a"].bank = 0.06 * np.sign(tracks["a"].kappa_heat)
+        left = 0.06 * np.sign(tracks["a"].kappa_heat)
+        tracks["a"].surface = (*tracks["a"].surface[:3], left)
         folds, laps, yard = ch.run_folds(tables, rows, tracks, "sim", None, shares={"sim": SHARE})
         lay = laps[laps["kind"] == "layout"].set_index("layout_id")
         assert {"S1_flat", "S3_flat", "top_flat", "u_flat"} <= set(lay.columns)
