@@ -12,7 +12,7 @@ internal sealed class SupportSamples : SampleFile
         return
         [
             Reads(SignInSql.SupportPeople, None.Value, new SupportPersonRow(world.SupportPerson, "Support of the list")),
-            Reads(SignInSql.SupportPerson, new SupportPersonId(world.SupportPerson), listed),
+            Reads(SignInSql.SupportPerson, new SupportPersonId(world.SupportPerson), new ListedSupportPerson(listed.UserId, listed.Name, false)),
             Reads(SignInSql.HoldSupportPerson, new SupportPersonOf(world.SupportPerson, world.SupportAccount), listed),
             Reads(
                 SignInSql.MembershipOfAccountInTeam,

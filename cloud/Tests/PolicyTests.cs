@@ -18,14 +18,15 @@ public sealed class PolicyTests(TestCluster cluster)
     private const string PoliciesChanged = "The policy script has changed since the last run: the migrate step applies it.";
     private const string PutBack = "The grants and policies were not as the last run left them, and the policy script has not changed: ";
     private const string DisableTeamRowSecurity = "alter table team.person disable row level security";
-    private const string CurrentVersionReached = "The database is at version 17.";
-    private const string CurrentVersionUnchanged = "The database is at version 17, as the files are.";
+    private const string CurrentVersionReached = "The database is at version 18.";
+    private const string CurrentVersionUnchanged = "The database is at version 18, as the files are.";
     private const string ApplyingSessionViews = "Applying 0013_session_views.";
     private const string ApplyingOperatorIap = "Applying 0014_operator_iap.";
     private const string ApplyingRawUploads = "Applying 0015_raw_uploads.";
     private const string ApplyingDevices = "Applying 0016_device_uploads.";
 
     private const string ApplyingFileLifecycle = "Applying 0017_raw_file_lifecycle.";
+    private const string ApplyingTestTeam = "Applying 0018_test_team.";
 
     private static readonly string[] UploadTables = ["device", "device_upload", "raw_file", "raw_purge"];
     private static readonly string[] RawPoliciesTaken =
@@ -785,11 +786,12 @@ public sealed class PolicyTests(TestCluster cluster)
         ["team.person"] = ["support_person_id"],
         ["team.team"] = ["raw_upload_lock"],
         ["team.raw_file"] = ["device_id", "deleted_at"],
+        ["account.user_account"] = ["is_test"],
         ["account.credential"] = ["label"],
         ["account.webauthn_ceremony"] = ["user_id"],
         ["account.auth_code"] = ["view_hash"],
         ["account.sign_in"] = ["view_hash", "view_binding_hash"],
-        ["operator.team"] = ["deleted_at", "purge_after", "deleted_by"],
+        ["operator.team"] = ["deleted_at", "purge_after", "deleted_by", "is_test"],
     };
 
     private async Task<string> RightsOn(NpgsqlDataSource look, string[] tables) =>
@@ -1112,6 +1114,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingRawUploads,
                 ApplyingDevices,
                 ApplyingFileLifecycle,
+                ApplyingTestTeam,
                 .. RawPoliciesTaken,
                 "team.invitation has the policy system_read, as written: create policy system_read on team.invitation for select to system_role "
                     + "using (accepted_at is null and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours')",
@@ -1148,8 +1151,8 @@ public sealed class PolicyTests(TestCluster cluster)
                     $"no statistics are gathered on a column of a team table: alter table team.{column.Item1} alter column {column.Item2} set statistics 0"
                 ),
                 .. RawStatsTaken,
-                $"team.raw_purge has the trigger raw_forget, as written: {Trigger.All.Single(trigger => trigger.Name == "raw_forget").Create}",
-                "The policy script made 198 change(s).",
+                .. LaterTriggersGiven,
+                "The policy script made 202 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -1196,14 +1199,15 @@ public sealed class PolicyTests(TestCluster cluster)
         var six = MigrationFile.Shipped().Where(file => file.Version <= 6).ToList();
         Assert.Equal("The database is at version 6.", (await Migrate(six))[^1]);
 
-        // This release's statements use passkey names (0009) and view digests (0013), and its
-        // registry trigger reads a team's mark (0010). Provide those columns while seeding the
+        // This release's statements use passkey names (0009), view digests (0013) and test flags
+        // (0018), and its registry trigger reads a team's mark (0010). Provide those columns while seeding the
         // rows, then remove them so the deployment starts with the schema from 0006.
         await using (var hand = cluster.AsSuperuser())
         {
             await hand.RunAsync("alter table account.credential add column label text", Cancel);
             await hand.RunAsync("alter table operator.team add column deleted_at timestamptz, add column purge_after timestamptz, add column deleted_by uuid", Cancel);
             await hand.RunAsync(MigrationFile.Shipped().Single(file => file.Name == "session_views").Text, Cancel);
+            await hand.RunAsync(MigrationFile.Shipped().Single(file => file.Name == "test_team").Text, Cancel);
         }
 
         var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
@@ -1213,7 +1217,8 @@ public sealed class PolicyTests(TestCluster cluster)
         await look.RunAsync(
             $"""
             alter table account.credential drop column label;
-            alter table operator.team drop column deleted_at, drop column purge_after, drop column deleted_by;
+            alter table operator.team drop column deleted_at, drop column purge_after, drop column deleted_by, drop column is_test;
+            alter table account.user_account drop column is_test;
             {SessionViewsTakenAway}
             grant update (birth_date, country) on account.user_account to signin_role;
             update team.membership set role = 'admin' where id = @admin;
@@ -1324,6 +1329,7 @@ public sealed class PolicyTests(TestCluster cluster)
         ApplyingRawUploads,
         ApplyingDevices,
         ApplyingFileLifecycle,
+        ApplyingTestTeam,
         .. RawPoliciesTaken,
         RawPurgeReadTaken,
         .. RawTeamGrantsTaken,
@@ -1342,8 +1348,8 @@ public sealed class PolicyTests(TestCluster cluster)
         .. DeviceStatsTaken,
         "no statistics are gathered on a column of a team table: alter table team.person alter column support_person_id set statistics 0",
         .. RawStatsTaken,
-                $"team.raw_purge has the trigger raw_forget, as written: {Trigger.All.Single(trigger => trigger.Name == "raw_forget").Create}",
-        "The policy script made 175 change(s).",
+        .. LaterTriggersGiven,
+        "The policy script made 177 change(s).",
         "The catalog test passed.",
         CurrentVersionReached,
     ];
@@ -1985,6 +1991,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingRawUploads,
                 ApplyingDevices,
                 ApplyingFileLifecycle,
+                ApplyingTestTeam,
                 .. RawPoliciesTaken,
                 RawPurgeReadTaken,
                 .. RawTeamGrantsTaken,
@@ -1997,8 +2004,8 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. OperatorAccountsTaken[2..].Where(line => line != MasterReadsSupportList),
                 .. DeviceStatsTaken,
                 .. RawStatsTaken,
-                $"team.raw_purge has the trigger raw_forget, as written: {Trigger.All.Single(trigger => trigger.Name == "raw_forget").Create}",
-                "The policy script made 175 change(s).",
+                .. LaterTriggersGiven,
+                "The policy script made 179 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -2065,15 +2072,18 @@ public sealed class PolicyTests(TestCluster cluster)
         + "alter table account.sign_in drop column view_hash, drop column view_binding_hash;";
 
     /// <summary>
-    /// What 0010 and this release's policy script add, taken away by hand: the columns of a team's
-    /// mark, the trigger that holds its moves with its function, and the sign-in service's update
+    /// What 0010, 0018 and this release's policy script add, taken away by hand: the columns of a team's
+    /// mark, the test flags with their triggers, the trigger that holds its moves with its function, and the sign-in service's update
     /// of a team's status. An instance of the release before holds none of them.
     /// </summary>
     private static string TeamMarksTakenAway => $"""
         {ReleaseBeforesGuard()}
         drop function {Roles.OperatorSchema}.team_status_moves() cascade;
         drop function {Roles.OperatorSchema}.team_mark_audit() cascade;
-        alter table operator.team drop column deleted_at, drop column purge_after, drop column deleted_by;
+        drop function team.membership_test_match() cascade;
+        drop function account.user_account_test_kept() cascade;
+        alter table operator.team drop column deleted_at, drop column purge_after, drop column deleted_by, drop column is_test;
+        alter table account.user_account drop column is_test;
         revoke update (status) on operator.team from {Roles.SignIn};
         """;
 
@@ -2106,9 +2116,14 @@ public sealed class PolicyTests(TestCluster cluster)
 
     private static string[] MarkFunctionsWritten =>
         [
-            .. new[] { "team_status_moves", "team_mark_audit" }.Select(name =>
-                $"the function operator.{name} is as written: {Function.All.Single(function => function.Name == name).Create}"
-            ),
+            .. Function.All.Where(function => function.Name is "team_status_moves" or "team_mark_audit" or "membership_test_match" or "user_account_test_kept")
+                .Select(function => $"the function {function.Schema}.{function.Name} is as written: {function.Create}"),
+        ];
+
+    private static string[] LaterTriggersGiven =>
+        [
+            .. Trigger.All.Where(trigger => trigger.Name is "raw_forget" or "membership_test_match" or "user_account_test_kept")
+                .Select(trigger => $"{trigger.Schema}.{trigger.Table} has the trigger {trigger.Name}, as written: {trigger.Create}"),
         ];
 
     private static string[] MarkColumnsGiven =>
@@ -2178,6 +2193,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingRawUploads,
                 ApplyingDevices,
                 ApplyingFileLifecycle,
+                ApplyingTestTeam,
                 .. RawPoliciesTaken,
                 RawPurgeReadTaken,
                 .. RawTeamGrantsTaken,
@@ -2189,8 +2205,8 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. OperatorAccountsTaken[2..].Where(line => line != MasterReadsSupportList),
                 .. DeviceStatsTaken,
                 .. RawStatsTaken,
-                $"team.raw_purge has the trigger raw_forget, as written: {Trigger.All.Single(trigger => trigger.Name == "raw_forget").Create}",
-                "The policy script made 174 change(s).",
+                .. LaterTriggersGiven,
+                "The policy script made 178 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -2514,7 +2530,7 @@ public sealed class PolicyTests(TestCluster cluster)
             [
                 new(MastersPendingInvitationOfAddress, ("Email", World.OwnerAddress("delta"))),
                 new(SignInSql.AccountOfAddress.Text, ("Email", World.OwnerAddress("delta"))),
-                new(SignInSql.MakeRegistryRow.Text, ("team", delta), ("Name", "delta")),
+                new("insert into operator.team (id, name) values (@team, @Name)", ("team", delta), ("Name", "delta")),
                 new(SignInSql.MakeAnchor.Text, ("team", delta)),
             ],
             "pick-team" =>
@@ -2728,7 +2744,7 @@ public sealed class PolicyTests(TestCluster cluster)
     {
         ["account.auth_code"] = ["view_hash"],
         ["account.sign_in"] = ["view_hash", "view_binding_hash"],
-        ["account.user_account"] = ["birth_date", "country"],
+        ["account.user_account"] = ["birth_date", "country", "is_test"],
         ["team.invitation"] = ["invited_by", "revoked_at", "scoped", "guardian_consent_at"],
         ["team.membership"] = ["guardian_consent_at", "guardian_consent_by"],
         ["team.person"] = ["support_person_id"],
@@ -2736,7 +2752,7 @@ public sealed class PolicyTests(TestCluster cluster)
         ["team.raw_file"] = ["device_id", "deleted_at"],
         ["account.credential"] = ["label"],
         ["account.webauthn_ceremony"] = ["user_id"],
-        ["operator.team"] = ["deleted_at", "purge_after", "deleted_by"],
+        ["operator.team"] = ["deleted_at", "purge_after", "deleted_by", "is_test"],
     };
 
     private async Task<string> RowsOf(NpgsqlDataSource source, string[] tables)

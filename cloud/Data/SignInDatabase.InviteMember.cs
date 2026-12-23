@@ -44,12 +44,18 @@ public sealed partial class SignInDatabase
                     return Refuse<Inviting>($"the actor is {actor.Role}, who does not invite one of the team's people again");
                 }
 
+                var isTest = (await transaction.ReadOneAsync(SignInSql.TeamInRegistry, new TeamAt(team))).IsTest;
+                if (isTest != TestAddresses.Has(invite.Address))
+                {
+                    return Refuse<Inviting>($"a test team invites addresses under {TestAddresses.Domain} alone, and no other team invites one");
+                }
+
                 if ((await transaction.ReadOneAsync(SignInSql.InvitationsOfTeam, new TeamSince(team, invite.DayFrom))).Count >= invite.PerTeam)
                 {
                     return NotNow(transaction, $"the team has made {invite.PerTeam} invitations in the UTC day");
                 }
 
-                if ((await transaction.ReadOneAsync(SignInAcrossTeamsSql.Invitations, new Since(invite.DayFrom))).Count >= invite.PerEnvironment)
+                if (!isTest && (await transaction.ReadOneAsync(SignInAcrossTeamsSql.Invitations, new Since(invite.DayFrom))).Count >= invite.PerEnvironment)
                 {
                     return NotNow(transaction, $"this environment has made {invite.PerEnvironment} invitations and break-glass notices in the UTC day");
                 }

@@ -516,7 +516,7 @@ public sealed record Function(
         // Anything else that touches a mark is refused, a move to 'purging' among them, and the
         // sign-in service's role writes the row by these three moves alone. A change by any other
         // role that neither marks nor unmarks (a team suspended by hand, say) is as it was before
-        // 0010. The times are the transaction's own, as the statements' are.
+        // 0010. The times are the transaction's own, as the statements' are. No role changes is_test (0018).
         new(
             Roles.OperatorSchema,
             "team_status_moves",
@@ -542,6 +542,9 @@ public sealed record Function(
                         raise exception 'team %: a team is made unmarked', new.id using errcode = '23514';
                     end if;
                     return new;
+                end if;
+                if new.is_test is distinct from old.is_test then
+                    raise exception 'team %: whether a team is a test team never changes', old.id using errcode = '42501';
                 end if;
                 if not marked and old.status not in ('deleted', 'purging') and current_user <> '{Roles.SignIn}' then
                     return new;
@@ -623,6 +626,27 @@ public sealed record Function(
 
             """
         ),
+        // A test user is in test teams alone and nobody else is in one (#976), support included. Neither flag
+        // changes, so the rows are read without a lock.
+        new(Roles.TeamSchema, "membership_test_match", "", "trigger", "volatile", Definer: false,
+            """
+            begin
+                if (select t.is_test from operator.team t where t.id = new.team_id)
+                   = (select a.is_test from account.user_account a where a.id = new.user_id) then
+                    return new;
+                end if;
+                raise exception 'membership %: a test user joins a test team alone, and nobody else joins one', new.id using errcode = '23514';
+            end
+            """),
+        new(Roles.AccountSchema, "user_account_test_kept", "", "trigger", "volatile", Definer: false,
+            """
+            begin
+                if new.is_test is distinct from old.is_test then
+                    raise exception 'account %: whether an account is a test user''s never changes', old.id using errcode = '42501';
+                end if;
+                return new;
+            end
+            """),
         // Which ceremonies the job runner deletes: those its sweep takes (SystemSql.SweepCeremony),
         // expired over an hour ago or used over an hour ago, and no other, so that a runner taken
         // over cannot end a sign-in, a registration or a recovery under way (#702). The runner's
@@ -802,7 +826,8 @@ public sealed record Function(
     ];
 }
 
-public sealed record Trigger(string Schema, string Table, string Name, string Create, string Printed)
+// `TeamColumn` is a column of operator.team that its function reads: the trigger waits for the file that adds it.
+public sealed record Trigger(string Schema, string Table, string Name, string Create, string Printed, string TeamColumn = "")
 {
     public static readonly Trigger[] All =
     [
@@ -827,6 +852,14 @@ public sealed record Trigger(string Schema, string Table, string Name, string Cr
             "CREATE TRIGGER membership_audit AFTER INSERT OR DELETE OR UPDATE ON team.membership "
                 + "FOR EACH ROW EXECUTE FUNCTION team.membership_audit()"
         ),
+        new(Roles.TeamSchema, "membership", "membership_test_match",
+            "create trigger membership_test_match before insert or update of team_id, user_id on team.membership "
+                + "for each row execute function team.membership_test_match()",
+            "CREATE TRIGGER membership_test_match BEFORE INSERT OR UPDATE OF team_id, user_id ON team.membership "
+                + "FOR EACH ROW EXECUTE FUNCTION team.membership_test_match()", "is_test"),
+        new(Roles.AccountSchema, "user_account", "user_account_test_kept",
+            "create trigger user_account_test_kept before update on account.user_account for each row execute function account.user_account_test_kept()",
+            "CREATE TRIGGER user_account_test_kept BEFORE UPDATE ON account.user_account FOR EACH ROW EXECUTE FUNCTION account.user_account_test_kept()", "is_test"),
         new(
             Roles.TeamSchema,
             "person",
