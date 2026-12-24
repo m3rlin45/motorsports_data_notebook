@@ -62,6 +62,15 @@ api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly(['roles/
 
 Allow multiple days for the backup cycles, reminder and retention checks. Budget seven days of metering across both vaults before application work starts. A successful deployment alone completes none of these checks.
 
+## Later staging drill after both vaults pass
+
+Only after phases 1 and 2 and the reviewed application changes have passed local tests, deploy the writer and drain against the staging vault. Use two synthetic teams. Require all of the following before a production release.
+
+1. Change a role and revoke a passkey. Inspect each matching intent and confirmation by operation ID in Osaka. Disconnect a caller after the intent and verify commit and confirmation continue. No Tokyo ledger mirror or Osaka operator log should exist.
+2. Temporarily withdraw the staging writer's create grant. Require refused removal with unchanged access, ordinary sign-in still working and break-glass still available. Restore the grant and retry. Interrupt confirmation after commit in a controlled test path and prove the drain repairs the missing copy without repeating the change. Verify no pending operations remain.
+3. Restore a backup from before revocations into isolation. Test live-source replay with no vault access and source-loss replay with no live database access. Run each twice. Check old sessions, stale recovery links, removed members, revoked passkeys and revoked uploader tokens fail. Reinvite only through fresh authorization. Surviving owners must sign in afresh and cannot cross team boundaries. For uncertain intents require an operator-visible ID and closed scope. **Keep device traffic closed if a revoked token is accepted.**
+4. In staging alone, place a malformed test object under `security/` during the isolated drill. Require refusal naming the exact object. Repeat with an operator-recorded exclusion, verify its report and conservative access checks, then remove the object after retention expires. Confirm clean inventory, no pending drain work and no test compute left. Repeat this drill after recovery tool changes.
+
 ## Private evidence
 
 Record each attempted check outside the repository, including failures. Keep the revision and run ID, start and end UTC, expected and observed results, restricted evidence reference, loss, duration, cost and cleanup sign-off. Leave checks pending until the required observations are made.

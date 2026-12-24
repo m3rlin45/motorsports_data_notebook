@@ -84,4 +84,23 @@ In production `vault-rehearsal` runs under a separate identity with its own fail
 
 ## Phase 3. Applications
 
-Only after phases 1 and 2 pass, rework and validate the application drafts in order. Start with write policy and generated capture (#920), then the writer and drain alerts (#921), then offline replay and rehearsals (#922). The [application acceptance matrix](https://github.com/m3rlin45/motorsports_data_notebook/pull/923#issuecomment-7940088916) governs the local tests. Run `just cloud-test`, `just cloud-recovery-e2e` and `just cloud-infra-check` at the resulting revision. Complete the staging drill in [#922](https://github.com/m3rlin45/motorsports_data_notebook/pull/922). Do not enable recovered device traffic until the revoked-credential regression passes.
+Only after phases 1 and 2 pass, rework and validate the application drafts in order. Start with write policy and generated capture (#920), then the writer and drain alerts (#921), then offline replay and rehearsals (#922). The [application acceptance matrix](https://github.com/m3rlin45/motorsports_data_notebook/pull/923#issuecomment-7940088916) governs the local tests. Run `just cloud-test`, `just cloud-recovery-e2e` and `just cloud-infra-check` at the resulting revision. Complete the [staging drill](../staging-vault/README.md#later-staging-drill-after-both-vaults-pass). Do not enable recovered device traffic until the revoked-credential regression passes.
+
+## Phase 4. First protected release
+
+Hold publication until staging has marked the exact commit and production drain failure and absence alerts have been attached and tested. Ship migration 0019 and the writer in the same production release with the Osaka ledger configured from the first row. Run the drain after rollout to cover writes by the previous revision and require zero pending operations. Remove a test passkey on the owner's account and verify its matching pair under the dormant identity. Fix forward on problems. A rollback suspending intent-before-commit requires an explicit owner exception.
+
+## Phase 5. Rehearsals
+
+Quarterly, and before the first lock, run both drills in isolation with no public routes, mail or scheduled jobs. Keep production online. For each drill revoke a test membership and passkey after the selected point. Prove both fail on the restored copy, an untouched owner can sign in afresh and cross-team access stays denied. Read and explain every uncertain intent before declaring success.
+
+| Drill | Procedure | Maximum loss | Time to reopen |
+|---|---|---|---|
+| Tokyo corruption | Freeze a primary clone, restore an earlier PITR clone, run live-source replay between them without vault input | 5 minutes | 2 hours |
+| Loss of Tokyo or the source project | Restore an Osaka vault backup with only the dormant identity, inventory the journal and run source-loss replay without source access | 24 hours | 24 hours |
+
+Record the selected consistency point, incident and safe-service times, measured loss, additional rollback, access and isolation results, exclusions, uncertain attempts, costs and cleanup for each. Verify deletion of clones and temporary compute. Upload **one** private report covering both drills under `gs://inferno-racing-vault-rehearsals/reports/` with a unique UTC timestamp and create-only precondition. Use suffix `-ok.json` only when everything passed, otherwise `-failed.json`. Missing, failed or over-100-day-old reports must alert. Rehearse again on staging after recovery tool changes.
+
+## Phase 6. Lock and readiness
+
+After passing both drills obtain separate explicit owner decisions before setting `backup_lock_time` for the 14-day vault or `lock_object_retention` for **both** the 42-day ledger and 365-day report bucket. These locks are irreversible. Keep approved values in all subsequent private plans. Verify effective retention and record readiness on #435 before any outside invitation. Keep the backup, absence, rehearsal and production drain alerts attached.
