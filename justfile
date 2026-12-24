@@ -253,6 +253,7 @@ cloud-recovery-e2e:
     cp cloud/Tests/postgres.sh "$scratch/"
     trap '"$scratch/postgres.sh" stop; rm -f "$scratch/postgres.sh"; rmdir "$scratch"' EXIT
     unset INFERNO_ENVIRONMENT INFERNO_SECURITY_LEDGER INFERNO_VAULT_LEDGER INFERNO_TEST_POSTGRES_DATA
+    unset INFERNO_RECOVERY_SOURCE_DATABASE INFERNO_RECOVERY_TARGET_DATABASE INFERNO_RECOVERY_VAULT_TOKEN
     unset DATABASE_INSTANCE DATABASE_HOST DATABASE_PORT DATABASE_NAME DATABASE_USER
     export INFERNO_TEST_POSTGRES_PORT="${INFERNO_TEST_POSTGRES_PORT:-54528}"
     INFERNO_TEST_POSTGRES="$("$scratch/postgres.sh" start)"
@@ -262,6 +263,8 @@ cloud-recovery-e2e:
     filter+='|FullyQualifiedName~.SecurityCaptureTests.'
     filter+='|FullyQualifiedName~.SecurityLedgerTests.'
     filter+='|FullyQualifiedName~.RecoveryEndToEndTests.'
+    filter+='|FullyQualifiedName~.RecoveryEvidenceTests.'
+    filter+='|FullyQualifiedName~.RecoveryReplayTests.'
     (cd cloud && dotnet test Tests --filter "$filter" -- RunConfiguration.TreatNoTestsAsError=true)
 
 # The committed snapshot of the schema and of the statements (cloud/Snapshot; #443 K10.4, K10.5), written
