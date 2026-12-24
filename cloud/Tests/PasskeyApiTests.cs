@@ -178,7 +178,9 @@ public sealed partial class PasskeyApiTests(TestCluster cluster)
         var after = await EveryRowAsync();
         var (gone, came) = (DeleteAccountApiTests.Missing(before, after), DeleteAccountApiTests.Missing(after, before));
         Assert.Empty(gone);
-        Assert.Equal(["account.credential", "account.user_security_event", "account.webauthn_ceremony"], came.Select(each => each.Table).Order(StringComparer.Ordinal));
+        Assert.Equal(["account.credential", "account.user_security_event", "account.webauthn_ceremony", "operator.security_ledger"], came.Select(each => each.Table).Order(StringComparer.Ordinal));
+        var change = Assert.Single(came, each => each.Table == "operator.security_ledger").Row;
+        Assert.Equal(("credential-created", ada.Account.ToString(), added.ToString()), (Text(change, "kind"), Text(change, "account_id"), Text(change, "target_id")));
         var saved = Assert.Single(came, each => each.Table == "account.credential").Row;
         Assert.Equal(
             (added.ToString(), ada.Account.ToString(), "2", "Spare key", "\\x" + Convert.ToHexStringLower(key.CredentialId)),
@@ -352,10 +354,12 @@ public sealed partial class PasskeyApiTests(TestCluster cluster)
             gone.Select(each => each.Table).Distinct().Order(StringComparer.Ordinal)
         );
         Assert.Equal(
-            ["account.auth_code", "account.sign_in", "account.user_security_event"],
+            ["account.auth_code", "account.sign_in", "account.user_security_event", "operator.security_ledger"],
             came.Select(each => each.Table).Distinct().Order(StringComparer.Ordinal)
         );
         var recorded = Assert.Single(came, each => each.Table == "account.user_security_event").Row;
+        var change = Assert.Single(came, each => each.Table == "operator.security_ledger").Row;
+        Assert.Equal(("credential-deleted", ada.Account.ToString(), first.ToString()), (Text(change, "kind"), Text(change, "account_id"), Text(change, "target_id")));
         Assert.Equal("passkey removed", Text(recorded, "kind"));
         Assert.Matches($"^passkey {first}: [0-9]+ passes removed, 1 codes and 1 sign-ins ended$", Text(recorded, "detail"));
         Assert.Matches(

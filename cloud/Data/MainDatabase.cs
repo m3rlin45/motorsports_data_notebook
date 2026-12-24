@@ -112,7 +112,7 @@ public sealed class MainDatabase : IAsyncDisposable
                 await take.ExecuteNonQueryAsync(cancel);
             }
 
-            var held = new Transaction(connection, transaction, cancel);
+            var held = new Transaction(connection, transaction, cancel, role);
             if (actor is not null)
             {
                 await held.ActAsAsync(actor);
