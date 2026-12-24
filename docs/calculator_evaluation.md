@@ -40,6 +40,34 @@ from dry buckets of at least ten and wet buckets of at least three.
 Changing weather or labels can move sessions between buckets. Keep
 baseline folds fixed for paired comparisons and disclose any redraw.
 
+For M1's alternative split, run
+`just tire-lapsim check-pressure-holdout --by-date`. It assigns all
+sessions with laps to ten folds by `hash_fold(date, k=10, seed=0)`,
+leaving every session of a date out together. The saved rows have the
+`__date` tag. Compare both versions of the date split on the same rows
+as the standing split as well as on its full set of scored rows.
+
+To reproduce M1's date result on the standing population, run both
+splits in the same checkout. Match by session, lap and tire
+across splits. The fold numbers differ. Keep the date run's own fold
+numbers when comparing versions.
+
+~~~sh
+uv run python - <<'PY'
+from pathlib import Path
+import pandas as pd
+
+saved = Path("workspace/lapsim/cache/pressure_rows")
+keys = ["session_id", "lap_num", "corner"]
+standing = pd.read_parquet(saved / "holdout_rows.parquet", columns=keys)
+dates = pd.read_parquet(saved / "holdout_rows__date.parquet")
+same = standing.merge(dates, on=keys, how="left", validate="one_to_one")
+assert same.resid_bar.notna().all()
+print(len(same), 1000 * same.resid_bar.abs().mean(), "mbar")
+same.to_parquet(saved / "holdout_rows__date_standing.parquet", index=False)
+PY
+~~~
+
 Use the pit-exit temperature, entry out-lap, N flying laps at the
 session's 25th-percentile flying time and known compound. The residual
 is predicted hot gauge pressure less TPMS at lap end. Report MAE and

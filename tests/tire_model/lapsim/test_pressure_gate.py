@@ -1655,3 +1655,29 @@ def test_a_sidecar_the_fit_reads_is_in_its_signature(tmp_path: Path) -> None:
         after = pg._fit_signature(tmp_path)
         assert after != before, name
         before = after
+
+
+def test_holdout_by_date_uses_m1_hash_for_all_sessions_with_laps(tmp_path, monkeypatch):
+    from motorsports_data_notebook.telemetry.folds import hash_fold
+
+    days = ["2026-01-01", "2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04"]
+    ids = ["a", "b", "c", "d", "without_laps"]
+    prod = SimpleNamespace(
+        sessions=pd.DataFrame({"session_id": ids, "date": days}),
+        raw_laps=pd.DataFrame({"session_id": ids[:-1]}),
+    )
+    monkeypatch.setattr(pg, "check_strict_inputs", lambda *a, **kw: None)
+    monkeypatch.setattr(pg, "load_production", lambda root: prod)
+
+    def run(fits, *args, **kw):
+        expected = {}
+        for fold, sid in zip(hash_fold(days[:-1], k=10, seed=0), ids[:-1]):
+            expected.setdefault(fold, []).append(sid)
+        assert fits == [expected[k] for k in sorted(expected)]
+        return {k: (pd.DataFrame(), pd.DataFrame()) for k in range(len(fits))}
+
+    monkeypatch.setattr(pg, "_run_folds", run)
+    rep = pg.check_pressure_holdout(tmp_path, workers=1, by_date=True)
+    options, tag = pg.holdout_options(by_date=True)
+    assert rep.tag == tag == "__date"
+    assert options["by_date"] and options["n_folds"] == 10
