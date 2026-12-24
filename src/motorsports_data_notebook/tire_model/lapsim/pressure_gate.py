@@ -3917,6 +3917,7 @@ def holdout_options(
     min_bucket_size: int = 10,
     split: tuple[str, ...] = (),
     fastest: float = 0.0,
+    by_date: bool = False,
     draws: tuple[tuple[int, int], ...] = (),
     leaks: tuple[str, ...] = (),
 ) -> tuple[dict[str, Any], str]:
@@ -3936,11 +3937,12 @@ def holdout_options(
     the rows' file metadata and into the report."""
     draws = tuple(draws) or ((0, n_per_bucket),)
     options: dict[str, Any] = {
-        "n_folds": int(n_folds),
+        "n_folds": 10 if by_date else int(n_folds),
         "n_per_bucket": int(n_per_bucket),
         "min_bucket_size": int(min_bucket_size),
         "split": list(split),
         "fastest": float(fastest),
+        "by_date": by_date,
         "heat_frame": "tyres",  # kept so that older runs can be paired
         "arms": [HOLDOUT_ARM],
         "draws": [[int(seed), int(size)] for seed, size in draws],
@@ -3949,6 +3951,7 @@ def holdout_options(
     tag = (
         ("__split-" + "+".join(split) if split else "")
         + (f"__fast{round(100 * fastest)}" if fastest else "")
+        + ("__date" if by_date else "")
         + ("" if is_standing(draws, n_per_bucket) else "__draws")
         + "".join(f"__leak-{name}" for name in options["leaks"])
     )
@@ -3959,7 +3962,7 @@ def holdout_options(
         "draws": options["draws"],
     }
     plain = {
-        "n_folds": 20,
+        "n_folds": 10 if by_date else 20,
         "n_per_bucket": 2,
         "min_bucket_size": 10,
         "draws": [[0, 2]],
@@ -4364,6 +4367,7 @@ def check_pressure_holdout(
     workers: int | None = None,
     split: tuple[str, ...] = (),
     fastest: float = 0.0,
+    by_date: bool = False,
     draws: tuple[tuple[int, int], ...] = (),
     leaks: tuple[str, ...] = (),
 ) -> GateReport:
@@ -4390,6 +4394,9 @@ def check_pressure_holdout(
     of the dry sessions, one fold a cell, so that every model is asked for
     a lap time under what it was trained on there
     (``holdout_rows__fast<percent>.parquet``).
+
+    ``by_date`` uses M1's ten date-hash folds across sessions with laps
+    (``holdout_rows__date.parquet``).
 
     Every fold is fitted in the tyres' frame (#376), the simulated laps'.
 
@@ -4444,6 +4451,8 @@ def check_pressure_holdout(
     several = len(draws) > 1
     if fastest and not standing:
         raise ValueError("--fastest replaces the folds: it takes no draws of them")
+    if by_date and (fastest or not standing):
+        raise ValueError("--by-date replaces the folds: it takes neither --fastest nor draws")
     pooling = split_pooling(tuple(split))
     options, tag = holdout_options(
         n_folds=n_folds,
@@ -4451,6 +4460,7 @@ def check_pressure_holdout(
         min_bucket_size=min_bucket_size,
         split=tuple(split),
         fastest=fastest,
+        by_date=by_date,
         draws=draws,
         leaks=leaks,
     )
@@ -4460,7 +4470,8 @@ def check_pressure_holdout(
         + "".join(f"_leak-{name}" for name in leaks),
         "the standing holdout of the shipped model (`lapsim check-pressure-holdout`)"
         + (f", with {', '.join(split)} fitted apart" if split else "")
-        + (f", the fastest {fastest:.0%} of each cell's dry sessions held out" if fastest else ""),
+        + (f", the fastest {fastest:.0%} of each cell's dry sessions held out" if fastest else "")
+        + (", ten folds by date (hash, seed 0)" if by_date else ""),
     )
     rep.tag = tag
     if split:
@@ -4475,7 +4486,15 @@ def check_pressure_holdout(
     if fastest:
         by_pace, margins = fastest_sessions(prod, fastest, min_bucket_size)
         specs = [(0, k, ids) for k, (_, ids) in enumerate(by_pace)]
-    for d, (seed, per_bucket) in enumerate(draws if not fastest else ()):
+    if by_date:
+        from ...telemetry.folds import hash_fold
+
+        sessions = prod.sessions[prod.sessions["session_id"].isin(prod.raw_laps["session_id"])]
+        date_assignments = hash_fold(sessions["date"], k=10, seed=0)
+        for date_fold in np.unique(date_assignments):
+            date_ids = sessions.loc[date_assignments == date_fold, "session_id"]
+            specs.append((0, int(date_fold), sorted(date_ids.astype(str).unique())))
+    for d, (seed, per_bucket) in enumerate(draws if not (fastest or by_date) else ()):
         for fold in range(max(1, n_folds)):
             ids = _pick_holdout_sessions(
                 prod.sessions,
@@ -4566,7 +4585,13 @@ def check_pressure_holdout(
         _save_with_options(rows, out / f"holdout_rows{tag}.parquet", options)
         _save_with_options(notes, out / f"holdout_sessions{tag}.parquet", options)
     own = rows[rows["arm"] == HOLDOUT_ARM]
-    if not standing:
+    if by_date:
+        head = (
+            f"{len(specs)} folds by date (hash_fold, k=10, seed=0): "
+            f"{sum(len(ids) for _, _, ids in specs)} sessions held out, "
+            f"{int(own['resid_bar'].notna().sum())} lap × tyre rows with a TPMS reading. Calculator "
+        )
+    elif not standing:
         schemes = sorted({per for _, per in draws})
         kinds = ", ".join(
             f"{sum(per == p for _, per in draws)} at {p} sessions per bucket" for p in schemes

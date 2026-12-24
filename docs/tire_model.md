@@ -487,6 +487,71 @@ how to interpret the gates. Figures for B–F below describe the cited
 experiments, mostly November 2026, before strict folds and the final
 weather, cleaning and IMU changes.
 
+#### Known errors in the point-mass simulation (#790)
+
+Run the gate commands with `just tire-lapsim`. Run `check-track-holdout`
+before `check-car-holdout` to build the comparison lines from other
+cars. The [survey credits](../data/lapsim/README.md#attribution-simulated-laps)
+apply to the simulated laps.
+
+| Check | Quantity and unit | Result | Reproduce |
+|---|---|---:|---|
+| Grid | Largest relative change in time at fixed use / heat on any tire at fixed time | 0.0330% / 0.2012% | `uv run pytest -q -s tests/tire_model/lapsim/test_grid.py` |
+| Held-out circuit | Heat per tire at the logged time, mean absolute log ratio × 100 (FL / FR / RL / RR) | 1.85 / 1.35 / 1.39 / 1.26 | `check-car-holdout`, E2 arm B |
+| Held-out day | Heat per tire at the logged time, mean absolute log ratio × 100 (FL / FR / RL / RR) | 1.85 / 1.32 / 1.34 / 1.24 | `check-car-holdout`, E1 |
+| Blind day-best laps | Lap time across groups / heat per tire on held-out dates and circuits, absolute log ratio × 100 | 0.991 / 3.42 and 4.01 | `check-blind --workers 12` |
+
+The grid test compares 72 cases over Fuji GP, Tsukuba 2000 and
+Sodegaura. It splits every step into eight and reduces power-table
+spacing from 0.25 to 0.015625 m/s. The limits are 0.05% for time and
+0.25% for heat. Grid differences measure numerical sensitivity.
+
+For E1 and E2 use `compare-pressure-holdouts --lap` after
+`check-car-holdout`. Read the MAE of each `heat_log_ratio` tire row
+for `kind=day` or `kind=layout` and multiply by 100. The comparison
+uses the tire frame and the shares in `9963120dc7c9`. The car fit
+excludes the target day or circuit. The line can contain the target
+car's laps and the solver gets the day's setup, air and lap time.
+One day-fold lap and three circuit-fold laps had no solution. The
+scorecard lists their 20 missing speed and heat values. After Gate E's
+observation filters, 1,162 day-fold laps and 1,186 circuit-fold laps
+had heat scores on all four tires.
+
+The blind row uses the median group time error and the mean over paired
+tire readings. See the blind day-best table below for inputs and coverage.
+
+#### Heat on the lap and stint clocks (#851)
+
+Both paths average each tire's heat rate with the duration of each
+one-second bin. Simulated bins start with the lap. Logged bins start
+with the stint and advance only while moving. A second that crosses
+a lap boundary belongs to the earlier lap. Only the stint's last bin
+can be short. Logged laps still train the fit.
+
+Against `9963120dc7c9`, both strict pressure runs kept all 5,927 standing
+rows from 131 sessions on 48 dates. Each fold refitted the pressure and
+car models. Run `check-pressure-holdout` and then
+`check-pressure-holdout --by-date` using the
+[paired comparison](calculator_evaluation.md#standing-holdout).
+The full date split kept all 6,957 rows and moved from 38.4433 to
+38.4471 mbar.
+
+| Hot-pressure MAE (mbar) | Rows | Standing before | After | By date before | After |
+|---|---:|---:|---:|---:|---:|
+| All | 5,927 | 35.7641 | 35.7566 | 37.1060 | 37.1040 |
+| FJ, Fuji | 117 | 31.9850 | 32.0059 | 32.2721 | 32.3125 |
+| FJ, Suzuka | 324 | 34.3861 | 34.3417 | 33.4460 | 33.4200 |
+| FJ, Tsukuba 2000 | 2,882 | 28.5610 | 28.5461 | 28.9231 | 28.9084 |
+| Inferno 86, Fuji | 740 | 45.0336 | 45.0771 | 49.1046 | 49.1707 |
+| Inferno 86, Sodegaura | 1,536 | 43.1080 | 43.0927 | 42.5993 | 42.5872 |
+| Inferno 86, Tsukuba 2000 | 328 | 46.4604 | 46.4646 | 61.5501 | 61.5622 |
+
+Every group stayed within the +0.5 mbar limit. Weighting sessions
+equally gave −0.0043 mbar standing (SE 0.0048 by session and 0.0055
+by date, closer to TPMS on 62 sessions) and −0.0004 mbar by date
+(SE 0.0050 and 0.0062, closer on 58). These differences do not
+establish an accuracy gain.
+
 #### Rotated IMU mounts (#247, 2026-12-20)
 
 If original and exchanged checks fail, try a rotation for a twisted

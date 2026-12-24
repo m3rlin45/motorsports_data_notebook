@@ -181,6 +181,11 @@ def main(argv: list[str] | None = None) -> int:
         "fraction of the dry sessions (by the lap time typed in) is held out of every model.",
     )
     p_holdout.add_argument(
+        "--by-date",
+        action="store_true",
+        help="M1's ten holdout folds, assigned by the date hash (seed 0).",
+    )
+    p_holdout.add_argument(
         "--workers",
         type=int,
         default=None,
@@ -465,6 +470,7 @@ def _run(
             workers=args.workers,
             split=tuple(args.split),
             fastest=args.fastest,
+            by_date=args.by_date,
             draws=tuple(pressure_gate.holdout_draws(args.draws, args.n_per_bucket)),
             leaks=tuple(args.held_out_leak),
         )

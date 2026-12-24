@@ -264,6 +264,25 @@ def share_heat_rate(
     return np.asarray(v * np.sqrt(fy * fy + fx * fx))
 
 
+def mean_share_heat(
+    p: ShareParams,
+    dur_s: np.ndarray,
+    v: np.ndarray,
+    lat_pos: np.ndarray,
+    lat_neg: np.ndarray,
+    long_pos: np.ndarray,
+    long_neg: np.ndarray,
+) -> np.ndarray:
+    """Per-tire lap heat (FL, FR, RL, RR) from bins weighted by their duration."""
+    total = dur_s.sum()
+    return np.array(
+        [
+            np.sum(share_heat_rate(p, lat_pos, lat_neg, long_pos, long_neg, v, c) * dur_s) / total
+            for c in ("fl", "fr", "rl", "rr")
+        ]
+    )
+
+
 SHARE_PARAM_NAMES = (
     "p_f",
     "g_transfer_front",
