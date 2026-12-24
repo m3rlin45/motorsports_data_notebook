@@ -352,10 +352,12 @@ public sealed partial class PasskeyApiTests(TestCluster cluster)
             gone.Select(each => each.Table).Distinct().Order(StringComparer.Ordinal)
         );
         Assert.Equal(
-            ["account.auth_code", "account.sign_in", "account.user_security_event"],
+            ["account.auth_code", "account.sign_in", "account.user_security_event", "operator.security_ledger"],
             came.Select(each => each.Table).Distinct().Order(StringComparer.Ordinal)
         );
         var recorded = Assert.Single(came, each => each.Table == "account.user_security_event").Row;
+        var change = Assert.Single(came, each => each.Table == "operator.security_ledger").Row;
+        Assert.Equal(("credential-deleted", ada.Account.ToString(), first.ToString()), (Text(change, "kind"), Text(change, "account_id"), Text(change, "target_id")));
         Assert.Equal("passkey removed", Text(recorded, "kind"));
         Assert.Matches($"^passkey {first}: [0-9]+ passes removed, 1 codes and 1 sign-ins ended$", Text(recorded, "detail"));
         Assert.Matches(
