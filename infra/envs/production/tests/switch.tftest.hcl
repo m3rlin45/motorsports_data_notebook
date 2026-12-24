@@ -70,7 +70,7 @@ run "production_has_identity" {
   }
 
   assert {
-    condition     = output.scheduled == "jobs"
+    condition     = output.scheduled == "jobs security-ledger"
     error_message = "Production's pipeline must configure the scheduled job runner."
   }
 
@@ -396,5 +396,52 @@ run "the_mail_keys_slot_alone" {
   assert {
     condition     = strcontains(google_workflows_workflow.hosting_off.source_contents, "sites: [\"inferno-racing-prod\"]")
     error_message = "The off switch does not name exactly the one site."
+  }
+}
+
+run "production_vault_cutover_names_both_independent_buckets" {
+  command = plan
+
+  variables {
+    recovery_vault_enabled = true
+  }
+
+  assert {
+    condition = (
+      strcontains(output.settings, "INFERNO_SECURITY_LEDGER=inferno-racing-prod-ledger")
+      && strcontains(output.settings, "INFERNO_VAULT_LEDGER=inferno-racing-vault-ledger")
+      && strcontains(output.settings, "INFERNO_VAULT_OPERATOR_LOG=inferno-racing-vault-operator-log")
+      && [for entry in split(" ", output.settings) : split("=", entry)[0] if strcontains(entry, "INFERNO_VAULT_LEDGER=")] == ["signin"]
+    )
+    error_message = "Enabling the independently provisioned vault must configure both buckets for the sign-in service alone."
+  }
+}
+
+run "the_security_ledger_failure_and_absence_alerts_are_separate" {
+  command = plan
+
+  module {
+    source = "../../modules/platform"
+  }
+
+  variables {
+    project_id  = "example"
+    environment = "production"
+    identity    = true
+  }
+
+  assert {
+    condition = (
+      length(google_monitoring_alert_policy.ledger_failed) == 1
+      && google_monitoring_alert_policy.ledger_failed[0].user_labels["mails"] == "owner"
+      && strcontains(google_monitoring_alert_policy.ledger_failed[0].conditions[0].condition_threshold[0].filter, "resource.labels.job_name = \"security-ledger\"")
+      && strcontains(google_monitoring_alert_policy.ledger_failed[0].conditions[0].condition_threshold[0].filter, "metric.labels.result = \"failed\"")
+      && google_monitoring_alert_policy.ledger_failed[0].conditions[0].condition_threshold[0].threshold_value == 0
+      && length(google_monitoring_alert_policy.ledger_absent) == 1
+      && google_monitoring_alert_policy.ledger_absent[0].user_labels["mails"] == "owner"
+      && strcontains(google_monitoring_alert_policy.ledger_absent[0].conditions[0].condition_absent[0].filter, "resource.labels.job_name = \"security-ledger\"")
+      && google_monitoring_alert_policy.ledger_absent[0].conditions[0].condition_absent[0].duration == "12600s"
+    )
+    error_message = "Production must have separate owner alerts on failed and absent security ledger drains."
   }
 }

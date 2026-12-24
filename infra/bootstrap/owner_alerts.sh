@@ -8,7 +8,7 @@
 #
 # The alerts are declared in OpenTofu with no channel (infra/modules/platform/runner_alert.tf); the
 # channel is an email channel of Cloud Monitoring, "The owner", that this script makes and adds to
-# them. The owner's address is asked for, sent to Google in a file only this user can read (never
+# them, including production's security ledger alerts. The owner's address is asked for, sent to Google in a file only this user can read (never
 # on a command line), and written nowhere else: this script never prints it, and the repository,
 # the plan and the state never hold it. The alerts and the channel are found by the label
 # mails=owner.
@@ -27,6 +27,8 @@ readonly REGION="asia-northeast1"
 readonly JOB="jobs"
 readonly FAILED="The job runner failed"
 readonly ABSENT="The job runner has not run"
+readonly LEDGER_FAILED="The security ledger drain failed"
+readonly LEDGER_ABSENT="The security ledger drain has not run"
 readonly CHANNEL_NAME="The owner"
 readonly WINDOW=12600
 
@@ -102,20 +104,23 @@ channel() {
   printf '%s' "$found"
 }
 
-both_alerts() {
-  local display failed="" absent=""
+expected_alerts() {
+  local display failed="" absent="" ledger_failed="" ledger_absent=""
   while IFS=$'\t' read -r _ display _; do
     [[ "$display" == "$FAILED" ]] && failed="yes"
     [[ "$display" == "$ABSENT" ]] && absent="yes"
+    [[ "$display" == "$LEDGER_FAILED" ]] && ledger_failed="yes"
+    [[ "$display" == "$LEDGER_ABSENT" ]] && ledger_absent="yes"
   done <<< "$1"
-  [[ -n "$failed" && -n "$absent" ]]
+  [[ -n "$failed" && -n "$absent" ]] &&
+    [[ "$ENVIRONMENT" != production || ( -n "$ledger_failed" && -n "$ledger_absent" ) ]]
 }
 
 case "$ACTION" in
   make)
     list="$(policies)"
-    if ! both_alerts "$list"; then
-      echo "${PROJECT_ID}: the job runner's alerts are not there (the switch is off, or OpenTofu has not been applied): nothing is made" >&2
+    if ! expected_alerts "$list"; then
+      echo "${PROJECT_ID}: the job runner's alerts are not there (including the production security ledger alerts; the switch is off, or OpenTofu has not been applied): nothing is made" >&2
       exit 1
     fi
     existing="$(channel)"
@@ -167,7 +172,7 @@ What the owner will see: nothing now. An email channel of Cloud Monitoring needs
 confirm the address and there is nothing to click. The first mail comes when an alert opens, from
 alerting-noreply@google.com; an address that is a group's must let the group take mail from it.
 
-Adding the channel changed both alerts, and an alert on absence sees nothing until the job has
+Adding the channel changed the alerts, and an alert on absence sees nothing until the job has
 finished once after a change: run "$0 check $ENVIRONMENT" after the next hour's run, and after
 any apply that changes infra/modules/platform/runner_alert.tf.
 To take the address out of Google Cloud: $0 remove $ENVIRONMENT
@@ -176,7 +181,7 @@ EOF
 
   check)
     list="$(policies)"
-    if ! both_alerts "$list"; then
+    if ! expected_alerts "$list"; then
       loud "${PROJECT_ID}: the job runner's alerts \"$FAILED\" and \"$ABSENT\" are not both there"
     fi
     name="$(channel)"
@@ -221,11 +226,34 @@ EOF
       loud "${PROJECT_ID}: the job's executions could not be read"
     fi
 
+    if [[ "$ENVIRONMENT" == production ]]; then
+      if run_gcloud run jobs executions list --job=security-ledger --region="$REGION" --project="$PROJECT_ID" \
+        --limit=50 --format='value(status.completionTime,status.failedCount.yesno(yes=failed,no=succeeded))'; then
+        last="$(grep -v $'^\t' <<< "$said" | grep . | sort -r | head -n 1 || true)"
+        if [[ -z "$last" ]]; then
+          loud "${PROJECT_ID}: the security ledger drain has never finished: the absence alert cannot open until it has once"
+        else
+          IFS=$'\t' read -r finished result <<< "$last"
+          echo "${PROJECT_ID}: the security ledger drain last finished at $finished, and $result"
+          age=$(($(date -u +%s) - $(date -u -d "$finished" +%s)))
+          if [[ $age -gt $WINDOW || "$result" == failed ]]; then
+            loud "${PROJECT_ID}: the security ledger drain is overdue or failed: protection may be incomplete"
+          fi
+        fi
+      else
+        loud "${PROJECT_ID}: the security ledger drain's executions could not be read"
+      fi
+    fi
+
     if [[ $FAILURES -gt 0 ]]; then
       echo "${PROJECT_ID}: CHECK FAILED ($FAILURES)" >&2
       exit 1
     fi
-    echo "${PROJECT_ID}: both alerts mail the owner"
+    if [[ "$ENVIRONMENT" == production ]]; then
+      echo "${PROJECT_ID}: the job runner and security ledger alerts mail the owner"
+    else
+      echo "${PROJECT_ID}: both alerts mail the owner"
+    fi
     ;;
 
   remove)

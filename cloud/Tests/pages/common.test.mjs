@@ -342,3 +342,32 @@ test("an expired retry prepares a new ceremony and requires a separate press", a
   await settleVerification();
   assert.equal(flow.answers[0].used.id, "c-2");
 });
+
+test("a 503 preserves only the known recovery protection outcomes", async () => {
+  for (const [error, expected] of [
+    ["protection-not-applied", /Previous access may remain in effect. Try again later/],
+    ["protection-incomplete", /Your change was made.*Do not repeat the change/],
+    ["protection-unknown", /uncertain.*before trying again/],
+  ]) {
+    page.fetch = async () => ({ status: 503, ok: false, json: async () => ({ error, message: "server details" }) });
+    const answered = await page.post("/api/change", {});
+    assert.deepEqual(JSON.parse(JSON.stringify(answered)), { status: 503, body: { error } });
+    assert.match(page.protectionFailure(answered), expected);
+  }
+
+  for (const json of [
+    async () => ({ error: "busy" }),
+    async () => ({ error: "__proto__" }),
+    async () => null,
+    async () => { throw new SyntaxError("not JSON"); },
+  ]) {
+    page.fetch = async () => ({ status: 503, ok: false, json });
+    const answered = await page.post("/api/change", {});
+    assert.equal(answered.body, null);
+    assert.equal(page.protectionFailure(answered), null);
+  }
+  page.fetch = async () => ({ status: 400, ok: false, json: async () => ({ error: "protection-incomplete" }) });
+  const refused = await page.post("/api/change", {});
+  assert.equal(refused.body, null);
+  assert.equal(page.protectionFailure(refused), null);
+});

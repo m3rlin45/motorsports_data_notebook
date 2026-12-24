@@ -29,7 +29,7 @@ groups=(
   'AddressChangeLockTests PolicyTests.AnInstanceTakesTheBoundsOfTheSweepsDeletesInOneDeploy
    OperatorActionTests SweepLockTests'
   'HandOverTests WebApiTests AuditAgeTests BeginLimitTests MembersApiTests'
-  'HandOverLockTests MigratorTests BreakGlassTests SupportLockTests MakeTeamTests'
+  'HandOverLockTests MigratorTests BreakGlassTests SupportLockTests MakeTeamTests RecoveryEndToEndTests'
   'DeleteAccountLockTests GuardTests AcceptExistingApiTests AuditAgeLockTests DeclareAgeApiTests'
   'AddressChangeApiTests MembersTablesTests SignInAgeLockTests OperatorAgeLockTests SignInTests'
   'CatalogTests.AnUnlistedPolicyConstraintOrGrantKeepsTheReleaseFromBeingCommitted RecoveryApiTests

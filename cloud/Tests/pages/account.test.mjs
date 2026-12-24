@@ -1794,3 +1794,30 @@ test("an account that owns a team it is deleting is told to purge it and come ba
   );
   assert.equal(page.shown("account"), true);
 });
+
+test("uncertain address confirmation directs the person to check the account", async () => {
+  const page = opened({ "/api/account/address/confirm": answer(503, { error: "protection-unknown" }) });
+  await settle();
+  page.found.get("confirm").fire("click");
+  await settle();
+
+  assert.match(page.text("problem"), /uncertain.*before trying again/);
+  assert.equal(page.shown("confirming"), false);
+  assert.equal(page.shown("retry"), false);
+  assert.equal(page.shown("changed"), false);
+  assert.equal(page.shown("account"), true);
+  assert.deepEqual(page.paths(), ["/api/sign-in/begin", "/api/sign-in/finish", "/api/account/address/confirm"]);
+});
+
+test("a deletion refused by recovery protection closes its confirmation and refreshes the account", async () => {
+  const page = await leaving({ "/api/account/delete": answer(503, { error: "protection-not-applied" }) });
+  page.found.get("leave-do").fire("click");
+  await settle();
+
+  assert.match(page.text("problem"), /Previous access may remain in effect/);
+  assert.equal(page.shown("account"), true);
+  assert.equal(page.shown("deleted"), false);
+  assert.equal(page.shown("leave-question"), false);
+  assert.equal(page.paths().filter((path) => path === "/api/account/delete").length, 1);
+  assert.ok(page.paths().slice(page.paths().indexOf("/api/account/delete") + 1).includes("/api/account/read"));
+});
