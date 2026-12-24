@@ -1041,13 +1041,14 @@ The optional [uploader test](../uploader/README.md#storage-testbench) uses a loc
 and Google Storage Testbench. Only the test build with `UploaderTestbench=true` references
 the desktop client. Service binaries and ordinary test runs have no dependency on the emulator.
 
-## Independent recovery vaults
+## Independent production recovery vault
 
-The Osaka vault definitions for #435 share the backup and monitoring module in
-`infra/modules/vault`. The staging root is `infra/envs/staging-vault` and the
-production root is `infra/envs/vault`. Run `just cloud-infra-check` to check
-their plans with mocked providers, exercise the workflow fixtures and run the
-existing deployment checks. These roots are inactive. The staging pipeline
-continues to apply only the existing platform root until #917 activates the
-staging vault after its project, state, role and channel setup. Production
-vault setup is the dormant account's responsibility.
+The [vault runbook](envs/vault/README.md) and [staging checklist](envs/staging-vault/README.md)
+describe the shared Osaka backup and monitoring module (#435). Run
+`just cloud-infra-check` locally before the rollout. Complete the staging project,
+state, role and channel setup before merging the staging activation in #917. Each staging
+deployment looks up the owner channel, applies the staging vault, applies the staging
+platform and requires clean repeat plans for both. The
+production vault has its own state, billing and independently reachable mailbox.
+The production vault root is applied manually under the dormant
+account and has no pipeline identity.
