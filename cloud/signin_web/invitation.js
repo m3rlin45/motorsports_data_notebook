@@ -280,6 +280,21 @@ async function accept(used, credential) {
     show("going", false);
     return saved(used.hasAccount);
   }
+  const protection = protectionFailure(answered);
+  if (protection !== null) {
+    keeper.reset();
+    show("invited", false);
+    problem(protection);
+    if (answered.body.error === "protection-not-applied") {
+      if (!used.hasAccount) {
+        forget(credential, used.options);
+      }
+      show("retry", true);
+    } else {
+      await showAppLink("back-to-app");
+    }
+    return undefined;
+  }
   if (answered.status !== 400) {
     problem(messages.unavailable);
     return keeper.renew();
