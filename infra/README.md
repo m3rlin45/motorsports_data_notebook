@@ -1040,3 +1040,14 @@ the sign-up page in a browser, or the Windows uploader above its transport. With
 The optional [uploader test](../uploader/README.md#storage-testbench) uses a local PostgreSQL cluster
 and Google Storage Testbench. Only the test build with `UploaderTestbench=true` references
 the desktop client. Service binaries and ordinary test runs have no dependency on the emulator.
+
+## Independent recovery vaults
+
+The Osaka vault definitions for #435 share the backup and monitoring module in
+`infra/modules/vault`. The staging root is `infra/envs/staging-vault` and the
+production root is `infra/envs/vault`. Run `just cloud-infra-check` to check
+their plans with mocked providers, exercise the workflow fixtures and run the
+existing deployment checks. These roots are inactive. The staging pipeline
+continues to apply only the existing platform root until #917 activates the
+staging vault after its project, state, role and channel setup. Production
+vault setup is the dormant account's responsibility.
