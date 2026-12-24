@@ -4,9 +4,9 @@ namespace InfernoCloud.Tests;
 
 // A team deleted by its owner (#433, rulings 107 to 109; 0010): the registry's row held and shared, the owner's
 // membership of a marked team, the restore and purge now, their audit rows and events, an invitation of a marked
-// team, and an account's marked teams. A statement that needs a team marked is sent after a transaction of the
-// sign-in service's marks it, as the trigger lets that service mark a team; the teams marked for the run alone are
-// restored after it, so that what it changed is the statement's.
+// team, and an account's marked teams. When a statement needs a marked team, a sign-in
+// transaction marks it under the production trigger. The proof takes its
+// initial snapshot after this setup and checks every subsequent change, including security ledger entries.
 internal sealed class TeamDeletionSamples : SampleFile
 {
     public override IEnumerable<Sample> Of(TwoTeams world)
@@ -73,14 +73,6 @@ internal sealed class TeamDeletionSamples : SampleFile
             return at;
         });
 
-    private static async Task UnmarkAsync(Senders senders, Guid[] teams)
-    {
-        foreach (var team in teams)
-        {
-            await senders.AsSignInAsync(transaction => transaction.RunAsync(SignInSql.RestoreTeam, new TeamAt(team)));
-        }
-    }
-
     private sealed class MarkedReads<TArguments, TRow>(
         Statement<TArguments, TRow> statement,
         TwoTeams world,
@@ -95,16 +87,16 @@ internal sealed class TeamDeletionSamples : SampleFile
 
         public override Answered Expected(int run) => Answered.OfRows(runs[run].Rows);
 
+        private DateTime at;
+
+        public override async Task PrepareAsync(Senders senders, int run)
+        {
+            at = await MarkAsync(senders, world, runs[run].Marked);
+        }
+
         public override async Task<Answered> SendAsync(Senders senders, Sender sender, int run)
         {
-            var (marked, arguments, _) = runs[run];
-            var at = await MarkAsync(senders, world, marked);
-            var rows = await senders.AsSignInAsync(transaction => transaction.ReadAsync(statement, arguments));
-            await UnmarkAsync(senders, marked);
-            await senders.AsSuperuserAsync(
-                "delete from team.audit_outbox where team_id = any (@teams) and action in ('team marked for deletion', 'team restored')",
-                ("teams", marked)
-            );
+            var rows = await senders.AsSignInAsync(transaction => transaction.ReadAsync(statement, runs[run].Arguments));
             return Answered.OfRows(rows.Select(row => settle(row, at)));
         }
     }
@@ -117,12 +109,9 @@ internal sealed class TeamDeletionSamples : SampleFile
 
         public override Answered Expected(int run) => Answered.OfWritten(1);
 
-        public override async Task<Answered> SendAsync(Senders senders, Sender sender, int run)
-        {
-            await MarkAsync(senders, world, [world.A.Team]);
-            var written = await senders.AsSignInAsync(transaction => transaction.RunAsync(statement, arguments));
-            await UnmarkAsync(senders, [world.A.Team]);
-            return Answered.OfWritten(written);
-        }
+        public override Task PrepareAsync(Senders senders, int run) => MarkAsync(senders, world, [world.A.Team]);
+
+        public override async Task<Answered> SendAsync(Senders senders, Sender sender, int run) =>
+            Answered.OfWritten(await senders.AsSignInAsync(transaction => transaction.RunAsync(statement, arguments)));
     }
 }

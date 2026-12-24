@@ -251,7 +251,14 @@ public sealed class DeleteAccountApiTests(TestCluster cluster)
                 )
                 .Order(StringComparer.Ordinal)
         );
-        Assert.Equal(["team.audit_outbox", "team.audit_outbox", "team.audit_outbox", "team.invitation"], came.Select(each => each.Table).Order(StringComparer.Ordinal));
+        var ledger = came.Where(each => each.Table == "operator.security_ledger").Select(each => each.Row).ToArray();
+        Assert.Equal(["account-deleted", "membership-deleted", "membership-deleted"], ledger.Select(row => Text(row, "kind")).Order(StringComparer.Ordinal));
+        Assert.Equal(dee.User.ToString(), Text(Assert.Single(ledger, row => Text(row, "kind") == "account-deleted"), "account_id"));
+        Assert.Equal(
+            new[] { dee.Membership.ToString(), deeInBravo.ToString() }.Order(StringComparer.Ordinal),
+            ledger.Where(row => Text(row, "kind") == "membership-deleted").Select(row => Text(row, "target_id")).Order(StringComparer.Ordinal)
+        );
+        Assert.Equal(["team.audit_outbox", "team.audit_outbox", "team.audit_outbox", "team.invitation"], came.Where(each => each.Table != "operator.security_ledger").Select(each => each.Table).Order(StringComparer.Ordinal));
         Assert.DoesNotContain(came, each => each.Row.ToJsonString().Contains("@", StringComparison.Ordinal) && each.Table == "team.audit_outbox");
 
         // Said plainly: the people stay, and no sign-in's last use is left without its sign-in.

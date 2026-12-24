@@ -563,9 +563,21 @@ The pinned record holds the browser and Hosting measurements.
 
 ## The ledger
 
-`<project>-ledger` in Tokyo holds deletion IDs and times for replay after restoring a
-database backup. The replay writer and separate vault replica are still pending (#435).
-OpenTofu provisions the bucket behind the switch with IAM-only access and no writer.
+Migration 0019 creates `operator.security_ledger` in PostgreSQL. The sign-in
+role's changes to accounts, addresses, credentials, memberships, team state
+and support access fire row triggers generated from `SecurityPolicy.Writes`.
+The grant test requires one classification for each application insert,
+delete and writable update column. The trigger records IDs and categories
+under a transaction-local UUID. Rollback removes the events with the write.
+
+During the staging rehearsal for #435 the database is the only source of
+these events. Sign-in can insert and read them. It cannot mark them protected
+or delete them. There is no pruning or independent writer yet. Loss of the
+primary and its recent history can therefore lose revocations. A restore
+from before 0019 has no ledger baseline. Keep this phase staging-only.
+
+The unused Tokyo bucket `<project>-ledger` is behind a switch with IAM-only
+access and no writer.
 
 Objects are retained for 365 days, deleted by lifecycle at age 366 days and recoverable
 during the seven-day soft-delete window. Retention must outlast every restorable database

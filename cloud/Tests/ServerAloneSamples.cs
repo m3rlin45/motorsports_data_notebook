@@ -13,6 +13,9 @@ internal abstract class Sample
 
     public abstract Answered Expected(int run);
 
+    // Arrange the statement's required starting rows before the proof records them.
+    public virtual Task PrepareAsync(Senders senders, int run) => Task.CompletedTask;
+
     public abstract Task<Answered> SendAsync(Senders senders, Sender sender, int run);
 }
 
