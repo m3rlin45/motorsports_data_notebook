@@ -284,7 +284,7 @@ cloud-check-references:
     published="$(mktemp -d)"
     trap 'rm -rf "$published"' EXIT
     cd cloud
-    for program in Server SignIn Schema Jobs Master; do
+    for program in Server SignIn Schema Jobs Master Worker; do
         dotnet publish "$program/InfernoCloud.$program.csproj" -c Release -o "$published/$program" > /dev/null
     done
     dotnet run --project Check/InfernoCloud.Check.csproj -c Release -- Check/shipped.txt "$published"/*

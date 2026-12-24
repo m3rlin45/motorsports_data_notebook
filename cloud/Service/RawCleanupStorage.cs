@@ -149,6 +149,6 @@ public sealed partial class UploadStorage
     private static bool IsSha256(string hash) =>
         hash.Length == 64 && hash.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f'));
 
-    private static string RawName(Guid teamId, string hash) =>
+    public static string RawName(Guid teamId, string hash) =>
         IsSha256(hash) ? $"t/{teamId:D}/raw/{hash}" : throw new ArgumentException("The SHA-256 must be 64 lowercase hex digits.", nameof(hash));
 }
