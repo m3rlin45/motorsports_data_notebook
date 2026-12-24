@@ -717,34 +717,30 @@ class TestSplitPooling:
 
 
 class TestRedoingTheComparisons:
-    def _rows(self, shift=0.0, older=False):
-        """The served arm's rows; ``older``: a run saved before the holdout
-        scored the shipped model alone, with a calculator arm beside it."""
+    def _rows(self, shift=0.0):
         rows = []
-        arms = (("calculator", 0.03),) if older else ()
         for sid, car, under_typed, under_lap in (
             ("s1", "KK-F", -0.035, -0.01),
             ("s2", "KK-F", -0.01, 0.004),
             ("s3", "KK-SII", -0.025, -0.002),
         ):
             for lap in (1, 2):
-                for arm, resid in (*arms, ("served", 0.02 + shift)):
-                    rows.append(
-                        {
-                            "session_id": sid,
-                            "raw_car": car,
-                            "car": "FJ",
-                            "track": "tsukuba",
-                            "condition": "dry",
-                            "lap_num": lap,
-                            "corner": "fl",
-                            "fold": 0,
-                            "arm": arm,
-                            "resid_bar": resid,
-                            "under_typed": under_typed,
-                            "under_lap": under_lap,
-                        }
-                    )
+                rows.append(
+                    {
+                        "session_id": sid,
+                        "raw_car": car,
+                        "car": "FJ",
+                        "track": "tsukuba",
+                        "condition": "dry",
+                        "lap_num": lap,
+                        "corner": "fl",
+                        "fold": 0,
+                        "arm": "served",
+                        "resid_bar": 0.02 + shift,
+                        "under_typed": under_typed,
+                        "under_lap": under_lap,
+                    }
+                )
         return pd.DataFrame(rows)
 
     def test_a_pace_holdout_by_how_far_under_the_training_pace(self):
@@ -761,15 +757,16 @@ class TestRedoingTheComparisons:
         assert set(got["cell"]) == {"every cell", "KK-F at tsukuba", "KK-SII at tsukuba"}
 
     def test_two_runs_of_the_holdout_row_for_row(self):
-        a, b = self._rows(older=True), self._rows(shift=0.01)
+        a, b = self._rows(), self._rows(shift=0.01)
         rep = pg.compare_holdouts(a, b, ("pooled", "split"))
         text = rep.to_markdown()
-        assert "served 0.0200 → 0.0300 bar" in text
-        assert "calculator" not in text  # an older run's other arms are not compared
-        assert "| KK-F | all | 2 | 2 | 10.00 |" in text  # 10 mbar worse on both its sessions
+        assert "MAE 20.000 → 30.000 mbar" in text
         assert "per session +10.00 ± 0.00 (session) / 0.00 (date) mbar" in text
-        by_circuit = text.split("**Per raw car and circuit.**")[1].split("**")[0]
-        assert "| KK-F | tsukuba | served |" in by_circuit
+        by_circuit = text.split("**By raw_car and track.**")[1].split("**")[0]
+        # 10 mbar worse on both its sessions
+        assert "| KK-F | tsukuba | 4 | 20.000 | 30.000 | 20.000 | 30.000 | 2 | 2 | 10.000 |" in (
+            by_circuit
+        )
         empty = pg.compare_holdouts(a, b.assign(fold=9), ("pooled", "split"))
         assert not empty.passed
 
@@ -794,14 +791,120 @@ def test_two_runs_compared_session_by_session_with_the_dates_together() -> None:
     before = run({"2026-01-01_a": 0.0, "2026-01-01_b": 0.0, "2026-01-02_a": 0.0})
     after = run({"2026-01-01_a": 0.01, "2026-01-01_b": 0.03, "2026-01-02_a": -0.01})
     rep = pg.compare_holdouts(before, after, ("before", "after"))
-    item = rep.items[0]
+    item = rep.items[1]
     # se by session: sd 20 / sqrt(3); by date: sums +20 and -20, sqrt(2 / 1 * 800) / 3
     assert (
         f"per session +10.00 ± {20 / np.sqrt(3):.2f} (session) / {40 / 3:.2f} (date)"
         in item.measured
     )
-    assert "nearer the TPMS on 1 of 3 sessions (2 dates)" in item.measured
-    assert "| every car | all | 3 | 2 | 10.00 |" in rep.to_markdown()
+    assert "nearer the logged value on 1 of 3 sessions (2 dates)" in item.measured
+    assert "; 0 groups worse" in item.measured  # +10 is inside its uncertainty
+
+
+def _scorecard_rows() -> pd.DataFrame:
+    """A saved run: two circuits, eight dates at each, four tires; every residual its own."""
+    rng = np.random.default_rng(0)
+    rows = [
+        {
+            "session_id": f"2026-0{m}-{day:02d}_a",
+            "lap_num": lap,
+            "corner": tire,
+            "fold": day % 2,
+            "track": track,
+            "raw_car": ("KK-F", "KK-SII")[day % 2],
+            "condition": "dry",
+            "arm": "served",
+            "P_anchor_bar": 1.5,
+            "t_start_c": 30.0,
+            "n_flying": lap,
+            "g2_used": 0.5,
+            "t_used_s": 60.0 * lap,
+            "P_hot_obs_bar": rng.uniform(1.6, 1.9),
+            "resid_bar": rng.uniform(0.02, 0.05),
+        }
+        for m, track in ((1, "tsukuba"), (2, "fuji"))
+        for day in range(1, 9)
+        for lap in (1, 2)
+        for tire in TYRES
+    ]
+    return pd.DataFrame(rows).assign(revision="abc123")
+
+
+def _compare(tmp_path: Path, a: pd.DataFrame, b: pd.DataFrame, **score) -> tuple[int, str]:
+    """The command on two saved runs: its exit code and report. ``score`` changes b's."""
+    from motorsports_data_notebook.tire_model.lapsim import cli
+
+    out = tmp_path / "cache" / "pressure_rows"
+    out.mkdir(parents=True, exist_ok=True)
+    for tag, rows, change in (("a", a, {}), ("b", b, score)):
+        options = {"score": {**pg.HOT_PRESSURE, **change}}
+        pg._save_with_options(rows, out / f"holdout_rows__{tag}.parquet", options)
+    code = cli.main(
+        ["--workspace", str(tmp_path), "compare-pressure-holdouts", "--a", "__a", "--b", "__b"]
+    )
+    return code, (tmp_path / "reports" / "FHC_pressure_holdout_compare.md").read_text()
+
+
+def test_a_run_against_itself_is_zero_in_every_group(tmp_path: Path) -> None:
+    a = _scorecard_rows()
+    code, text = _compare(tmp_path, a, a.sample(frac=1.0, random_state=1))  # paired by ID
+    assert code == 0 and "128 paired" in text and "of code abc123 and abc123" in text
+    assert "per session +0.00 ± 0.00 (session) / 0.00 (date) mbar" in text
+    assert "; 0 groups worse" in text
+    header = next(line for line in text.splitlines() if line.startswith("| rows | a_mae"))
+    after = len(header.split("|")) - header.split("|").index(" mean ")
+    groups = [r for r in text.splitlines() if r.endswith(("| False |", "| True |"))]
+    assert len(groups) == 1 + (2 + 2 + 1 + 4) + (2 + 4 + 16)
+    assert {r.split("|")[-after].strip() for r in groups} == {"0.000"}
+
+
+@pytest.mark.parametrize("column, value", [("corner", "rl"), ("track", "fuji")])
+def test_a_regression_the_average_hides_is_named(tmp_path: Path, column: str, value: str) -> None:
+    a = _scorecard_rows()
+    hit = a[column] == value
+    # 9 mbar worse there and better elsewhere by as much as keeps the average below zero
+    b = a.assign(resid_bar=a["resid_bar"] + np.where(hit, 0.009, -0.010 * hit.sum() / (~hit).sum()))
+    _, text = _compare(tmp_path, a, b)
+    worse = text.split(" groups worse: ")[1].split(" |")[0].split(", ")
+    assert value in worse and "every row" not in worse
+    assert all(value in group.split() for group in worse)
+
+
+def test_rows_not_in_both_runs_are_counted_apart_and_not_scored(tmp_path: Path) -> None:
+    a = _scorecard_rows()
+    b = a.copy()
+    b.loc[0, "resid_bar"] = np.nan  # failed in b
+    a.loc[1, "resid_bar"] = np.nan  # failed in a
+    b.loc[2, "lap_num"] = 9  # lost, and another added
+    b.loc[2, "resid_bar"] = 5.0
+    _, text = _compare(tmp_path, a, b)
+    assert "1 added, 1 lost, 0 failed in both, 1 failed in a, 1 failed in b, 125 paired" in text
+    assert "per session +0.00 ± 0.00 (session)" in text
+
+
+@pytest.mark.parametrize(
+    "change, score, why",
+    [
+        ({}, {"inputs": ["t_start_c", "P_hot_obs_bar"]}, "P_hot_obs_bar is its own target"),
+        ({"g2_used": "P_hot_obs_bar"}, {}, "g2_used is its own target"),  # under another name
+        ({}, {"target": "t_used_s", "inputs": []}, "do not score the same thing"),
+        ({"lap_num": "fold"}, {}, "two rows of one fold"),
+    ],
+)
+def test_a_score_that_cannot_be_trusted_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture, change: dict, score: dict, why: str
+) -> None:
+    a = _scorecard_rows()
+    with pytest.raises(SystemExit):
+        _compare(tmp_path, a, a.assign(**{k: a[v] for k, v in change.items()}), **score)
+    assert why in capsys.readouterr().err
+
+
+def test_a_run_saved_before_the_scorecard_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "holdout_rows__old.parquet"
+    pg._save_with_options(_scorecard_rows(), path, pg.holdout_options()[0])
+    with pytest.raises(ValueError, match="holdout_rows__old.parquet .* run its holdout again"):
+        pg.read_holdout(path)
 
 
 # ------------------------------------------------------------ draws of the folds
@@ -1238,8 +1341,9 @@ class TestUsableCpus:
         assert pg.usable_cpus(tmp_path, none) == (os.cpu_count() or 1)
 
 
+@pytest.mark.parametrize("leaks", [("tracks",), ("compounds", "tracks")])
 def test_a_run_of_draws_reports_its_floor_under_its_own_tag(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, leaks: tuple[str, ...]
 ) -> None:
     import pyarrow.parquet as pq
 
@@ -1300,15 +1404,18 @@ def test_a_run_of_draws_reports_its_floor_under_its_own_tag(
         workers=1,
         n_per_bucket=1,
         draws=draws,
-        leaks=("tracks",),
+        leaks=leaks,
     )
-    _, tag = pg.holdout_options(n_per_bucket=1, draws=draws, leaks=("tracks",))
-    assert rep.tag == tag and tag.startswith("__draws__leak-tracks__")
+    _, tag = pg.holdout_options(n_per_bucket=1, draws=draws, leaks=leaks)
+    assert rep.tag == tag and tag.startswith("__draws__leak-")
     saved = tmp_path / "pressure_rows" / f"holdout_rows{tag}.parquet"
     meta = json.loads(pq.read_schema(saved).metadata[b"holdout.options"])
     assert meta["draws"] == [[0, 1], [1, 1], [2, 1]] and meta["arms"] == ["served"]
     got = pd.read_parquet(saved)
     assert sorted(got["draw"].unique()) == [0, 1, 2] and set(got["arm"]) == {"served"}
+    assert got["revision"].notna().all()
+    # a compound inferred from the held-out tires is the target among the inputs
+    assert ("P_hot_obs_bar" in meta["score"]["inputs"]) == ("compounds" in leaks)
     floor = [i for i in rep.items if i.name.startswith("The noise floor")]
     assert len(floor) == 1 and "served, 1 per bucket, 3 draws" in floor[0].measured
     names = [i.name for i in rep.items]
