@@ -83,6 +83,10 @@ def main(argv: list[str] | None = None) -> int:
         "check-car-fit",
         help="Gate C2: the car model from the sample tables, and through the solver.",
     )
+    blind = sub.add_parser(
+        "check-blind", help="Day-best laps without a supplied time, and with it."
+    )
+    blind.add_argument("--workers", type=int, default=1)
     sub.add_parser(
         "check-heat-chain",
         help="Gate D1 on logged laps: production's heat chain on a lap against production's "
@@ -405,6 +409,10 @@ def _run(
         report = car_holdout.check_car_holdout(
             root, cache_dir=workspace / "cache", tracks_dir=tracks, folds_dir=folds
         )
+    elif args.cmd == "check-blind":
+        from . import blind
+
+        report = blind.check_blind(root, workspace, tracks, args.workers)
     elif args.cmd == "check-heat-chain":
         from . import heat_gate
 

@@ -891,6 +891,67 @@ the bank. Using track curvature on both sides hides sign and profile
 errors. The original comparisons passed 10/19 and 12/19 respectively.
 Report these separately from C3's count. See [wet and cap decisions][wet].
 
+#### Blind day-best laps (#806) — `just tire-lapsim check-blind --workers 12`
+
+Take the fastest B1 dry build lap per car family, circuit and date. Rebuild
+the lap selection, lines and car as in §3.2a without that date (all cars)
+or without that family's sessions at that circuit (all dates). Use C9's
+typical use across training circuits, C2's shift point and gears from the
+training fit, and standard air. Assume dry running as in B1, including
+two day-bests labelled wet by weather. Supply the raw car and date
+(powertrain selection, falling back to the fitted default), and
+the surveyed circuit and driven line. The comparison supplies the same
+lap's time too. The committed tire-model shares are fixed weights for both
+heat readings. Their transfer remains untested here.
+
+Fix entry, apex and exit before scoring at the line's `s_in`, `s_apex`
+and `s_out` nodes (start, peak absolute curvature and end of each turn
+in `track.corner_table`). Project the logged lap onto that same line.
+Report simulated minus logged speed in m/s, median over corners then days.
+Time and tire-frame heat use 100 × |ln(simulated / logged)|, median over
+days. For the controls change only μ_y after fitting use and take the
+median time error across cells, giving both splits equal representation.
+
+**Blind / given** for FL, FR, RL, RR and the three speeds, on days with
+both laps. Time shows the blind error on all days since the comparison
+targets the logged time. `own` means at least one line includes laps of
+the car family from training. `other` means only other cars contributed.
+† marks fewer than three paired days or a line with fewer than three days
+or 30 laps. See the [survey credits](../data/lapsim/README.md).
+
+The median time error across 22 cells was **0.991**. With grip 10% low
+it was **2.788**, and with grip 10% high **2.653**. All 140 blind laps
+solved. The circuit holdout could not match the Inferno 86's time at
+Fuji on 2026-01-05, leaving 9/10 days for that paired comparison. Across
+paired tire readings the mean absolute log error × 100 rose from 1.28
+given the time to 3.42 blind on held-out dates, and from 1.39 to 4.01
+on held-out circuits.
+
+| split | car | circuit | days | line | time | fl | fr | rl | rr | entry | apex | exit |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| date | Inferno 86 | fuji_gp | 10 | own | 1.27 | 3.44 / 1.11 | 3.38 / 0.76 | 3.49 / 0.96 | 3.42 / 0.85 | -0.02 / -0.16 | -0.03 / -0.04 | 0.31 / 0.23 |
+| date | Inferno 86 | motegi_full | 2† | own | 1.22 | 7.29 / 3.48 | 6.01 / 2.74 | 3.97 / 1.30 | 2.88 / 1.69 | 0.06 / 0.57 | -0.06 / 0.48 | -0.61 / -0.23 |
+| date | Inferno 86 | sodegaura | 16 | own | 0.83 | 3.14 / 0.95 | 2.72 / 0.80 | 3.22 / 0.80 | 2.99 / 1.34 | 0.30 / -0.04 | 0.28 / 0.31 | 0.33 / 0.17 |
+| date | Inferno 86 | tsukuba_2000 | 4 | own | 2.61 | 7.69 / 1.18 | 6.93 / 1.06 | 8.11 / 0.51 | 7.51 / 1.12 | 0.46 / -0.25 | 0.44 / -0.23 | 0.17 / -0.23 |
+| date | KK-F | fuji_gp | 4 | own | 1.11 | 1.19 / 3.01 | 0.82 / 1.79 | 1.73 / 1.14 | 1.55 / 1.24 | 0.06 / -0.27 | 0.43 / 0.21 | 0.24 / -0.06 |
+| date | KK-F | suzuka_full | 2† | own | 0.73 | 1.80 / 0.89 | 1.57 / 1.14 | 1.67 / 0.51 | 1.34 / 1.04 | 0.07 / 0.03 | -0.22 / -0.21 | 0.21 / 0.17 |
+| date | KK-F | tsukuba_2000 | 9 | own | 0.83 | 5.13 / 1.23 | 2.79 / 0.40 | 3.80 / 1.40 | 1.31 / 0.62 | -0.08 / -0.07 | 0.22 / 0.29 | 0.00 / 0.00 |
+| date | KK-SII | fuji_gp | 1† | own | 0.47 | 2.60 / 4.06 | 1.32 / 2.44 | 1.01 / 2.38 | 0.69 / 0.46 | -0.11 / -0.28 | -0.32 / -0.49 | 0.02 / -0.12 |
+| date | KK-SII | motegi_full | 3 | own | 0.48 | 4.70 / 6.21 | 1.66 / 2.12 | 1.84 / 1.85 | 2.14 / 1.22 | -0.09 / -0.44 | 0.13 / -0.10 | -0.36 / -0.55 |
+| date | KK-SII | suzuka_full | 7 | own | 0.63 | 4.53 / 1.77 | 2.86 / 0.30 | 3.61 / 1.24 | 2.25 / 0.39 | -0.22 / 0.22 | -0.45 / -0.10 | -0.12 / 0.05 |
+| date | KK-SII | tsukuba_2000 | 12 | own | 0.83 | 4.00 / 1.40 | 1.86 / 1.30 | 3.21 / 0.94 | 1.39 / 1.32 | -0.03 / 0.08 | 0.20 / 0.29 | 0.05 / 0.16 |
+| circuit | Inferno 86 | fuji_gp | 9/10 | other | 0.95 | 2.88 / 1.20 | 2.35 / 0.80 | 2.51 / 0.96 | 2.90 / 0.84 | -0.23 / -0.18 | -0.39 / -0.18 | 0.07 / 0.15 |
+| circuit | Inferno 86 | motegi_full | 2† | other | 1.49 | 8.08 / 3.57 | 6.89 / 2.88 | 4.74 / 1.25 | 3.73 / 1.64 | -0.04 / 0.56 | -0.23 / 0.42 | -0.47 / -0.21 |
+| circuit | Inferno 86 | sodegaura | 16 | other† | 1.45 | 6.04 / 1.01 | 6.39 / 1.00 | 4.45 / 1.07 | 4.41 / 1.14 | -0.63 / -0.24 | -0.39 / -0.01 | -0.30 / 0.00 |
+| circuit | Inferno 86 | tsukuba_2000 | 4 | other | 2.90 | 8.95 / 1.17 | 8.03 / 1.11 | 9.18 / 0.54 | 8.43 / 1.25 | 0.51 / -0.27 | 0.51 / -0.24 | 0.24 / -0.23 |
+| circuit | KK-F | fuji_gp | 4 | other | 1.10 | 0.92 / 2.95 | 0.22 / 1.68 | 2.13 / 0.89 | 2.11 / 0.90 | 0.11 / -0.28 | 0.44 / 0.21 | 0.31 / -0.03 |
+| circuit | KK-F | suzuka_full | 2† | other | 0.38 | 0.74 / 0.81 | 0.23 / 1.17 | 0.76 / 0.43 | 0.67 / 1.03 | 0.11 / 0.08 | -0.18 / -0.28 | 0.19 / 0.15 |
+| circuit | KK-F | tsukuba_2000 | 9 | other | 0.98 | 5.73 / 1.36 | 2.20 / 0.56 | 4.71 / 1.55 | 2.06 / 0.75 | -0.29 / -0.13 | 0.17 / 0.32 | 0.01 / -0.07 |
+| circuit | KK-SII | fuji_gp | 1† | other | 1.18 | 0.24 / 4.25 | 1.16 / 2.50 | 1.22 / 2.36 | 2.90 / 0.28 | 0.17 / -0.27 | 0.53 / -0.22 | 0.21 / -0.14 |
+| circuit | KK-SII | motegi_full | 3 | other | 0.66 | 4.10 / 6.21 | 1.49 / 2.29 | 2.37 / 1.73 | 2.63 / 1.19 | 0.06 / -0.40 | 0.17 / -0.18 | -0.31 / -0.58 |
+| circuit | KK-SII | suzuka_full | 7 | other | 1.31 | 6.38 / 1.14 | 6.17 / 1.30 | 5.20 / 0.81 | 5.28 / 0.81 | -0.53 / 0.13 | -0.78 / -0.18 | -0.34 / 0.02 |
+| circuit | KK-SII | tsukuba_2000 | 12 | other | 1.00 | 4.40 / 0.94 | 1.61 / 1.40 | 3.34 / 0.73 | 1.01 / 1.64 | -0.20 / -0.02 | 0.06 / 0.17 | -0.01 / 0.21 |
+
 #### Gate E. Transfer of per-tire heat (#207)
 
 The owner deferred E0 and replaced fixed percentage gates with C6's
