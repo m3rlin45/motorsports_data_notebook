@@ -366,7 +366,10 @@ jobs:
           shellcheck --version
 
       - name: Check the shell scripts
-        run: shellcheck -x infra/bootstrap/*.sh cloud/deploy/steps/*.sh cloud/deploy/github/*.sh cloud/deploy/tests/*.sh cloud/Tests/*.sh
+        run: shellcheck -x infra/bootstrap/*.sh cloud/deploy/steps/*.sh cloud/deploy/github/*.sh cloud/deploy/tests/*.sh cloud/Tests/*.sh cloud/Drill/*.sh
+
+      - name: Test staging recovery cleanup and timestamp parsing
+        run: bash cloud/Drill/test.sh
 
       - name: Test the frame's vouch step
         run: infra/bootstrap/frame_test.sh
