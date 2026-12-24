@@ -163,16 +163,34 @@ is a handful of its slowest dry sessions.
 `--split` fits the raw cars named as a pooled car of their own (named
 after the first) on the same folds; it changes the pooling for that
 process only and writes nothing. `compare-pressure-holdouts` then sets
-two saved runs against each other on their common rows. Report each
-run's MAE and bias over all cars, per raw car and per raw car and
-condition. The paired session comparison gives the mean change in MAE,
-its SE by session and date, and the number of sessions nearer the TPMS
-in the second run, over all cars, per condition and per raw car. Earlier
-runs' `served` rows can be compared with the current holdout. The saved rows are
+two saved runs against each other by fold, session, lap, tire and draw.
+The scorecard reports each run's MAE and bias in mbar on finite paired
+rows, overall, by raw car, circuit, condition, tire and combinations of
+those. The row-weighted MAE change has a date-clustered SE. The paired
+session comparison also gives the mean change in MAE, its SE by session
+and date, and the number of sessions nearer the TPMS in the second run.
+Added, lost and failed row IDs are listed. A lost or newly failed row,
+or a rise in MAE of more than 0.5 mbar in any group, fails the command.
+Earlier runs' `served` rows can be compared with the current holdout.
+The saved rows are
 `workspace/lapsim/cache/pressure_rows/holdout_rows<tag>.parquet` (tags:
 none for the plain run, `__split-<cars>`, `__fast<percent>`, and the
 others above); any two of the same kind can be compared, a run of
-several draws only with another run of draws.
+several draws only with another run of draws. New saves include the code
+revision and declare the scored target and prediction inputs. The
+scorecard rejects any declared input that is itself the target.
+
+The same scorecard compares laps scored at their logged lap times.
+`just tire-lapsim check-car-holdout` saves
+`workspace/lapsim/cache/lap_rows/holdout_rows.parquet`, including each
+fold's speed RMSE and the per-tire heat log ratios in the tire frame
+from Gate E. Preserve the baseline as `holdout_rows__before.parquet` in
+that directory, then run
+`just tire-lapsim compare-pressure-holdouts --lap --a __before --b=`.
+The limits for a rise in mean absolute error are 0.4 m/s for lap speed
+RMSE (the C3 speed margin) and 0.02 for heat log ratio (the B3 threshold).
+Day and circuit folds are reported separately. The lap time is supplied
+to this diagnostic, so it is scored on speed and heat.
 
 ## A track the car has not run: gate F
 

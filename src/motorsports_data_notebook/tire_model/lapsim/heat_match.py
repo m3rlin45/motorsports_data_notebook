@@ -793,6 +793,7 @@ def report_items(
     cache_dir: Path | None = None,
     transfer: dict | None = None,
     folds_dir: Path | None = None,
+    rows_path: Path | None = None,
 ) -> list:
     from .gates import GateItem, md_table
 
@@ -803,6 +804,10 @@ def report_items(
     every = pd.concat([laps[seen_keys], bands[seen_keys]] if len(bands) else [laps[seen_keys]])
     obs = observed(root, every, shares)
     errs = errors(laps, obs)
+    if rows_path is not None:
+        from . import scorecard
+
+        scorecard.save_rows(scorecard.lap_rows(laps, errs), rows_path)
     yard = cell_yardsticks(laps, obs, lap_time)
     if errs.empty or yard.empty:
         return []

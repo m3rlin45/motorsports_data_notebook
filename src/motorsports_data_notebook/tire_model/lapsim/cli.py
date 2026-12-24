@@ -314,11 +314,13 @@ def main(argv: list[str] | None = None) -> int:
         "(workspace/lapsim/cache/pressure_rows/holdout_rows<tag>.parquet; each run's report "
         "names its tag). A run of several draws pairs only with another of several draws.",
     )
+    p_compare.add_argument(
+        "--lap", action="store_true", help="Compare saved check-car-holdout lap rows."
+    )
     p_compare.add_argument("--a", default="", help="The first run's tag (default: the plain run).")
     p_compare.add_argument(
         "--b",
-        default="__split-KK-F+KK-F-V2",
-        help="The second run's tag (default: the run with --split KK-F KK-F-V2).",
+        help="The second run's tag (default: the plain lap run, or --split KK-F KK-F-V2 for pressure).",
     )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
@@ -522,14 +524,18 @@ def _run(
     elif args.cmd == "compare-pressure-holdouts":
         import pandas as pd
 
-        from . import pressure_gate
+        from . import pressure_gate, scorecard
 
-        saved = workspace / "cache" / "pressure_rows"
-        report = pressure_gate.compare_holdouts(
-            pd.read_parquet(saved / f"holdout_rows{args.a}.parquet"),
-            pd.read_parquet(saved / f"holdout_rows{args.b}.parquet"),
-            (f"holdout_rows{args.a}", f"holdout_rows{args.b}"),
+        saved = workspace / "cache" / ("lap_rows" if args.lap else "pressure_rows")
+        tag_b = args.b if args.b is not None else ("" if args.lap else "__split-KK-F+KK-F-V2")
+        names = (f"holdout_rows{args.a}", f"holdout_rows{tag_b}")
+        a, b = (pd.read_parquet(saved / f"{name}.parquet") for name in names)
+        report = (
+            scorecard.compare(a, b, names, scorecard.LAP_LIMITS)
+            if args.lap
+            else pressure_gate.compare_holdouts(a, b, names)
         )
+        report.tag = "__lap" if args.lap else ""
     else:  # pragma: no cover - argparse rejects unknown commands
         parser.error(f"unknown command {args.cmd}")
     return report
