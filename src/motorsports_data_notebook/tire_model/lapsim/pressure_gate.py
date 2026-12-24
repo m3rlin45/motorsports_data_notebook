@@ -9,6 +9,8 @@ import hashlib
 import json
 import logging
 import os
+import shutil
+import subprocess
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -18,7 +20,7 @@ from typing import Any, Callable
 import numpy as np
 import pandas as pd
 
-from ...tire_etl.paths import amedas_dir
+from ...tire_etl.paths import amedas_dir, repo_root
 from ..heat_input import ShareParams
 from . import car as cm
 from . import car_gate as cg
@@ -2919,8 +2921,18 @@ def report_simulation(
 # ------------------------------------- the standing holdout, on simulated heat
 
 
-# Kept in saved rows and metadata so older runs can be paired.
 HOLDOUT_ARM = "served"
+
+# What saved rows score, in their own columns: the logged value, the prediction less it, and
+# what the prediction was given (:func:`read_holdout` refuses one that was given the target).
+HOT_PRESSURE: dict[str, Any] = {
+    **{"target": "P_hot_obs_bar", "residual": "resid_bar", "unit": "mbar", "per_unit": 1000.0},
+    "inputs": ["P_anchor_bar", "t_start_c", "n_flying", "g2_used", "t_used_s"],
+}
+APEX_SPEED: dict[str, Any] = {
+    **{"target": "apex_v_ms", "residual": "resid_ms", "unit": "m/s", "per_unit": 1.0},
+    "inputs": ["lap_time_s"],
+}
 
 
 def _lap_kinds(root: Path, laps: pd.DataFrame) -> dict[tuple[str, int], str]:
@@ -3555,17 +3567,15 @@ def check_pace_margins(
     return rep
 
 
-def compare_holdouts(a: pd.DataFrame, b: pd.DataFrame, names: tuple[str, str]) -> GateReport:
-    """Two runs of the holdout on the same folds, row for row
-    (`lapsim compare-pressure-holdouts`): what a change to the fit does
-    to the shipped model (the cars fitted apart against pooled, say). Per
-    raw car, per raw car and condition or circuit and over every car, the served
-    arm's MAE and bias in the two runs on the rows both have, and the
-    change session by session (:func:`paired_by_session`, with its
-    standard error by session and by date) over every car, per condition
-    and per raw car. A run saved before the holdout
-    scored the shipped model alone (#547) has other arms beside
-    ``served``: only its served rows are compared."""
+def compare_holdouts(
+    a: pd.DataFrame, b: pd.DataFrame, names: tuple[str, str], score: dict = HOT_PRESSURE
+) -> GateReport:
+    """Two runs of a holdout, row for row (`lapsim compare-pressure-holdouts`): what a change does
+    to what ``score`` names. Added, lost and failed rows are counted and left out. Per circuit, car,
+    condition, tire or turn: both runs' MAE and bias and the change of :func:`paired_by_session`;
+    a group is worse where its change is above its 95 % interval by date (Student's t)."""
+    from scipy.stats import t as student
+
     if ("draw" in a.columns) != ("draw" in b.columns):
         drawn = names[0] if "draw" in a.columns else names[1]
         raise ValueError(
@@ -3574,91 +3584,79 @@ def compare_holdouts(a: pd.DataFrame, b: pd.DataFrame, names: tuple[str, str]) -
             "with another standing run."
         )
     rep = GateReport("FHC", f"two holdouts on the same rows: {names[0]} against {names[1]}")
-    a, b = (x[x["arm"] == HOLDOUT_ARM] for x in (a, b))
-    keys = _row_keys(a) + ["arm"]
-    extra = [c for c in ("raw_car", "condition", "track") if c in a.columns]
-    both = a[keys + extra + ["resid_bar"]].merge(
-        b[keys + ["resid_bar"]], on=keys, suffixes=("_a", "_b")
+    keys, value, unit = _row_keys(a), score["residual"], score["unit"]
+    extra = [c for c in ("track", "raw_car", "condition", "kind") if c in a.columns]
+    both = a[keys + extra + [value]].merge(
+        b[keys + extra + [value]], on=keys, how="outer", suffixes=("_a", "_b"), indicator="found"
     )
-    both = both.dropna(subset=["resid_bar_a", "resid_bar_b"])
+    for c in extra:
+        both[c] = both[f"{c}_a"].fillna(both[f"{c}_b"])
+    no_a, no_b = both[f"{value}_a"].isna(), both[f"{value}_b"].isna()
+    states = ["added", "lost", "failed in both", "failed in a", "failed in b", "paired"]
+    tests = [both["found"] == "right_only", both["found"] == "left_only", no_a & no_b, no_a, no_b]
+    both["state"] = np.select(tests, states[:-1], "paired")
+    count = both.groupby([*extra, "corner"])["state"].value_counts().unstack(fill_value=0)
+    count = count.reindex(columns=states, fill_value=0)
+    both = both[both["state"] == "paired"]
     rep.notes.append(
-        f"{len(both)} lap × tyre × arm rows in both runs, of {len(a)} and {len(b)}. `a` is "
-        f"{names[0]}, `b` is {names[1]}; MAE and bias in bar."
+        f"`a` is {names[0]}, `b` is {names[1]}, of code "
+        + " and ".join("/".join(x.get("revision", pd.Series(["?"])).unique()) for x in (a, b))
+        + f". Residuals of {score['target']} in {unit}."
     )
-    if both.empty:
-        rep.items.append(GateItem("Rows in both runs", False, "none", "at least one"))
-        return rep
-    both = both.assign(size_a=both["resid_bar_a"].abs(), size_b=both["resid_bar_b"].abs())
-
-    def _table(by: list[str]) -> pd.DataFrame:
-        got = both.groupby(by, sort=True).agg(
-            rows=("size_a", "size"),
-            a_mae=("size_a", "mean"),
-            b_mae=("size_b", "mean"),
-            a_bias=("resid_bar_a", "mean"),
-            b_bias=("resid_bar_b", "mean"),
-        )
-        got["b_less_a_mbar"] = 1000.0 * (got["b_mae"] - got["a_mae"])
-        return got.reset_index()
-
-    # the two runs as two arms of one frame, for paired_by_session
-    lap = both[_row_keys(a) + extra]
-    runs = pd.concat(
-        [
-            lap.assign(arm="a", resid_bar=both["resid_bar_a"]),
-            lap.assign(arm="b", resid_bar=both["resid_bar_b"]),
-        ],
-        ignore_index=True,
-    )
-
-    def _paired(rows: pd.DataFrame, car: str, condition: str) -> dict[str, Any]:
-        got = paired_by_session(rows, "b", base="a")
-        return {
-            "raw_car": car,
-            "condition": condition,
-            "sessions": got["sessions"],
-            "dates": got["dates"],
-            "b_less_a_mbar": 1000.0 * got["mean"],
-            "se_session_mbar": 1000.0 * got["se"],
-            "se_date_mbar": 1000.0 * got["se_date"],
-            "b_nearer_on": got["nearer"],
-        }
-
-    paired = [_paired(runs, "every car", "all")]
-    if "condition" in runs.columns:
-        paired += [
-            _paired(grp, "every car", str(cond))
-            for cond, grp in runs.groupby("condition", sort=True)
-        ]
-    if "raw_car" in runs.columns:
-        paired += [_paired(grp, str(car), "all") for car, grp in runs.groupby("raw_car", sort=True)]
-    every = paired[0]
-    whole = _table(["arm"])
     rep.items.append(
         GateItem(
-            f"The shipped model in the two runs: {names[1]} less {names[0]}",
+            "Rows paired by fold, session, lap and tire or maneuver",
+            None if len(both) else False,
+            ", ".join(f"{n} {state}" for state, n in count.sum().items()),
+            "at least one paired",
+            "Groups with rows added (in `b` alone), lost (in `a` alone) or failed (no residual):\n\n"
+            + md_table(count[count.drop(columns="paired").any(axis=1)].reset_index()),
+        )
+    )
+    if both.empty:
+        return rep
+    # the two runs as two arms of one frame, for paired_by_session
+    lap = both[keys + extra]
+    runs = pd.concat(
+        [lap.assign(arm=k, resid_bar=both[f"{value}_{k}"] * score["per_unit"]) for k in "ab"]
+    )
+
+    def _change(rows: pd.DataFrame) -> dict[str, Any]:
+        got = paired_by_session(rows, "b", base="a")
+        of = rows.assign(mae=rows["resid_bar"].abs()).groupby("arm")[["mae", "resid_bar"]].mean()
+        return {
+            "rows": len(rows) // 2,
+            **{f"{k}_mae": of.loc[k, "mae"] for k in "ab"},
+            **{f"{k}_bias": of.loc[k, "resid_bar"] for k in "ab"},
+            **got,
+            "worse": got["mean"] > 1e-6 + student.ppf(0.975, got["dates"] - 1) * got["se_date"],
+        }
+
+    detail, worse = "", []
+    cells = [["raw_car", "condition"], ["raw_car", "track"], [*extra, "corner"]]
+    for by in [[], *([c] for c in [*extra, "corner"]), *cells]:
+        if set(by) <= set(runs.columns):
+            name = " and ".join(by) or "every row"
+            split = runs.groupby(by, sort=True) if by else [((), runs)]
+            table = pd.DataFrame([{**dict(zip(by, k)), **_change(rows)} for k, rows in split])
+            detail += f"\n\n**By {name}.**\n\n" + md_table(table, floats="{:.3f}")
+            hit = table[table["worse"]]
+            worse += [" ".join(map(str, r)) or name for r in hit[by].to_numpy()]
+    every = _change(runs)
+    rep.items.append(
+        GateItem(
+            f"{score['target']} in the two runs: {names[1]} less {names[0]}",
             None,
-            "; ".join(
-                f"{r['arm']} {r['a_mae']:.4f} → {r['b_mae']:.4f} bar"
-                for r in whole.to_dict("records")
-            )
-            + f"; per session {every['b_less_a_mbar']:+.2f} ± {every['se_session_mbar']:.2f} "
-            f"(session) / {every['se_date_mbar']:.2f} (date) mbar, `b` nearer the TPMS on "
-            f"{every['b_nearer_on']} of {every['sessions']} sessions ({every['dates']} dates)",
+            f"MAE {every['a_mae']:.3f} → {every['b_mae']:.3f} {unit}; per session "
+            f"{every['mean']:+.2f} ± {every['se']:.2f} (session) / {every['se_date']:.2f} (date) "
+            f"{unit}, `b` nearer the logged value on {every['nearer']} of {every['sessions']} "
+            f"sessions ({every['dates']} dates); {len(worse)} groups worse: {', '.join(worse[:12])}",
             "reported",
-            "**Every car.**\n\n"
-            + md_table(whole, floats="{:.4f}")
-            + "\n\n**Per raw car.**\n\n"
-            + md_table(_table(["raw_car", "arm"]), floats="{:.4f}")
-            + "\n\n**Per raw car and condition.**\n\n"
-            + md_table(_table(["raw_car", "condition", "arm"]), floats="{:.4f}")
-            + "\n\n**Per raw car and circuit.**\n\n"
-            + md_table(_table(["raw_car", *extra[2:], "arm"]), floats="{:.4f}")
-            + "\n\n**Session by session** (each session's change in its mean absolute residual, "
-            "`b` less `a`, in mbar: the mean over the sessions, its standard error by session "
-            "and by date (the sessions of one date taken together, as they move together), and "
-            "the sessions on which `b` is nearer the TPMS; every car, every car per condition, "
-            "and per raw car).\n\n" + md_table(pd.DataFrame(paired), floats="{:.2f}"),
+            "MAE and bias over the rows; `mean`: the mean over sessions of the change in a "
+            "session's mean absolute residual, `b` less `a`; `se`, `se_date`: its standard error "
+            "by session and with the sessions of one date together; `nearer`: the sessions on "
+            "which `b` is nearer; `worse`: `mean` is above its 95 % interval by date (one group "
+            "in forty is by chance; never where there is one date)." + detail,
         )
     )
     return rep
@@ -4429,6 +4427,31 @@ def check_strict_inputs(
         )
 
 
+def code_revision() -> str:
+    """The checked-out commit, ``+`` after it where tracked files are changed."""
+    if shutil.which("sl") is None:
+        return "unknown"
+    got = subprocess.run(["sl", "id", "-i"], cwd=repo_root(), capture_output=True, text=True)
+    return got.stdout.strip() or "unknown"
+
+
+def read_holdout(path: Path) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """A saved run's rows and what they score; a ValueError where they cannot be compared."""
+    import pyarrow.parquet as pq
+
+    options = json.loads((pq.read_schema(path).metadata or {}).get(b"holdout.options", "{}"))
+    if "score" not in options:
+        raise ValueError(f"{path.name} has no code revision or inputs: run its holdout again")
+    rows, score = pd.read_parquet(path), options["score"]
+    if rows.duplicated(_row_keys(rows)).any():
+        raise ValueError(f"{path.name} has two rows of one fold, session, lap and corner")
+    target = rows[score["target"]]
+    for name in score["inputs"]:  # by its values: the target may be under another name
+        if 0 < target.notna().sum() == np.isclose(rows[name].astype(float), target).sum():
+            raise ValueError(f"{path.name} is no prediction: its input {name} is its own target")
+    return rows, score
+
+
 def _save_with_options(frame: pd.DataFrame, path: Path, options: dict[str, Any]) -> None:
     import pyarrow as pa
     import pyarrow.parquet as pq
@@ -4519,6 +4542,7 @@ def check_pressure_holdout(
     from ..heat_frame import TYRES
 
     t_start = time.monotonic()
+    revision = code_revision()
     leaks = tuple(sorted(set(leaks)))
     if set(leaks) - set(LEAKS):
         raise ValueError(f"--held-out-leak takes {', '.join(LEAKS)}; got {', '.join(leaks)}")
@@ -4634,7 +4658,7 @@ def check_pressure_holdout(
             GateItem("Held-out rows of the shipped model", False, "none", "at least one")
         )
         return rep
-    rows = pd.concat(all_rows, ignore_index=True)
+    rows = pd.concat(all_rows, ignore_index=True).assign(revision=revision)
     # each row's raw car and its lap's own lap time, for the levels of pace
     lap_time = prod.raw_laps[["session_id", "lap_num", "lap_time_s"]].drop_duplicates(
         ["session_id", "lap_num"]
@@ -4649,7 +4673,10 @@ def check_pressure_holdout(
     if cache_dir is not None:
         out = Path(cache_dir) / "pressure_rows"
         out.mkdir(parents=True, exist_ok=True)
-        _save_with_options(rows, out / f"holdout_rows{tag}.parquet", options)
+        score = dict(HOT_PRESSURE)
+        if {"compounds", "cleaning"} & set(leaks):  # read off the held-out tires' own readings
+            score["inputs"] = [*HOT_PRESSURE["inputs"], score["target"]]
+        _save_with_options(rows, out / f"holdout_rows{tag}.parquet", {**options, "score": score})
         _save_with_options(notes, out / f"holdout_sessions{tag}.parquet", options)
     own = rows[rows["arm"] == HOLDOUT_ARM]
     if not standing:

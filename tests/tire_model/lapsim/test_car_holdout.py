@@ -478,6 +478,20 @@ class TestFolds:
         assert not ch.attainment(pace)["scored"].any()
         assert "h_fl" not in lay  # and no force shares were given
 
+    def test_a_held_out_lap_is_a_row_a_turn_for_the_scorecard(self, monkeypatch):
+        tables, rows, tracks = _sim_dataset(monkeypatch)
+        _, laps, _ = ch.run_folds(tables, rows, tracks, "sim", None)
+        laps.loc[0, [c for c in laps if c.startswith("apex_")]] = np.nan  # no solution
+        got = ch.apex_rows(laps, tracks)
+        turns = {k: len(t.corners) for k, t in tracks.items()}
+        assert len(got) == laps["layout_id"].map(turns).sum()
+        assert not got.duplicated(["fold", "session_id", "lap_num", "corner"]).any()
+        assert got["resid_ms"].isna().sum() == turns[laps.loc[0, "layout_id"]]
+        last = laps.iloc[-1]
+        own = got[(got["kind"] == last["kind"]) & (got["session_id"] == last["session_id"])]
+        own = own[(own["lap_num"] == last["lap_num"]) & (own["track"] == last["layout_id"])]
+        assert own["resid_ms"].tolist() == [last[f"apex_{k + 1}"] for k in range(len(own))]
+
     def test_the_layout_folds_carry_the_flat_road_and_the_heat(self, monkeypatch):
         tables, rows, tracks = _sim_dataset(monkeypatch)
         left = 0.06 * np.sign(tracks["a"].kappa_heat)

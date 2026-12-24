@@ -48,8 +48,7 @@ signed bias in bar, pooled and by tire, car, condition and cell.
 Fit each fold once. Place the fold's simulated entries using its dry
 and wet fed use and its condition-specific out-lap use (#377), at the
 precision of the shipped export. Score with `shipped_lap_inputs`,
-which reads the exact simulated cell. Saved rows retain `arm = served`
-for comparisons with older runs. The coverage report lists the held-out
+which reads the exact simulated cell. The coverage report lists the held-out
 sessions that have no prediction and their reasons. Those sessions have
 no scored rows.
 
@@ -162,17 +161,34 @@ is a handful of its slowest dry sessions.
 
 `--split` fits the raw cars named as a pooled car of their own (named
 after the first) on the same folds; it changes the pooling for that
-process only and writes nothing. `compare-pressure-holdouts` then sets
-two saved runs against each other on their common rows. Report each
-run's MAE and bias over all cars, per raw car and per raw car and
-condition. The paired session comparison gives the mean change in MAE,
-its SE by session and date, and the number of sessions nearer the TPMS
-in the second run, over all cars, per condition and per raw car. Earlier
-runs' `served` rows can be compared with the current holdout. The saved rows are
-`workspace/lapsim/cache/pressure_rows/holdout_rows<tag>.parquet` (tags:
-none for the plain run, `__split-<cars>`, `__fast<percent>`, and the
-others above); any two of the same kind can be compared, a run of
-several draws only with another run of draws.
+process only and writes nothing. Compare the two runs as below.
+
+## Comparing two saved runs
+
+`just tire-lapsim compare-pressure-holdouts --a <tag> --b <tag>` → `FHC_pressure_holdout_compare.md`
+
+The runs are `workspace/lapsim/cache/pressure_rows/holdout_rows<tag>.parquet`:
+
+- Tires, from `check-pressure-holdout`: hot pressure in mbar, a row per
+  tire. Tags: none for the plain run, `__split-<cars>`, `__fast<percent>`
+  and the others above.
+- Laps, from `check-car-holdout`: apex speed in m/s at the lap's own lap
+  time, a row per turn. Tag `__laps`.
+
+Rows pair by fold, session, lap and tire or turn. Added, lost and failed
+rows are counted apart, by group, and not scored. MAE, bias and the
+change per session, with its SE by session and by date, are given over
+every row and by circuit, car, condition, tire or turn and their cells.
+A group is `worse` where its change is above its 95 % interval by date.
+The first twelve are named at the top and the tables mark them all: read
+them even when the average is no worse. One group in forty is there by
+chance, and a group with one date is never marked.
+
+Each file holds its rows' code revision (`+`: uncommitted changes) and
+what the prediction was given. A score given its own target is refused,
+so `--held-out-leak compounds` and `cleaning` runs are too. So is a file
+saved without these: run its holdout again. A run of several draws
+compares only with another run of draws.
 
 ## A track the car has not run: gate F
 
@@ -219,10 +235,12 @@ the cost per raw car of pooling.
 - Compare on the same folds and common rows. Save the baseline under
   a separate tag before re-running with the same options. For example,
   copy `workspace/lapsim/cache/pressure_rows/holdout_rows.parquet` to
-  `holdout_rows__before.parquet` beside it. After scoring the change,
+  `holdout_rows__before.parquet` beside it (for laps, `holdout_rows__laps`
+  to `holdout_rows__laps-before`). After scoring the change,
   run `just tire-lapsim compare-pressure-holdouts --a __before --b=`.
   Quote the every-car change per session, SE by session and date, and
-  the number of sessions nearer the TPMS in the second run.
+  the number of sessions nearer the TPMS in the second run, and the
+  groups marked `worse`.
 - Before calling a change in the MAE real, set it beside the noise floor
   of the same scheme (`--draws`): a change inside the spread over the
   draws is the folds, not the change; and give the standard error by

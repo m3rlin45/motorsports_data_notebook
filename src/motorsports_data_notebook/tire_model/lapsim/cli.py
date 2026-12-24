@@ -308,8 +308,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_compare = sub.add_parser(
         "compare-pressure-holdouts",
-        help="Two saved runs of check-pressure-holdout on the same folds, row for row, on the "
-        "shipped model's (served) rows, with the change session by session and its standard "
+        help="Two saved runs of check-pressure-holdout (or of check-car-holdout, tag __laps) on "
+        "the same folds, row for row, with the change session by session and its standard "
         "error by session and by date "
         "(workspace/lapsim/cache/pressure_rows/holdout_rows<tag>.parquet; each run's report "
         "names its tag). A run of several draws pairs only with another of several draws.",
@@ -520,16 +520,18 @@ def _run(
             fetch=not args.offline,
         )
     elif args.cmd == "compare-pressure-holdouts":
-        import pandas as pd
-
         from . import pressure_gate
 
         saved = workspace / "cache" / "pressure_rows"
-        report = pressure_gate.compare_holdouts(
-            pd.read_parquet(saved / f"holdout_rows{args.a}.parquet"),
-            pd.read_parquet(saved / f"holdout_rows{args.b}.parquet"),
-            (f"holdout_rows{args.a}", f"holdout_rows{args.b}"),
-        )
+        names = (f"holdout_rows{args.a}", f"holdout_rows{args.b}")
+        try:
+            a, score = pressure_gate.read_holdout(saved / f"{names[0]}.parquet")
+            b, other = pressure_gate.read_holdout(saved / f"{names[1]}.parquet")
+            if score != other:
+                raise ValueError(f"{names[0]} and {names[1]} do not score the same thing")
+            report = pressure_gate.compare_holdouts(a, b, names, score)
+        except ValueError as e:
+            parser.error(str(e))
     else:  # pragma: no cover - argparse rejects unknown commands
         parser.error(f"unknown command {args.cmd}")
     return report
