@@ -17,6 +17,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Check\InfernoCloud.Check.csproj" />
     <ProjectReference Include="..\Data\InfernoCloud.Data.csproj" />
+    <ProjectReference Include="..\Drill\InfernoCloud.Drill.csproj" />
     <ProjectReference Include="..\Jobs\InfernoCloud.Jobs.csproj" />
     <ProjectReference Include="..\Master\InfernoCloud.Master.csproj" />
     <ProjectReference Include="..\Recovery\InfernoCloud.Recovery.csproj" />

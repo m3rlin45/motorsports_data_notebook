@@ -1053,6 +1053,30 @@ The optional [uploader test](../uploader/README.md#storage-testbench) uses a loc
 and Google Storage Testbench. Only the test build with `UploaderTestbench=true` references
 the desktop client. Service binaries and ordinary test runs have no dependency on the emulator.
 
+## Staging recovery rehearsal
+
+Run `bash cloud/Drill/submit.sh` at the repository root after staging deploys
+master. The script checks the remote SHA and submits a separate Cloud Build
+from the tracked source. Ordinary deploys never create recovery instances.
+Run `bash cloud/Drill/test.sh` locally to exercise failure cleanup with a stub.
+
+The test tool creates two synthetic teams on staging, enrolls a spare passkey
+and uploader, records a time and revokes both. It checks live refusal and
+fresh sign-in for each owner. The job waits for PITR, restores to that time,
+then clones the current primary for a disconnected source. Both copies hold
+staging data. The short-lived Cloud Run job uses the existing migrator identity
+and mounts only those two sockets. It checks the test rows and deletion event,
+runs [replay](../cloud/Recovery/README.md) twice, and checks the two owners,
+revocations and zero new events on the second pass. The copies serve no HTTP
+traffic. Local tests exercise sign-in and team isolation on a replayed copy.
+
+The build deletes its job and both instances on normal exit or script error.
+A hard stop or failed provider operation can interrupt cleanup. Verify that
+`drill-<run>`, `drill-target-<run>` and `drill-source-<run>` are absent
+after every run. The suffix is the first 20 hex digits of the build ID.
+The copies incur temporary Cloud SQL charges. The synthetic teams stay on
+staging under the same lifecycle as other test teams. No vault is involved.
+
 ## Independent recovery vaults
 
 The Osaka vault definitions for #435 share the backup and monitoring module in

@@ -1,0 +1,27 @@
+# Separate from releases. Only the synthetic fixture contacts the serving application.
+steps:
+  - id: image
+    name: gcr.io/cloud-builders/docker
+    env: ['PROJECT_ID=$PROJECT_ID', 'BUILD_ID=$BUILD_ID']
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+      [[ "$PROJECT_ID" == inferno-racing-staging ]]
+      image="asia-northeast1-docker.pkg.dev/$PROJECT_ID/images/recovery:$BUILD_ID"
+      docker build -f cloud/Drill/Dockerfile -t "$image" cloud/
+      docker push --quiet "$image"
+  - id: fixture
+    name: mcr.microsoft.com/dotnet/sdk:11.0
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+      dotnet build cloud/TestTool
+      dotnet run --no-build --project cloud/TestTool -- recovery-fixture >fixture.json
+  - id: restore-and-replay
+    name: gcr.io/google.com/cloudsdktool/google-cloud-cli:594.0.1-slim
+    env: ['PROJECT_ID=$PROJECT_ID', 'BUILD_ID=$BUILD_ID']
+    entrypoint: bash
+    args: [cloud/Drill/rehearse.sh]
+options:
+  logging: CLOUD_LOGGING_ONLY
+timeout: 5400s
