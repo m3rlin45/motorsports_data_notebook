@@ -1074,7 +1074,12 @@ The build deletes its job and both instances on normal exit or script error.
 A hard stop or failed provider operation can interrupt cleanup. Verify that
 `drill-<run>`, `drill-target-<run>` and `drill-source-<run>` are absent
 after every run. The suffix is the first 20 hex digits of the build ID.
-The copies incur temporary Cloud SQL charges. The synthetic teams stay on
+For a leftover clone from a failed, timed-out or cancelled build, verify
+its clone operation in Cloud SQL. Run
+`PROJECT_ID=inferno-racing-staging BUILD_ID=<failed-build-id> bash cloud/Drill/rehearse.sh cleanup <clone-operation-id>`.
+The script checks the failed build and operation target and waits for
+creation to finish before removing that copy. The copies incur temporary
+Cloud SQL charges. The synthetic teams stay on
 staging under the same lifecycle as other test teams. No vault is involved.
 
 ## Independent recovery vaults
