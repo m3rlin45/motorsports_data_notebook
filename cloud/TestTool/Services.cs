@@ -50,14 +50,25 @@ public sealed class Services(Site site, HttpMessageHandler handler, Func<Task<st
         return user;
     }
 
-    public async Task<Session> SignInAsync(TestUser user)
+    public async Task<string> AccountPassAsync(TestUser user)
     {
-        var begun = await PostAsync(site.SignIn, "/api/sign-in/begin", new { });
         user.Count++;
         user.Save(folder);
-        var credential = JsonElement.Parse(new SoftAuthenticator(user).Assert(begun.GetProperty("options"), site.SignIn, user.Count));
-        var account = await PostAsync(site.SignIn, "/api/sign-in/finish", new { ceremony = begun.GetProperty("ceremony"), credential });
-        var picked = await PostAsync(site.SignIn, "/api/sign-in/team", new { pass = account.GetProperty("pass"), team = user.Team });
+        var account = await AssertAccountAsync(new SoftAuthenticator(user), user.Count);
+        return account.GetProperty("pass").GetString()!;
+    }
+
+    public async Task<JsonElement> AssertAccountAsync(SoftAuthenticator key, uint count, HttpStatusCode expected = HttpStatusCode.OK)
+    {
+        var begun = await PostAsync(site.SignIn, "/api/sign-in/begin", new { });
+        var credential = JsonElement.Parse(key.Assert(begun.GetProperty("options"), site.SignIn, count));
+        return await PostAsync(site.SignIn, "/api/sign-in/finish", new { ceremony = begun.GetProperty("ceremony"), credential }, expected: expected);
+    }
+
+    public async Task<Session> SignInAsync(TestUser user)
+    {
+        var account = await AccountPassAsync(user);
+        var picked = await PostAsync(site.SignIn, "/api/sign-in/team", new { pass = account, team = user.Team });
         var pass = picked.GetProperty("pass").GetString()!;
 
         var verifier = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));

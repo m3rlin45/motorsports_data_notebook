@@ -1,6 +1,7 @@
 <Solution>
   <Project Path="Check/InfernoCloud.Check.csproj" />
   <Project Path="Data/InfernoCloud.Data.csproj" />
+  <Project Path="Drill/InfernoCloud.Drill.csproj" />
   <Project Path="Jobs/InfernoCloud.Jobs.csproj" />
   <Project Path="Master/InfernoCloud.Master.csproj" />
   <Project Path="Recovery/InfernoCloud.Recovery.csproj" />

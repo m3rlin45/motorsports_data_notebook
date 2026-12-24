@@ -91,6 +91,25 @@ public sealed class StatementCheckTests(TestCluster cluster)
         Assert.Empty(findings);
         Assert.Equal(
             [
+                """
+                driver | Evidence | set transaction read only;
+                set local role migrator;
+                select
+                    (select count(*) from team.membership m
+                        join operator.team t on t.id = m.team_id
+                        join account.user_account u on u.id = m.user_id
+                        join account.credential c on c.user_id = u.id
+                        where u.is_test and t.is_test and t.status = 'active' and m.role = 'owner'
+                          and (t.id, u.id, c.id) in ((@team, @account, @retainedCredential),
+                                                    (@controlTeam, @controlAccount, @controlCredential))) = 2
+                    and exists (select from team.device where team_id = @team and id = @device
+                        and (revoked_at is not null) = @revoked)
+                    and (select count(*) from account.credential where user_id = @account and id = @credential)
+                        = case when @revoked then 0 else 1 end
+                    and (select count(*) from operator.security_ledger where kind = 'credential-deleted'
+                        and target_id = @credential and account_id = @account)
+                        = case when @revoked then 1 else 0 end
+                """,
                 "driver | MainDatabase | select 1",
                 "driver | MainDatabase | set transaction read only; set local role {role}",
                 "driver | MainDatabase | set transaction read write; set local role {role}",

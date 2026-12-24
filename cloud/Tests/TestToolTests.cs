@@ -155,6 +155,48 @@ public sealed class TestToolTests(TestCluster cluster) : HttpMessageHandler, IUp
     }
 
     [Fact]
+    public async Task TheRecoveryFixtureLeavesTheOriginalOwnersAndReportsOnlyTheRecoveryPointAndIds()
+    {
+        var (exit, said) = await RunAsync("recovery-fixture");
+        Assert.True(exit == 0, said);
+        await CheckCleanAsync(said);
+        var fixture = JsonElement.Parse(said);
+        await using (var source = cluster.As(TestCluster.Logins.Migrator))
+        {
+            await Evidence.CheckAsync(source, fixture, revoked: true, Cancel);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Evidence.CheckAsync(source, fixture, revoked: false, Cancel));
+        }
+        var point = fixture.GetProperty("point").GetDateTime();
+        var account = fixture.GetProperty("account").GetGuid();
+        var team = fixture.GetProperty("team").GetGuid();
+        var control = fixture.GetProperty("controlAccount").GetGuid();
+        var controlTeam = fixture.GetProperty("controlTeam").GetGuid();
+
+        await using var look = cluster.AsSuperuser();
+        Assert.True(await look.ScalarAsync<bool>(
+            "select exists (select from team.device where team_id = @team and id = @device and created_at < @point and revoked_at > @point)",
+            Cancel, ("team", team), ("device", fixture.GetProperty("device").GetGuid()), ("point", point)));
+        Assert.False(await look.ScalarAsync<bool>(
+            "select exists (select from account.credential where id = @id)",
+            Cancel, ("id", fixture.GetProperty("credential").GetGuid())));
+        foreach (var (owner, owned, credential) in new[] { (account, team, "retainedCredential"), (control, controlTeam, "controlCredential") })
+        {
+            Assert.True(await look.ScalarAsync<bool>(
+                """
+                select exists (
+                    select from account.credential c
+                    join team.membership m using (user_id)
+                    join account.user_account a on a.id = c.user_id
+                    join operator.team t on t.id = m.team_id
+                    where c.id = @id and c.user_id = @owner and m.team_id = @team and m.role = 'owner' and c.created_at < @point
+                        and a.is_test and t.is_test
+                )
+                """,
+                Cancel, ("id", fixture.GetProperty(credential).GetGuid()), ("owner", owner), ("team", owned), ("point", point)));
+        }
+    }
+
+    [Fact]
     public async Task ARefusedUploadFailsTheRunWhichStillCleansUp()
     {
         refuseUploader = true;
