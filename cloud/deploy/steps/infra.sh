@@ -3,6 +3,14 @@
 # access rules and deletions included, with no approval step (#433, ruling 44).
 . cloud/deploy/steps/lib.sh
 
+if [ "$ENVIRONMENT" = staging ]; then
+  (
+    staging_vault_root
+    tofu init -input=false -no-color
+    tofu apply -input=false -no-color -auto-approve -lock-timeout=120s
+  )
+fi
+
 cd "infra/envs/$ENVIRONMENT" || exit 1
 tofu init -input=false -no-color
 tofu apply -input=false -no-color -auto-approve -lock-timeout=120s
