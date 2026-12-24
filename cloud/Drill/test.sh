@@ -15,16 +15,25 @@ cat > gcloud <<'STUB'
 #!/usr/bin/env bash
 set -eu
 echo "$1 $2 $3 $4" >> calls
+if [[ "$1" == builds ]]; then echo FAILURE; exit 0; fi
 case "$3" in
   get-latest-recovery-time) date --utc --date='1 minute' --iso-8601=seconds ;;
-  clone) [[ "$5" != drill-source-* || "$FAIL" != source ]] ;;
-  describe) echo True ;;
+  clone)
+    [[ "$5" != drill-source-* || "$FAIL" != source ]]
+    echo "op-$5" ;;
+  wait) [[ "$4" != op-drill-source-* || "$FAIL" != wait ]] ;;
+  patch|delete) if [[ "$1" == sql ]]; then echo cleanup-operation; fi ;;
+  describe)
+    case "$2" in
+      operations) echo "CLONE $INSTANCE" ;;
+      *) echo True ;;
+    esac ;;
   execute) [[ "$FAIL" != execute ]] ;;
 esac
 STUB
 chmod +x gcloud
 if PROJECT_ID=other bash "$script" || [[ -e calls ]]; then exit 1; fi
-for FAIL in source execute none; do
+for FAIL in source wait execute none; do
   export FAIL
   : > calls
   result=0
@@ -32,7 +41,7 @@ for FAIL in source execute none; do
   if [[ "$FAIL" == none ]]; then [[ "$result" == 0 ]]; else [[ "$result" != 0 ]]; fi
   grep -E ' (patch|delete) ' calls > cleanup
   {
-    if [[ "$FAIL" != source ]]; then echo 'run jobs delete drill-0123456789abcdef0123'; fi
+    if [[ "$FAIL" == execute || "$FAIL" == none ]]; then echo 'run jobs delete drill-0123456789abcdef0123'; fi
     for side in target source; do
       echo "sql instances patch drill-$side-0123456789abcdef0123"
       echo "sql instances delete drill-$side-0123456789abcdef0123"
@@ -40,3 +49,9 @@ for FAIL in source execute none; do
     done
   } | diff - cleanup
 done
+
+: > calls
+if INSTANCE=main bash "$script" cleanup "$BUILD_ID"; then exit 1; fi
+if grep -E ' (patch|delete) ' calls; then exit 1; fi
+INSTANCE=drill-target-0123456789abcdef0123 bash "$script" cleanup "$BUILD_ID"
+grep -qx 'sql instances delete drill-target-0123456789abcdef0123' calls
