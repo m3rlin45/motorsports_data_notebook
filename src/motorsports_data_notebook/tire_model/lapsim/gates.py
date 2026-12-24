@@ -550,6 +550,7 @@ def write_report(report: GateReport, out_dir: Path) -> Path:
         "B3": "track_holdout",
         "C0": "frame",
         "C1": "envelope_samples",
+        "C1W": "maneuver_windows",
         "C2": "car_fit",
         "C3": "car_holdout",
         "D1": "heat_chain",

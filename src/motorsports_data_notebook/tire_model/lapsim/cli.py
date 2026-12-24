@@ -80,6 +80,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Gate C1: the car's sample tables (full throttle, coast, braking zones, apexes).",
     )
     sub.add_parser(
+        "maneuver-windows",
+        help="The shared table of coast, pull, shift and braking windows "
+        "(workspace/lapsim/cache/maneuver_windows.parquet), counted by maneuver, layout and car.",
+    )
+    sub.add_parser(
         "check-car-fit",
         help="Gate C2: the car model from the sample tables, and through the solver.",
     )
@@ -388,6 +393,10 @@ def _run(
         report = samples.check_envelope_samples(
             root, cache_dir=workspace / "cache", tracks_dir=tracks
         )
+    elif args.cmd == "maneuver-windows":
+        from . import maneuvers
+
+        report = maneuvers.report_windows(root, cache_dir=workspace / "cache")
     elif args.cmd == "check-car-fit":
         from . import car_gate
 
