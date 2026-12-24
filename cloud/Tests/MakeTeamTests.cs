@@ -588,9 +588,17 @@ public sealed class MakeTeamTests(TestCluster cluster)
     {
         var type = typeof(Statement<None, None>);
         Assert.All(type.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic), constructor => Assert.True(constructor.IsPrivate));
-        var factory = Assert.Single(type.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly));
-        Assert.Equal("Of", factory.Name);
-        Assert.NotNull(Assert.Single(factory.GetParameters()).GetCustomAttribute<ConstantExpectedAttribute>());
+        var factories = type.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+        Assert.Equal(["Read", "Write"], factories.Select(method => method.Name).Order(StringComparer.Ordinal));
+        var read = Assert.Single(factories, method => method.Name == "Read");
+        var write = Assert.Single(factories, method => method.Name == "Write");
+        Assert.Equal(typeof(string), Assert.Single(read.GetParameters()).ParameterType);
+        Assert.Equal([typeof(Security), typeof(string)], write.GetParameters().Select(parameter => parameter.ParameterType));
+        Assert.All(factories.SelectMany(method => method.GetParameters()), parameter =>
+        {
+            Assert.False(parameter.IsOptional);
+            Assert.NotNull(parameter.GetCustomAttribute<ConstantExpectedAttribute>());
+        });
     }
 }
 

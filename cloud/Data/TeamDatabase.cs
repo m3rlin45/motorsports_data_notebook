@@ -31,7 +31,7 @@ public sealed class TeamDatabase(MainDatabase database)
                 Admission admission;
                 try
                 {
-                    admission = await transaction.WayInAsync<Admission>(Enter, new GuardEntry(hash));
+                    admission = await transaction.WayInWriteAsync<Admission>(Security.Ordinary, Enter, new GuardEntry(hash));
                 }
                 catch (PostgresException refused) when (refused.SqlState == GuardState && refused.MessageText == GuardRefused)
                 {

@@ -9,7 +9,7 @@ internal static class SignInAcrossTeamsSql
     // teams because no account may take such an address by a change of address, whichever team invited it: an
     // invitation is accepted by the account that has its address (#433, ruling 97), so an account that took it
     // would join that team, invited by nobody.
-    internal static readonly Statement<Address, Taken> PendingInvitationOfAddress = Statement<Address, Taken>.Of(
+    internal static readonly Statement<Address, Taken> PendingInvitationOfAddress = Statement<Address, Taken>.Read(
         """
         select exists (
             select from team.invitation
@@ -19,7 +19,7 @@ internal static class SignInAcrossTeamsSql
     );
 
     // Test teams' invitations are left out: none is mailed (#976).
-    internal static readonly Statement<Since, Counted> Invitations = Statement<Since, Counted>.Of(
+    internal static readonly Statement<Since, Counted> Invitations = Statement<Since, Counted>.Read(
         """
         select (
             select count(*) from team.invitation where created_at >= @From and team_id not in (select id from operator.team where is_test)
@@ -28,11 +28,11 @@ internal static class SignInAcrossTeamsSql
         """
     );
 
-    internal static readonly Statement<AddressSince, Counted> InvitationsToAddress = Statement<AddressSince, Counted>.Of(
+    internal static readonly Statement<AddressSince, Counted> InvitationsToAddress = Statement<AddressSince, Counted>.Read(
         "select count(*) as count from team.invitation where email = @Email and created_at >= @From"
     );
 
-    internal static readonly Statement<AccountId, TeamOfAccount> TeamsOfAccount = Statement<AccountId, TeamOfAccount>.Of(
+    internal static readonly Statement<AccountId, TeamOfAccount> TeamsOfAccount = Statement<AccountId, TeamOfAccount>.Read(
         """
         select o.id, o.name, m.role
         from team.membership m
@@ -43,7 +43,7 @@ internal static class SignInAcrossTeamsSql
         """
     );
 
-    internal static readonly Statement<AccountId, MarkedTeamOfAccount> MarkedTeamsOfAccount = Statement<AccountId, MarkedTeamOfAccount>.Of(
+    internal static readonly Statement<AccountId, MarkedTeamOfAccount> MarkedTeamsOfAccount = Statement<AccountId, MarkedTeamOfAccount>.Read(
         """
         select o.id, o.name, m.role, o.status, o.deleted_at, o.purge_after
         from team.membership m
@@ -57,7 +57,7 @@ internal static class SignInAcrossTeamsSql
     internal static readonly Statement<AccountId, MembershipOfAccount> LiveMembershipsOfAccount = Statement<
         AccountId,
         MembershipOfAccount
-    >.Of(
+    >.Read(
         """
         select m.team_id, m.id
         from team.membership m
@@ -71,7 +71,7 @@ internal static class SignInAcrossTeamsSql
     internal static readonly Statement<AccountId, MembershipToDelete> MembershipsOfAccountToDelete = Statement<
         AccountId,
         MembershipToDelete
-    >.Of(
+    >.Read(
         """
         select m.team_id, m.id, m.person_id, m.role
         from team.membership m
@@ -85,13 +85,13 @@ internal static class SignInAcrossTeamsSql
     // rule was written for. The caller has read them under the account's lock (`MembershipsOfAccountToDelete`) and
     // checks that as many went; the trigger writes each team's audit row, naming the account as who acted.
     internal static readonly MembershipWrite<AccountId> DeleteMembershipsOfAccount = new(
-        Statement<AccountId, None>.Of("delete from team.membership where user_id = @Id and role <> 'owner'")
+        Statement<AccountId, None>.Write(Security.Critical, "delete from team.membership where user_id = @Id and role <> 'owner'")
     );
 
     internal static readonly Statement<AccountId, SupportMembershipOfAccount> SupportMembershipsOfAccount = Statement<
         AccountId,
         SupportMembershipOfAccount
-    >.Of(
+    >.Read(
         """
         select m.team_id, m.id, o.name as team_name, m.by_operator and (m.ends_at is null or m.ends_at > now()) as is_break_glass
         from team.membership m

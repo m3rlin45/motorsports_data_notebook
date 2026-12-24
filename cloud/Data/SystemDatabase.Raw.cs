@@ -7,16 +7,16 @@ public sealed record RawStoredFile(Guid TeamId, Guid Id, string Sha256);
 public sealed partial class SystemDatabase
 {
     public Task<int> PurgeExpiredFilesAsync(CancellationToken cancel) =>
-        database.InTransactionAsync(Role, tx => tx.WayInAsync<int>("select guard.raw_purge_due()", null), cancel);
+        database.InTransactionAsync(Role, tx => tx.WayInWriteAsync<int>(Security.Ordinary, "select guard.raw_purge_due()", null), cancel);
 
     public Task<string?> RawObjectCursorAsync(CancellationToken cancel) =>
         database.InTransactionAsync(Role, tx => tx.WayInAsync<string?>("select guard.raw_object_cursor()", null), cancel);
 
     public Task SaveRawObjectCursorAsync(string? page, CancellationToken cancel) =>
-        database.InTransactionAsync(Role, tx => tx.WayInAsync<bool>("select guard.raw_save_page(@Page)", new { Page = page }), cancel);
+        database.InTransactionAsync(Role, tx => tx.WayInWriteAsync<bool>(Security.Ordinary, "select guard.raw_save_page(@Page)", new { Page = page }), cancel);
 
     public Task SaveRawStoredCursorAsync(RawStoredFile? last, CancellationToken cancel) =>
-        database.InTransactionAsync(Role, tx => tx.WayInAsync<bool>("select guard.raw_save_position(@TeamId, @Id)",
+        database.InTransactionAsync(Role, tx => tx.WayInWriteAsync<bool>(Security.Ordinary, "select guard.raw_save_position(@TeamId, @Id)",
             new { TeamId = last?.TeamId, Id = last?.Id }), cancel);
 
     public Task<IReadOnlyList<RawStoredFile>> RawStoredBatchAsync(int limit, CancellationToken cancel) =>
