@@ -50,18 +50,20 @@ public static class TestToolProgram
                 return $"team {read.GetProperty("team").GetProperty("id").GetGuid()} as {read.GetProperty("role").GetString()}";
             }),
             ["acceptance"] => await new Acceptance(services, browse, output).RunAsync(),
-            _ => await StepAsync(output, "usage", () => throw new Failure("[--local] new-team NAME | sign-in ADDRESS | acceptance")),
+            ["recovery-fixture"] => await StepAsync(output, "recovery-fixture", new RecoveryFixture(services).RunAsync, raw: true),
+            _ => await StepAsync(output, "usage", () => throw new Failure("[--local] new-team NAME | sign-in ADDRESS | acceptance | recovery-fixture")),
         }
             ? 0
             : 1;
     }
 
     /// <summary>Whether the step passed. Of a failure only our own words are printed, since another's could hold a secret.</summary>
-    public static async Task<bool> StepAsync(TextWriter output, string name, Func<Task<string>> step)
+    public static async Task<bool> StepAsync(TextWriter output, string name, Func<Task<string>> step, bool raw = false)
     {
         try
         {
-            output.WriteLine($"passed {name}: {await step()}");
+            var result = await step();
+            output.WriteLine(raw ? result : $"passed {name}: {result}");
             return true;
         }
         catch (Exception failed)

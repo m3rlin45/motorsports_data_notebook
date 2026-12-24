@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Recovery/InfernoCloud.Recovery.csproj" />
+    <ProjectReference Include="../Data/InfernoCloud.Data.csproj" />
+  </ItemGroup>
+</Project>

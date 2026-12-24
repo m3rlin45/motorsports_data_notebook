@@ -91,9 +91,96 @@ public sealed class StatementCheckTests(TestCluster cluster)
         Assert.Empty(findings);
         Assert.Equal(
             [
+                """
+                driver | Evidence | set transaction read only;
+                set local role migrator;
+                select
+                    (select count(*) from team.membership m
+                        join operator.team t on t.id = m.team_id
+                        join account.user_account u on u.id = m.user_id
+                        join account.credential c on c.user_id = u.id
+                        where u.is_test and t.is_test and t.status = 'active' and m.role = 'owner'
+                          and (t.id, u.id, c.id) in ((@team, @account, @retainedCredential),
+                                                    (@controlTeam, @controlAccount, @controlCredential))) = 2
+                    and exists (select from team.device where team_id = @team and id = @device
+                        and (revoked_at is not null) = @revoked)
+                    and (select count(*) from account.credential where user_id = @account and id = @credential)
+                        = case when @revoked then 0 else 1 end
+                    and (select count(*) from operator.security_ledger where kind = 'credential-deleted'
+                        and target_id = @credential and account_id = @account)
+                        = case when @revoked then 1 else 0 end
+                """,
                 "driver | MainDatabase | select 1",
                 "driver | MainDatabase | set transaction read only; set local role {role}",
                 "driver | MainDatabase | set transaction read write; set local role {role}",
+                "driver | Replay | delete from account.credential where id = @target and user_id = @account",
+                """
+                driver | Replay | delete from account.webauthn_ceremony;
+                delete from account.page_pass;
+                delete from account.auth_code;
+                delete from account.recovery;
+                delete from account.address_change;
+                delete from account.sign_in_use;
+                delete from account.sign_in;
+                update team.invitation set revoked_at = now(), email = null where accepted_at is null and revoked_at is null;
+                delete from team.membership where support_reason is not null;
+                update team.device set revoked_at = now() where revoked_at is null;
+                update team.device_upload set state = 'closed' where state = 'uploading';
+                delete from operator.operator_ceremony;
+                delete from operator.operator_enrolment;
+                delete from operator.operator_session;
+                update operator.operator_action set execution = 'recovery-cancelled', started_at = now(), ended_at = now(),
+                    outcome = 'Recovery cancelled this approval. No execution was authorized by the restore.'
+                where started_at is null and (approved_at is not null or iap_approved_at is not null);
+                update operator.operator_action set ended_at = now(), outcome = 'Interrupted by recovery; commitment unverified.'
+                where started_at is not null and ended_at is null;
+                update operator.operator_action set confirmation_hash = null, state = ''
+                where approved_at is null and iap_approved_at is null;
+                delete from operator.operator_action_address;
+                """,
+                "driver | Replay | delete from team.membership where team_id = @team and id = @target and user_id = @account",
+                """
+                driver | Replay | insert into operator.security_ledger
+                    (id, at, transaction_id, kind, account_id, team_id, target_id, role, prior_role, state)
+                values (@id, @at, @operation, @kind, @account, @team, @target, @role, @prior_role, @state)
+                """,
+                "driver | Replay | lock table operator.security_ledger in access exclusive mode",
+                "driver | Replay | select applied_at from operator.schema_version where version = 19 and name = 'security_ledger'",
+                """
+                driver | Replay | select count(*) from pg_stat_activity where datname = current_database()
+                    and pid <> pg_backend_pid() and coalesce(backend_type, 'client backend') = 'client backend'
+                """,
+                """
+                driver | Replay | select transaction_id, id, at, kind, account_id, team_id, target_id, role, prior_role, state
+                from operator.security_ledger
+                where transaction_id in (select transaction_id from operator.security_ledger where at >= @floor)
+                order by id
+                """,
+                """
+                driver | Replay | set local role migrator;
+                set local lock_timeout = '10s';
+                set local search_path = '';
+                """,
+                "driver | Replay | set transaction read only",
+                """
+                driver | Replay | update account.user_account set email_verified_at = null where id = @account;
+                delete from account.credential where user_id = @account;
+                """,
+                "driver | Replay | update operator.support_person set removed_at = coalesce(removed_at, now()) where id = @target and user_id = @account",
+                """
+                driver | Replay | update operator.team set status = 'suspended', status_reason = 'Recovery: ownership requires verification'
+                where status not in ('deleted', 'purging') and id in (
+                    select team_id from team.membership where role = 'owner' and user_id = @account);
+                delete from team.membership where team_id in (
+                    select team_id from team.membership where role = 'owner' and user_id = @account);
+                delete from team.membership where user_id = @account;
+                delete from account.user_account where id = @account;
+                """,
+                """
+                driver | Replay | update operator.team set status = 'suspended', status_reason = 'Recovery: team rights require verification'
+                where id = @team and status not in ('deleted', 'purging');
+                delete from team.membership where team_id = @team;
+                """,
                 "driver | Transaction | select set_config('audit.actor_kind', @kind, true), set_config('audit.actor_id', @id, true)",
                 "driver | Transaction | select set_config('lock_timeout', @most, true)",
                 "role | DeviceDatabase | device_role",
