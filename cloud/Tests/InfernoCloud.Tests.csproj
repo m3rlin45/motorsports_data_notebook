@@ -23,6 +23,7 @@
     <ProjectReference Include="..\Server\InfernoCloud.Server.csproj" />
     <ProjectReference Include="..\SignIn\InfernoCloud.SignIn.csproj" />
     <ProjectReference Include="..\TestTool\InfernoCloud.TestTool.csproj" />
+    <ProjectReference Include="..\Worker\InfernoCloud.Worker.csproj" />
     <Compile Remove="SoftAuthenticator.cs" />
   </ItemGroup>
 

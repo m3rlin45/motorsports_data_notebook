@@ -52,7 +52,7 @@ public sealed class ReferenceCheckTests
 
     private static IEnumerable<string> DeskFindingsOfThePrograms()
     {
-        string[] programs = ["InfernoCloud.Data ", "InfernoCloud.Jobs ", "InfernoCloud.Master ", "InfernoCloud.Service ", "InfernoCloud.SignIn ", "InfernoCloud.Server ", "InfernoCloud.Schema "];
+        string[] programs = ["InfernoCloud.Data ", "InfernoCloud.Jobs ", "InfernoCloud.Master ", "InfernoCloud.Service ", "InfernoCloud.SignIn ", "InfernoCloud.Server ", "InfernoCloud.Schema ", "InfernoCloud.Worker "];
         return References
             .Check(Folder, Listed, Manifest)
             .Where(finding => finding.EndsWith(References.DeskOnly, StringComparison.Ordinal))
