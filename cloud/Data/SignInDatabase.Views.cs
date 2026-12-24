@@ -18,6 +18,15 @@ public sealed partial class SignInDatabase
             cancel
         );
 
+    /// <summary>The account's events older than one of its own, for the page of a redeemed browser view.</summary>
+    public Task<ViewResult<AccountEvents>> ReadAccountEventsViewAsync(byte[] view, byte[] binding, Guid before, int most, CancellationToken cancel) =>
+        ReadViewAsync<AccountEvents>(
+            view,
+            binding,
+            async (transaction, session, _) => new ViewResult<AccountEvents>.Done(await EventsAsync(transaction, session.UserId, before, most)),
+            cancel
+        );
+
     /// <summary>The active team's page, with its current role and the account the page represents.</summary>
     public Task<ViewResult<TeamView>> ReadTeamViewAsync(byte[] view, byte[] binding, CancellationToken cancel) =>
         ReadViewAsync<TeamView>(

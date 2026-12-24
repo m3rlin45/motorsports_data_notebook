@@ -190,42 +190,94 @@ function showAccount(account) {
     rememberTeams(account.teams);
   }
   document.getElementById("address").textContent = account.address;
-  showEvents(account.events);
+  showEvents(account.events, account.moreEvents);
   showPasskeys(account.passkeys ?? []);
   show("opening", false);
   show("ready", false);
   show("account", true);
 }
 
-function showEvents(events) {
-  const list = document.getElementById("events");
-  list.replaceChildren();
-  for (const event of events) {
-    const kind = document.createElement("strong");
-    kind.textContent = eventLabel(event);
-    const at = document.createElement("time");
-    at.dateTime = event.at;
-    at.textContent = new Date(event.at).toLocaleString();
-    const item = document.createElement("li");
-    item.append(kind, " ", at);
-    if (readableDetails.get(event.kind)?.test(event.detail)) {
-      const detail = document.createElement("span");
-      detail.className = "detail";
-      detail.textContent = event.detail;
-      item.append(detail);
-    }
-    list.append(item);
+function eventItem(event) {
+  const kind = document.createElement("strong");
+  kind.textContent = eventLabel(event);
+  const at = document.createElement("time");
+  at.dateTime = event.at;
+  at.textContent = new Date(event.at).toLocaleString();
+  const item = document.createElement("li");
+  item.append(kind, " ", at);
+  if (readableDetails.get(event.kind)?.test(event.detail)) {
+    const detail = document.createElement("span");
+    detail.className = "detail";
+    detail.textContent = event.detail;
+    item.append(detail);
   }
-  show("no-events", events.length === 0);
+  return item;
 }
 
+const olderButton = document.getElementById("events-more");
+let listed = { last: null }; // the list as drawn: each redraw makes a new one, and drops an answer for the one before
+
+function showEvents(events, more = false) {
+  listed = { last: events.at(-1)?.id ?? null };
+  document.getElementById("events").replaceChildren(...events.map(eventItem));
+  show("no-events", events.length === 0);
+  show("events-more", more);
+  olderButton.setAttribute("aria-disabled", "false");
+}
+
+// The button stays enabled for the browser while it waits, so that it keeps the keyboard's focus.
+async function readOlder() {
+  if (olderButton.getAttribute("aria-disabled") === "true") {
+    return;
+  }
+  const target = listed;
+  const view = activeView;
+  const current = view === null ? pass() : null;
+  problem(null);
+  if (view === null && current === null) {
+    ended();
+    return;
+  }
+  olderButton.setAttribute("aria-disabled", "true");
+  const answered = view === null
+    ? await posted("/api/account/events", { pass: current, before: target.last })
+    : await readView(view, "/api/view/events", { before: target.last });
+  if (listed !== target) {
+    return;
+  }
+  olderButton.setAttribute("aria-disabled", "false");
+  if (view === null && answered?.status === 400) {
+    ended();
+    return;
+  }
+  if (answered?.status !== 200) {
+    problem(messages.unavailable);
+    return;
+  }
+  const { entries, more } = answered.body;
+  const items = entries.map(eventItem);
+  target.last = entries.at(-1)?.id ?? target.last;
+  document.getElementById("events").append(...items);
+  if (items.length > 0 && document.activeElement === olderButton) {
+    items[0].setAttribute("tabindex", "-1");
+    items[0].focus({ preventScroll: true });
+  }
+  show("events-more", more);
+}
+
+olderButton.addEventListener("click", readOlder);
+
 // Recheck without redrawing the form, including when the native passkey prompt yields focus.
-async function viewAccount(view) {
+function viewAccount(view) {
+  return readView(view, "/api/view/account");
+}
+
+async function readView(view, path, more = {}) {
   if (view !== activeView || !sameView(view)) {
     viewEnded(view);
     return null;
   }
-  const answered = await posted("/api/view/account", view);
+  const answered = await posted(path, { ...view, ...more });
   if (view !== activeView || !sameView(view) || [400, 401, 403].includes(answered?.status)) {
     viewEnded(view);
     return null;
@@ -427,6 +479,7 @@ async function ask(fresh, attempt) {
   }
   if (answered?.status === 200) {
     closeAddressForm(true);
+    showEvents(fresh.read.events, fresh.read.moreEvents);
     show("asked", true);
     return;
   }
@@ -700,7 +753,7 @@ async function taken(used, credential, attempt, renewStandalone) {
     if (account === null || current.body.account !== account || current.body.address !== shown) {
       return { message: messages.otherPasskey };
     }
-    return { pass: fresh };
+    return { pass: fresh, read: current.body };
   }
   const own = await posted("/api/account/read", { pass: fresh });
   if (!attempt.current()) {
@@ -719,7 +772,7 @@ async function taken(used, credential, attempt, renewStandalone) {
   if (renewStandalone) {
     hold(signed.body);
   }
-  return { pass: fresh, teams: signed.body.teams };
+  return { pass: fresh, read: own.body, teams: signed.body.teams };
 }
 
 async function refused(message) {
@@ -790,6 +843,7 @@ async function rename(fresh, attempt) {
   if (answered !== null && answered.status === 200) {
     closeRename();
     showPasskeys(answered.body.passkeys);
+    showEvents(fresh.read.events, fresh.read.moreEvents);
     said(messages.renamed);
     return;
   }
@@ -876,7 +930,7 @@ async function removeIt(fresh, attempt) {
       return;
     }
     showPasskeys(answered.body.passkeys);
-    showEvents(answered.body.events ?? []);
+    showEvents(answered.body.events ?? [], answered.body.moreEvents);
     if (answered.body.removed === true) {
       held = null;
       said(messages.removed);

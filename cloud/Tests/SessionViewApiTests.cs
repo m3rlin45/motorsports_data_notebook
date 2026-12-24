@@ -190,6 +190,87 @@ public sealed class SessionViewApiTests(TestCluster cluster)
         Assert.Equal(HttpStatusCode.BadRequest, (await ReadAsync(site, SignInApi.TeamViewPath, view, binding)).Status);
     }
 
+    // Groups of 40 events of one time straddle the ends of the pages (10, 60 and 110), and another account has as many at the same times.
+    [Fact]
+    public async Task AnAccountReadsAllItsOwnHistoryAPageAtATimeAndNoOtherAccounts()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await using var site = new SignInSite(cluster);
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var bravo = await World.MakeTeamAsync(cluster, "bravo", Cancel);
+        await using var look = cluster.AsSuperuser();
+        await look.RunAsync(
+            """
+            insert into account.user_security_event (user_id, kind, at, detail)
+            select u, 'planted', now() - interval '1 day' - n / 40 * interval '1 minute', null
+            from generate_series(1, 130) n, unnest(array[@alpha, @bravo]) u
+            """,
+            Cancel,
+            ("alpha", alpha.User),
+            ("bravo", bravo.User)
+        );
+        var teamPass = await TeamPassAsync(alpha.Team, alpha.User);
+        var (code, view, verifier) = await IssueAsync(site, teamPass);
+        var token = await RedeemAsync(site, code, verifier);
+        var binding = BindingOf(token);
+        var pass = Secret.New();
+        await look.RunAsync(
+            "insert into account.page_pass (user_id, team_id, pass_hash, expires_at) values (@user, null, @pass, now() + interval '5 minutes')",
+            Cancel,
+            ("user", alpha.User),
+            ("pass", pass.Hash)
+        );
+        const string newestFirst = "select array_agg(id order by at desc, id desc) from account.user_security_event where user_id = @user";
+        var all = await look.ScalarAsync<Guid[]>(newestFirst, Cancel, ("user", alpha.User));
+        var bravos = await look.ScalarAsync<Guid[]>(newestFirst, Cancel, ("user", bravo.User));
+
+        Task<Answer> OlderByViewAsync(Guid before) => ReadAsync(site, SignInApi.AccountEventsViewPath, view, binding, new { before });
+        Task<Answer> OlderByPassAsync(Guid before) => site.PostAsync(SignInApi.ReadAccountEventsPath, JsonSerializer.Serialize(new { pass = pass.Text, before }));
+        static Guid[] IdsOf(Answer answer, string list) => [.. answer.Json.GetProperty(list).EnumerateArray().Select(each => each.GetProperty("id").GetGuid())];
+
+        foreach (var (first, older) in new (Answer, Func<Guid, Task<Answer>>)[]
+        {
+            (await ReadAsync(site, SignInApi.AccountViewPath, view, binding), OlderByViewAsync),
+            (await site.PostAsync(SignInApi.ReadAccountPath, JsonSerializer.Serialize(new { pass = pass.Text })), OlderByPassAsync),
+        })
+        {
+            Assert.Equal(HttpStatusCode.OK, first.Status);
+            var seen = IdsOf(first, "events").ToList();
+            Assert.Equal(SignInApi.EventsShown, seen.Count);
+            var more = first.Json.GetProperty("moreEvents").GetBoolean();
+            while (more)
+            {
+                var next = await older(seen[^1]);
+                Assert.Equal((HttpStatusCode.OK, true), (next.Status, next.NoStore));
+                var ids = IdsOf(next, "entries");
+                Assert.InRange(ids.Length, 1, SignInApi.OlderEventsShown);
+                seen.AddRange(ids);
+                more = next.Json.GetProperty("more").GetBoolean();
+            }
+
+            Assert.Equal(all, seen);
+            foreach (var cursor in new[] { all[^1], bravos[0], Guid.CreateVersion7() })
+            {
+                Assert.Equal("""{"entries":[],"more":false}""", (await older(cursor)).Body);
+            }
+        }
+
+        var before = all[0];
+        Assert.All(
+            new[]
+            {
+                await ReadAsync(site, SignInApi.AccountEventsViewPath, view, Secret.New().Text, new { before }),
+                await ReadAsync(site, SignInApi.AccountEventsViewPath, view, binding),
+                await ReadAsync(site, SignInApi.AccountEventsViewPath, view, binding, new { before, user = bravo.User }),
+                await site.PostAsync(SignInApi.ReadAccountEventsPath, JsonSerializer.Serialize(new { pass = teamPass, before })),
+                await site.PostAsync(SignInApi.ReadAccountEventsPath, JsonSerializer.Serialize(new { pass = pass.Text, before, user = bravo.User })),
+            },
+            refused => Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), (refused.Status, refused.Body))
+        );
+        Assert.Equal(HttpStatusCode.OK, (await site.RevokeAsync(token)).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await OlderByViewAsync(before)).Status);
+    }
+
     [Fact]
     public async Task AnUploaderApprovalRequiresFreshUnscopedTeamAuthorityAndCanBeRevokedByAnEngineer()
     {

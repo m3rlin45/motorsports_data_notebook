@@ -507,14 +507,18 @@ ordinary sign-in and web session use. The view API issues no pass and has no wri
 
 | Route | Result |
 |---|---|
-| `POST /api/view/account` | Account ID, address, security events, keys, live memberships and owned teams eligible for restore |
+| `POST /api/view/account` | Account ID, address, latest security events, keys, live memberships and owned teams eligible for restore |
+| `POST /api/view/events` | The account's security events older than the required `before` cursor, the ID of one of its own |
 | `POST /api/view/team` | Account ID, active team, current role and role-filtered team data |
 | `POST /api/view/audit` | Audit entries for owners and admins, paginated by the nullable `before` cursor |
 
 **Your account** (`/account` on the sign-in host) is available to any signed-in role.
 A direct visit without an app session verifies a passkey, even for an account with no teams.
-**Login history** shows the latest 50 security events. Account changes verify a passkey
-for the same account. **Change email** opens a form whose **Cancel** button discards an
+**Login history** opens with the latest 10 security events, and **See more** adds 50 older
+ones at a time until none are left. A page opened with a passkey reads them with its pass at
+`POST /api/account/events`. Events are ordered by time and then ID, so entries of one time are
+neither skipped nor repeated, and a cursor that is not the account's own returns an empty page.
+Account changes verify a passkey for the same account. **Change email** opens a form whose **Cancel** button discards an
 unsent address. The submission verifies the passkey and gives the same response for every
 accepted request. For a new passkey, enter an optional name and select **Add key** to review it
 in a non-modal popup. **Verify identity** closes the popup before asking for an existing key.

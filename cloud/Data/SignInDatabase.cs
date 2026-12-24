@@ -763,16 +763,38 @@ public sealed partial class SignInDatabase(MainDatabase database)
     {
         var account = new AccountId(user);
         var address = await transaction.ReadOneAsync(SignInSql.AddressOfAccount, account);
-        return new AccountPage(user, address.Email, await EventsAsync(transaction, user, most), await PasskeysAsync(transaction, account));
+        var events = await EventsAsync(transaction, user, null, most);
+        return new AccountPage(user, address.Email, events.Entries, events.More, await PasskeysAsync(transaction, account));
     }
 
-    /// <summary>The account's newest events, at most <paramref name="most"/>, as its page shows them.</summary>
-    private static async Task<IReadOnlyList<AccountEvent>> EventsAsync(Transaction transaction, Guid account, int most) =>
-        [
-            .. (await transaction.ReadAsync(SignInSql.EventsOfAccount, new EventsOf(account, most))).Select(row =>
-                new AccountEvent(row.Kind, new DateTimeOffset(DateTime.SpecifyKind(row.At, DateTimeKind.Utc)), row.Detail)
-            ),
-        ];
+    /// <summary>The account's events older than one of its own, read with the account's pass.</summary>
+    public Task<SignInStep<AccountEvents>> ReadAccountEventsAsync(byte[] pass, Guid before, int most, CancellationToken cancel) =>
+        database.InTransactionAsync(
+            Role,
+            async transaction =>
+                await HeldPassAsync(transaction, pass) is { IsOpen: true, TeamId: null } held
+                    ? new SignInStep<AccountEvents>.Done(await EventsAsync(transaction, held.UserId, before, most))
+                    : Refuse<AccountEvents>("the pass is not an account's pass that is unexpired"),
+            cancel
+        );
+
+    /// <summary>
+    /// The account's events older than <paramref name="before"/> (the newest where it is null), newest
+    /// first, at most <paramref name="most"/>, and whether there are older ones. An event that is not
+    /// the account's own has none older than it.
+    /// </summary>
+    private static async Task<AccountEvents> EventsAsync(Transaction transaction, Guid account, Guid? before, int most)
+    {
+        var rows = await transaction.ReadAsync(SignInSql.EventsOfAccount, new EventsOf(account, before, most + 1));
+        return new AccountEvents(
+            [
+                .. rows.Take(most).Select(row =>
+                    new AccountEvent(row.Id, row.Kind, new DateTimeOffset(DateTime.SpecifyKind(row.At, DateTimeKind.Utc)), row.Detail)
+                ),
+            ],
+            rows.Count > most
+        );
+    }
 
     /// <summary>
     /// An ask for a change of an account's address (#434, "The email address, and recovery";
@@ -1054,9 +1076,11 @@ public abstract record RecoveryAsking
     public sealed record EnvironmentAtItsCap(bool First) : RecoveryAsking;
 }
 
-public sealed record AccountPage(Guid Account, string Address, IReadOnlyList<AccountEvent> Events, IReadOnlyList<AccountPasskey> Passkeys);
+public sealed record AccountPage(Guid Account, string Address, IReadOnlyList<AccountEvent> Events, bool MoreEvents, IReadOnlyList<AccountPasskey> Passkeys);
 
-public sealed record AccountEvent(string Kind, DateTimeOffset At, string? Detail);
+public sealed record AccountEvents(IReadOnlyList<AccountEvent> Entries, bool More);
+
+public sealed record AccountEvent(Guid Id, string Kind, DateTimeOffset At, string? Detail);
 
 public sealed record AddressChangeToMake(
     byte[] Pass,

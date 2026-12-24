@@ -431,6 +431,105 @@ test("login history uses current team names for stored IDs and keeps names recor
   assert.doesNotMatch(page.text("events"), /00000000-/);
 });
 
+const numbered = (from, to) =>
+  Array.from({ length: to - from + 1 }, (_, i) => ({ ...event("role changed", `in the team N${from + i}, from driver to engineer`), id: `e-${from + i}` }));
+const eventNumbers = (page) => eventItems(page).map((item) => Number(/N(\d+),/.exec(item.children[3].textContent)[1]));
+const upTo = (last) => Array.from({ length: last }, (_, i) => i + 1);
+const seeMore = (page) => page.found.get("events-more").fire("click");
+
+test("an empty or a short login history has no See more", async () => {
+  for (const events of [[], numbered(1, 3)]) {
+    const page = await viewing({ "/api/view/account": answer(200, { ...viewAccount, events, moreEvents: false }) });
+    assert.equal(eventItems(page).length, events.length);
+    assert.equal(page.shown("no-events"), events.length === 0);
+    assert.equal(page.shown("events-more"), false);
+  }
+});
+
+test("See more adds older entries below by the last one's id until there are none, through the view or the pass", async () => {
+  const older = (body) => (body.before === "e-10"
+    ? answer(200, { entries: numbered(11, 60), more: true })
+    : answer(200, { entries: numbered(61, 64), more: false }));
+  const long = { events: numbered(1, 10), moreEvents: true };
+  for (const [open, path, proof] of [
+    [() => viewing({ "/api/view/account": answer(200, { ...viewAccount, ...long }), "/api/view/events": older }), "/api/view/events", viewRequest],
+    [() => signedIn({ "/api/account/read": answer(200, { ...account, ...long }), "/api/account/events": older }), "/api/account/events", { pass }],
+  ]) {
+    const page = await open();
+    assert.deepEqual(eventNumbers(page), upTo(10));
+    assert.equal(page.shown("events-more"), true);
+    const before = page.sent.length;
+
+    seeMore(page);
+    seeMore(page);
+    await settle();
+    assert.deepEqual(eventNumbers(page), upTo(60));
+    assert.equal(page.shown("events-more"), true);
+    seeMore(page);
+    await settle();
+    assert.deepEqual(eventNumbers(page), upTo(64));
+    assert.equal(page.shown("events-more"), false);
+    assert.deepEqual(page.sent.slice(before).map((each) => [each.path, each.body]), [
+      [path, { ...proof, before: "e-10" }], [path, { ...proof, before: "e-60" }],
+    ]);
+  }
+});
+
+test("a failed See more keeps the list and can be pressed again; an ended view or pass closes the account", async () => {
+  const long = { events: numbered(1, 10), moreEvents: true };
+  let given;
+  const page = await viewing({ "/api/view/account": answer(200, { ...viewAccount, ...long }), "/api/view/events": () => given });
+  for (given of [undefined, answer(503, { error: "unavailable" })]) {
+    seeMore(page);
+    await settle();
+    assert.match(page.text("problem"), /temporarily unavailable/);
+    assert.deepEqual(eventNumbers(page), upTo(10));
+    assert.equal(page.shown("events-more"), true);
+  }
+  given = answer(200, { entries: numbered(11, 12), more: false });
+  seeMore(page);
+  await settle();
+  assert.equal(page.shown("problem"), false);
+  assert.deepEqual(eventNumbers(page), upTo(12));
+
+  for (const ended of [
+    await viewing({ "/api/view/account": answer(200, { ...viewAccount, ...long }), "/api/view/events": answer(400) }),
+    await signedIn({ "/api/account/read": answer(200, { ...account, ...long }), "/api/account/events": answer(400) }),
+  ]) {
+    seeMore(ended);
+    await settle();
+    assert.equal(ended.shown("account"), false);
+    assert.equal(eventItems(ended).length, 0);
+    assert.equal(ended.shown("events-more"), false);
+    assert.match(ended.text("problem"), /Your session expired/);
+  }
+});
+
+test("an action that finishes draws the newest history once, and drops older entries still on their way", async () => {
+  let events = numbered(2, 11);
+  let arrive;
+  const page = await viewing({
+    "/api/view/account": () => answer(200, { ...viewAccount, events, moreEvents: true }),
+    "/api/view/events": () => new Promise((resolve) => { arrive = resolve; }),
+    "/api/sign-in/finish": () => ((events = numbered(1, 10)), answer(200, { account: rowId, pass: freshPass })),
+    "/api/account/passkeys/rename": answer(200, { passkeys: [phone, key] }),
+  });
+  page.found.get("passkeys").children[0].children[2].fire("click");
+  await settle();
+  page.found.get("rename-name").value = "Renamed";
+  seeMore(page);
+  page.found.get("rename-do").fire("click");
+  await settle();
+  assert.deepEqual(eventNumbers(page), upTo(10));
+
+  arrive(answer(200, { entries: numbered(12, 20), more: false }));
+  await settle();
+  assert.deepEqual(eventNumbers(page), upTo(10));
+  assert.equal(page.shown("events-more"), true);
+  seeMore(page);
+  assert.equal(page.sent.at(-1).body.before, "e-10");
+});
+
 async function enterAddress(page, address) {
   page.found.get("change-email").fire("click");
   const input = page.found.get("new-address");

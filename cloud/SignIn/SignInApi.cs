@@ -57,6 +57,8 @@ public static partial class SignInApi
 
     private const string ReadAccountRoute = "/account/read";
 
+    private const string ReadAccountEventsRoute = "/account/events";
+
     private const string AskAddressRoute = "/account/address/ask";
 
     private const string ConfirmAddressRoute = "/account/address/confirm";
@@ -109,6 +111,8 @@ public static partial class SignInApi
 
     public const string ReadAccountPath = ApiRoutes.PagesPrefix + ReadAccountRoute;
 
+    public const string ReadAccountEventsPath = ApiRoutes.PagesPrefix + ReadAccountEventsRoute;
+
     public const string AskAddressPath = ApiRoutes.PagesPrefix + AskAddressRoute;
 
     public const string ConfirmAddressPath = ApiRoutes.PagesPrefix + ConfirmAddressRoute;
@@ -143,7 +147,11 @@ public static partial class SignInApi
 
     private const string NameRefused = "the passkey's name is not 1 to 60 characters with no control or format character";
 
-    public const int EventsShown = 50;
+    /// <summary>The events the account's page opens with.</summary>
+    public const int EventsShown = 10;
+
+    /// <summary>The older events each See more adds.</summary>
+    public const int OlderEventsShown = 50;
 
     public const string SignedInPath = "/signed-in";
 
@@ -570,11 +578,40 @@ public static partial class SignInApi
                                 new AccountAnswer(
                                     read.Address,
                                     EventsOf(read.Events),
+                                    read.MoreEvents,
                                     ListOf(read.Passkeys)
                                 ),
                                 SignInJson.Strict.AccountAnswer
                             )
                     );
+                }
+                catch (DatabaseException failed)
+                {
+                    return Unavailable(logger, failed);
+                }
+            }
+        );
+
+        // Older events of the account, given its pass and the id of the last event shown. The account
+        // is the pass's; no request names one.
+        api.MapPost(
+            ReadAccountEventsRoute,
+            async (HttpContext http, CancellationToken cancel) =>
+            {
+                if (await StrictJson.ReadAsync(http.Request, SignInJson.Strict.AccountEventsRequest, cancel) is not { } request)
+                {
+                    return RefusedFor(logger, "account events", NotTheRoutes);
+                }
+
+                if (Secret.HashOf(request.Pass) is not { } pass)
+                {
+                    return RefusedFor(logger, "account events", "the pass is not 32 bytes in base64url");
+                }
+
+                try
+                {
+                    var events = await signIn.ReadAccountEventsAsync(pass, request.Before, OlderEventsShown, cancel);
+                    return Answered(events, "account events", logger, AccountEventsAnswered);
                 }
                 catch (DatabaseException failed)
                 {
@@ -1311,7 +1348,7 @@ public static partial class SignInApi
                         logger,
                         made =>
                             Results.Json(
-                                new PasskeyRemovedAnswer(made.Removed, !made.Removed, ListOf(made.Passkeys), EventsOf(made.Events)),
+                                new PasskeyRemovedAnswer(made.Removed, !made.Removed, ListOf(made.Passkeys), EventsOf(made.Events), made.MoreEvents),
                                 SignInJson.Strict.PasskeyRemovedAnswer
                             )
                     );
@@ -1889,7 +1926,10 @@ public static partial class SignInApi
     private static IResult Refused { get; } = Results.Json(Refusal.Refused, ApiJson.Strict.Refusal, statusCode: 400);
 
     private static AccountEventAnswer[] EventsOf(IReadOnlyList<AccountEvent> events) =>
-        [.. events.Select(each => new AccountEventAnswer(each.Kind, each.At, each.Detail))];
+        [.. events.Select(each => new AccountEventAnswer(each.Id, each.Kind, each.At, each.Detail))];
+
+    private static IResult AccountEventsAnswered(AccountEvents events) =>
+        Results.Json(new AccountEventsAnswer(EventsOf(events.Entries), events.More), SignInJson.Strict.AccountEventsAnswer);
 
     private static PasskeyAnswer[] ListOf(IReadOnlyList<AccountPasskey> passkeys) =>
         [.. passkeys.Select(each => new PasskeyAnswer(each.Id, each.Name, each.AddedAt, each.LastUsedAt))];
@@ -1985,10 +2025,14 @@ internal sealed record RecoveredAnswer(bool Recovered);
 
 internal sealed record AccountRequest(string Pass);
 
-internal sealed record AccountAnswer(string Address, AccountEventAnswer[] Events, PasskeyAnswer[] Passkeys);
+internal sealed record AccountAnswer(string Address, AccountEventAnswer[] Events, bool MoreEvents, PasskeyAnswer[] Passkeys);
+
+internal sealed record AccountEventsRequest(string Pass, Guid Before);
+
+internal sealed record AccountEventsAnswer(AccountEventAnswer[] Entries, bool More);
 
 /// <summary>A security event: what happened, when, and what it concerned (null where there is nothing more).</summary>
-internal sealed record AccountEventAnswer(string Kind, DateTimeOffset At, string? Detail);
+internal sealed record AccountEventAnswer(Guid Id, string Kind, DateTimeOffset At, string? Detail);
 
 internal sealed record AskAddressRequest(string Pass, string Address);
 
@@ -2058,7 +2102,7 @@ internal sealed record RenamePasskeyRequest(string Pass, Guid Passkey, string Na
 
 internal sealed record RemovePasskeyRequest(string Pass, Guid Passkey);
 
-internal sealed record PasskeyRemovedAnswer(bool Removed, bool Last, PasskeyAnswer[] Passkeys, AccountEventAnswer[] Events);
+internal sealed record PasskeyRemovedAnswer(bool Removed, bool Last, PasskeyAnswer[] Passkeys, AccountEventAnswer[] Events, bool MoreEvents);
 
 internal sealed record OwnInvitationsAnswer(string Role, bool Scoped, InvitationAnswer[] Invitations);
 
@@ -2145,6 +2189,8 @@ internal sealed record InvitationAnswer(
 [JsonSerializable(typeof(RecoveredAnswer))]
 [JsonSerializable(typeof(AccountRequest))]
 [JsonSerializable(typeof(AccountAnswer))]
+[JsonSerializable(typeof(AccountEventsRequest))]
+[JsonSerializable(typeof(AccountEventsAnswer))]
 [JsonSerializable(typeof(AskAddressRequest))]
 [JsonSerializable(typeof(ConfirmAddressRequest))]
 [JsonSerializable(typeof(AddressChangedAnswer))]
