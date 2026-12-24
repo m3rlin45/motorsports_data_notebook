@@ -1,0 +1,283 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+using InfernoCloud.Data;
+using InfernoCloud.Worker;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+
+namespace InfernoCloud.Tests;
+
+[Collection(DatabaseCollection.Name)]
+public sealed class ImportTests(TestCluster cluster)
+{
+    private const string ParserAddress = "https://parser.example";
+    private static readonly byte[] Samples = "PAR1 made up PAR1"u8.ToArray();
+
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    private static byte[] Reply(Action<JsonNode>? change = null, byte[]? samples = null)
+    {
+        var document = JsonNode.Parse($$"""
+            {"status":"parsed","format":"aim","decoder":"libxrk 1","recordings":[{"ord":0,"samples":"0.parquet",
+             "sha256":"{{Convert.ToHexStringLower(SHA256.HashData(Samples))}}","fingerprint":"{{new string('f', 64)}}","device_serial":"77",
+             "clock":{"source":"gps","t0_utc_ms":1777600984123},"duration_ms":1000,"count":5,"channels":[],
+             "declared":{"driver":"A. Driver","vehicle":" 86 ","venue":"","series":"","session":"","comment":""},
+             "laps":[{"num":0,"start_time":0,"end_time":150454,"lap_type":"out"},{"num":1,"start_time":150454,"end_time":271000}]}]}
+            """)!;
+        document["recordings"]![0]!["declared"]!["comment"] = "wet\0";
+        change?.Invoke(document);
+        return [.. Encoding.UTF8.GetBytes(document.ToJsonString()), (byte)'\n', .. samples ?? Samples];
+    }
+
+    /// <summary>Google and the parser, as far as an import asks them.</summary>
+    private sealed class Outside : HttpMessageHandler, IGoogleIdentity
+    {
+        public List<string> Asked { get; } = [];
+        public Queue<(HttpStatusCode Status, byte[] Body)> Parser { get; } = [];
+        public Queue<string?> QueryErrors { get; } = [];
+        public bool HasDataset { get; set; } = true;
+        public string? Link { get; private set; }
+        public string? Signed { get; private set; }
+        public byte[]? Uploaded { get; private set; }
+        public JsonNode? Published { get; private set; }
+
+        public Task<string> AccessTokenAsync(CancellationToken cancel) => Task.FromResult("access");
+
+        public Task<string> IdentityTokenAsync(string audience, CancellationToken cancel) => Task.FromResult("identity for " + audience);
+
+        public Task<string> EmailAsync(CancellationToken cancel) => Task.FromResult("worker@example.iam.gserviceaccount.com");
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
+        {
+            var address = request.RequestUri!.AbsoluteUri;
+            var body = request.Content is null ? [] : await request.Content.ReadAsByteArrayAsync(cancel);
+            JsonNode Json() => JsonNode.Parse(body)!;
+            static HttpResponseMessage Answer(string json, HttpStatusCode status = HttpStatusCode.OK) => new(status) { Content = new StringContent(json) };
+            Asked.Add($"{request.Method} {request.RequestUri.AbsolutePath}");
+            Assert.Equal(address.StartsWith(ParserAddress, StringComparison.Ordinal) ? "Bearer identity for " + ParserAddress : "Bearer access", request.Headers.Authorization?.ToString());
+            if (address.StartsWith(ParserAddress, StringComparison.Ordinal))
+            {
+                Link = (string?)Json()["url"];
+                var (status, reply) = Parser.Dequeue();
+                return new HttpResponseMessage(status) { Content = new ByteArrayContent(reply) };
+            }
+
+            if (address.EndsWith(":signBlob", StringComparison.Ordinal))
+            {
+                Signed = Encoding.UTF8.GetString(Convert.FromBase64String((string)Json()["payload"]!));
+                return Answer("""{"signedBlob":"q80="}""");
+            }
+
+            if (address.Contains("/upload/", StringComparison.Ordinal) && request.Method == HttpMethod.Post)
+            {
+                var opened = Answer("{}");
+                opened.Headers.Location = new Uri("https://bigquery.googleapis.com/upload/session");
+                return opened;
+            }
+
+            if (request.Method == HttpMethod.Put)
+            {
+                Uploaded = body;
+                return Answer("""{"status":{"state":"DONE"}}""");
+            }
+
+            if (address.EndsWith("/tables", StringComparison.Ordinal) && !HasDataset)
+            {
+                return Answer("{}", HttpStatusCode.NotFound);
+            }
+
+            if (address.EndsWith("/datasets", StringComparison.Ordinal))
+            {
+                HasDataset = true;
+                return Answer("{}", HttpStatusCode.Conflict); // another load made it first
+            }
+
+            if (address.EndsWith("/jobs", StringComparison.Ordinal))
+            {
+                var query = Json()["configuration"]!["query"]!;
+                if (((string)query["query"]!).Contains("BEGIN TRANSACTION", StringComparison.Ordinal))
+                {
+                    Published = query;
+                    if (QueryErrors.TryDequeue(out var error) && error is not null)
+                    {
+                        return Answer(new JsonObject { ["status"] = new JsonObject { ["state"] = "DONE", ["errorResult"] = new JsonObject { ["reason"] = "invalidQuery", ["message"] = error } } }.ToJsonString());
+                    }
+                }
+
+                return Answer("""{"status":{"state":"DONE"}}""");
+            }
+
+            return Answer("{}");
+        }
+    }
+
+    private static Import Of(MainDatabase main, Outside outside)
+    {
+        var http = new HttpClient(outside);
+        var api = new GoogleApi(http, outside);
+        return new Import(new WorkerDatabase(main), new RawLinks(api, outside, "example-raw", new ManualClock(new DateTimeOffset(2026, 5, 1, 2, 3, 4, TimeSpan.Zero))),
+            new InfernoCloud.Worker.Parser(http, outside, ParserAddress), new Warehouse(api, "example", "asia-northeast1"));
+    }
+
+    private async Task<(Guid Team, Guid File)> StoreAsync()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var team = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        return (team.Team, await StoreAsync(team.Team, team.Person, 'a'));
+    }
+
+    private async Task<Guid> StoreAsync(Guid team, Guid person, char digest)
+    {
+        var file = Guid.CreateVersion7();
+        await using var hand = cluster.AsSuperuser();
+        await hand.RunAsync(
+            """
+            insert into team.raw_file (team_id, id, sha256, size, name, person_id, created_at, expires_at, state, stored_at)
+            values (@team, @id, repeat(@digest, 64), 10, 'a.xrk', @person, now(), now() + interval '24 hours', 'stored', now())
+            """, Cancel, ("team", team), ("id", file), ("digest", digest.ToString()), ("person", person));
+        return file;
+    }
+
+    private async Task<string> StateAsync(Guid file)
+    {
+        await using var look = cluster.AsSuperuser();
+        return await look.ScalarAsync<string>("select coalesce(import_state, 'waiting') || coalesce(':' || import_reason, '') from team.raw_file where id = @id", Cancel, ("id", file));
+    }
+
+    [Fact]
+    public async Task AFileIsParsedRecordedAndLoadedOnce()
+    {
+        var (team, file) = await StoreAsync();
+        await using var main = cluster.Service(TestCluster.Logins.Worker, pool: ConnectionBudget.WorkerPool);
+        using var outside = new Outside { HasDataset = false };
+        outside.Parser.Enqueue((HttpStatusCode.OK, Reply()));
+        var import = Of(main, outside);
+
+        Assert.Equal("loaded", await import.RunAsync(team, file, Cancel));
+
+        Assert.Equal("loaded", await StateAsync(file));
+        Assert.Equal(Samples, outside.Uploaded);
+        Assert.StartsWith(
+            $"https://storage.googleapis.com/example-raw/t/{team:D}/raw/{new string('a', 64)}?X-Goog-Algorithm=GOOG4-RSA-SHA256"
+                + "&X-Goog-Credential=worker%40example.iam.gserviceaccount.com%2F20260501%2Fauto%2Fstorage%2Fgoog4_request"
+                + "&X-Goog-Date=20260501T020304Z&X-Goog-Expires=600&X-Goog-SignedHeaders=host&X-Goog-Signature=abcd", outside.Link);
+        // The form of Google's own conformance tests (storage/v1/v4_signatures.json, "Simple GET").
+        var link = new Uri(outside.Link!);
+        var canonical = $"GET\n{link.AbsolutePath}\n{link.Query[1..link.Query.IndexOf("&X-Goog-Signature", StringComparison.Ordinal)]}\nhost:storage.googleapis.com\n\nhost\nUNSIGNED-PAYLOAD";
+        Assert.Equal($"GOOG4-RSA-SHA256\n20260501T020304Z\n20260501/auto/storage/goog4_request\n{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)))}", outside.Signed);
+        var values = outside.Published!["queryParameters"]!.AsArray().ToDictionary(value => (string)value!["name"]!, value => (string?)value!["parameterValue"]!["value"]);
+        Assert.DoesNotContain("A. Driver", outside.Published.ToJsonString(), StringComparison.Ordinal);
+        Assert.Contains("150454", values["recording"], StringComparison.Ordinal);
+        await using var look = cluster.AsSuperuser();
+        Assert.Equal("A. Driver|86|-|wet", await look.ScalarAsync<string>(
+            """
+            select concat_ws('|', s.driver, s.vehicle, coalesce(s.venue, '-'), s.comment)
+            from team.recording_source s where s.raw_file_id = @id
+            """, Cancel, ("id", file)));
+        Assert.Equal(("1777600984123", "5", null), (values["t0"], values["count"], values["car"]));
+        Assert.Equal(Warehouse.DatasetOf(team), (string?)outside.Published["defaultDataset"]!["datasetId"]);
+        Assert.StartsWith("DELETE ", outside.Asked[^1]); // the incoming table
+
+        Assert.Equal("already loaded", await import.RunAsync(team, file, Cancel));
+        Assert.Equal("gone", await import.RunAsync(Guid.NewGuid(), file, Cancel));
+    }
+
+    [Fact]
+    public async Task AFailedAttemptIsLeftForAnotherAndARejectedFileIsNot()
+    {
+        var (team, file) = await StoreAsync();
+        await using var main = cluster.Service(TestCluster.Logins.Worker, pool: ConnectionBudget.WorkerPool);
+        using var outside = new Outside();
+        var import = Of(main, outside);
+
+        outside.Parser.Enqueue((HttpStatusCode.InternalServerError, []));
+        await Assert.ThrowsAsync<AttemptFailed>(() => import.RunAsync(team, file, Cancel));
+        Assert.Equal("parsing", await StateAsync(file));
+
+        // BigQuery's own words can quote the team's data.
+        outside.Parser.Enqueue((HttpStatusCode.OK, Reply()));
+        outside.QueryErrors.Enqueue("secret 42 is not a number");
+        var failed = await Assert.ThrowsAsync<AttemptFailed>(() => import.RunAsync(team, file, Cancel));
+        Assert.Equal("BigQuery failed at publishing a recording: invalidQuery.", failed.Message);
+        Assert.Equal("parsed", await StateAsync(file));
+
+        outside.Parser.Enqueue((HttpStatusCode.OK, Reply()));
+        outside.QueryErrors.Enqueue("Transaction is aborted due to concurrent update against table recording.");
+        Assert.Equal("loaded", await import.RunAsync(team, file, Cancel));
+
+        await using var look = cluster.AsSuperuser();
+        var person = await look.ScalarAsync<Guid>("select person_id from team.raw_file where id = @id", Cancel, ("id", file));
+        var bad = await StoreAsync(team, person, 'b');
+        outside.Parser.Enqueue((HttpStatusCode.OK, Encoding.UTF8.GetBytes("""{"status":"rejected","reason":"unreadable","recordings":[]}""" + "\n")));
+        Assert.Equal("rejected", await import.RunAsync(team, bad, Cancel));
+        Assert.Equal("rejected:unreadable", await StateAsync(bad));
+    }
+
+    [Fact]
+    public async Task TheQueueIsAnsweredWithWhetherToTryAgain()
+    {
+        var (team, file) = await StoreAsync();
+        await using var main = cluster.Service(TestCluster.Logins.Worker, pool: ConnectionBudget.WorkerPool);
+        using var outside = new Outside();
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        await using var app = builder.Build();
+        WorkerService.Map(app, Of(main, outside));
+        await app.StartAsync(Cancel);
+        using var queue = app.GetTestClient();
+        async Task<HttpStatusCode> Deliver(string body)
+        {
+            using var content = new StringContent(body, Encoding.UTF8, "application/json");
+            using var answer = await queue.PostAsync("/import", content, Cancel);
+            return answer.StatusCode;
+        }
+
+        var task = $$"""{"team":"{{team:D}}","file":"{{file:D}}"}""";
+        outside.Parser.Enqueue((HttpStatusCode.InternalServerError, []));
+        outside.Parser.Enqueue((HttpStatusCode.OK, Reply()));
+        Assert.Equal(HttpStatusCode.BadRequest, await Deliver("{}"));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, await Deliver(task));
+        Assert.Equal(HttpStatusCode.NoContent, await Deliver(task));
+        Assert.Equal(HttpStatusCode.NoContent, await Deliver(task));
+        Assert.Equal("loaded", await StateAsync(file));
+    }
+
+    [Fact]
+    public async Task WithNothingConfiguredTheServiceAnswersOnlyThePipeline()
+    {
+        await using var factory = new WebApplicationFactory<WorkerService>();
+        using var client = factory.CreateClient();
+        Assert.Equal("""{"status":"ok","service":"worker"}""", await client.GetStringAsync("/health", Cancel));
+        using var refused = await client.PostAsync("/import", null, Cancel);
+        Assert.Equal(HttpStatusCode.NotFound, refused.StatusCode);
+    }
+
+    [Fact]
+    public void AReplyNotOfItsFormIsAFailedAttempt()
+    {
+        Assert.IsType<ParserReply.Parsed>(InfernoCloud.Worker.Parser.Read(Reply()));
+        Assert.Null(Assert.IsType<ParserReply.Parsed>(InfernoCloud.Worker.Parser.Read(Reply(of => of["recordings"]![0]!["clock"] = new JsonObject { ["source"] = "logger_local", ["t0_utc_ms"] = null }))).Row.T0UtcMs);
+        byte[][] wrong =
+        [
+            [],
+            "no document"u8.ToArray(),
+            "{}\n"u8.ToArray(),
+            "[]\n"u8.ToArray(),
+            Reply(samples: Samples[..^1]),
+            Reply(of => of["status"] = "odd"),
+            Reply(of => of["recordings"] = new JsonArray()),
+            Reply(of => of["recordings"]![0]!["fingerprint"] = "F"),
+            Reply(of => of["recordings"]![0]!["count"] = 0),
+            Reply(of => of["recordings"]![0]!["count"] = "5"),
+            Reply(of => of["recordings"]![0]!["clock"]!["t0_utc_ms"] = 1),
+            Reply(of => of["recordings"]![0]!["clock"]!["source"] = "guess"),
+            Reply(of => of["recordings"]![0]!["laps"]![0]!["end_time"] = -1),
+            Reply(of => of["recordings"]![0]!.AsObject().Remove("declared")),
+            Reply(of => (of["status"], of["reason"]) = ("rejected", "<b>")),
+        ];
+        Assert.All(wrong, reply => Assert.Throws<AttemptFailed>(() => InfernoCloud.Worker.Parser.Read(reply)));
+    }
+}

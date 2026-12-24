@@ -9,6 +9,7 @@ InfernoCloud.Schema     # the run's two steps on the database, guard and migrate
 InfernoCloud.Server     # the web server
 InfernoCloud.Service    # what every service shares
 InfernoCloud.SignIn     # the sign-in service
+InfernoCloud.Worker     # the import worker: a stored file into its team's dataset
 
 # The database's driver, which only the data layer refers to; what it brings (the logging and
 # dependency-injection abstractions) is in the framework since .NET 11.
