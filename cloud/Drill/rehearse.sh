@@ -10,6 +10,24 @@ readonly image="$region-docker.pkg.dev/$project/images/recovery:$BUILD_ID"
 sql() { gcloud sql instances "$@" --project="$project" --quiet; }
 jobs() { gcloud run jobs "$@" --project="$project" --region="$region" --quiet; }
 
+# Synchronous clone can time out while the instance is still being created.
+# Keep the accepted operation name and wait for the actual provider result.
+finish() {
+  [[ -n "$1" ]] && gcloud sql operations wait "$1" --project="$project" --timeout=unlimited --quiet
+}
+change() {
+  local operation
+  operation="$(sql "$@" --async --format='value(name)')" || return 1
+  finish "$operation"
+}
+clone() {
+  local name="$1" operation
+  shift
+  operation="$(sql clone main "$name" "$@" --async --format='value(name)')"
+  owned+=("$name")
+  finish "$operation"
+}
+
 # Never claim an existing resource. Build IDs are unique even for retries.
 owned=()
 created=false
@@ -20,12 +38,23 @@ cleanup() {
   for name in "${owned[@]}"; do
     if [[ "$name" != "$source" && "$name" != "$target" ]]; then status=1; continue; fi
     if [[ "$(sql describe "$name" --format='value(settings.deletionProtectionEnabled)')" == True ]]; then
-      sql patch "$name" --no-deletion-protection || status=1
+      change patch "$name" --no-deletion-protection || status=1
     fi
-    sql delete "$name" || status=1
+    change delete "$name" || status=1
   done
   exit "$status"
 }
+# After an interrupted build, release one leftover only if the provider
+# confirms the clone operation and the exact instance name for that build.
+if [[ $# != 0 ]]; then
+  [[ $# == 2 && "$1" == cleanup && "$2" =~ ^[a-f0-9-]{36}$ ]] || exit 2
+  [[ "$(gcloud builds describe "$BUILD_ID" --project="$project" --format='value(status)')" =~ ^(FAILURE|TIMEOUT|CANCELLED)$ ]] || exit 2
+  read -r kind instance <<< "$(gcloud sql operations describe "$2" --project="$project" --format='value(operationType,targetId)')"
+  [[ "$kind" == CLONE && ( "$instance" == "$source" || "$instance" == "$target" ) ]] || exit 2
+  finish "$2"
+  owned+=("$instance")
+  cleanup
+fi
 trap cleanup EXIT
 # The slim SDK has Bash and coreutils. Read only the tool's UTC timestamp.
 timestamp='"point":"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})([.][0-9]+)?Z"'
@@ -41,10 +70,8 @@ for attempt in {1..60}; do
   if (( attempt == 60 )); then echo "PITR has not reached the fixture."; exit 1; fi
   sleep 20
 done
-sql clone main "$target" --point-in-time="$point"
-owned+=("$target")
-sql clone main "$source"
-owned+=("$source")
+clone "$target" --point-in-time="$point"
+clone "$source"
 jobs create "$job" --image="$image" --tasks=1 --max-retries=0 --task-timeout=360s \
   --service-account="migrator@$project.iam.gserviceaccount.com" \
   --set-cloudsql-instances="$project:$region:$source,$project:$region:$target" \
