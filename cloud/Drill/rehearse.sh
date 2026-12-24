@@ -27,7 +27,11 @@ cleanup() {
   exit "$status"
 }
 trap cleanup EXIT
-point="$(python3 -c 'import json; print(json.load(open("fixture.json"))["point"])')"
+# The slim SDK has Bash and coreutils. Read only the tool's UTC timestamp.
+timestamp='"point":"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})([.][0-9]+)?Z"'
+[[ "$(<fixture.json)" =~ $timestamp ]] || { echo "Missing UTC recovery point."; exit 2; }
+# The fixture waits two seconds on each side of this point.
+point="${BASH_REMATCH[1]}Z"
 stamp="$(date --utc --date="$point" +%s)"
 (( stamp <= $(date +%s) && stamp >= $(date +%s) - 3600 )) || exit 2
 for attempt in {1..60}; do

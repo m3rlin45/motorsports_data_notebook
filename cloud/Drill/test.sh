@@ -7,7 +7,10 @@ trap 'rm -rf "$work"' EXIT
 cd "$work"
 export BUILD_ID=01234567-89ab-cdef-0123-456789abcdef PROJECT_ID=inferno-racing-staging
 export PATH="$work:$PATH"
-printf '{"point":"%s"}\n' "$(date --utc --iso-8601=seconds)" > fixture.json
+point="$(date --utc +%FT%T)"
+printf '{"point":"%s.1234567Z","credential":"sample"}\n' "$point" > fixture.json
+printf '#!/bin/bash\nexit 127\n' > python3
+chmod +x python3
 cat > gcloud <<'STUB'
 #!/usr/bin/env bash
 set -eu
