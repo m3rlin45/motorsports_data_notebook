@@ -1637,6 +1637,20 @@ async function deleting(answers = {}, more = {}) {
 
 const teamItem = (page, at = 0) => page.found.get("deleting-list").children[at];
 
+test("every button that asks for an existing passkey says so, and a button that only opens or navigates does not", () => {
+  const label = (file, id) => new RegExp(`<button id="${id}"[^>]*>([^<]*)</button>`).exec(read(file))[1];
+  assert.deepEqual(
+    [["index.html", "sign-in"], ["account.html", "sign-in"], ["account.html", "ask"], ["account.html", "rename-do"], ["account.html", "remove-do"],
+      ["account.html", "leave-do"], ["address.html", "confirm"]].map(([file, id]) => label(file, id)),
+    ["Verify identity and sign in", "Verify identity and sign in", "Verify identity and send verification email", "Verify identity and save name",
+      "Verify identity and remove this passkey", "Verify identity and delete my account", "Verify identity and confirm email"],
+  );
+  assert.deepEqual(
+    [["account.html", "sign-in-app"], ["account.html", "change-email"], ["account.html", "add-review"], ["account.html", "add-confirm"]].map(([file, id]) => label(file, id)),
+    ["Sign in from the app", "Change email", "Add key", "Verify identity"],
+  );
+});
+
 test("the teams the account is deleting are listed with when their 14 days end, as text; one being purged has no button", async () => {
   const page = await signedIn({
     "/api/account/teams-deleting": answer(200, {
@@ -1665,6 +1679,7 @@ test("restoring asks for the passkey again, checks the fresh pass is this accoun
   assert.match(page.text("team-question-text"), /^Restore Alpha Racing\? Members will regain access immediately\./);
   assert.equal(page.shown("team-name"), false);
   assert.equal(page.shown("team-do"), true);
+  assert.equal(page.found.get("team-do").textContent, "Verify identity and restore Alpha Racing");
   assert.deepEqual(page.paths().slice(before), ["/api/sign-in/begin"]);
 
   page.found.get("team-do").fire("click");
@@ -1698,6 +1713,7 @@ test("purging now shows its button only for the team's name as it is, and sends 
   page.found.get("team-name").value = "Alpha Racing";
   page.found.get("team-name").fire("input");
   assert.equal(page.shown("team-do"), true);
+  assert.equal(page.found.get("team-do").textContent, "Verify identity and permanently delete Alpha Racing");
 
   page.found.get("team-do").fire("click");
   await settle();

@@ -527,7 +527,11 @@ The customer app shares one verification flow for sign-in, joining with an exist
 email confirmation, Account changes including deletion, and Team changes. It first uses the
 browser's selected provider. If that prompt is dismissed or the provider cannot complete it,
 **Try another device** opens the browser's chooser on a separate click, with hints for a security
-key or phone. Destructive actions keep their purpose in the retry label. If the chooser cannot
+key or phone. Destructive actions keep their purpose in the retry label. Every button that asks
+for an existing passkey and then acts reads **Verify identity and** and the action, with the
+target of a destructive one, so the prompt is expected. Buttons that only open a form, review,
+navigate, cancel or create a new passkey keep short labels, and **Verify identity** alone stays
+where verifying is the whole action. If the chooser cannot
 complete verification, the original action lets the person try their selected provider again.
 Leaving a draft discards its prepared verification and ignores its pending result.
 

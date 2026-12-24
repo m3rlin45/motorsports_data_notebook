@@ -41,7 +41,7 @@ const withAccount = {
     "Passkey verification was canceled or timed out. Try again.",
   notJoined:
     "We couldn't accept this invitation. Use a passkey for the invited email address. If your email address changed, ask for a new invitation. You must be at least 13 to join and 18 to own a team. Under 16, you need parent or guardian consent.",
-  pressAgain: "Select Join team again.",
+  pressAgain: "Select Verify identity and join team again.",
 };
 
 // Why a new account cannot join by the invitation, in plain words: the page's own check, before
@@ -162,7 +162,7 @@ function mode(hasAccount) {
   if (!hasAccount) {
     fillCountries();
   }
-  document.getElementById("save").textContent = hasAccount ? "Join team" : "Create passkey and join";
+  document.getElementById("save").textContent = hasAccount ? "Verify identity and join team" : "Create passkey and join";
 }
 
 const link = readLink();

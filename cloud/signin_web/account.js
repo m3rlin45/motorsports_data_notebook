@@ -6,7 +6,7 @@ const messages = {
   cancelled:
     "Passkey verification was canceled or timed out. Try again.",
   notSignedIn: "We couldn't verify that passkey. Try signing in again.",
-  pressAgain: "Select Sign in again.",
+  pressAgain: "Select Verify identity and sign in again.",
   ended: "Your session expired. Sign in again to continue.",
   empty: "Enter your new email address.",
   notAnAddress: "Check the email address and try again.",
@@ -1300,7 +1300,7 @@ function askTeam(team, purge) {
   document.getElementById("team-question-text").textContent = purge
     ? "Permanently delete " + team.name + "? The team and all its data will be deleted within an hour. This action is irreversible."
     : "Restore " + team.name + "? Members will regain access immediately.";
-  teamDo.textContent = purge ? "Permanently delete " + team.name : "Restore " + team.name;
+  teamDo.textContent = purge ? "Verify identity and permanently delete " + team.name : "Verify identity and restore " + team.name;
   show("team-name-label", purge);
   show("team-name", purge);
   show("team-do", !purge);

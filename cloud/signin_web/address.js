@@ -18,7 +18,7 @@ const messages = {
   refused:
     "We couldn't change your email address. Request a new link and confirm " +
     "with a passkey for the account that requested it.",
-  pressAgain: "Select Confirm email again.",
+  pressAgain: "Select Verify identity and confirm email again.",
   unavailable: "The service is temporarily unavailable. Try again in a minute.",
 };
 

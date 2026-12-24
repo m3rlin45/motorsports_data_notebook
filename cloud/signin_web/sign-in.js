@@ -16,7 +16,7 @@ const messages = {
     "Passkey verification was canceled or timed out. Try again.",
   notSignedIn: "We couldn't verify that passkey. Try again.",
   notFinished: "We couldn't finish signing you in. Try again.",
-  pressAgain: "Select Sign in again.",
+  pressAgain: "Select Verify identity and sign in again.",
   unavailable: "The service is temporarily unavailable. Try again in a minute.",
 };
 

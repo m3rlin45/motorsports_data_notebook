@@ -348,7 +348,7 @@ test("an address that has an account: its passkey is asked for, and the person i
   assert.equal(page.shown("invited"), true);
   // An account that exists is not asked (#433, ruling 94).
   assert.equal(page.shown("declare"), false);
-  assert.equal(page.text("save"), "Join team");
+  assert.equal(page.text("save"), "Verify identity and join team");
 
   page.press();
   await settle();
@@ -380,7 +380,7 @@ test("an existing invite can retry with another device without opening registrat
   page.press();
   assert.deepEqual(structuredClone(native), [{ parsedRequest: assertionOptions, hints: ["security-key", "hybrid"] }]);
   await settle();
-  assert.equal(page.text("save"), "Join team");
+  assert.equal(page.text("save"), "Verify identity and join team");
   assert.equal(page.sent[1].body.ceremony, "c-1");
   assert.deepEqual(page.went, [`${returnTo}#code=${code}&state=${state}`]);
 });
@@ -436,7 +436,7 @@ test("the address taken by an account between two openings: the next ceremony as
   await settle();
 
   assert.equal(page.shown("declare"), false);
-  assert.equal(page.text("save"), "Join team");
+  assert.equal(page.text("save"), "Verify identity and join team");
 });
 
 

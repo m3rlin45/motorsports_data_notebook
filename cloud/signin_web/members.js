@@ -178,7 +178,8 @@ function stepButton(label, pressed, second = false) {
 }
 
 // Prepare the passkey challenge while the person reads the existing confirmation.
-// The confirm click opens the browser prompt within its own user gesture.
+// The confirm click opens the browser prompt within its own user gesture. The confirm button
+// reads "Verify identity and " + doIt, so doIt is the action in lower case.
 function ask(entry, words, doIt, act, draft = null) {
   if (changing || opened === null || !checkView()) {
     return;
@@ -203,7 +204,7 @@ function ask(entry, words, doIt, act, draft = null) {
     keeper.reset();
   }
   const isCurrent = () => closeQuestion === close && opened === target && checkView();
-  const yes = stepButton(doIt);
+  const yes = stepButton("Verify identity and " + doIt);
   const no = stepButton(draft === null ? "Cancel" : "Edit", () => {
     if (!no.disabled && isCurrent()) {
       close();
@@ -227,7 +228,7 @@ function ask(entry, words, doIt, act, draft = null) {
       }
     },
     messages,
-    retryLabel: "Try another device to " + doIt[0].toLowerCase() + doIt.slice(1),
+    retryLabel: "Try another device to " + doIt,
     answer: async (used, credential) => {
       const pass = await confirmTeam(target, isCurrent, used, credential);
       if (!isCurrent()) {
@@ -435,7 +436,7 @@ function endSupportButton(item, member, who) {
   actions.className = "actions";
   actions.append(
     stepButton("End access", () =>
-      ask(item, words, "End access", (pass) =>
+      ask(item, words, "end access", (pass) =>
         change(pass, "/api/members/remove", { membership: member.membership }, who + " no longer has access to " + team + ".", {}, true)
       )
     )
@@ -529,7 +530,7 @@ function showSupport(page) {
         const person = listed.find((each) => each.id === who.value);
         const team = opened?.team.name ?? "the team";
         const until = new Date(Date.now() + given * 60 * 60 * 1000).toLocaleString();
-        ask(entry, "Give " + person.name + " read-only access to " + team + " until " + until + "?", "Grant access", (pass) =>
+        ask(entry, "Give " + person.name + " read-only access to " + team + " until " + until + "?", "grant access", (pass) =>
           change(
             pass,
             "/api/members/support/grant",
@@ -557,7 +558,7 @@ function revokeButton(item, invitation) {
   actions.className = "actions";
   actions.append(
     stepButton("Revoke", () =>
-      ask(item, words, "Revoke invitation", (pass) =>
+      ask(item, words, "revoke invitation", (pass) =>
         change(
           pass,
           "/api/members/invitation/revoke",
@@ -588,7 +589,7 @@ function removeButton(item, member) {
   actions.className = "actions";
   actions.append(
     stepButton("Remove", () =>
-      ask(item, words, "Remove " + member.name, (pass) =>
+      ask(item, words, "remove " + member.name, (pass) =>
         change(pass, "/api/members/remove", { membership: member.membership }, member.name + " was removed from " + team + ".")
       )
     )
@@ -647,7 +648,7 @@ function roleButton(item, member, reader) {
         return;
       }
       offer();
-      ask(item, words(role), "Verify identity and change role", (pass) =>
+      ask(item, words(role), "change role", (pass) =>
         change(pass, "/api/members/role", { membership: member.membership, role }, member.name + " is now " + roles[role] + ".")
       );
     });
@@ -801,7 +802,7 @@ function showInvite(page) {
         ask(
           entry,
           inviteWords(page.role, who, given) + known.more,
-          "Send invitation",
+          "send invitation",
           (pass) => change(pass, "/api/members/invite", given, () => {
             document.getElementById("invitation-status").textContent = "Invitation sent to " + given.address + ".";
           }, { 429: messages.notNow }),
@@ -887,7 +888,7 @@ function handOverButton(item, member) {
     "Only the new owner can transfer ownership back to you." +
     (member.scoped ? " Their access restrictions will be removed and they will be able to see all team data." : "");
   actions.append(stepButton("Transfer ownership", () =>
-    ask(item, words, "Transfer ownership", (pass) =>
+    ask(item, words, "transfer ownership", (pass) =>
       change(pass, "/api/members/hand-over", { membership: member.membership }, (result) => {
         if (result.handedOver === true) {
           note(member.name + " is now the team owner. You are an admin.");
@@ -1073,7 +1074,7 @@ function deviceItem(device) {
   item.append(name, line(device.id), line("Linked ", time(device.createdAt)), line("Last contact ", time(device.lastSeenAt)));
   item.append(stepButton("Revoke uploader", () => {
     const team = opened?.team.name ?? "this team";
-    ask(item, "Revoke " + device.name + " (" + device.id + ") from " + team + "? Its future uploads will be refused.", "Revoke uploader",
+    ask(item, "Revoke " + device.name + " (" + device.id + ") from " + team + "? Its future uploads will be refused.", "revoke uploader",
       (pass) => change(pass, "/api/members/device/revoke", { id: device.id }, "Uploader revoked."));
   }, true));
   return item;
@@ -1145,7 +1146,7 @@ document.getElementById("device-form").addEventListener("submit", (event) => {
   ask(document.getElementById("device-entry"),
     "Approve " + name + " to upload recordings to " + opened.team.name + "? Compare this pairing code with the code shown on that Windows PC: " +
       code + ". Approve only if the codes match. You can revoke it from this page.",
-    "Approve uploader",
+    "approve uploader",
     (pass) => change(pass, "/api/members/device/approve", { code, name }, () => {
       codeField.value = "";
       nameField.value = "";

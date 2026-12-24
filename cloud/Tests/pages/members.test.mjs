@@ -448,7 +448,7 @@ test("ask puts the words, as text, and two buttons into the entry, the focus on 
   const entry = page.found.get("members").children[1];
   const before = entry.children.length;
 
-  page.context.ask(entry, "Remove " + markup + "?", "Remove", async () => {});
+  page.context.ask(entry, "Remove " + markup + "?", "remove", async () => {});
 
   const asked = question(entry);
   assert.equal(entry.children.length, before + 1);
@@ -456,7 +456,7 @@ test("ask puts the words, as text, and two buttons into the entry, the focus on 
   assert.equal(words.tag, "p");
   assert.equal(words.textContent, "Remove " + markup + "?");
   assert.equal(words.children.length, 0);
-  assert.deepEqual([yes.tag, yes.textContent, yes.className], ["button", "Remove", ""]);
+  assert.deepEqual([yes.tag, yes.textContent, yes.className], ["button", "Verify identity and remove", ""]);
   assert.deepEqual([no.tag, no.textContent, no.className], ["button", "Cancel", "second"]);
   assert.equal(focused, no);
 });
@@ -662,7 +662,7 @@ test("Revoke asks in the entry, naming the address, the role and the person, and
     "Revoke the invitation for pat@example.com to join as an engineer, for " + markup + "? " +
       "The invitation link will stop working."
   );
-  assert.deepEqual([yes.textContent, no.textContent], ["Revoke invitation", "Cancel"]);
+  assert.deepEqual([yes.textContent, no.textContent], ["Verify identity and revoke invitation", "Cancel"]);
 
   yes.fire("click");
   await settle();
@@ -712,7 +712,7 @@ test("Remove asks in the entry, naming the person, the address and the team, and
     "Remove Sam Support (sam@example.com) from Alpha Racing? This signs them out of the team immediately and revokes any pending invitations " +
       "they sent or received for this team. You can invite them again later."
   );
-  assert.deepEqual([yes.textContent, no.textContent], ["Remove Sam Support", "Cancel"]);
+  assert.deepEqual([yes.textContent, no.textContent], ["Verify identity and remove Sam Support", "Cancel"]);
 
   yes.fire("click");
   await settle();
@@ -731,7 +731,7 @@ test("a member with no address is named alone, put in as text", async () => {
   const [words, yes] = question(entry).children;
   assert.ok(words.textContent.startsWith("Remove " + markup + " from Alpha Racing? "));
   assert.equal(words.children.length, 0);
-  assert.equal(yes.textContent, "Remove " + markup);
+  assert.equal(yes.textContent, "Verify identity and remove " + markup);
 });
 
 
@@ -1156,7 +1156,7 @@ test("invitation review confirms the person, team and role before passkey verifi
     words.textContent,
     "Invite " + markup + " (dee@example.com) to Alpha Racing as a driver? They'll receive a one-time link by email that expires in 7 days."
   );
-  assert.deepEqual([yes.textContent, no.textContent], ["Send invitation", "Edit"]);
+  assert.deepEqual([yes.textContent, no.textContent], ["Verify identity and send invitation", "Edit"]);
   assert.equal(focused, no);
   assert.equal(page.paths().includes("/api/members/invite"), false);
 
@@ -1435,7 +1435,7 @@ test("Transfer ownership asks in the entry, naming the person and the address an
     markup + " (dan@example.com) will become the team owner immediately. You will become an admin. " +
       "Only the new owner can transfer ownership back to you."
   );
-  assert.deepEqual([yes.textContent, yes.className, no.textContent, no.className], ["Transfer ownership", "", "Cancel", "second"]);
+  assert.deepEqual([yes.textContent, yes.className, no.textContent, no.className], ["Verify identity and transfer ownership", "", "Cancel", "second"]);
   assert.equal(page.asked.length, 0);
   assert.equal(page.paths().includes("/api/members/hand-over"), false);
 
@@ -1669,7 +1669,7 @@ test("Continue asks who, which team and until when; the second press lets them i
   assert.deepEqual(page.paths().filter((path) => path.includes("support")), []);
   const [words, yes, no] = question(entry).children;
   assert.equal(words.textContent, "Give Sam read-only access to Alpha Racing until " + new Date(36 * 60 * 60 * 1000).toLocaleString() + "?");
-  assert.deepEqual([yes.textContent, no.textContent], ["Grant access", "Cancel"]);
+  assert.deepEqual([yes.textContent, no.textContent], ["Verify identity and grant access", "Cancel"]);
 
   yes.fire("click");
   await settle();
@@ -1722,7 +1722,7 @@ test("End access asks in the entry and ends support with the removal; a refusal 
   await pressIn(actionsOf(entry), "End access");
   const [words, yes, no] = question(entry).children;
   assert.equal(words.textContent, "End Sam Support's access to Alpha Racing now? This signs them out of the team immediately.");
-  assert.deepEqual([yes.textContent, no.textContent], ["End access", "Cancel"]);
+  assert.deepEqual([yes.textContent, no.textContent], ["Verify identity and end access", "Cancel"]);
   yes.fire("click");
   await settle();
 

@@ -17,7 +17,7 @@
       <noscript><p class="problem">This page needs JavaScript to sign in with a passkey.</p></noscript>
 
       <section id="ready" hidden>
-        <button id="sign-in" type="button">Sign in</button>
+        <button id="sign-in" type="button">Verify identity and sign in</button>
         <button id="sign-in-app" type="button" hidden>Sign in from the app</button>
         <p class="aside"><a id="recover-account" href="/recover">Recover account</a></p>
       </section>
@@ -39,7 +39,7 @@
           </p>
           <label for="new-address">New email address</label>
           <input id="new-address" type="email" autocomplete="email" maxlength="254" required>
-          <button id="ask" type="button">Send verification email</button>
+          <button id="ask" type="button">Verify identity and send verification email</button>
           <button id="cancel-email" type="button" class="begin">Cancel</button>
         </section>
 
@@ -57,7 +57,7 @@
         <section id="renaming" class="question" hidden>
           <label for="rename-name">New name for <span id="rename-what"></span></label>
           <input id="rename-name" type="text" autocomplete="off" maxlength="60">
-          <button id="rename-do" type="button">Save name</button>
+          <button id="rename-do" type="button">Verify identity and save name</button>
           <button id="rename-keep" type="button" class="begin">Cancel</button>
         </section>
 
@@ -66,7 +66,7 @@
             Removing <strong id="remove-what"></strong> signs you out on all devices. You’ll need
             a remaining passkey to sign in again.
           </p>
-          <button id="remove-do" type="button">Remove this passkey</button>
+          <button id="remove-do" type="button">Verify identity and remove this passkey</button>
           <button id="remove-keep" type="button" class="begin">Cancel</button>
         </section>
         <p id="removing-wait" hidden>Removing…</p>
