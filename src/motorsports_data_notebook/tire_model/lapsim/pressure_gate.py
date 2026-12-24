@@ -32,6 +32,7 @@ from . import pace
 from . import pressure as pr
 from . import samples as smp
 from . import served as srv
+from . import scorecard
 from . import track as trk
 from .circuit import load_circuit
 from .gates import GateItem, GateReport, md_table
@@ -3555,113 +3556,29 @@ def check_pace_margins(
     return rep
 
 
+PRESSURE_INPUTS = (
+    "anchor_pressure,anchor_temperature,weather,car,track,condition,lap_time,lap_count,"
+    "anchor_speed,lap_end_speed,training_fit"
+)
+
+
 def compare_holdouts(a: pd.DataFrame, b: pd.DataFrame, names: tuple[str, str]) -> GateReport:
-    """Two runs of the holdout on the same folds, row for row
-    (`lapsim compare-pressure-holdouts`): what a change to the fit does
-    to the shipped model (the cars fitted apart against pooled, say). Per
-    raw car, per raw car and condition or circuit and over every car, the served
-    arm's MAE and bias in the two runs on the rows both have, and the
-    change session by session (:func:`paired_by_session`, with its
-    standard error by session and by date) over every car, per condition
-    and per raw car. A run saved before the holdout
-    scored the shipped model alone (#547) has other arms beside
-    ``served``: only its served rows are compared."""
-    if ("draw" in a.columns) != ("draw" in b.columns):
-        drawn = names[0] if "draw" in a.columns else names[1]
-        raise ValueError(
-            f"{drawn} is of several draws of the folds (--draws) and the other is of one: "
-            "their rows do not pair. Compare two runs of the same draws, or a standing run "
-            "with another standing run."
+    """Compare the served arm's hot pressure, in mbar, including older saves."""
+    if ("draw" in a) != ("draw" in b):
+        raise ValueError("a run of several draws pairs only with another of several draws")
+
+    def canonical(frame: pd.DataFrame) -> pd.DataFrame:
+        own = frame[frame["arm"] == HOLDOUT_ARM]
+        return own.assign(
+            track=own.get("track", "unknown"),
+            date=own.get("date", own["session_id"].str[:10]),
+            metric="pressure_mbar",
+            residual=1000 * own["resid_bar"],
+            target=own.get("target", "hot_pressure"),
+            inputs=own.get("score_inputs", PRESSURE_INPUTS),
         )
-    rep = GateReport("FHC", f"two holdouts on the same rows: {names[0]} against {names[1]}")
-    a, b = (x[x["arm"] == HOLDOUT_ARM] for x in (a, b))
-    keys = _row_keys(a) + ["arm"]
-    extra = [c for c in ("raw_car", "condition", "track") if c in a.columns]
-    both = a[keys + extra + ["resid_bar"]].merge(
-        b[keys + ["resid_bar"]], on=keys, suffixes=("_a", "_b")
-    )
-    both = both.dropna(subset=["resid_bar_a", "resid_bar_b"])
-    rep.notes.append(
-        f"{len(both)} lap × tyre × arm rows in both runs, of {len(a)} and {len(b)}. `a` is "
-        f"{names[0]}, `b` is {names[1]}; MAE and bias in bar."
-    )
-    if both.empty:
-        rep.items.append(GateItem("Rows in both runs", False, "none", "at least one"))
-        return rep
-    both = both.assign(size_a=both["resid_bar_a"].abs(), size_b=both["resid_bar_b"].abs())
 
-    def _table(by: list[str]) -> pd.DataFrame:
-        got = both.groupby(by, sort=True).agg(
-            rows=("size_a", "size"),
-            a_mae=("size_a", "mean"),
-            b_mae=("size_b", "mean"),
-            a_bias=("resid_bar_a", "mean"),
-            b_bias=("resid_bar_b", "mean"),
-        )
-        got["b_less_a_mbar"] = 1000.0 * (got["b_mae"] - got["a_mae"])
-        return got.reset_index()
-
-    # the two runs as two arms of one frame, for paired_by_session
-    lap = both[_row_keys(a) + extra]
-    runs = pd.concat(
-        [
-            lap.assign(arm="a", resid_bar=both["resid_bar_a"]),
-            lap.assign(arm="b", resid_bar=both["resid_bar_b"]),
-        ],
-        ignore_index=True,
-    )
-
-    def _paired(rows: pd.DataFrame, car: str, condition: str) -> dict[str, Any]:
-        got = paired_by_session(rows, "b", base="a")
-        return {
-            "raw_car": car,
-            "condition": condition,
-            "sessions": got["sessions"],
-            "dates": got["dates"],
-            "b_less_a_mbar": 1000.0 * got["mean"],
-            "se_session_mbar": 1000.0 * got["se"],
-            "se_date_mbar": 1000.0 * got["se_date"],
-            "b_nearer_on": got["nearer"],
-        }
-
-    paired = [_paired(runs, "every car", "all")]
-    if "condition" in runs.columns:
-        paired += [
-            _paired(grp, "every car", str(cond))
-            for cond, grp in runs.groupby("condition", sort=True)
-        ]
-    if "raw_car" in runs.columns:
-        paired += [_paired(grp, str(car), "all") for car, grp in runs.groupby("raw_car", sort=True)]
-    every = paired[0]
-    whole = _table(["arm"])
-    rep.items.append(
-        GateItem(
-            f"The shipped model in the two runs: {names[1]} less {names[0]}",
-            None,
-            "; ".join(
-                f"{r['arm']} {r['a_mae']:.4f} → {r['b_mae']:.4f} bar"
-                for r in whole.to_dict("records")
-            )
-            + f"; per session {every['b_less_a_mbar']:+.2f} ± {every['se_session_mbar']:.2f} "
-            f"(session) / {every['se_date_mbar']:.2f} (date) mbar, `b` nearer the TPMS on "
-            f"{every['b_nearer_on']} of {every['sessions']} sessions ({every['dates']} dates)",
-            "reported",
-            "**Every car.**\n\n"
-            + md_table(whole, floats="{:.4f}")
-            + "\n\n**Per raw car.**\n\n"
-            + md_table(_table(["raw_car", "arm"]), floats="{:.4f}")
-            + "\n\n**Per raw car and condition.**\n\n"
-            + md_table(_table(["raw_car", "condition", "arm"]), floats="{:.4f}")
-            + "\n\n**Per raw car and circuit.**\n\n"
-            + md_table(_table(["raw_car", *extra[2:], "arm"]), floats="{:.4f}")
-            + "\n\n**Session by session** (each session's change in its mean absolute residual, "
-            "`b` less `a`, in mbar: the mean over the sessions, its standard error by session "
-            "and by date (the sessions of one date taken together, as they move together), and "
-            "the sessions on which `b` is nearer the TPMS; every car, every car per condition, "
-            "and per raw car).\n\n" + md_table(pd.DataFrame(paired), floats="{:.2f}"),
-        )
-    )
-    return rep
+    return scorecard.compare(canonical(a), canonical(b), names, {"pressure_mbar": 0.5})
 
 
 def paired_by_session(
@@ -3706,12 +3623,7 @@ def paired_by_session(
     }
 
 
-def _clustered_se(values: pd.Series, clusters: pd.Series) -> float:
-    n, groups = len(values), clusters.nunique()
-    if groups < 2:
-        return float("nan")
-    sums = (values - values.mean()).groupby(clusters).sum()
-    return float(np.sqrt(groups / (groups - 1) * float((sums**2).sum())) / n)
+_clustered_se = scorecard.clustered_se
 
 
 def fastest_sessions(
@@ -4005,6 +3917,7 @@ def holdout_options(
     min_bucket_size: int = 10,
     split: tuple[str, ...] = (),
     fastest: float = 0.0,
+    by_date: bool = False,
     draws: tuple[tuple[int, int], ...] = (),
     leaks: tuple[str, ...] = (),
 ) -> tuple[dict[str, Any], str]:
@@ -4024,11 +3937,12 @@ def holdout_options(
     the rows' file metadata and into the report."""
     draws = tuple(draws) or ((0, n_per_bucket),)
     options: dict[str, Any] = {
-        "n_folds": int(n_folds),
+        "n_folds": 10 if by_date else int(n_folds),
         "n_per_bucket": int(n_per_bucket),
         "min_bucket_size": int(min_bucket_size),
         "split": list(split),
         "fastest": float(fastest),
+        "by_date": by_date,
         "heat_frame": "tyres",  # kept so that older runs can be paired
         "arms": [HOLDOUT_ARM],
         "draws": [[int(seed), int(size)] for seed, size in draws],
@@ -4037,6 +3951,7 @@ def holdout_options(
     tag = (
         ("__split-" + "+".join(split) if split else "")
         + (f"__fast{round(100 * fastest)}" if fastest else "")
+        + ("__date" if by_date else "")
         + ("" if is_standing(draws, n_per_bucket) else "__draws")
         + "".join(f"__leak-{name}" for name in options["leaks"])
     )
@@ -4047,7 +3962,7 @@ def holdout_options(
         "draws": options["draws"],
     }
     plain = {
-        "n_folds": 20,
+        "n_folds": 10 if by_date else 20,
         "n_per_bucket": 2,
         "min_bucket_size": 10,
         "draws": [[0, 2]],
@@ -4433,7 +4348,9 @@ def _save_with_options(frame: pd.DataFrame, path: Path, options: dict[str, Any])
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    table = pa.Table.from_pandas(frame)
+    if "resid_bar" in frame:
+        frame = frame.assign(target="hot_pressure", score_inputs=PRESSURE_INPUTS)
+    table = pa.Table.from_pandas(scorecard.with_revision(frame))
     meta = {**(table.schema.metadata or {}), b"holdout.options": json.dumps(options).encode()}
     pq.write_table(table.replace_schema_metadata(meta), path)
 
@@ -4450,6 +4367,7 @@ def check_pressure_holdout(
     workers: int | None = None,
     split: tuple[str, ...] = (),
     fastest: float = 0.0,
+    by_date: bool = False,
     draws: tuple[tuple[int, int], ...] = (),
     leaks: tuple[str, ...] = (),
 ) -> GateReport:
@@ -4476,6 +4394,9 @@ def check_pressure_holdout(
     of the dry sessions, one fold a cell, so that every model is asked for
     a lap time under what it was trained on there
     (``holdout_rows__fast<percent>.parquet``).
+
+    ``by_date`` uses M1's ten date-hash folds across sessions with laps
+    (``holdout_rows__date.parquet``).
 
     Every fold is fitted in the tyres' frame (#376), the simulated laps'.
 
@@ -4530,6 +4451,8 @@ def check_pressure_holdout(
     several = len(draws) > 1
     if fastest and not standing:
         raise ValueError("--fastest replaces the folds: it takes no draws of them")
+    if by_date and (fastest or not standing):
+        raise ValueError("--by-date replaces the folds: it takes neither --fastest nor draws")
     pooling = split_pooling(tuple(split))
     options, tag = holdout_options(
         n_folds=n_folds,
@@ -4537,6 +4460,7 @@ def check_pressure_holdout(
         min_bucket_size=min_bucket_size,
         split=tuple(split),
         fastest=fastest,
+        by_date=by_date,
         draws=draws,
         leaks=leaks,
     )
@@ -4546,7 +4470,8 @@ def check_pressure_holdout(
         + "".join(f"_leak-{name}" for name in leaks),
         "the standing holdout of the shipped model (`lapsim check-pressure-holdout`)"
         + (f", with {', '.join(split)} fitted apart" if split else "")
-        + (f", the fastest {fastest:.0%} of each cell's dry sessions held out" if fastest else ""),
+        + (f", the fastest {fastest:.0%} of each cell's dry sessions held out" if fastest else "")
+        + (", ten folds by date (hash, seed 0)" if by_date else ""),
     )
     rep.tag = tag
     if split:
@@ -4561,7 +4486,15 @@ def check_pressure_holdout(
     if fastest:
         by_pace, margins = fastest_sessions(prod, fastest, min_bucket_size)
         specs = [(0, k, ids) for k, (_, ids) in enumerate(by_pace)]
-    for d, (seed, per_bucket) in enumerate(draws if not fastest else ()):
+    if by_date:
+        from ...telemetry.folds import hash_fold
+
+        sessions = prod.sessions[prod.sessions["session_id"].isin(prod.raw_laps["session_id"])]
+        date_assignments = hash_fold(sessions["date"], k=10, seed=0)
+        for date_fold in np.unique(date_assignments):
+            date_ids = sessions.loc[date_assignments == date_fold, "session_id"]
+            specs.append((0, int(date_fold), sorted(date_ids.astype(str).unique())))
+    for d, (seed, per_bucket) in enumerate(draws if not (fastest or by_date) else ()):
         for fold in range(max(1, n_folds)):
             ids = _pick_holdout_sessions(
                 prod.sessions,
@@ -4652,7 +4585,13 @@ def check_pressure_holdout(
         _save_with_options(rows, out / f"holdout_rows{tag}.parquet", options)
         _save_with_options(notes, out / f"holdout_sessions{tag}.parquet", options)
     own = rows[rows["arm"] == HOLDOUT_ARM]
-    if not standing:
+    if by_date:
+        head = (
+            f"{len(specs)} folds by date (hash_fold, k=10, seed=0): "
+            f"{sum(len(ids) for _, _, ids in specs)} sessions held out, "
+            f"{int(own['resid_bar'].notna().sum())} lap × tyre rows with a TPMS reading. Calculator "
+        )
+    elif not standing:
         schemes = sorted({per for _, per in draws})
         kinds = ", ".join(
             f"{sum(per == p for _, per in draws)} at {p} sessions per bucket" for p in schemes

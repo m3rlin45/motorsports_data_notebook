@@ -140,7 +140,7 @@ def _build_warmup_table(
     q_corner_lookup: dict[tuple[str, str, str], tuple[dict[str, float], int]] = {}
     outlap_corner_lookup: dict[tuple[str, str, str], dict[str, float]] = {}
 
-    from .statespace import fit_physical, lap_heat_frame
+    from .statespace import fit_physical
 
     pf = fit_physical(root, laps_for_fit)
     tau_by_car_corner_cond = dict(pf.tau)

@@ -83,6 +83,10 @@ def main(argv: list[str] | None = None) -> int:
         "check-car-fit",
         help="Gate C2: the car model from the sample tables, and through the solver.",
     )
+    blind = sub.add_parser(
+        "check-blind", help="Day-best laps without a supplied time, and with it."
+    )
+    blind.add_argument("--workers", type=int, default=1)
     sub.add_parser(
         "check-heat-chain",
         help="Gate D1 on logged laps: production's heat chain on a lap against production's "
@@ -175,6 +179,11 @@ def main(argv: list[str] | None = None) -> int:
         metavar="FRACTION",
         help="A holdout by pace in place of the folds: per raw car and track the fastest "
         "fraction of the dry sessions (by the lap time typed in) is held out of every model.",
+    )
+    p_holdout.add_argument(
+        "--by-date",
+        action="store_true",
+        help="M1's ten holdout folds, assigned by the date hash (seed 0).",
     )
     p_holdout.add_argument(
         "--workers",
@@ -314,11 +323,13 @@ def main(argv: list[str] | None = None) -> int:
         "(workspace/lapsim/cache/pressure_rows/holdout_rows<tag>.parquet; each run's report "
         "names its tag). A run of several draws pairs only with another of several draws.",
     )
+    p_compare.add_argument(
+        "--lap", action="store_true", help="Compare saved check-car-holdout lap rows."
+    )
     p_compare.add_argument("--a", default="", help="The first run's tag (default: the plain run).")
     p_compare.add_argument(
         "--b",
-        default="__split-KK-F+KK-F-V2",
-        help="The second run's tag (default: the run with --split KK-F KK-F-V2).",
+        help="The second run's tag (default: the plain lap run, or --split KK-F KK-F-V2 for pressure).",
     )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
@@ -403,6 +414,10 @@ def _run(
         report = car_holdout.check_car_holdout(
             root, cache_dir=workspace / "cache", tracks_dir=tracks, folds_dir=folds
         )
+    elif args.cmd == "check-blind":
+        from . import blind
+
+        report = blind.check_blind(root, workspace, tracks, args.workers)
     elif args.cmd == "check-heat-chain":
         from . import heat_gate
 
@@ -455,6 +470,7 @@ def _run(
             workers=args.workers,
             split=tuple(args.split),
             fastest=args.fastest,
+            by_date=args.by_date,
             draws=tuple(pressure_gate.holdout_draws(args.draws, args.n_per_bucket)),
             leaks=tuple(args.held_out_leak),
         )
@@ -522,14 +538,18 @@ def _run(
     elif args.cmd == "compare-pressure-holdouts":
         import pandas as pd
 
-        from . import pressure_gate
+        from . import pressure_gate, scorecard
 
-        saved = workspace / "cache" / "pressure_rows"
-        report = pressure_gate.compare_holdouts(
-            pd.read_parquet(saved / f"holdout_rows{args.a}.parquet"),
-            pd.read_parquet(saved / f"holdout_rows{args.b}.parquet"),
-            (f"holdout_rows{args.a}", f"holdout_rows{args.b}"),
+        saved = workspace / "cache" / ("lap_rows" if args.lap else "pressure_rows")
+        tag_b = args.b if args.b is not None else ("" if args.lap else "__split-KK-F+KK-F-V2")
+        names = (f"holdout_rows{args.a}", f"holdout_rows{tag_b}")
+        a, b = (pd.read_parquet(saved / f"{name}.parquet") for name in names)
+        report = (
+            scorecard.compare(a, b, names, scorecard.LAP_LIMITS)
+            if args.lap
+            else pressure_gate.compare_holdouts(a, b, names)
         )
+        report.tag = "__lap" if args.lap else ""
     else:  # pragma: no cover - argparse rejects unknown commands
         parser.error(f"unknown command {args.cmd}")
     return report

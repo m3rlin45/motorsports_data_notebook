@@ -401,7 +401,7 @@ def check_frame(root: Path, *, cache_dir: Path | None = None) -> GateReport:
     )
     rep.notes.append(
         "Heat is production's chain (`heat.lap_heat`: the share model on 1 s means of the four "
-        "positive parts), not `pace_sim.corner_heat_means` as the issue first had it (#206 "
+        "positive parts), not the native-rate lap heat as the issue first had it (#206 "
         "finding 11). The record is measured on the laps it is scored on: it is a measurement "
         "of the session, not a model."
     )

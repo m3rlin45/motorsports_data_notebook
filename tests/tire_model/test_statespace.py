@@ -16,6 +16,8 @@ from motorsports_data_notebook.tire_model import heat_frame
 from motorsports_data_notebook.tire_model import statespace as ss
 from motorsports_data_notebook.tire_model.cleaning import _stale_prefix_len
 from motorsports_data_notebook.tire_model.energy_balance import P_ATM_BAR, T_ZERO_C_TO_K
+from motorsports_data_notebook.tire_model.heat_input import ShareParams, share_heat_rate
+from motorsports_data_notebook.tire_model.lapsim import heat
 from tests._timeseries_fixture import write_session_timeseries
 
 CORNERS = ("fl", "fr", "rl", "rr")
@@ -238,9 +240,78 @@ def test_fit_trains_around_a_discarded_window(tmp_path: Path) -> None:
         assert 1.0 / b == pytest.approx(TRUE_TAU, rel=0.03)
         assert a / b == pytest.approx(TRUE_K, rel=0.03)
     # the laps holding a hole have no per-lap heat row
-    comp = ss.lap_heat_components(stints)
+    comp = ss.lap_heat_share(stints, {"FJ": ShareParams(0.42, 2.0, 2.0, 0.32, 0.0, 1.0, 1.0)})
     holed = comp[comp["session_id"] == "s_tsukuba"]["lap_num"].unique()
     assert 180 // LAP_S not in holed and 0 in holed
+
+
+@pytest.mark.parametrize("lap_time_s", [64.0, 64.625])
+def test_the_same_motion_has_the_same_lap_heat_on_aligned_clocks(tmp_path, lap_time_s):
+    # The logged clock spans all observations, including the last one. For
+    # the half-open simulated clock, include the same samples when the
+    # final second is partial. A sample at an exact second has zero duration.
+    t = np.arange(0, lap_time_s + 0.125, 0.125)
+    speed = 20.0 + (np.arange(len(t)) % 8)
+    lat = np.where(np.arange(len(t)) % 2 == 0, 0.5, -1.5)
+    lng = np.where(np.arange(len(t)) % 3 == 0, -0.75, 0.375)
+    ts = pd.DataFrame(
+        {
+            "lap_num": 1,
+            "t_session_s": t,
+            "speed_ms": speed,
+            "lat_g": lat,
+            "long_g": lng,
+            **{f"tpms_press_{c}_bar": 1.8 + t / 128 for c in CORNERS},
+        }
+    )
+    write_session_timeseries(tmp_path, "s", ts)
+    laps = pd.DataFrame(
+        [
+            {
+                "session_id": "s",
+                "lap_num": 1,
+                "stint_id": 1,
+                "car": "FJ",
+                "track_canonical": "here",
+                "condition": "dry",
+                "t_eff_c": 20.0,
+                **{
+                    f"{p}_{c}": val
+                    for p, val in (("t_anchor", 0.0), ("t_start", 20.0), ("p_start", 1.8))
+                    for c in CORNERS
+                },
+            }
+        ]
+    )
+    share = ShareParams(0.42, 2.0, 2.0, 0.32, 0.0, 1.0, 1.0)
+    (stint,) = ss.build_stint_series(tmp_path, laps)
+    assert stint.last_bin_s == pytest.approx(lap_time_s % 1.0)
+    end = np.nextafter(lap_time_s, np.inf) if lap_time_s % 1 else lap_time_s
+    bins = heat.bin_1s(t, speed, lat, lng, 0.0, end)
+    logged = ss.lap_heat_share([stint], {"FJ": share})[[f"q_lap_{c}" for c in CORNERS]]
+    assert logged.to_numpy()[0] == pytest.approx(heat.lap_heat(bins, share), abs=1e-9, rel=0)
+    if lap_time_s % 1:
+        unweighted = [
+            share_heat_rate(
+                share, bins.lat_pos, bins.lat_neg, bins.long_pos, bins.long_neg, bins.v_ms, c
+            ).mean()
+            for c in CORNERS
+        ]
+        assert np.max(abs(logged.to_numpy()[0] - unweighted)) > 1e-4
+
+    # The bin containing a lap boundary stays with the earlier lap.
+    second_lap = t >= 32.375
+    write_session_timeseries(tmp_path, "split", ts.assign(lap_num=1 + second_lap))
+    (split,) = ss.build_stint_series(
+        tmp_path,
+        pd.concat([laps.assign(session_id="split"), laps.assign(session_id="split", lap_num=2)]),
+    )
+    assert np.flatnonzero(split.lap_ends)[0] == 32
+    result = ss.lap_heat_share([split], {"FJ": share})
+    first = heat.bin_1s(t, speed, lat, lng, 0.0, 33.0)
+    assert result.loc[result["lap_num"] == 1, [f"q_lap_{c}" for c in CORNERS]].to_numpy()[
+        0
+    ] == pytest.approx(heat.lap_heat(first, share), abs=1e-9, rel=0)
 
 
 RAIN_TAU_S = 200.0  # short wet τ: the heat terms grow like exp(t / τ) through a stint

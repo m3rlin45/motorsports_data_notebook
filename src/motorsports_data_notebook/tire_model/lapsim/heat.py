@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from ..heat_input import DEFAULT_G_CLIP, ShareParams, share_heat_rate
+from ..heat_input import DEFAULT_G_CLIP, ShareParams, mean_share_heat
 
 if TYPE_CHECKING:
     from .solver import Steps
@@ -83,26 +83,8 @@ def lap_heat(bins: LapBins, share: ShareParams) -> np.ndarray:
     bins cover less than :data:`COVERAGE_MIN` of the lap."""
     if bins.coverage < COVERAGE_MIN:
         return np.full(len(CORNERS), np.nan)
-    total = float(bins.dur_s.sum())
-    return np.array(
-        [
-            float(
-                np.sum(
-                    share_heat_rate(
-                        share,
-                        bins.lat_pos,
-                        bins.lat_neg,
-                        bins.long_pos,
-                        bins.long_neg,
-                        bins.v_ms,
-                        c,
-                    )
-                    * bins.dur_s
-                )
-                / total
-            )
-            for c in CORNERS
-        ]
+    return mean_share_heat(
+        share, bins.dur_s, bins.v_ms, bins.lat_pos, bins.lat_neg, bins.long_pos, bins.long_neg
     )
 
 

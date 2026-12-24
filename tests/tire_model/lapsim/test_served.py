@@ -328,3 +328,58 @@ class TestBesideTheLoggedRows:
         ]
         assert _lookup_g2(model, "a", "s", "dry", "fl")[0] == 4.0
         assert _lookup_g2(model, "a", "r", "dry", "fl")[0] == 9.0
+
+
+def test_simulated_speeds_reach_hot_pressure_and_failed_solve_has_no_prediction():
+    from motorsports_data_notebook.tire_model.validate import _score_fold_laps, shipped_lap_inputs
+    from tests.tire_model.test_validate import _harness_laps, _harness_model
+
+    track = _oval_track(key="t")
+    track.meta["pit"] = {"s_join_m": 400.0, "v_join_ms": 15.0, "rolling_s": 20.0, "n": 12}
+    car = _ranged(_model(), t=(0.55, 0.99))
+    model = _harness_model()
+    saved = copy.deepcopy(model)
+    prep = _harness_laps()
+    plain = pace.build_table(car, track)
+    slower = pace.build_table(car, track, power_scale=0.85)
+    assert not np.allclose(plain.v_node_ms, slower.v_node_ms)
+    # Hold the typed time fixed inside both tables' support.
+    fast = max(np.interp(0.99, table.use, table.lap_time_s) for table in (plain, slower))
+    slow = min(np.interp(0.55, table.use, table.lap_time_s) for table in (plain, slower))
+    assert fast < slow
+    time = 0.5 * (fast + slow)
+    assert plain.status(time) == slower.status(time) == pace.OK
+    prep.session_lap_time = {sid: time for sid in prep.session_lap_time}
+    shipped = []
+    for table in (plain, slower):
+        source = pr.SimSource.of(table.laps_export(), SHARE)
+        entry, status = srv.serve_cell(model, source, "t", "c", 0.9, ("dry",))
+        assert status == {"dry": srv.SIM}
+        assert predict.has_prediction(entry, "t", "c", "dry")
+        shipped.append(entry)
+        # Training rows in the fold and logged-lap pressure are unaffected.
+        for name in (LAP, HEAT, OUT):
+            assert [r for r in entry[name] if r.get("source") != "sim"] == saved[name]
+    assert model == saved
+    a, b = (_score_fold_laps(prep, entry, lap_inputs_fn=shipped_lap_inputs) for entry in shipped)
+    assert a["t_used_s"].equals(b["t_used_s"])
+    assert np.isfinite(a["P_hot_pred_bar"]).all() and np.isfinite(b["P_hot_pred_bar"]).all()
+    assert not np.allclose(a["g2_used"], b["g2_used"])
+    assert not np.allclose(a["P_hot_pred_bar"], b["P_hot_pred_bar"])
+    pd.testing.assert_frame_equal(
+        _score_fold_laps(prep, shipped[0], inputs="oracle"),
+        _score_fold_laps(prep, shipped[1], inputs="oracle"),
+    )
+
+    impossible = 0.5 * plain.fastest_lap_s
+    failed = pace.direct(plain, np.array([impossible]))
+    assert failed.status == ["no_root"] and np.isnan(failed.v_node_ms).all()
+    reading = plain.read(impossible, SHARE)
+    assert reading.status == pace.NO_SOLUTION and np.isnan(reading.heat).all()
+    source = pr.SimSource.of(plain.laps_export(), SHARE)
+    missing, how = srv.serve_cell(model, source, "t", "c", float(failed.use[0]), ("dry",))
+    assert how["dry"] != srv.SIM
+    assert not predict.has_prediction(missing, "t", "c", "dry")
+    assert missing == saved
+    with pytest.raises(predict.NoPrediction):
+        _score_fold_laps(prep, missing, lap_inputs_fn=shipped_lap_inputs)

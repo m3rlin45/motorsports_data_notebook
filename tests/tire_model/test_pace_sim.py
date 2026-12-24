@@ -11,14 +11,13 @@ import pyarrow.parquet as pq
 import pytest
 
 from motorsports_data_notebook.tire_model import heat_frame
-from motorsports_data_notebook.tire_model.heat_input import CarFacts, ShareParams
+from motorsports_data_notebook.tire_model.heat_input import CarFacts, ShareParams, share_heat_rate
 from tests._timeseries_fixture import write_session_timeseries, empty_telemetry
 from motorsports_data_notebook.tire_model.pace_sim import (
     CORNERS,
     GRID_FACTORS,
     LapSamples,
     build_pace_model,
-    corner_heat_means,
     fast_lap_check,
     lap_heat_ratios,
     load_lap_samples,
@@ -44,6 +43,26 @@ def _share(g_transfer: float = 2.0) -> ShareParams:
         eps_drive=1.0,
         eps_brake=1.0,
         driven="rear",
+    )
+
+
+def _reference_heat(share: ShareParams, s: LapSamples) -> np.ndarray:
+    return np.array(
+        [
+            np.average(
+                share_heat_rate(
+                    share,
+                    np.maximum(s.lat_g, 0),
+                    np.maximum(-s.lat_g, 0),
+                    np.maximum(s.long_g, 0),
+                    np.maximum(-s.long_g, 0),
+                    s.speed_ms,
+                    c,
+                ),
+                weights=s.dt_s,
+            )
+            for c in CORNERS
+        ]
     )
 
 
@@ -129,7 +148,7 @@ class TestScaling:
             lap.dt_s, lap.speed_ms, np.zeros_like(lap.lat_g), np.zeros_like(lap.long_g)
         )
         assert lap_heat_ratios(_share(), still, [50.0]) is None
-        assert np.all(corner_heat_means(_share(), still) == 0.0)
+        assert np.all(_reference_heat(_share(), still) == 0.0)
 
 
 class TestBuildPaceModel:
@@ -187,7 +206,7 @@ class TestFastLapCheck:
         meta = _laps_meta("s0", [samples[("s0", n)].lap_time_s for n in range(1, 11)])
         for c in CORNERS:
             meta[f"q_lap_{c}"] = [
-                corner_heat_means(share, samples[("s0", int(n))])[CORNERS.index(c)]
+                _reference_heat(share, samples[("s0", int(n))])[CORNERS.index(c)]
                 for n in meta["lap_num"]
             ]
         frame = fast_lap_check(meta, samples, {"ToyCar": share})
@@ -211,7 +230,7 @@ class TestFastLapCheck:
         meta = _laps_meta("s0", [samples[("s0", n)].lap_time_s for n in range(1, 15)])
         for c in CORNERS:
             q = [
-                corner_heat_means(share, samples[("s0", int(n))])[CORNERS.index(c)]
+                _reference_heat(share, samples[("s0", int(n))])[CORNERS.index(c)]
                 for n in meta["lap_num"]
             ]
             meta[f"q_lap_{c}"] = [
@@ -260,12 +279,9 @@ def test_the_pace_ratios_are_those_of_the_scaled_laps_to_the_last_bit(share: Sha
         long_g=rng.normal(0.0, 0.5, n),
     )
     targets = [lap.lap_time_s * f for f in (0.9, 0.97, 1.0, 1.05, 1.3)]
-    base = ps.corner_heat_means(share, lap)
+    base = _reference_heat(share, lap)
     want = np.array(
-        [
-            ps.corner_heat_means(share, ps.scaled_lap(lap, lap.lap_time_s / t)) / base
-            for t in targets
-        ]
+        [_reference_heat(share, ps.scaled_lap(lap, lap.lap_time_s / t)) / base for t in targets]
     )
     got = ps.lap_heat_ratios(share, lap, targets)
     assert got is not None and got.tobytes() == want.tobytes()

@@ -764,12 +764,12 @@ class TestRedoingTheComparisons:
         a, b = self._rows(older=True), self._rows(shift=0.01)
         rep = pg.compare_holdouts(a, b, ("pooled", "split"))
         text = rep.to_markdown()
-        assert "served 0.0200 → 0.0300 bar" in text
+        assert "MAE 20 → 30" in text
         assert "calculator" not in text  # an older run's other arms are not compared
-        assert "| KK-F | all | 2 | 2 | 10.00 |" in text  # 10 mbar worse on both its sessions
-        assert "per session +10.00 ± 0.00 (session) / 0.00 (date) mbar" in text
-        by_circuit = text.split("**Per raw car and circuit.**")[1].split("**")[0]
-        assert "| KK-F | tsukuba | served |" in by_circuit
+        assert "per session +10 ± 0 (session SE) / 0 (date SE)" in text
+        cells = {i.name: i for i in rep.items}
+        assert cells["metric=pressure_mbar / raw_car=KK-F / track=tsukuba"].passed is False
+        assert not rep.passed
         empty = pg.compare_holdouts(a, b.assign(fold=9), ("pooled", "split"))
         assert not empty.passed
 
@@ -794,14 +794,14 @@ def test_two_runs_compared_session_by_session_with_the_dates_together() -> None:
     before = run({"2026-01-01_a": 0.0, "2026-01-01_b": 0.0, "2026-01-02_a": 0.0})
     after = run({"2026-01-01_a": 0.01, "2026-01-01_b": 0.03, "2026-01-02_a": -0.01})
     rep = pg.compare_holdouts(before, after, ("before", "after"))
-    item = rep.items[0]
+    item = next(i for i in rep.items if i.name == "metric=pressure_mbar")
     # se by session: sd 20 / sqrt(3); by date: sums +20 and -20, sqrt(2 / 1 * 800) / 3
     assert (
-        f"per session +10.00 ± {20 / np.sqrt(3):.2f} (session) / {40 / 3:.2f} (date)"
+        f"per session +10 ± {20 / np.sqrt(3):.3g} (session SE) / {40 / 3:.3g} (date SE)"
         in item.measured
     )
-    assert "nearer the TPMS on 1 of 3 sessions (2 dates)" in item.measured
-    assert "| every car | all | 3 | 2 | 10.00 |" in rep.to_markdown()
+    assert "nearer on 1 of 3 sessions" in item.measured
+    assert "3 rows, 2 dates" in item.measured
 
 
 # ------------------------------------------------------------ draws of the folds
@@ -851,6 +851,10 @@ def test_the_rows_and_report_carry_the_run_s_options(tmp_path: Path) -> None:
     pg._save_with_options(_draw_rows(), tmp_path / f"holdout_rows{tag}.parquet", options)
     meta = pq.read_schema(tmp_path / f"holdout_rows{tag}.parquet").metadata
     assert json.loads(meta[b"holdout.options"]) == options
+    saved = pd.read_parquet(tmp_path / f"holdout_rows{tag}.parquet")
+    assert saved["revision"].nunique() == 1
+    assert saved["target"].eq("hot_pressure").all()
+    assert saved["score_inputs"].eq(pg.PRESSURE_INPUTS).all()
     rep = GateReport("FH", "test", tag=tag)
     assert write_report(rep, tmp_path).name == f"FH_pressure_holdout{tag}.md"
     assert write_report(GateReport("FH", "test"), tmp_path).name == "FH_pressure_holdout.md"
@@ -1651,3 +1655,29 @@ def test_a_sidecar_the_fit_reads_is_in_its_signature(tmp_path: Path) -> None:
         after = pg._fit_signature(tmp_path)
         assert after != before, name
         before = after
+
+
+def test_holdout_by_date_uses_m1_hash_for_all_sessions_with_laps(tmp_path, monkeypatch):
+    from motorsports_data_notebook.telemetry.folds import hash_fold
+
+    days = ["2026-01-01", "2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04"]
+    ids = ["a", "b", "c", "d", "without_laps"]
+    prod = SimpleNamespace(
+        sessions=pd.DataFrame({"session_id": ids, "date": days}),
+        raw_laps=pd.DataFrame({"session_id": ids[:-1]}),
+    )
+    monkeypatch.setattr(pg, "check_strict_inputs", lambda *a, **kw: None)
+    monkeypatch.setattr(pg, "load_production", lambda root: prod)
+
+    def run(fits, *args, **kw):
+        expected = {}
+        for fold, sid in zip(hash_fold(days[:-1], k=10, seed=0), ids[:-1]):
+            expected.setdefault(fold, []).append(sid)
+        assert fits == [expected[k] for k in sorted(expected)]
+        return {k: (pd.DataFrame(), pd.DataFrame()) for k in range(len(fits))}
+
+    monkeypatch.setattr(pg, "_run_folds", run)
+    rep = pg.check_pressure_holdout(tmp_path, workers=1, by_date=True)
+    options, tag = pg.holdout_options(by_date=True)
+    assert rep.tag == tag == "__date"
+    assert options["by_date"] and options["n_folds"] == 10

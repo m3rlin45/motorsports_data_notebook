@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 
-from .heat_input import DEFAULT_G_CLIP, ShareParams, share_heat_rate
+from .heat_input import DEFAULT_G_CLIP, ShareParams
 from .cleaning import session_fingerprint, tire_telemetry
 
 logger = logging.getLogger(__name__)
@@ -178,30 +178,6 @@ def scaled_lap(samples: LapSamples, m: float) -> LapSamples:
         speed_ms=samples.speed_ms * m,
         lat_g=samples.lat_g * m * m,
         long_g=samples.long_g,
-    )
-
-
-def corner_heat_means(share: ShareParams, samples: LapSamples) -> np.ndarray:
-    """Lap-mean per-corner driving intensity ``q_i`` (G·m/s) under the share
-    model, in :data:`CORNERS` order."""
-    lat_pos = np.maximum(samples.lat_g, 0.0)
-    lat_neg = np.maximum(-samples.lat_g, 0.0)
-    long_pos = np.maximum(samples.long_g, 0.0)
-    long_neg = np.maximum(-samples.long_g, 0.0)
-    total = samples.lap_time_s
-    return np.array(
-        [
-            float(
-                np.sum(
-                    share_heat_rate(
-                        share, lat_pos, lat_neg, long_pos, long_neg, samples.speed_ms, c
-                    )
-                    * samples.dt_s
-                )
-                / total
-            )
-            for c in CORNERS
-        ]
     )
 
 

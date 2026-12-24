@@ -19,6 +19,7 @@ from . import car_gate as cg
 from . import geometry as geo
 from . import holdout as ho
 from . import samples as smp
+from . import scorecard
 from . import solver as sv
 from . import track as trk
 from .circuit import tire_lateral_g
@@ -942,7 +943,12 @@ def check_car_holdout(
         all_laps.append(laps)
         all_yard.append(yard)
     folds = pd.concat(all_folds, ignore_index=True)
-    laps = pd.concat(all_laps, ignore_index=True)
+    laps = pd.concat(all_laps, ignore_index=True).merge(
+        rows[["session_id", "lap_num", "raw_car", "condition"]],
+        on=["session_id", "lap_num"],
+        how="left",
+        validate="many_to_one",
+    )
     yardsticks = pd.concat(all_yard, ignore_index=True)
     wide, by = verdict(folds)
     rep = GateReport("C3", "the car on held-out days and layouts (`lapsim check-car-holdout`)")
@@ -1612,6 +1618,7 @@ def check_car_holdout(
             md_table(summary, floats="{:.3f}"),
         )
     )
+    rows_path = cache_dir / "lap_rows" / "holdout_rows.parquet" if cache_dir else None
     if shares is not None and len(laps) and "sim_q_fl" in laps.columns:
         from . import heat_match
 
@@ -1624,6 +1631,7 @@ def check_car_holdout(
                 tracks_dir=tracks_dir,
                 cache_dir=cache_dir,
                 folds_dir=folds_dir,
+                rows_path=rows_path,
                 transfer={
                     "tables": tables,
                     "rows": rows,
@@ -1636,6 +1644,8 @@ def check_car_holdout(
                 },
             )
         )
+    elif rows_path is not None:
+        scorecard.save_rows(scorecard.lap_rows(laps), rows_path)
     return rep
 
 

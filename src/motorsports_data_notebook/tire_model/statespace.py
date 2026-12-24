@@ -35,6 +35,7 @@ from .heat_input import (
     ShareParams,
     corner_heat_parts,
     corner_heat_rate,
+    mean_share_heat,
     share_heat_rate,
 )
 
@@ -102,6 +103,7 @@ class StintSeries:
     # pit-exit anchor, else the first scored bin after the last hole before
     # it (see REANCHOR_SECONDS). None when the stint has no hole.
     seg_anchor: np.ndarray | None = None
+    last_bin_s: float = 1.0  # observed rolling time in the final bin, for lap heat
 
 
 def sink_temperature(s: StintSeries, cool_params: dict[str, float], corner: str) -> float:
@@ -481,6 +483,7 @@ def _stint_clock(
         "cnt": cnt,
         "press": press,
         "lap_end": lap_end,
+        "last_bin_s": float(roll[-1] - (n - 1)),
         "surf": surf_bin,
         "surf_zone_range": zr,
     }
@@ -579,6 +582,7 @@ def _bin_on_clock(
         "valid": valid,
         "press": clock["press"].copy(),
         "lap_end": clock["lap_end"].copy(),
+        "last_bin_s": clock["last_bin_s"],
         "surf": clock["surf"].copy(),
         "surf_zone_range": clock["surf_zone_range"].copy(),
         "q4": q4_bin,
@@ -699,6 +703,7 @@ def build_stint_series(
                 p_start=p_start,
                 n_laps=int(len(grp)),
                 lap_ends=binned["lap_end"],
+                last_bin_s=binned["last_bin_s"],
                 valid=valid if has_hole else None,
                 seg_anchor=seg_anchor,
             )
@@ -1553,92 +1558,6 @@ def _solve(d: _Design, x0: np.ndarray, lo: np.ndarray, hi: np.ndarray, max_nfev:
     return least_squares(fun, x0, jac=jac, **common)
 
 
-def _laps_with_holes(s: StintSeries, lap_idx: np.ndarray, n_laps: int) -> np.ndarray:
-    """(n_laps,) True for the laps with a second of unknown heat input: their
-    lap sums would be integrals with a hole in them."""
-    if s.valid is None:
-        return np.zeros(n_laps, dtype=bool)
-    return np.asarray(np.bincount(lap_idx[~s.valid], minlength=n_laps) > 0)
-
-
-def lap_heat_components(stints: list[StintSeries]) -> pd.DataFrame:
-    """Per (session, stint, lap_num, corner): the lap sums of the three heat-input parts (``base``,
-    ``drive``, ``brake``; see :func:`heat_input.corner_heat_parts`) and the lap's moving seconds.
-    """
-    rows = []
-    for s in stints:
-        lap_idx = np.cumsum(s.lap_ends) - s.lap_ends  # 0-based lap index per bin
-        n_laps = int(lap_idx.max()) + 1 if len(lap_idx) else 0
-        seconds = np.bincount(lap_idx, minlength=n_laps).astype(float)
-        holed = _laps_with_holes(s, lap_idx, n_laps)
-        for j, c in enumerate(CORNERS):
-            base = s.q4[:, j] if s.q4 is not None else s.g2
-            drive = s.q4_drive[:, j] if s.q4_drive is not None else np.zeros_like(base)
-            brake = s.q4_brake[:, j] if s.q4_brake is not None else np.zeros_like(base)
-            b_sum = np.bincount(lap_idx, weights=base, minlength=n_laps)
-            d_sum = np.bincount(lap_idx, weights=drive, minlength=n_laps)
-            k_sum = np.bincount(lap_idx, weights=brake, minlength=n_laps)
-            for k in range(n_laps):
-                if holed[k]:
-                    continue
-                rows.append(
-                    {
-                        "session_id": s.session_id,
-                        "stint_id": s.stint_id,
-                        "lap_num": s.lap_lo + k,
-                        "corner": c,
-                        "base": float(b_sum[k]),
-                        "drive": float(d_sum[k]),
-                        "brake": float(k_sum[k]),
-                        "seconds": float(seconds[k]),
-                    }
-                )
-    return pd.DataFrame(
-        rows,
-        columns=[
-            "session_id",
-            "stint_id",
-            "lap_num",
-            "corner",
-            "base",
-            "drive",
-            "brake",
-            "seconds",
-        ],
-    )
-
-
-def lap_heat_frame(
-    components: pd.DataFrame,
-    drive_by_car: dict[str, float],
-    brake_by_car: dict[str, float],
-    car_by_session: dict[str, str],
-) -> pd.DataFrame:
-    """Wide per-lap frame ``q_lap_{corner}`` (driving intensity per corner,
-    units of the fit's q) from :func:`lap_heat_components`."""
-    if components.empty:
-        return pd.DataFrame(columns=["session_id", "stint_id", "lap_num"])
-    df = components.copy()
-    car = df["session_id"].map(car_by_session)
-    d = car.map(drive_by_car).fillna(0.0).to_numpy(dtype=float)
-    cb = car.map(brake_by_car).fillna(0.0).to_numpy(dtype=float)
-    sec = df["seconds"].to_numpy(dtype=float)
-    with np.errstate(invalid="ignore", divide="ignore"):
-        df["q_lap"] = np.where(
-            sec > 0,
-            (df["base"] + d * df["drive"] + cb * df["brake"]) / np.maximum(sec, 1e-9),
-            np.nan,
-        )
-    wide = df.pivot_table(
-        index=["session_id", "stint_id", "lap_num"],
-        columns="corner",
-        values="q_lap",
-        aggfunc="first",
-    )
-    wide.columns = [f"q_lap_{c}" for c in wide.columns]
-    return wide.reset_index()
-
-
 @dataclass
 class PhysicalFit:
     """Result of :func:`fit_physical`: the schema-v5 production model."""
@@ -1659,31 +1578,34 @@ def lap_heat_share(stints: list[StintSeries], share: dict[str, ShareParams]) -> 
     rows = []
     for s in stints:
         p = share.get(s.car)
-        if p is None or s.lat_pos is None:
+        if p is None or s.lat_pos is None or not len(s.v):
             continue
-        lap_idx = np.cumsum(s.lap_ends) - s.lap_ends
-        n_laps = int(lap_idx.max()) + 1 if len(lap_idx) else 0
-        seconds = np.bincount(lap_idx, minlength=n_laps).astype(float)
-        qs = {
-            c: np.bincount(
-                lap_idx,
-                weights=share_heat_rate(
-                    p, s.lat_pos, s.lat_neg, s.long_pos, s.long_neg, s.v, c  # type: ignore[arg-type]
-                ),
-                minlength=n_laps,
-            )
-            for c in CORNERS
-        }
-        holed = _laps_with_holes(s, lap_idx, n_laps)
-        for k in range(n_laps):
-            if seconds[k] <= 0 or holed[k]:
+        assert s.lat_neg is not None and s.long_pos is not None and s.long_neg is not None
+        # Keep the stint's rolling clock: a bin shared by two laps belongs
+        # to the earlier lap. Only the last bin of the stint is partial.
+        dur = np.ones(len(s.v))
+        dur[-1] = s.last_bin_s
+        start = 0
+        for k, end in enumerate(np.r_[np.flatnonzero(s.lap_ends[:-1]) + 1, len(dur)]):
+            lap = slice(start, end)
+            start = end
+            if dur[lap].sum() <= 0 or (s.valid is not None and not s.valid[lap].all()):
                 continue
+            q = mean_share_heat(
+                p,
+                dur[lap],
+                s.v[lap],
+                s.lat_pos[lap],
+                s.lat_neg[lap],
+                s.long_pos[lap],
+                s.long_neg[lap],
+            )
             rows.append(
                 {
                     "session_id": s.session_id,
                     "stint_id": s.stint_id,
                     "lap_num": s.lap_lo + k,
-                    **{f"q_lap_{c}": float(qs[c][k] / seconds[k]) for c in CORNERS},
+                    **{f"q_lap_{c}": float(v) for c, v in zip(CORNERS, q)},
                 }
             )
     cols = ["session_id", "stint_id", "lap_num"] + [f"q_lap_{c}" for c in CORNERS]
