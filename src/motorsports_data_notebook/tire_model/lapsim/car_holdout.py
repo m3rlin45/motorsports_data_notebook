@@ -316,6 +316,25 @@ def score_laps(
     return pd.DataFrame(rows)
 
 
+def apex_rows(laps: pd.DataFrame, tracks: dict[str, trk.DrivenLine]) -> pd.DataFrame:
+    """The held-out laps of :func:`run_folds` for `compare-pressure-holdouts`: a row a lap and
+    turn, the apex speed at the lap's own lap time. A lap with no solution keeps its rows."""
+    laps = laps.rename(columns={"car": "raw_car", "layout_id": "track"})
+    day = laps["date"].where(laps["kind"] == "day", "every day")
+    laps = laps.assign(fold=laps["raw_car"] + " " + laps["track"] + " " + day, condition="dry")
+    ids = ["fold", "kind", "raw_car", "track", "condition", "session_id", "lap_num", "lap_time_s"]
+    turns = [(t, k) for t, line in tracks.items() for k in range(1, len(line.corners) + 1)]
+    parts = [
+        laps.loc[laps["track"] == t, ids].assign(
+            corner=f"{t} turn {k}",
+            resid_ms=laps.get(f"apex_{k}", np.nan),
+            apex_v_ms=laps.get(f"apex_v_{k}", np.nan),
+        )
+        for t, k in turns
+    ]
+    return pd.concat(parts, ignore_index=True)
+
+
 def corner_table(laps: pd.DataFrame, layouts: dict[str, Layout]) -> pd.DataFrame:
     cols = ["car", "layout_id", "corner", "s_apex_m", "radius_m", "sign"]
     cols += ["laps", "days", "v_apex_ms", "error_ms"]
@@ -687,7 +706,7 @@ def run_folds(
                 )
                 if name != "fit":
                     continue
-                per_lap = pd.concat([held[["session_id", "lap_num", "date"]], scores], axis=1)
+                per_lap = held[["session_id", "lap_num", "date", "lap_time_s"]].join(scores)
                 fit_laps = per_lap
                 per_lap.insert(0, "car", car)
                 per_lap.insert(1, "kind", kind)
@@ -893,6 +912,9 @@ def check_car_holdout(
     """Gate C3: a car's parameters predict its speed trace on days and at layouts the fit never saw,
     and two planted wrong cars are told apart.
     """
+    from . import pressure_gate as pg
+
+    revision = pg.code_revision()
     tables = cm.as_families(smp.car_tables(root, cache_dir=cache_dir, tracks_dir=tracks_dir))
     rows = cm.as_family(smp.build_laps(geo.clean_lap_index(root, cache_dir=cache_dir)))
     air = cm.air_state(root, geo.load_sessions(root))
@@ -944,6 +966,11 @@ def check_car_holdout(
     folds = pd.concat(all_folds, ignore_index=True)
     laps = pd.concat(all_laps, ignore_index=True)
     yardsticks = pd.concat(all_yard, ignore_index=True)
+    if cache_dir is not None:
+        path = Path(cache_dir) / "pressure_rows" / "holdout_rows__laps.parquet"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        saved = apex_rows(laps, tracks).assign(revision=revision)
+        pg._save_with_options(saved, path, {"score": pg.APEX_SPEED})
     wide, by = verdict(folds)
     rep = GateReport("C3", "the car on held-out days and layouts (`lapsim check-car-holdout`)")
     rep.notes.append(
