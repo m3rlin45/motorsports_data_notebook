@@ -121,6 +121,7 @@ public sealed class RemoveMemberApiTests(TestCluster cluster)
         await World.JoinAsync(cluster, bravo.Team, driver.User, "Dee Driver", "driver", Cancel);
         var person = await PersonOfAsync(driver.Membership);
         var (alphaSignIn, bravoSignIn) = (await World.SignInAsync(cluster, alpha.Team, driver.User, Cancel), await World.SignInAsync(cluster, bravo.Team, driver.User, Cancel));
+        await World.SignInAsync(cluster, alpha.Team, driver.User, Cancel, kind: "client");
         await PlantedPassAsync(driver.User, alpha.Team);
         await PlantedPassAsync(driver.User, bravo.Team);
         await PlantedPassAsync(driver.User, null);

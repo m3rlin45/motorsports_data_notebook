@@ -51,8 +51,10 @@ public sealed class RemoveMemberLockTests(TestCluster cluster)
             ("team", team)
         );
 
-    [Fact]
-    public async Task ACodeRedeemedFirstIsWaitedForAndItsSignInEnded()
+    [Theory]
+    [InlineData("web")]
+    [InlineData("client")]
+    public async Task ACodeRedeemedFirstIsWaitedForAndItsSignInEnded(string client)
     {
         await World.DeployAsync(cluster, Cancel);
         var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
@@ -60,9 +62,10 @@ public sealed class RemoveMemberLockTests(TestCluster cluster)
         var ownersPass = await TeamPassAsync(alpha.User, alpha.Team);
         var (code, session) = (World.MadeUp(), World.MadeUp());
         await HandAsync(
-            "insert into account.auth_code (user_id, team_id, client, code_hash, pkce_challenge, expires_at) values (@user, @team, 'web', @code, @code, now() + interval '1 minute')",
+            "insert into account.auth_code (user_id, team_id, client, code_hash, pkce_challenge, expires_at, device_name, read_only) select @user, @team, @client, @code, @code, now() + interval '1 minute', case @client when 'client' then 'A laptop' end, case @client when 'client' then false end",
             ("user", driver.User),
             ("team", alpha.Team),
+            ("client", client),
             ("code", code)
         );
 
@@ -70,14 +73,14 @@ public sealed class RemoveMemberLockTests(TestCluster cluster)
         Task<SignInStep<MemberRemoved>> removing;
         await using (var held = await RecoveryLockTests.Held.BeginAsync(cluster, "select from account.auth_code where code_hash = @code for update", ("code", code)))
         {
-            redeeming = RedeemAsync(code, session);
+            redeeming = RedeemAsync(code, session, client == "client");
             await RecoveryLockTests.WaitingAsync(cluster, 1);
             removing = RemoveAsync(ownersPass, driver.Membership);
             await RecoveryLockTests.WaitingAsync(cluster, 2);
         }
 
         Assert.IsType<SignInStep<SignInMade>.Done>(await redeeming.WaitAsync(Ends, Cancel));
-        Assert.Equal(1, Assert.IsType<SignInStep<MemberRemoved>.Done>(await removing.WaitAsync(Ends, Cancel)).Made.SignIns);
+        Assert.Equal(client == "web" ? 1 : 0, Assert.IsType<SignInStep<MemberRemoved>.Done>(await removing.WaitAsync(Ends, Cancel)).Made.SignIns);
         Assert.Equal(0L, await LiveSignInsAsync(driver.User, alpha.Team));
         Assert.Equal(
             "revoked",
@@ -121,10 +124,10 @@ public sealed class RemoveMemberLockTests(TestCluster cluster)
         Assert.Equal(0L, await LiveSignInsAsync(driver.User, alpha.Team));
     }
 
-    private async Task<SignInStep<SignInMade>> RedeemAsync(byte[] code, byte[] session)
+    private async Task<SignInStep<SignInMade>> RedeemAsync(byte[] code, byte[] session, bool client = false)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
-        return await new SignInDatabase(database).RedeemCodeAsync(code, code, new SessionToMake(session, DateTimeOffset.UtcNow.AddDays(90)), Cancel);
+        return await new SignInDatabase(database).RedeemCodeAsync(code, code, new SessionToMake(session, DateTimeOffset.UtcNow.AddDays(90), IsClient: client), Cancel);
     }
 
     private async Task<string> CodeThenRedeemAsync(byte[] pass, byte[] code, byte[] session)

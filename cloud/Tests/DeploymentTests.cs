@@ -63,7 +63,7 @@ public sealed class DeploymentTests
                 Deployment.Staging.SenderAddress,
                 "Inferno Racing (staging)",
                 "https://master-883572809751.asia-northeast1.run.app",
-                "/projects/883572809751/locations/asia-northeast1/services/master"
+                "/projects/883572809751/locations/asia-northeast1/services/master", LinksClients: true
             ),
             Deployment.From(Told("staging"))
         );
@@ -95,7 +95,7 @@ public sealed class DeploymentTests
                 Deployment.Local.SenderAddress,
                 "Inferno Racing (desk)",
                 "http://localhost:8082",
-                null
+                null, LinksClients: true
             ),
             Deployment.From(Told("local"))
         );

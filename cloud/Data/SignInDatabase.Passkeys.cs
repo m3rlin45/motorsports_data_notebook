@@ -216,13 +216,13 @@ public sealed partial class SignInDatabase
 
                 var passes = await transaction.ReadAsync(SignInSql.RemovePasses, account);
                 var codes = await transaction.ReadAsync(SignInSql.EndCodes, account);
-                var signIns = await transaction.ReadAsync(SignInSql.EndSignIns, account);
+                var signIns = BrowsersOf(await transaction.ReadAsync(SignInSql.EndSignIns, account));
                 await transaction.RunAsync(
                     SignInSql.RecordPasskeyRemoved,
                     new SecurityEvent(
                         Guid.CreateVersion7(),
                         user,
-                        $"passkey {passkey}: {passes.Count} passes removed, {codes.Count} codes and {signIns.Count} sign-ins ended"
+                        $"passkey {passkey}: {passes.Count} passes removed, {codes.Count} codes and {signIns} sign-ins ended"
                     )
                 );
                 var remaining = await PasskeysAsync(transaction, account);
@@ -236,7 +236,7 @@ public sealed partial class SignInDatabase
                         latest.More,
                         passes.Count,
                         codes.Count,
-                        signIns.Count
+                        signIns
                     )
                 );
             },
