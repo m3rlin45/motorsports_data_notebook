@@ -29,7 +29,9 @@ const pages = [
 ];
 function App() {
   const { state, status, message, queue } = useRace();
-  const [section, set] = useState("Schedule");
+  const [section, set] = useState(
+    location.hash === "#outbox" ? "Outbox" : "Schedule",
+  );
   const { Page, title } = pages.find((p) => p.title === section)!;
   const desk =
     state &&

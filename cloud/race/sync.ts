@@ -215,6 +215,56 @@ async function request(route: string, data: unknown) {
   if (result.status !== 200) throw Error();
   return result.body;
 }
+// Keep only the membership that opted in, never an endpoint or key in
+// the outbox, cached snapshot or operation identity. Recheck before send.
+const pushOwner = prefix + "alerts";
+export function activeAlerts() {
+  return !!(
+    active() &&
+    baseline &&
+    localStorage.getItem(pushOwner) === owner(baseline)
+  );
+}
+export async function requestAlerts() {
+  const member = owner(current());
+  if ((await Notification.requestPermission()) !== "granted") throw Error();
+  const { publicKey } = await request("push-key", {});
+  if (!publicKey || owner(current()) !== member) throw Error();
+  const key = Uint8Array.from(
+    atob(publicKey.replaceAll("-", "+").replaceAll("_", "/") + "="),
+    (c) => c.charCodeAt(0),
+  );
+  const reg = await navigator.serviceWorker.getRegistration("/race/");
+  if (!reg?.active || owner(current()) !== member) throw Error();
+  await reg.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey: key,
+  });
+  if (owner(current()) !== member) throw Error();
+  localStorage.setItem(pushOwner, member);
+}
+export async function stopAlerts() {
+  if (!activeAlerts()) throw Error();
+  localStorage.removeItem(pushOwner);
+  const reg = await navigator.serviceWorker?.getRegistration("/race/");
+  await (await reg?.pushManager?.getSubscription())?.unsubscribe();
+}
+async function withAlerts(op: Operation) {
+  try {
+    if (activeAlerts() && Notification.permission === "granted") {
+      const subscription = await Promise.race([
+        navigator.serviceWorker
+          .getRegistration("/race/")
+          .then((reg) => reg?.pushManager?.getSubscription()),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 400)),
+      ]);
+      if (subscription && activeAlerts() && owner(op) === owner(current()))
+        return { ...op, alertEndpoint: subscription.endpoint };
+    }
+  } catch {}
+  return op;
+}
+
 async function read() {
   const state: Snapshot = await request("read", {});
   if (!active()) throw Error();
@@ -286,7 +336,7 @@ async function sync() {
         !localStorage.getItem(keyFor(op))
       )
         continue;
-      const result = await request("write", op);
+      const result = await request("write", await withAlerts(op));
       if (result.status === "stored") {
         localStorage.removeItem(keyFor(op));
         notify("Saved");

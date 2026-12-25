@@ -54,6 +54,8 @@ async function start(page: Page) {
     const req = route.request();
     expect(req.headers()["x-inferno-session"]).toBe(accepted);
     if (req.url().endsWith("/read")) return route.fulfill({ json: state });
+    if (req.url().endsWith("/push-key"))
+      return route.fulfill({ json: { publicKey: "B" + "A".repeat(86) } });
     const op = req.postDataJSON();
     ops.push(op);
     if (conflict) return route.fulfill({ json: { status: "conflict" } });
@@ -433,5 +435,98 @@ test("Review a proposed file and fence a stale placement", async ({
   expect(env.ops[1].data.stintId).toBe(run);
   await expect(page.getByRole("button", { name: /Outbox.*1/ })).toBeVisible();
   expect(state.review.windows).toHaveLength(0);
+  expect(env.errors).toEqual([]);
+});
+
+test("Storage and conflict review work without notification permission", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator.storage, "persist", {
+      value: async () => false,
+    });
+    Object.defineProperty(window, "Notification", {
+      value: { requestPermission: async () => "denied", permission: "denied" },
+    });
+  });
+  const env = await start(page);
+  await page.getByRole("button", { name: "Team", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Request persistent storage" })
+    .click();
+  await expect(page.getByText(/may clear local work/)).toBeVisible();
+  await page.getByRole("button", { name: "Enable conflict alerts" }).click();
+  await expect(page.getByText(/Alerts unavailable/)).toBeVisible();
+  env.conflict(true);
+  await page.getByRole("button", { name: "Cars", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Add car", exact: true })
+    .first()
+    .click();
+  await page.getByLabel("Name", { exact: true }).fill("Backup");
+  await page.getByRole("button", { name: "Save", exact: true }).first().click();
+  await expect(page.getByText("Needs your input")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Outbox/ })).toBeVisible();
+  expect(env.ops[0]).not.toHaveProperty("alertEndpoint");
+  expect(env.errors).toEqual([]);
+});
+
+test("Push subscriptions stay out of device drafts and can be disabled", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "Notification", {
+      value: {
+        requestPermission: async () => "granted",
+        permission: "granted",
+      },
+    });
+    let on = false;
+    const pushManager = {
+      subscribe: async () => {
+        on = true;
+      },
+      getSubscription: async () =>
+        on
+          ? {
+              endpoint: "https://web.push.apple.com/test_endpoint",
+              unsubscribe: async () => {
+                on = false;
+              },
+            }
+          : null,
+    };
+    Object.defineProperty(navigator.serviceWorker, "getRegistration", {
+      value: async () => ({ active: {}, pushManager }),
+    });
+  });
+  const env = await start(page);
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).first().click();
+  await click("Team");
+  await click("Enable conflict alerts");
+  await expect(page.getByText(/Alerts enabled/)).toBeVisible();
+  env.conflict(true);
+  await click("Cars");
+  await click("Add car");
+  await page.getByLabel("Name", { exact: true }).fill("A");
+  await click("Save");
+  await expect(page.getByText("Needs your input")).toBeVisible();
+  expect(env.ops[0]).toHaveProperty(
+    "alertEndpoint",
+    "https://web.push.apple.com/test_endpoint",
+  );
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(
+    "test_endpoint",
+  );
+  await click("Team");
+  await click("Turn off alerts");
+  await expect(page.getByText(/Alerts off/)).toBeVisible();
+  await click("Cars");
+  await click("Add car");
+  await page.getByLabel("Name", { exact: true }).fill("B");
+  await click("Save");
+  await expect.poll(() => env.ops.length).toBe(2);
+  expect(env.ops[1]).not.toHaveProperty("alertEndpoint");
   expect(env.errors).toEqual([]);
 });
