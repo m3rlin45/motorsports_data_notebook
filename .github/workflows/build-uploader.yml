@@ -118,8 +118,7 @@ jobs:
 
   attach-to-release:
     needs: test-and-publish
-    # Enable once production accepts uploads and the executable is signed.
-    if: ${{ false && github.event_name == 'release' }}
+    if: github.event_name == 'release'
     runs-on: ubuntu-latest
     permissions:
       contents: write

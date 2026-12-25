@@ -77,7 +77,7 @@ public static partial class WebApi
 
         var api = app.MapPagesGroup();
         MapRace(api, teams, logger, app.Services.GetService<EnteredCopy>());
-        var uploads = deployment.TakesUploads ? app.Services.GetService<IUploadStorage>() : null;
+        var uploads = app.Services.GetService<IUploadStorage>();
         if (uploads is not null)
         {
             MapUploads(api, teams, new DeviceDatabase(database), uploads, app.Services.GetService<IImportQueue>(), logger);

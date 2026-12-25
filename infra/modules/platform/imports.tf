@@ -1,4 +1,4 @@
-# From a stored file to its Parquet in the team's dataset (#437 E1). Staging only, with the raw store (raw.tf).
+# From a stored file to its Parquet in the team's dataset (#437 E1), with the raw store (raw.tf).
 #
 #   the server, on a stored file --\
 #   the hourly job, on one overdue --> the queue "imports" --as importer--> the worker --as worker--> the parser

@@ -83,6 +83,6 @@ output "scheduled" {
 }
 
 output "raw_bucket" {
-  description = "The raw upload bucket (raw.tf); empty outside staging with identity on. Read by the plan tests to verify staging upload activation."
+  description = "The raw upload bucket (raw.tf); empty where the switch is off. Read by the plan tests to verify upload activation."
   value       = join("", google_storage_bucket.raw[*].name)
 }

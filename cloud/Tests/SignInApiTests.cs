@@ -128,12 +128,11 @@ public sealed class SignInApiTests(TestCluster cluster)
             ],
             Told(Deployment.Staging, database, uploadsEnabled: true)
         );
-        foreach (var disabled in new[] { Told(Deployment.Staging, database), Told(Deployment.Production, database, uploadsEnabled: true) })
-        {
-            Assert.DoesNotContain(SignInApi.ApproveDevicePath, disabled);
-            Assert.DoesNotContain(SignInApi.RevokeDevicePath, disabled);
-            Assert.DoesNotContain(SignInApi.DeviceViewPath, disabled);
-        }
+        Assert.Equal(Told(Deployment.Staging, database, uploadsEnabled: true), Told(Deployment.Production, database, uploadsEnabled: true));
+        var disabled = Told(Deployment.Production, database);
+        Assert.DoesNotContain(SignInApi.ApproveDevicePath, disabled);
+        Assert.DoesNotContain(SignInApi.RevokeDevicePath, disabled);
+        Assert.DoesNotContain(SignInApi.DeviceViewPath, disabled);
     }
 
     private static readonly string[] PagesRoutes =

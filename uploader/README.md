@@ -6,9 +6,9 @@ Choose a team-specific folder and confirm whether to include existing files. Whe
 
 ## Downloading the uploader
 
-On the [Build Inferno Uploader workflow](https://github.com/m3rlin45/motorsports_data_notebook/actions/workflows/build-uploader.yml), open a completed PR or master run and download the `InfernoUploader-Staging` artifact. Unzip it and run `InfernoUploader-Staging.exe`. The unsigned executable may trigger a Windows security warning. Use it for testing once staging uploads are enabled. Staging data can be wiped at any time. After a wipe, select **Reset upload history…** to recheck the confirmed team's folder, preserving the exclusions you chose when linking the folder.
+On the [Build Inferno Uploader workflow](https://github.com/m3rlin45/motorsports_data_notebook/actions/workflows/build-uploader.yml), open a completed PR or master run and download the `InfernoUploader-Staging` artifact. Unzip it and run `InfernoUploader-Staging.exe`. The unsigned executable may trigger a Windows security warning. Use it for testing. Staging data can be wiped at any time. After a wipe, select **Reset upload history…** to recheck the confirmed team's folder, preserving the exclusions you chose when linking the folder.
 
-Production releases will provide `InfernoUploader.exe` on the [GitHub releases page](https://github.com/m3rlin45/motorsports_data_notebook/releases) after production accepts uploads and signing is in place. Each build connects to its own environment and maintains a separate local queue, device credential, single-instance lock and Windows login startup entry.
+Each release from v1.7.0 on provides the production build, `InfernoUploader.exe`, on the [GitHub releases page](https://github.com/m3rlin45/motorsports_data_notebook/releases). It is not signed yet, so Windows may warn before the first run. Each build connects to its own environment and maintains a separate local queue, device credential, single-instance lock and Windows login startup entry.
 
 ## Upload behavior
 
