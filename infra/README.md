@@ -218,6 +218,10 @@ The browser role can read only the device upload's team, size, state, expiry and
 After expiry a retry gets a new incoming object ID. An attached session stays charged until
 cleanup checks for [retained incoming bytes](#raw-upload-storage), even if the grant has
 been revoked or deleted. An expired reservation that never received a URL costs nothing.
+The system role lists at most 100 cleanup candidates a run, browser and device reservations
+together, never tried first, then least recently tried. Each reservation listed is stamped with
+the attempt (`cancel_tried_at`), so one that keeps failing moves behind the others and cannot
+hold back another team.
 
 ### The additive gate
 
@@ -524,7 +528,8 @@ including the runtime identity's storage calls, the browser's cross-origin PUT, 
 and server-requested length against Cloud Storage. The bucket retains incoming bytes through
 the retry window under its incoming-only lifecycle rule. The hourly job cancels
 attached browser sessions after expiry or loss of upload eligibility, sharing the 100-entry batch with device
-sessions. Until the next run or provider expiry, the URL may still accept incoming bytes.
+sessions, least recently tried first. Until the next run or provider expiry, the URL may
+still accept incoming bytes.
 In staging, cancellation of an incomplete session and a subsequent PUT probe both returned
 HTTP 499. Cancellation of a finished session returned HTTP 200. The server treats 200,
 404, 410 and 499 as terminal cancellation responses. The browser and Windows uploader
@@ -861,7 +866,7 @@ Production has the same resources behind its identity switch. After the release 
 them, read back the bucket permissions, including inherited grants and the legacy Cloud Build
 account (#602), verify that the server cannot list, overwrite or delete objects, and take one
 real file from upload to BigQuery, then purge it. Still open in both environments: access
-logging (#941), cancellation fairness (#943) and
+logging (#941) and
 whole-team purge of storage objects (#734).
 
 ## Imports
@@ -1287,9 +1292,9 @@ attaching storage, before verification and at catalog publication. A dead storag
 verification just as in the browser. The same [retention rules](#raw-upload-storage)
 apply to failed or expired transfers. A 401 pauses the helper.
 The hourly job asks the guard for up to 100 inactive device and browser sessions
-in total, issues a bounded DELETE to each validated storage URL and acknowledges successful
-cancellations. An inactive reservation with no attached URL is released without a provider
-call.
+in total, least recently tried first, issues a bounded DELETE to each validated storage URL
+and acknowledges successful cancellations. An inactive reservation with no attached URL is
+released without a provider call.
 The session URL itself authorizes cancellation. A provider
 failure leaves that entry for another attempt. Revocation prevents commits immediately,
 although a storage URL can still accept incoming bytes until cancellation or provider expiry.

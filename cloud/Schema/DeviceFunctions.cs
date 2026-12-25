@@ -325,14 +325,34 @@ internal static class DeviceFunctions
             "TABLE(team_id uuid, id uuid, session_url text)", "volatile", Definer: true,
             $"""
 
+            declare
+                stamp timestamptz := clock_timestamp();
             begin
-                return query select c.team_id, c.id, c.session_url from (
-                    select u.team_id, u.id, u.session_url from team.device_upload u
-                    where {InactiveDevice}
-                    union all
-                    select f.team_id, f.id, f.session_url from team.raw_file f
-                    where {InactiveBrowser}
-                    ) c order by c.team_id, c.id limit 100;
+                -- Each row handed out is stamped, so one that keeps failing goes behind every row tried
+                -- less recently, in any team, and never-tried rows come first.
+                return query
+                with picked as materialized (
+                    select c.from_device, c.team_id, c.id from (
+                        select true as from_device, u.team_id, u.id, u.cancel_tried_at from team.device_upload u
+                        where {InactiveDevice}
+                        union all
+                        select false, f.team_id, f.id, f.cancel_tried_at from team.raw_file f
+                        where {InactiveBrowser}
+                        ) c order by c.cancel_tried_at nulls first, c.team_id, c.id limit 100
+                ),
+                device as (
+                    update team.device_upload u set cancel_tried_at = stamp
+                        from picked p where p.from_device and u.team_id = p.team_id and u.id = p.id
+                        returning u.team_id, u.id, u.session_url
+                ),
+                browser as (
+                    update team.raw_file f set cancel_tried_at = stamp
+                        from picked p where not p.from_device and f.team_id = p.team_id and f.id = p.id
+                        returning f.team_id, f.id, f.session_url
+                )
+                select s.team_id, s.id, s.session_url from device s
+                union all
+                select s.team_id, s.id, s.session_url from browser s;
             end
 
             """,
