@@ -11,6 +11,9 @@ public sealed class WebServer
     {
         var builder = ServiceApp.CreateBuilder(args);
 
+        builder.Services.AddSingleton(services => new RacePush(RacePush.Handler(), builder.Configuration["RACE_PUSH_SECRET"],
+            services.GetRequiredService<Deployment>().WebOrigin));
+
         builder.Services.AddSingleton<ISignInService>(services => new SignInClient(services.GetRequiredService<Deployment>()));
 
         if (Deployment.FromEnvironment() is { TakesUploads: true } here && builder.Configuration[UploadStorage.Variable] is { Length: > 0 } bucket)

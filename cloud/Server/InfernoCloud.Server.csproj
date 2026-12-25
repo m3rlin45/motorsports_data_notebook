@@ -6,6 +6,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Service\InfernoCloud.Service.csproj" />
+    <PackageReference Include="WebPush" Version="1.0.13" />
   </ItemGroup>
 
 </Project>

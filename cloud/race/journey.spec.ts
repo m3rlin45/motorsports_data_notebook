@@ -54,6 +54,8 @@ async function start(page: Page) {
     const req = route.request();
     expect(req.headers()["x-inferno-session"]).toBe(accepted);
     if (req.url().endsWith("/read")) return route.fulfill({ json: state });
+    if (req.url().endsWith("/push-key"))
+      return route.fulfill({ json: { publicKey: "B" + "A".repeat(86) } });
     const op = req.postDataJSON();
     ops.push(op);
     if (conflict) return route.fulfill({ json: { status: "conflict" } });
@@ -138,8 +140,7 @@ test("Plan a day and reopen offline", async ({ page }, info) => {
   await input("Planned end", "2026-12-26T09:40");
   await click("Save stint");
   await expect.poll(() => env.state().stints.length).toBe(2);
-  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
-  await click("Dismiss");
+  await expect(page.getByText("Saved", { exact: true })).toHaveCount(0);
   await page.evaluate(() => scrollTo(0, 0));
   await fit();
   if (process.env.RACE_SCREENSHOTS)
@@ -170,6 +171,7 @@ test("Plan a day and reopen offline", async ({ page }, info) => {
     page.locator(".run").first().getByText("Understeer at turn one"),
   ).toBeVisible();
   await expect(changes).toHaveText("Unsaved changes 1");
+  await expect(page.getByLabel("Notifications, 0 unread")).toBeVisible();
   await page.evaluate(() => scrollTo(0, 0));
   await fit();
   if (process.env.RACE_SCREENSHOTS)
@@ -198,18 +200,47 @@ test("Plan a day and reopen offline", async ({ page }, info) => {
     .first()
     .getByRole("button", { name: "Edit note" })
     .click();
-  await inputMatching("New feedback");
+  const editor = randomUUID();
+  env.state().people.push({ id: editor, name: "Lee", rowVersion: 1 });
+  env.state().notes[0].enteredBy = editor;
+  env.state().notes[0].body = "Front grip improved after two laps.";
+  env.state().notes[0].rowVersion++;
+  await inputMatching("Understeer on entry to turn one.");
   env.conflict(true);
   await click("Save note");
   await expect(page.getByText("Needs your input")).toBeVisible();
-  await changes.click();
-  await expect(page.getByText("Understeer at turn one")).toBeVisible();
+  const bell = page.getByRole("button", { name: "Notifications, 1 unread" });
+  await bell.click();
+  const panel = page.getByRole("dialog");
+  async function capture(name: string) {
+    if (process.env.RACE_SCREENSHOTS)
+      await page.screenshot({
+        path: join(
+          process.env.RACE_SCREENSHOTS,
+          name + "-" + info.project.name + ".png",
+        ),
+      });
+  }
+  await expect(panel.getByText(/Lee also edited your S1 note/)).toBeVisible();
+  await capture("notifications");
+  await panel.getByText(/Compare notes/).click();
+  await expect(
+    panel.getByText("Front grip improved after two laps."),
+  ).toBeVisible();
+  await expect(panel.getByText("Team note · Lee")).toBeVisible();
+  await capture("compare");
+  await expect(panel.getByLabel("Your note")).toHaveValue(
+    "Understeer on entry to turn one.",
+  );
+  await panel.getByLabel("Your note").fill("Revised feedback");
   env.conflict(false);
-  await page.getByRole("button", { name: /Save mine/ }).click();
-  await expect.poll(() => env.state().notes[0].body).toBe("New feedback");
+  await page.getByRole("button", { name: /Replace team note/ }).click();
+  await expect.poll(() => env.state().notes[0].body).toBe("Revised feedback");
   await expect(changes).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Schedule" })).toBeVisible();
-  await page.locator(".run summary").first().click();
+  await page.getByLabel("Notifications, 0 unread").click();
+  await expect(panel.getByText("Nothing needs your attention")).toBeVisible();
+  await panel.getByLabel("Close", { exact: true }).click();
   await click("New setup");
   await click("Create sheet");
   await click("Save sheet");
@@ -584,5 +615,129 @@ test("Review a proposed file and fence a stale placement", async ({
     page.getByRole("button", { name: /Unsaved changes.*1/ }),
   ).toBeVisible();
   expect(state.review.windows).toHaveLength(1);
+  expect(env.errors).toEqual([]);
+});
+
+test("Storage and conflict review work without notification permission", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator.storage, "persist", {
+      value: async () => false,
+    });
+    Object.defineProperty(window, "Notification", {
+      value: { requestPermission: async () => "denied", permission: "denied" },
+    });
+  });
+  const env = await start(page);
+  await page.getByLabel(/Notifications, 0 unread/).click();
+  await page.getByLabel("Notification settings").click();
+  await expect(page.getByText(/Notifications are blocked/)).toBeVisible();
+  await page.getByLabel("Close", { exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: /Unsaved changes/ }),
+  ).toHaveCount(0);
+  env.conflict(true);
+  await page.getByRole("button", { name: "Cars", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Add car", exact: true })
+    .first()
+    .click();
+  await page.getByLabel("Name", { exact: true }).fill("Backup");
+  await page.getByRole("button", { name: "Save", exact: true }).first().click();
+  await expect(page.getByText("Needs your input")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /Unsaved changes/ }),
+  ).toBeVisible();
+  expect(env.ops[0]).not.toHaveProperty("alertEndpoint");
+  await expect(page.getByText(/may delete unsent changes/)).toBeVisible();
+  await page.getByLabel("Notifications, 1 unread").click();
+  await page.getByText("Mark all as read").click();
+  await page.getByRole("button", { name: "Unread", exact: true }).click();
+  await expect(page.getByText("No unread notifications")).toBeVisible();
+  // A notification can be opened before or after another tab resolves the edit.
+  await page.reload();
+  await page.getByLabel("Notifications, 0 unread").click();
+  await expect(page.getByText(/Review entry/)).toBeVisible();
+  await page.goto("/race/desk#outbox");
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "Unsaved changes" }),
+  ).toBeVisible();
+  page.once("dialog", (d) => d.accept());
+  await page.getByRole("button", { name: "Discard entry" }).click();
+  await expect(
+    page.getByRole("button", { name: /Unsaved changes/ }),
+  ).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Online" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Schedule" })).toBeVisible();
+
+  expect(env.errors).toEqual([]);
+});
+
+test("Push subscriptions stay out of device drafts and can be disabled", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "Notification", {
+      value: {
+        requestPermission: async () => "granted",
+        permission: "granted",
+      },
+    });
+    let on = false;
+    const pushManager = {
+      subscribe: async () => {
+        on = true;
+      },
+      getSubscription: async () =>
+        on
+          ? {
+              endpoint: "https://web.push.apple.com/test_endpoint",
+              unsubscribe: async () => {
+                on = false;
+              },
+            }
+          : null,
+    };
+    Object.defineProperty(navigator.serviceWorker, "getRegistration", {
+      value: async () => ({ active: {}, pushManager }),
+    });
+  });
+  const env = await start(page);
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).first().click();
+  async function settings() {
+    await page.getByRole("button", { name: /Notifications,/ }).click();
+    await click("Notification settings");
+  }
+  await settings();
+  await click("Notify me");
+  await expect(page.getByText(/Alerts enabled/)).toBeVisible();
+  await click("Close");
+  env.conflict(true);
+  await click("Cars");
+  await click("Add car");
+  await page.getByLabel("Name", { exact: true }).fill("A");
+  await click("Save");
+  await expect(page.getByText("Needs your input")).toBeVisible();
+  expect(env.ops[0]).toHaveProperty(
+    "alertEndpoint",
+    "https://web.push.apple.com/test_endpoint",
+  );
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(
+    "test_endpoint",
+  );
+  await settings();
+  await click("Turn off notifications");
+  await expect(page.getByText(/Alerts off/)).toBeVisible();
+  await click("Close");
+  await click("Cars");
+  await click("Add car");
+  await page.getByLabel("Name", { exact: true }).fill("B");
+  await click("Save");
+  await expect.poll(() => env.ops.length).toBe(2);
+  expect(env.ops[1]).not.toHaveProperty("alertEndpoint");
   expect(env.errors).toEqual([]);
 });
