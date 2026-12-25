@@ -103,6 +103,9 @@ public sealed class ImportTests(TestCluster cluster)
             {
                 var name = Uri.UnescapeDataString(address[(objects.Length + 1)..]);
                 Removed.Add(name);
+                // BigQuery fails a question asked of a place with no file.
+                var place = name[..name.IndexOf("recording_id=", StringComparison.Ordinal)];
+                Assert.Contains(Stored.Keys, other => other != name && other.StartsWith(place, StringComparison.Ordinal));
                 return RemovalFails ? Answer("{}", HttpStatusCode.ServiceUnavailable) : new HttpResponseMessage(Stored.Remove(name) ? HttpStatusCode.NoContent : HttpStatusCode.NotFound);
             }
 
@@ -293,7 +296,7 @@ public sealed class ImportTests(TestCluster cluster)
         return await look.ScalarAsync<string>("select coalesce(string_agg(case when removed_at is null then 'stored' else 'removed' end, ','), 'none') from team.recording", Cancel);
     }
 
-    private static string[] Shown(Outside outside) => [.. outside.Stored.Keys.Where(name => name.Contains("/parsed/", StringComparison.Ordinal))];
+    private static string[] Shown(Outside outside) => [.. outside.Stored.Keys.Where(name => name.Contains("/parsed/", StringComparison.Ordinal) && !name.EndsWith("/recording_id=none/none.parquet", StringComparison.Ordinal))];
 
     [Theory]
     [InlineData(true)]
@@ -385,11 +388,11 @@ public sealed class ImportTests(TestCluster cluster)
 
         Assert.Equal((0, 0), await import.CheckAsync(team, Cancel));
 
-        var (whole, stray) = (outside.Stored.Count, Guid.NewGuid());
+        var (whole, stray) = (Shown(outside).Length, Guid.NewGuid());
         outside.Stored[$"t/{team:D}/parsed/samples/recording_id={stray:D}/samples.parquet"] = [];
         outside.Stored[$"t/{other.Team:D}/parsed/samples/recording_id={stray:D}/samples.parquet"] = [];
         Assert.Equal((1, 0), await import.CheckAsync(team, Cancel));
-        Assert.Equal(whole + 1, outside.Stored.Count); // the other team's is not this check's
+        Assert.Equal(whole + 1, Shown(outside).Length); // the other team's is not this check's
 
         // One file of the two is as good as none.
         outside.Stored.Remove(Shown(outside).First(name => name.StartsWith($"t/{team:D}/parsed/recordings/", StringComparison.Ordinal)));

@@ -897,7 +897,8 @@ reason, until someone purges the row. An import that failed can be tried again f
 a recording's files can be seen, the worker removes its Parquet and BigQuery no longer shows it, a few
 seconds later. A restored file is imported again from its original, and the recording keeps its id. When the
 last file is purged, by a person or after 14 days, the recording's row goes too. The worker holds the team's
-upload lock while it removes, so a file restored meanwhile is imported after it.
+upload lock while it removes, so a file restored meanwhile is imported after it. It also leaves a Parquet file of no
+rows, `recording_id=none`, because BigQuery fails a query over a folder with no file (#1143).
 
 **Leftovers.** Each hour the job queues every team that still has a recording to remove, and a twenty-fourth of
 the others. For each the worker compares the team's recordings with what is stored. It removes Parquet that no
