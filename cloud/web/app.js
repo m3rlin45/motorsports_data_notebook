@@ -394,6 +394,9 @@ async function signOut() {
   if (!forgetThisMark()) {
     return;
   }
+  for (const key of Object.keys(localStorage)) {
+    if (key.startsWith("inferno.race.draft.") || key === "inferno.race.event") localStorage.removeItem(key);
+  }
   for (const id of ["team", "person", "role"]) {
     document.getElementById(id).textContent = "";
   }
