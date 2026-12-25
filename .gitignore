@@ -72,3 +72,4 @@ desktop_app_driver/.wine_build/
 *.tfplan
 crash.log
 cloud/Tests/.postgres/
+/cloud/web/race/
