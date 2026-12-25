@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using InfernoCloud.Data;
+using InfernoCloud.Service;
 using InfernoCloud.Worker;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -44,6 +45,8 @@ public sealed class ImportTests(TestCluster cluster)
         public int TableFailures { get; set; }
         public bool HasDataset { get; set; } = true;
         public string? Link { get; private set; }
+        public string? Queued { get; private set; }
+        public bool QueueFails { get; set; }
         public string? Signed { get; private set; }
         public Dictionary<string, byte[]> Stored { get; } = [];
         public List<string> Tables { get; } = [];
@@ -67,6 +70,12 @@ public sealed class ImportTests(TestCluster cluster)
                 Link = (string?)Json()["url"];
                 var (status, reply) = Parser.Dequeue();
                 return new HttpResponseMessage(status) { Content = new ByteArrayContent(reply) };
+            }
+
+            if (address == "https://cloudtasks.googleapis.com/v2/projects/example/locations/asia-northeast1/queues/imports/tasks")
+            {
+                Queued = Encoding.UTF8.GetString(Convert.FromBase64String((string)Json()["task"]!["httpRequest"]!["body"]!));
+                return QueueFails ? Answer("{}", HttpStatusCode.TooManyRequests) : Answer("{}");
             }
 
             if (address.EndsWith(":signBlob", StringComparison.Ordinal))
@@ -249,7 +258,12 @@ public sealed class ImportTests(TestCluster cluster)
             return answer.StatusCode;
         }
 
-        var task = $$"""{"team":"{{team:D}}","file":"{{file:D}}"}""";
+        using var http = new HttpClient(outside);
+        var imports = new ImportQueue(new GoogleApi(http, outside), "projects/example/locations/asia-northeast1/queues/imports");
+        await imports.AddAsync(team, file, Cancel);
+        var task = outside.Queued!;
+        outside.QueueFails = true;
+        await Assert.ThrowsAsync<AttemptFailed>(() => imports.AddAsync(team, file, Cancel));
         outside.Parser.Enqueue((HttpStatusCode.InternalServerError, []));
         outside.Parser.Enqueue((HttpStatusCode.OK, Reply()));
         Assert.Equal(HttpStatusCode.BadRequest, await Deliver("{}"));

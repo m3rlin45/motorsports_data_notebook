@@ -45,6 +45,18 @@ public sealed partial class WebApiTests
         }
     }
 
+    private sealed class TestQueue : IImportQueue
+    {
+        public List<(Guid Team, Guid File)> Added { get; } = [];
+        public bool Fails { get; set; }
+
+        public Task AddAsync(Guid team, Guid file, CancellationToken cancel)
+        {
+            Added.Add((team, file));
+            return Fails ? throw new AttemptFailed("The queue is unavailable.") : Task.CompletedTask;
+        }
+    }
+
     private const string Init = "/api/upload/init";
     private const string Commit = "/api/upload/commit";
     private const string ListFiles = "/api/files/list";
@@ -59,7 +71,8 @@ public sealed partial class WebApiTests
         await World.DeployAsync(cluster, Cancel);
         await using var site = new SignInSite(cluster);
         var storage = new TestStorage();
-        await using var web = new WebSite(cluster, WebSite.Calling(site), services => services.AddSingleton<IUploadStorage>(storage));
+        var imports = new TestQueue { Fails = true }; // the file is stored all the same
+        await using var web = new WebSite(cluster, WebSite.Calling(site), services => services.AddSingleton<IUploadStorage>(storage).AddSingleton<IImportQueue>(imports));
         var owner = await EnrolAsync(site);
         var session = await SignInAsync(web, site, owner);
         var capabilities = (await web.ReadAsync(session)).Json;
@@ -106,6 +119,7 @@ public sealed partial class WebApiTests
         Assert.Equal(stored.Body, (await Send(Commit, body)).Body);
         Assert.Equal(stored.Body, (await Send(Init, FileBody("renamed.xrk"))).Body);
         Assert.Equal((owner.Team, id, 100L, Digest), Assert.Single(storage.Commits));
+        Assert.Equal((owner.Team, id), Assert.Single(imports.Added));
         var listed = Assert.Single((await Send(ListFiles, FirstPage)).Json.GetProperty("files").EnumerateArray());
         Assert.Equal(id, listed.GetProperty("id").GetGuid());
         Assert.Equal("stored", listed.GetProperty("status").GetString());

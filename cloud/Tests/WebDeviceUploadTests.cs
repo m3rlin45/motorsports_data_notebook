@@ -49,7 +49,8 @@ public sealed partial class WebApiTests
         await World.DeployAsync(cluster, Cancel);
         await using var site = new SignInSite(cluster, uploadsEnabled: true);
         var storage = new TestStorage();
-        await using var web = new WebSite(cluster, WebSite.Calling(site), services => services.AddSingleton<IUploadStorage>(storage));
+        var imports = new TestQueue();
+        await using var web = new WebSite(cluster, WebSite.Calling(site), services => services.AddSingleton<IUploadStorage>(storage).AddSingleton<IImportQueue>(imports));
         var owner = await EnrolAsync(site);
         var browser = await SignInAsync(web, site, owner);
         var secret = Secret.New();
@@ -91,6 +92,7 @@ public sealed partial class WebApiTests
         Assert.Equal("stored", done.Json.GetProperty("status").GetString());
         Assert.Equal(done.Body, (await DevicePostAsync(web, secret, device, Commit, deviceCommit)).Body);
         Assert.Equal(2, storage.Commits.Count);
+        Assert.Equal([(owner.Team, browserId), (owner.Team, id)], imports.Added); // the worker finds the second gone
         var listed = await web.PostAsync(ListFiles, FirstPage, cookie: browser.Cookie, mark: browser.Mark);
         Assert.Single(listed.Json.GetProperty("files").EnumerateArray());
         Assert.Equal(HttpStatusCode.OK, (await web.PostAsync("/api/files/delete", commit, cookie: browser.Cookie, mark: browser.Mark)).Status);

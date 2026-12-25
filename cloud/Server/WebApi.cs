@@ -79,7 +79,7 @@ public static partial class WebApi
         var uploads = deployment.TakesUploads ? app.Services.GetService<IUploadStorage>() : null;
         if (uploads is not null)
         {
-            MapUploads(api, teams, new DeviceDatabase(database), uploads, logger);
+            MapUploads(api, teams, new DeviceDatabase(database), uploads, app.Services.GetService<IImportQueue>(), logger);
         }
 
         // Where signing in goes: a page cannot know the sign-in host from its own address.

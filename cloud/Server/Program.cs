@@ -20,6 +20,10 @@ public sealed class WebServer
             builder.Services.AddSingleton<IUploadStorage>(services =>
                 new UploadStorage(services.GetRequiredService<HttpClient>(), bucket, here.WebOrigin)
             );
+            if (builder.Configuration[ImportQueue.Variable] is { Length: > 0 } queue)
+            {
+                builder.Services.AddSingleton(services => ImportQueue.From(queue, services.GetRequiredService<HttpClient>())!);
+            }
         }
 
         var app = builder.Build();
