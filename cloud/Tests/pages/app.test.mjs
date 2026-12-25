@@ -1474,6 +1474,11 @@ test("only the main home document allows connections to the Cloud Storage endpoi
       } else if (connect !== undefined) {
         assert.equal(connect, "connect-src 'self'");
       }
+      if (site.target === "server" && ["/race/desk", "/race/worker.js"].includes(rule.source)) {
+        assert.match(policy, /worker-src .self./);
+        assert.equal(rule.headers.find(({ key }) => key === "Service-Worker-Allowed").value, "/race/");
+        continue;
+      }
       assert.match(policy, /worker-src 'none'/);
       assert.equal(rule.headers.find(({ key }) => key === "Service-Worker-Allowed").value, "/no-service-worker/");
     }
