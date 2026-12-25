@@ -7,7 +7,7 @@ namespace InfernoCloud.Server;
 
 public static partial class WebApi
 {
-    // Initial staging limits. Charge each live reservation until the first verified commit.
+    // Initial limits. Charge each live reservation until the first verified commit.
     private const long MaxUploadBytes = 256L << 20;
     private const long TeamStorageBytes = 50L << 30;
 

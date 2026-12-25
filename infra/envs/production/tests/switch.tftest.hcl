@@ -33,13 +33,13 @@ run "production_has_identity" {
   command = plan
 
   assert {
-    condition     = output.services == "server signin master"
-    error_message = "Production must deploy the web server, sign-in service and master tool."
+    condition     = output.services == "server signin master parser worker"
+    error_message = "Production must deploy the web server, sign-in service, master tool, parser and import worker."
   }
 
   assert {
-    condition     = output.private == ""
-    error_message = "Production must not run imports yet: it stores no uploads."
+    condition     = output.private == "parser worker"
+    error_message = "Production's pipeline must check the parser and the import worker as private services."
   }
 
   assert {
@@ -59,7 +59,7 @@ run "production_has_identity" {
 
   assert {
     condition = (
-      [for entry in split(" ", output.settings) : split("=", entry)[0]] == ["server", "signin", "master"]
+      [for entry in split(" ", output.settings) : split("=", entry)[0]] == ["server", "signin", "master", "worker"]
       && alltrue([
         for entry in split(" ", output.settings) :
         strcontains("${entry},", "INFERNO_ENVIRONMENT=production,")
@@ -80,8 +80,11 @@ run "production_has_identity" {
   }
 
   assert {
-    condition     = module.platform.raw_bucket == "" && !strcontains(output.settings, "INFERNO_RAW_BUCKET=")
-    error_message = "Production must have no raw upload bucket or upload setting yet."
+    condition = (
+      module.platform.raw_bucket == "inferno-racing-prod-raw"
+      && [for entry in split(" ", output.settings) : split("=", entry)[0] if strcontains("${entry},", ",INFERNO_RAW_BUCKET=inferno-racing-prod-raw,")] == ["server", "signin", "worker"]
+    )
+    error_message = "Production must enable uploads, upload helpers and imports using its own raw bucket."
   }
 
   assert {
@@ -160,14 +163,11 @@ run "the_switch_and_the_slot_asked_for_make_one_slot" {
 
   assert {
     condition = (
-      length(google_storage_bucket.raw) == 0
-      && length(google_project_iam_custom_role.raw_upload) == 0
-      && length(google_storage_bucket_iam_member.server_uploads_raw) == 0
-      && length(google_project_iam_custom_role.raw_cleanup) == 0
-      && length(google_storage_bucket_iam_member.jobrunner_cleans_raw) == 0
-      && !strcontains(output.settings, "INFERNO_RAW_BUCKET=")
+      toset(one(google_storage_bucket.raw[0].cors).origin) == toset(["https://inferno.racing"])
+      && google_storage_bucket.raw[0].public_access_prevention == "enforced"
+      && toset(google_project_iam_custom_role.raw_upload[0].permissions) == toset(["storage.objects.create", "storage.objects.get"])
     )
-    error_message = "Production must have no raw upload storage resources, IAM grants or startup setting yet."
+    error_message = "Production's raw bucket must be private, take files from production's web app alone and be write-once for the server."
   }
 }
 
@@ -184,6 +184,17 @@ run "off_means_absent" {
     identity        = false
     mail_key        = false
     sign_in_domains = [{ name = "auth.example.test" }]
+  }
+
+  assert {
+    condition = (
+      length(google_storage_bucket.raw) == 0
+      && length(google_storage_bucket.samples) == 0
+      && length(google_cloud_tasks_queue.imports) == 0
+      && output.private == ""
+      && !strcontains(output.settings, "INFERNO_RAW_BUCKET=")
+    )
+    error_message = "With the switch off, something of uploads or imports is still in the plan."
   }
 
   assert {

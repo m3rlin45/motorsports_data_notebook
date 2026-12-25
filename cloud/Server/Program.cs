@@ -16,7 +16,7 @@ public sealed class WebServer
 
         builder.Services.AddSingleton<ISignInService>(services => new SignInClient(services.GetRequiredService<Deployment>()));
 
-        if (Deployment.FromEnvironment() is { TakesUploads: true } here && builder.Configuration[UploadStorage.Variable] is { Length: > 0 } bucket)
+        if (Deployment.FromEnvironment() is { } here && builder.Configuration[UploadStorage.Variable] is { Length: > 0 } bucket)
         {
             // Do not let an HTTP logging handler record a resumable session URL.
             builder.Services.AddSingleton(_ => new HttpClient(StorageHandler(here)) { Timeout = TimeSpan.FromSeconds(45) });

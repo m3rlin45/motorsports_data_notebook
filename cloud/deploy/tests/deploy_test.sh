@@ -70,6 +70,11 @@ fi
 if [[ "$1 $2" == "logging read" ]]; then
   echo "what the job printed"
 fi
+# The image staging marked, by its tag: none where the reference holds $UNMARKED.
+if [[ "$1 $2 $3 $4" == "artifacts docker images describe" ]]; then
+  [[ -z "${UNMARKED:-}" || "$5" != *"$UNMARKED"* ]] || exit 1
+  if [[ "$5" == */parser:* ]]; then echo "${5%:*}@sha256:5678"; else echo "${5%:*}@sha256:1234"; fi
+fi
 # The instance's databases, one a line in $DATABASES; a delete is refused $DELETE_REFUSALS times
 # first (a connection the server still counts); a list fails from the $LIST_FAILS_FROM-th on.
 if [[ "$1 $2 $3" == "sql databases list" ]]; then
@@ -739,7 +744,9 @@ expect "a superseded run's scheduled step passes" step scheduled
 expect_not "  and updates no job" called "gcloud"
 
 fresh staging
-expect "mark tags the image as the one staging ran" step mark
+with_imports
+expect "mark tags the images as the ones staging ran" step mark
+expect "  the parser's too" called "tags add --quiet asia-northeast1-docker.pkg.dev/inferno-racing-staging/images/parser@sha256:5678 asia-northeast1-docker.pkg.dev/inferno-racing-staging/images/parser:staging-$COMMIT_A"
 expect "  with staging-<commit>" called "tags add --quiet asia-northeast1-docker.pkg.dev/inferno-racing-staging/images/server:$COMMIT_A asia-northeast1-docker.pkg.dev/inferno-racing-staging/images/server:staging-$COMMIT_A"
 
 fresh staging
@@ -856,6 +863,7 @@ production_with_the_switch_on() {
   local settings_server="DATABASE_INSTANCE=inferno-racing-prod:asia-northeast1:main,DATABASE_NAME=inferno,DATABASE_USER=server@inferno-racing-prod.iam,INFERNO_ENVIRONMENT=production"
   local settings_signin="DATABASE_INSTANCE=inferno-racing-prod:asia-northeast1:main,DATABASE_NAME=inferno,DATABASE_USER=signin@inferno-racing-prod.iam,INFERNO_ENVIRONMENT=production,MAIL_KEY_SECRET=projects/inferno-racing-prod/secrets/resend-api-key"
   local settings_master="DATABASE_INSTANCE=inferno-racing-prod:asia-northeast1:main,DATABASE_NAME=inferno,DATABASE_USER=master@inferno-racing-prod.iam,INFERNO_ENVIRONMENT=production,OPERATOR_ACTION_JOB=projects/inferno-racing-prod/locations/asia-northeast1/jobs/operator-action"
+  local settings_worker="DATABASE_INSTANCE=inferno-racing-prod:asia-northeast1:main,DATABASE_NAME=inferno,DATABASE_USER=worker@inferno-racing-prod.iam,INFERNO_ENVIRONMENT=production,INFERNO_PARSER=https://parser.example"
   local signin_commands="break-glass make-team operator-action prove-mail support-person"
   local production_steps="fetch order infra resolve guard migrate deploy check traffic commands scheduled hosting settled"
   local steps job command
@@ -863,8 +871,10 @@ production_with_the_switch_on() {
   switched_on() {
     fresh production
     echo -n "inferno-racing-prod:asia-northeast1:main" > "$work/workspace/run/database"
-    echo -n "server=$settings_server signin=$settings_signin master=$settings_master" > "$work/workspace/run/settings"
-    echo -n "server signin master" > "$work/workspace/run/services"
+    echo -n "server=$settings_server signin=$settings_signin master=$settings_master worker=$settings_worker" > "$work/workspace/run/settings"
+    echo -n "server signin master parser worker" > "$work/workspace/run/services"
+    echo -n "parser worker" > "$work/workspace/run/private"
+    rm -f "$work/workspace/run/image" "$work/workspace/run/image.parser"
     echo -n "server=inferno-racing-prod signin=inferno-racing-prod-auth" > "$work/workspace/run/sites"
     echo -n "$signin_commands" > "$work/workspace/run/commands"
     echo -n "jobs" > "$work/workspace/run/scheduled"
@@ -876,6 +886,12 @@ production_with_the_switch_on() {
   expect "switch on: production's run takes its steps, in this order" test "$steps" = "$production_steps "
 
   switched_on
+  export UNMARKED="parser:staging-"
+  expect_not "switch on: resolve fails when staging marked no parser" step resolve
+  expect "  saying so" said "there is no image asia-northeast1-docker.pkg.dev/inferno-racing-staging/images/parser:staging-$COMMIT_A"
+  unset UNMARKED
+  expect "switch on: resolve finds the images staging ran" step resolve
+
   for job in guard migrate; do
     expect "switch on: $job runs in production" step "$job"
     expect "  the job in production's project given the image staging ran and its own command" called "run jobs update $job --project=inferno-racing-prod --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=schema/InfernoCloud.Schema.dll,$job"
@@ -887,8 +903,10 @@ production_with_the_switch_on() {
   expect "  the web server, with production's database, its own login and the environment's name" called "run deploy server --project=inferno-racing-prod --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=server/InfernoCloud.Server.dll --no-traffic --tag=candidate --set-cloudsql-instances=inferno-racing-prod:asia-northeast1:main --update-env-vars=$settings_server"
   expect "  the sign-in service, told where production's mail key is kept too" called "run deploy signin --project=inferno-racing-prod --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=signin/InfernoCloud.SignIn.dll --no-traffic --tag=candidate --set-cloudsql-instances=inferno-racing-prod:asia-northeast1:main --update-env-vars=$settings_signin"
   expect "  the master tool, with production's database and its own login" called "run deploy master --project=inferno-racing-prod --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=master/InfernoCloud.Master.dll --no-traffic --tag=candidate --set-cloudsql-instances=inferno-racing-prod:asia-northeast1:main --update-env-vars=$settings_master"
+  expect "  the parser, from the image staging ran" called "run deploy parser --project=inferno-racing-prod --region=asia-northeast1 --quiet --image=asia-northeast1-docker.pkg.dev/inferno-racing-staging/images/parser@sha256:5678 --args=motorsports_data_notebook.cloud_etl.serve --no-traffic --tag=candidate --update-env-vars=COMMIT=$COMMIT_A"
+  expect "  the import worker, with production's database and its own login" called "run deploy worker --project=inferno-racing-prod --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=worker/InfernoCloud.Worker.dll --no-traffic --tag=candidate --set-cloudsql-instances=inferno-racing-prod:asia-northeast1:main --update-env-vars=$settings_worker"
 
-  expect "switch on: check passes when all three revisions answer this commit, signed in to the database" step check
+  expect "switch on: check passes when all revisions answer this commit, signed in to the database" step check
   expect "  the sign-in service answers as itself" said "https://candidate.signin.example/health answers as signin"
   expect "  IAP refuses an unauthenticated request to the master tool" said "master: the refusal is IAP's (401)"
   expect "  the production pipeline signs a token for the master tool's candidate address" called 'claims {"iss":"pipeline@inferno-racing-prod.iam.gserviceaccount.com","sub":"pipeline@inferno-racing-prod.iam.gserviceaccount.com","aud":"https://candidate.master.example/*"'
@@ -921,12 +939,14 @@ production_with_the_switch_on() {
   expect_not "  and nothing tags an image" called "tags add"
 
   switched_on
+  step resolve
   unset SIGNED_IN
   step deploy
   expect_not "switch on: check fails when a revision has not signed in to production's database" step check
   expect_not "  and no service's traffic has moved" called "update-traffic"
 
   switched_on
+  step resolve
   export UNASKED=403
   step deploy
   expect_not "switch on: check fails when the master tool's refusal comes from Cloud Run alone" step check
