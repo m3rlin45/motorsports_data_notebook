@@ -2,6 +2,12 @@ namespace InfernoCloud.Schema;
 
 internal static class RawFunctions
 {
+    /// <summary>
+    /// The parser refused the file over a day ago (#1118). Its row stays, to say so, and its original goes: the
+    /// store is not free file hosting. A deletion or a restore changes nothing in this.
+    /// </summary>
+    public const string Expired = "(f.import_state = 'rejected' and f.import_at <= clock_timestamp() - interval '24 hours') is true";
+
     public static readonly Function[] All =
     [
         // Manual and timed purges share this step. Keep outstanding session capabilities
@@ -48,13 +54,14 @@ internal static class RawFunctions
             end
             """, Roles.System),
         new(Roles.GuardSchema, "raw_removable", "which_team uuid, digest text, aged boolean", "boolean", "volatile", Definer: true,
-            """
+            $"""
             begin
                 -- Re-read after acquiring the reservation lock. Keep it through conditional removal.
                 perform t.team_id from team.team t where t.team_id = which_team for no key update;
-                return (aged or exists (select from team.raw_purge p where p.team_id = which_team and p.sha256 = digest))
+                return (aged or exists (select from team.raw_purge p where p.team_id = which_team and p.sha256 = digest)
+                        or exists (select from team.raw_file f where f.team_id = which_team and f.sha256 = digest and {Expired}))
                     and not exists (select from team.raw_file f where f.team_id = which_team and f.sha256 = digest
-                        and (f.state = 'stored' or (f.state = 'uploading' and f.expires_at > clock_timestamp())))
+                        and (f.state = 'stored' and not {Expired} or (f.state = 'uploading' and f.expires_at > clock_timestamp())))
                     and not exists (select from team.device_upload d where d.team_id = which_team and d.sha256 = digest
                         and d.state = 'uploading' and d.expires_at > clock_timestamp());
             end
@@ -83,7 +90,7 @@ internal static class RawFunctions
             end
             """, Roles.System),
         new(Roles.GuardSchema, "raw_stored_batch", "maximum integer, OUT team_ids uuid[], OUT ids uuid[], OUT hashes text[]", "record", "stable", Definer: true,
-            """
+            $"""
             begin
                 select coalesce(array_agg(q.team_id order by q.team_id,q.id), array[]::uuid[]),
                        coalesce(array_agg(q.id order by q.team_id,q.id), array[]::uuid[]),
@@ -91,15 +98,15 @@ internal static class RawFunctions
                     into team_ids, ids, hashes
                     from (select f.team_id, f.id, f.sha256 from team.raw_file f
                           left join operator.raw_scan s on s.one
-                          where f.state = 'stored' and f.deleted_at is null and (s.last_team is null or (f.team_id,f.id) > (s.last_team,s.last_file))
+                          where f.state = 'stored' and f.deleted_at is null and not {Expired} and (s.last_team is null or (f.team_id,f.id) > (s.last_team,s.last_file))
                           order by f.team_id, f.id limit greatest(0,least(maximum,100))) q;
             end
             """, Roles.System),
         new(Roles.GuardSchema, "raw_still_stored", "which_team uuid, which_file uuid, digest text", "boolean", "stable", Definer: true,
-            """
+            $"""
             begin
                 return exists (select from team.raw_file f where f.team_id = which_team and f.id = which_file
-                               and f.sha256 = digest and f.state = 'stored' and f.deleted_at is null);
+                               and f.sha256 = digest and f.state = 'stored' and f.deleted_at is null and not {Expired});
             end
             """, Roles.System),
     ];

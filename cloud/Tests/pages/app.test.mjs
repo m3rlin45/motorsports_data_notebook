@@ -1023,6 +1023,47 @@ test("a stored file says how its import went", async () => {
   assert.deepEqual(classes.map((name) => name.includes("stored")), [true, true, true, false, false]);
 });
 
+test("a file says why it was not imported, or what the log is, and a failed one can be imported again", async () => {
+  const tried = [];
+  const says = async (more) => {
+    const browser = new Browser();
+    browser.server.filesEnabled = true;
+    browser.server.fileAction = (path, body) => { tried.push([path, body.id]); return [200, {}]; };
+    browser.server.fileList = () => [200, { files: [{ ...file1, ...more }], next: null }];
+    const { page } = await signedInForUploads(browser);
+    const lines = page.found.get("file-list").children[0].children.map((line) => line.textContent).join("\n");
+    return { page, lines, actions: fileActions(page).map((button) => button.textContent) };
+  };
+  assert.match((await says({ import: "rejected", reason: "no_samples" })).lines, /holds no data\. The file itself is removed a day after/);
+  const unknown = await says({ import: "rejected", reason: "<b>new</b>" });
+  assert.match(unknown.lines, /could not be read\./);
+  assert.doesNotMatch(unknown.lines, /new/);
+  assert.deepEqual(unknown.actions, ["Delete"]);
+  const loaded = await says({ import: "loaded", durationMs: 1500000, recordedAt: "2026-05-01T02:03:04Z", venue: "Suzuka", vehicle: "86" });
+  assert.match(loaded.lines, /25 min · Suzuka · 86/);
+  assert.match(loaded.lines, /Recorded/);
+  assert.match((await says({ import: "loaded", durationMs: 1000 })).lines, /^1 min$/m);
+  const failed = await says({ import: "failed", reason: "stopped" });
+  assert.deepEqual(failed.actions, ["Import again", "Delete"]);
+  fileActions(failed.page)[0].fire("click");
+  await settle();
+  assert.deepEqual(tried, [["/api/files/retry", file1.id]]);
+  assert.match(failed.page.text("file-action-status"), /being imported again/);
+});
+
+test("a file refused before says so and is not sent", async () => {
+  const browser = new Browser();
+  browser.server.uploadsEnabled = true;
+  browser.server.upload = () => [200, { status: "refused", reason: "unreadable" }];
+  const { page } = await signedInForUploads(browser);
+  chooseFiles(page, [new File(["note"], "note.xrk")]);
+  await settle();
+  const row = uploadRows(page)[0];
+  assert.match(row.status.textContent, /uploaded before and not imported\. It could not be read as an AiM log/);
+  assert.equal(row.retry.hidden, true);
+  assert.equal(page.storageSent.length, 0);
+});
+
 test("file history depends on read permission even for a viewer without upload permission", async () => {
   for (const enabled of [undefined, false, "true", true]) {
     const browser = new Browser();

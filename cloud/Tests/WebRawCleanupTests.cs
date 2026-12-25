@@ -1,3 +1,4 @@
+using System.Buffers.Text;
 using System.Net;
 using System.Text.Json;
 using InfernoCloud.Data;
@@ -138,6 +139,76 @@ public sealed partial class WebApiTests
         Assert.True(storage.Objects.ContainsKey((owner.Team, recent)));
         Assert.Contains($"raw missing: team {owner.Team}, file {missingId}.", output.ToString(), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.OK, (await Finish(freshId)).Status);
+    }
+
+    [Fact]
+    public async Task ARefusedFileSaysWhyAndItsOriginalGoesAfterADayWhileAFailedOneIsTriedAgain()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await using var site = new SignInSite(cluster, uploadsEnabled: true);
+        var (storage, imports) = (new CleanupStorage(), new TestQueue());
+        await using var web = new WebSite(cluster, WebSite.Calling(site), services => services.AddSingleton<IUploadStorage>(storage).AddSingleton<IImportQueue>(imports));
+        var owner = await EnrolAsync(site);
+        var session = await SignInAsync(web, site, owner);
+        var driver = await SignInAsync(web, site, await EnrolDriverAsync(site, owner));
+        var secret = Secret.New();
+        await ApproveAsync(site, owner, Base64Url.EncodeToString(secret.Hash));
+        var device = (await DevicePostAsync(web, secret, null, Contact)).Json.GetProperty("id").GetGuid();
+        const long half = 100L * 1024 * 1024; // of what one file may be: any of a team's quota will do
+        Task<WebAnswer> Send(string path, object body, WebSession? of = null) =>
+            web.PostAsync(path, JsonSerializer.Serialize(body), cookie: (of ?? session).Cookie, mark: (of ?? session).Mark);
+        object Bytes(char digest) => new { name = "sample.xrk", size = half, sha256 = new string(digest, 64), modifiedMs = 0 };
+        async Task<Guid> Store(char digest)
+        {
+            var id = (await Send(Init, Bytes(digest))).Json.GetProperty("id").GetGuid();
+            Assert.Equal(HttpStatusCode.OK, (await Send(Commit, new { id })).Status);
+            storage.Objects[(owner.Team, new string(digest, 64))] = new RawObject(owner.Team, new string(digest, 64), 1, DateTimeOffset.UtcNow.AddHours(-25));
+            return id;
+        }
+
+        Task End(Guid id, string state, string reason, string age) => Hand(
+            "update team.raw_file set import_state = @state, import_reason = @reason, import_at = now() - @age::interval where id = @id",
+            ("state", state), ("reason", reason), ("age", age), ("id", id));
+        async Task<string> Clean()
+        {
+            using var output = new StringWriter();
+            await using var jobs = cluster.Service(TestCluster.Logins.Jobs, pool: ConnectionBudget.Job);
+            Assert.True(await RawCleanup.RunAsync(new SystemDatabase(jobs), storage, output, Cancel), output.ToString());
+            return string.Concat(storage.Objects.Keys.Select(key => key.Hash[0]).Order());
+        }
+
+        var (refused, fresh, failed) = (await Store('a'), await Store('b'), await Store('c'));
+        await End(refused, "rejected", "unreadable", "25 hours");
+        await End(fresh, "rejected", "no_samples", "23 hours");
+        await End(failed, "failed", "stopped", "25 hours");
+
+        Assert.Equal("bc", await Clean());
+        Assert.Equal("bc", await Clean()); // and its row is not one whose original is missing
+        var listed = (await Send(ListFiles, new { before = (Guid?)null })).Json.GetProperty("files").EnumerateArray()
+            .Select(file => $"{file.GetProperty("import")} {file.GetProperty("reason")}");
+        Assert.Equal(["failed stopped", "rejected no_samples", "rejected unreadable"], listed);
+        Assert.Equal("""{"status":"refused","reason":"unreadable"}""", (await Send(Init, Bytes('a'))).Body);
+        Assert.Equal(HttpStatusCode.Gone, (await DevicePostAsync(web, secret, device, Init, JsonSerializer.Serialize(Bytes('a')))).Status);
+
+        // What is gone is not counted.
+        await using (var server = cluster.Service(TestCluster.Logins.Server))
+        {
+            var hash = System.Security.Cryptography.SHA256.HashData(Base64Url.DecodeFromChars(session.Cookie.Split('=', 2)[1]));
+            async Task<string> Reserve(long quota) => Assert.IsType<Entry<UploadReservation>.Admitted>(await new TeamDatabase(server).InRequestAsync(
+                hash, request => UploadCatalog.ReserveAsync(request, new string('d', 64), 1, "d.xrk", 0, quota), Cancel)).Answer.Status;
+            Assert.Equal("quota", await Reserve(2 * half));
+            Assert.Equal("reserved", await Reserve((2 * half) + 1));
+        }
+
+        // Only a failed import is tried again, and only by one who may delete the file.
+        imports.Added.Clear();
+        Assert.Equal(HttpStatusCode.NotFound, (await Send("/api/files/retry", new { id = refused })).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send("/api/files/retry", new { id = failed }, driver)).Status);
+        Assert.Empty(imports.Added);
+        Assert.Equal(HttpStatusCode.OK, (await Send("/api/files/retry", new { id = failed })).Status);
+        Assert.Equal((owner.Team, failed), Assert.Single(imports.Added));
+        imports.Fails = true;
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await Send("/api/files/retry", new { id = failed })).Status);
     }
 
     [Fact]

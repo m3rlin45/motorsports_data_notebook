@@ -22,6 +22,7 @@ public static partial class WebApi
         api.MapPost("/files/delete", (HttpContext http, CancellationToken cancel) => ChangeFileAsync(http, "delete", cancel));
         api.MapPost("/files/restore", (HttpContext http, CancellationToken cancel) => ChangeFileAsync(http, "restore", cancel));
         api.MapPost("/files/purge", (HttpContext http, CancellationToken cancel) => ChangeFileAsync(http, "purge", cancel));
+        api.MapPost("/files/retry", (HttpContext http, CancellationToken cancel) => ChangeFileAsync(http, "retry", cancel));
 
         async Task<IResult> ContactAsync(HttpContext http, CancellationToken cancel)
         {
@@ -103,9 +104,11 @@ public static partial class WebApi
                 }
 
                 var (team, answer) = admitted.Answer;
-                if (answer == "ok")
+                // The worker removes its recording, or brings it back. The hourly job does what is not queued here,
+                // but for a retry, which is nothing else.
+                if (answer == "ok" && !await QueueAsync(team, body.Id) && action == "retry")
                 {
-                    await QueueAsync(team, body.Id); // the worker removes its recording, or brings it back
+                    return Error(503);
                 }
 
                 return answer switch
@@ -198,9 +201,9 @@ public static partial class WebApi
                 }
 
                 var (team, reservation) = admitted.Answer;
-                if (reservation.Status is "purged" or "deleted")
+                if (reservation.Status is "purged" or "deleted" or "refused")
                 {
-                    return Results.Json(new UploadCondition(reservation.Status), WebJson.Strict.UploadCondition);
+                    return Results.Json(new UploadCondition(reservation.Status, reservation.Status == "refused" ? reservation.Upload?.Reason : null), WebJson.Strict.UploadCondition);
                 }
 
                 if (reservation.Upload is not { } upload || reservation.Status is not ("reserved" or "exists"))
@@ -286,22 +289,24 @@ public static partial class WebApi
 
         // The file is stored whatever happens here, and whether or not its uploader waits for the answer.
         // The hourly job queues what this did not.
-        async Task QueueAsync(Guid team, Guid file)
+        async Task<bool> QueueAsync(Guid team, Guid file)
         {
             if (imports is null)
             {
-                return;
+                return false;
             }
 
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             try
             {
                 await imports.AddAsync(team, file, deadline.Token);
+                return true;
             }
             catch (Exception failed) when (failed is AttemptFailed or HttpRequestException or OperationCanceledException)
             {
                 logger.LogWarning("The import of file {File} of team {Team} was not queued: {Why}", file, team,
                     failed is AttemptFailed ? failed.Message : failed.GetType().Name);
+                return false;
             }
         }
     }
@@ -323,7 +328,7 @@ public static partial class WebApi
 internal sealed record UploadFile(string Name, long Size, string Sha256, long ModifiedMs, bool Reimport = false);
 internal sealed record UploadCommit(Guid Id);
 internal sealed record UploadAnswer(Guid Id, string Status, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Url);
-internal sealed record UploadCondition(string Status);
+internal sealed record UploadCondition(string Status, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason = null);
 internal sealed record FileListRequest(Guid? Before, bool Deleted = false);
 
 [JsonSerializable(typeof(DeviceGrant))]

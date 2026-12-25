@@ -2699,6 +2699,16 @@ TeamSql.ExpireRawUpload
   text
     | update team.raw_file set state = 'closed' where team_id = @team and sha256 = @Sha256 and state = 'uploading' and (@Stored or expires_at <= clock_timestamp())
 
+TeamSql.FailedImport
+  file Data/TeamSql.cs
+  arguments RawFileAt
+    @Id uuid
+    @team uuid
+  row RawDigest
+    sha256 text
+  text
+    | select sha256 from team.raw_file where team_id = @team and id = @Id and state = 'stored' and deleted_at is null and import_state = 'failed'
+
 TeamSql.ForgetPurge
   file Data/TeamSql.cs
   arguments RawHash
@@ -2736,10 +2746,18 @@ TeamSql.ListRawFiles
     stored_at timestamp with time zone
     deleted_at timestamp with time zone
     import text
+    reason text
+    recorded_at timestamp with time zone
+    duration_ms bigint
+    venue text
+    vehicle text
   text
-    | select f.id, f.name, f.size, case when f.deleted_at is null then f.state else 'deleted' end as status, p.name as uploader, f.created_at, f.stored_at, f.deleted_at, f.import_state as import
+    | select f.id, f.name, f.size, case when f.deleted_at is null then f.state else 'deleted' end as status, p.name as uploader, f.created_at, f.stored_at, f.deleted_at, f.import_state as import,
+    |     f.import_reason as reason, r.t0_utc as recorded_at, r.duration_ms, s.venue, s.vehicle
     | from team.raw_file f
     | join team.person p on p.team_id = @team and p.id = f.person_id
+    | left join team.recording_source s on s.team_id = @team and s.raw_file_id = f.id and s.ord = 0
+    | left join team.recording r on r.team_id = @team and r.id = s.recording_id
     | where f.team_id = @team
     |   and ((not @Deleted and f.deleted_at is null and (f.state = 'stored' or (f.state = 'uploading' and f.person_id = @Person and f.expires_at > clock_timestamp())))
     |     or (@Deleted and f.state = 'stored' and clock_timestamp() - f.deleted_at < interval '336 hours'))
@@ -2788,7 +2806,8 @@ TeamSql.RawQuota
     |     select coalesce(sum(d.size), 0) from team.device_upload d
     |     where d.team_id = @team and d.state = 'uploading' and d.expires_at > clock_timestamp()
     | ) <= @QuotaBytes as allowed
-    | from team.raw_file where team_id = @team and (state = 'stored' or (state = 'uploading' and expires_at > clock_timestamp()))
+    | from team.raw_file where team_id = @team and (state = 'uploading' and expires_at > clock_timestamp()
+    |     or state = 'stored' and (import_state = 'rejected' and clock_timestamp() - import_at >= interval '24 hours') is not true)
 
 TeamSql.RawUploadByHash
   file Data/TeamSql.cs
@@ -2808,10 +2827,11 @@ TeamSql.RawUploadByHash
     state text
     session_url text
     stored_at timestamp with time zone
+    reason text
   text
     | select id, sha256, size, name, modified_ms, person_id as person, created_at, expires_at,
-    |     case when deleted_at is null then state else 'deleted' end as state,
-    |     case when person_id = @Person and expires_at > clock_timestamp() then session_url end as session_url, stored_at
+    |     case when deleted_at is not null then 'deleted' when import_state = 'rejected' then 'refused' else state end as state,
+    |     case when person_id = @Person and expires_at > clock_timestamp() then session_url end as session_url, stored_at, import_reason as reason
     | from team.raw_file where team_id = @team and sha256 = @Sha256
     |   and (state = 'stored' or (state = 'uploading' and person_id = @Person))
 
@@ -2833,8 +2853,9 @@ TeamSql.ReadRawUpload
     state text
     session_url text
     stored_at timestamp with time zone
+    reason text
   text
-    | select id, sha256, size, name, modified_ms, person_id as person, created_at, expires_at, state, session_url, stored_at from team.raw_file where team_id = @team and id = @Id
+    | select id, sha256, size, name, modified_ms, person_id as person, created_at, expires_at, state, session_url, stored_at, import_reason as reason from team.raw_file where team_id = @team and id = @Id
     |  and deleted_at is null and (state = 'stored' or (state = 'uploading' and person_id = @Person and expires_at > clock_timestamp()))
 
 TeamSql.RememberPurge

@@ -71,7 +71,7 @@ internal static class DeviceFunctions
             Roles.GuardSchema, "device_reserve",
             "hash bytea, which uuid, new_id uuid, digest text, bytes bigint, file_name text, modified bigint, quota bigint, " + TransferResult,
             "record", "volatile", Definer: true,
-            """
+            $$"""
 
             declare
                 g record;
@@ -101,7 +101,8 @@ internal static class DeviceFunctions
                 -- The browser and every helper lock the same team anchor before inspecting usage.
                 perform t.team_id from team.team t where t.team_id = g.team_id for no key update;
                 if exists (select from team.raw_purge p where p.team_id = g.team_id and p.sha256 = digest)
-                   or exists (select from team.raw_file f where f.team_id = g.team_id and f.sha256 = digest and f.deleted_at is not null) then
+                   or exists (select from team.raw_file f where f.team_id = g.team_id and f.sha256 = digest
+                       and (f.deleted_at is not null or f.import_state = 'rejected')) then
                     status := 'suppressed';
                     return;
                 end if;
@@ -132,7 +133,7 @@ internal static class DeviceFunctions
                 -- Account for originals and all live reservations, independent of whether
                 -- another uploader has ever used this digest.
                 select coalesce(sum(f.size), 0) into used from team.raw_file f
-                    where f.team_id = g.team_id and (f.state = 'stored' or (f.state = 'uploading' and f.expires_at > reserved_at));
+                    where f.team_id = g.team_id and (f.state = 'stored' and not {{RawFunctions.Expired}} or (f.state = 'uploading' and f.expires_at > reserved_at));
                 select used + coalesce(sum(d.size), 0) into used from team.device_upload d
                     where d.team_id = g.team_id and d.state = 'uploading' and d.expires_at > reserved_at;
                 if used + bytes > quota then

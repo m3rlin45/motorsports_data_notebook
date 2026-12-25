@@ -1122,6 +1122,7 @@ public sealed class TeamDatabaseTests(TestCluster cluster)
                 nameof(TeamSql.WasPurged),
                 nameof(TeamSql.ForgetPurge),
                 nameof(TeamSql.LifecycleFile),
+                nameof(TeamSql.FailedImport),
                 nameof(TeamSql.DeleteRawFile),
                 nameof(TeamSql.RestoreRawFile),
                 nameof(TeamSql.RememberPurge),
