@@ -51,15 +51,20 @@ const keeper = keepCeremony({
   refused: failed,
   failed,
   answer: finish,
+  words: ["confirm your new email address", "Updating your email address…"],
   messages,
 });
 
-async function finish(used, credential) {
+async function finish(used, credential, attempt) {
   const signedIn = await finishSignIn(used, credential);
+  if (!attempt.current()) {
+    return undefined;
+  }
   if (signedIn?.status !== 200) {
     problem(signedIn?.status === 400 ? messages.notSignedIn : messages.unavailable);
     return keeper.renew();
   }
+  attempt.accept();
   show("confirming", false);
   show("going", true);
   let confirmed;

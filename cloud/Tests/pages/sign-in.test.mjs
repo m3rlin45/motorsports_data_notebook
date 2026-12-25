@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { identityPopup } from "./identity-popup.mjs";
 
 const read = (name) => readFileSync(new URL(`../../signin_web/${name}`, import.meta.url), "utf8");
 
@@ -113,13 +114,15 @@ async function signedIn(finished, more = {}) {
     },
   };
   context.window = context;
+  context.AbortController = AbortController;
+  const check = identityPopup(context.document);
   vm.createContext(context);
   vm.runInContext(read("common.js"), context, { filename: "common.js" });
   vm.runInContext(read("sign-in.js"), context, { filename: "sign-in.js" });
   await settle();
   found.get("sign-in").fire("click");
   await settle();
-  return { found, paths: () => sent.map((request) => request.path), shown: (id) => !found.get(id).hidden, text: (id) => textOf(found.get(id)) };
+  return { found, check, paths: () => sent.map((request) => request.path), shown: (id) => !found.get(id).hidden, text: (id) => textOf(found.get(id)) };
 }
 
 test("a team being deleted is listed under the teams to pick, with no button, and its owner is sent to the account page", async () => {

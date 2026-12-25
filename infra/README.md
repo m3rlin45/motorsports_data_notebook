@@ -517,20 +517,25 @@ A direct visit without an app session verifies a passkey, even for an account wi
 **Login history** shows the latest 50 security events. Account changes verify a passkey
 for the same account. **Change email** opens a form whose **Cancel** button discards an
 unsent address. The submission verifies the passkey and gives the same response for every
-accepted request. For a new passkey, enter an optional name and select **Add key** to review it
-in a non-modal popup. **Verify identity** closes the popup before asking for an existing key.
-Select **Add key** again in the form to register the new key.
-**Cancel** returns to the editable name and discards verification for this addition.
-If the attempt returns no credential, **Try another device** opens the browser chooser
+accepted request. For a new passkey, enter an optional name and select **Add key**, which checks
+an existing key in the popup below. Select **Add key** again in the form to register the new key.
+**Cancel** in the form then returns to the editable name and discards the verification.
+If registration returns no credential, **Try another device** opens the browser chooser
 with device hints under the same server ceremony.
 
 The customer app shares one verification flow for sign-in, joining with an existing account,
-email confirmation, Account changes including deletion, and Team changes. It first uses the
-browser's selected provider. If that prompt is dismissed or the provider cannot complete it,
-**Try another device** opens the browser's chooser on a separate click, with hints for a security
-key or phone. Destructive actions keep their purpose in the retry label. If the chooser cannot
-complete verification, the original action lets the person try their selected provider again.
-Leaving a draft discards its prepared verification and ignores its pending result.
+email confirmation, Account changes including deletion, and Team changes. Buttons name the plain
+action. The click opens the popup **Checking your identity for security**, which names the action,
+and in the same click asks the browser's selected provider for the passkey. Once it is verified,
+the popup shows a check mark while the action runs, then closes. If the prompt is dismissed or the
+provider cannot complete it, the popup stays and offers **Try again** with the same provider,
+**Use another device**, which opens the browser's chooser with hints for a security key or phone,
+and **Cancel**. **Cancel** or Escape leaves the action undone and ignores a late credential. Neither
+is available once the action is sent. A refusal by the service closes the popup and shows on the page.
+Leaving a draft closes the popup, discards its prepared verification and ignores its pending result.
+
+The popup is not modal and its shading takes no clicks, because password managers draw their own
+controls inside the page. Don't move it to the top layer (`showModal` or a popover).
 
 A successful `/signed-in` callback returns to home and reopens Account or Team if sign-in
 started there. Mailed invitations enter at `/invited` and continue at the sign-in host's

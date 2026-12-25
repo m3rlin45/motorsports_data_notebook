@@ -130,26 +130,7 @@ h2, .team h3 { margin: 2rem 0 0; font-size: 1.15rem; font-weight: 600; }
 .passkeys .begin, .question .begin, .adding .begin { background: #fff; color: #111; border: 1px solid #999; }
 .passkeys .begin:disabled, .question .begin:disabled, .adding .begin:disabled { color: #999; }
 .question, .adding { margin: 1rem 0 0; text-align: left; }
-#add-popup {
-  position: fixed;
-  inset: 0;
-  z-index: 10;
-  width: min(23rem, calc(100% - 2rem));
-  height: fit-content;
-  max-height: calc(100dvh - 2rem);
-  margin: auto;
-  padding: 1rem;
-  box-sizing: border-box;
-  overflow: auto;
-  border: 1px solid #888;
-  border-radius: 0.75rem;
-  background: #fff;
-  color: #111;
-  box-shadow: 0 0.35rem 1.25rem rgb(0 0 0 / 20%);
-}
-#add-popup p, #add-popup button { margin: 0.75rem 0 0; }
-#add-popup h2 { margin: 0; }
-#add-reviewed-name, #add-verified-name { overflow-wrap: anywhere; }
+#add-verified-name { overflow-wrap: anywhere; }
 .question p { overflow-wrap: anywhere; }
 .question label, .adding label { display: block; margin: 1rem 0 0; color: #555; overflow-wrap: anywhere; }
 .question input, .adding input {
@@ -161,4 +142,106 @@ h2, .team h3 { margin: 2rem 0 0; font-size: 1.15rem; font-weight: 600; }
   border-radius: 0.5rem;
   font: inherit;
   box-sizing: border-box;
+}
+
+/* The identity check (common.js). Never the top layer, and the shading takes no clicks: a password
+   manager's own controls must stay above it and work. */
+.checking {
+  position: fixed;
+  inset: clamp(1rem, 18vh, 10rem) 0 auto;
+  z-index: 10;
+  width: min(22rem, calc(100% - 2rem));
+  max-height: calc(100vh - clamp(1rem, 18vh, 10rem) - 1rem);
+  margin: 0 auto;
+  padding: 1.75rem 1.5rem 1rem;
+  box-sizing: border-box;
+  overflow: auto;
+  border: 0;
+  border-radius: 1rem;
+  background: #fff;
+  color: #111;
+  text-align: center;
+  box-shadow: 0 1rem 3rem rgb(0 0 0 / 25%), 0 0 0 100vmax rgb(17 17 17 / 25%);
+  outline: none;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms ease, display 180ms allow-discrete;
+}
+.checking[open] { opacity: 1; pointer-events: auto; animation: checking-in 180ms ease-out; }
+/* The page already has the result: only the picture of the check mark stays a moment. */
+.checking.accepted:not([open]) { transition-delay: 300ms; }
+@keyframes checking-in { from { opacity: 0; transform: scale(0.96); } }
+/* Room for a title of two lines in every state. */
+.checking h2 { display: grid; align-content: center; min-height: 2.7em; margin: 1.25rem 0 0; font-size: 1.15rem; line-height: 1.35; text-wrap: balance; }
+.checking .line { min-height: 3em; margin: 0.5rem 0 0; color: #555; overflow-wrap: anywhere; text-wrap: balance; }
+.checking > :not(.retry, .cancel) { transition: transform 180ms ease; }
+/* Settles into the room Cancel leaves, so that the popup keeps its size. */
+.checking.accepted > :not(.retry, .cancel) { transform: translateY(1.5rem); }
+.checking .mark {
+  position: relative;
+  display: block;
+  width: 3rem;
+  height: 3rem;
+  margin: 0.25rem auto 0;
+  box-sizing: border-box;
+  border: 3px solid #b3121b;
+  border-radius: 50%;
+  transition: background-color 180ms ease, border-color 180ms ease, transform 180ms ease;
+}
+.checking .mark::before {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border: 3px solid #b3121b;
+  border-radius: 50%;
+  opacity: 0;
+}
+.checking.waiting .mark::before, .checking.sending .mark::before { animation: checking-pulse 1.8s ease-out infinite; }
+@keyframes checking-pulse { from { opacity: 0.6; } to { opacity: 0; transform: scale(1.5); } }
+.checking .mark::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  width: 0.7rem;
+  height: 1.25rem;
+  box-sizing: border-box;
+  border: solid #fff;
+  border-width: 0 3px 3px 0;
+  opacity: 0;
+  transform: translate(-50%, -50%) rotate(45deg) scale(0.5);
+  transition: opacity 180ms ease, transform 180ms ease-out;
+}
+.checking.accepted .mark { border-color: #0b5d1e; background: #0b5d1e; }
+.checking.accepted .mark::after { opacity: 1; transform: translate(-50%, -50%) rotate(45deg); }
+.checking.failed .mark { border-color: #999; }
+.checking.failed .mark::after {
+  top: 50%;
+  width: 1.1rem;
+  height: 3px;
+  border: 0;
+  background: #999;
+  opacity: 1;
+  transform: translate(-50%, -50%);
+  transition: opacity 180ms ease;
+}
+.checking .retry {
+  display: grid;
+  grid-template-rows: 0fr;
+  margin: 0 -4px;
+  opacity: 0;
+  visibility: hidden;
+  transition: grid-template-rows 180ms ease, opacity 180ms ease;
+}
+.checking.failed .retry { grid-template-rows: 1fr; opacity: 1; visibility: visible; }
+.checking .retry div { min-height: 0; padding: 0 4px; overflow: hidden; }
+.checking button { margin: 0.75rem 0 0; padding: 0.7rem 1rem; }
+.checking .retry button:last-child { margin-bottom: 4px; }
+.checking button:focus-visible { outline: 2px solid #111; outline-offset: 2px; }
+.checking .second { border: 1px solid #999; background: #fff; color: #111; }
+.checking .cancel { margin-top: 0.5rem; background: none; color: #555; }
+.checking button.second:disabled { color: #999; }
+.checking.sending .cancel, .checking.accepted .cancel { visibility: hidden; }
+@media (prefers-reduced-motion: reduce) {
+  .checking, .checking *, .checking *::before, .checking *::after { animation: none !important; transition: none !important; }
 }
