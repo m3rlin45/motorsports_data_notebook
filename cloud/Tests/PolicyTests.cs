@@ -18,8 +18,8 @@ public sealed class PolicyTests(TestCluster cluster)
     private const string PoliciesChanged = "The policy script has changed since the last run: the migrate step applies it.";
     private const string PutBack = "The grants and policies were not as the last run left them, and the policy script has not changed: ";
     private const string DisableTeamRowSecurity = "alter table team.person disable row level security";
-    private const string CurrentVersionReached = "The database is at version 25.";
-    private const string CurrentVersionUnchanged = "The database is at version 25, as the files are.";
+    private const string CurrentVersionReached = "The database is at version 26.";
+    private const string CurrentVersionUnchanged = "The database is at version 26, as the files are.";
     private const string ApplyingSessionViews = "Applying 0013_session_views.";
     private const string ApplyingOperatorIap = "Applying 0014_operator_iap.";
     private const string ApplyingRawUploads = "Applying 0015_raw_uploads.";
@@ -29,6 +29,7 @@ public sealed class PolicyTests(TestCluster cluster)
     private const string ApplyingTestTeam = "Applying 0018_test_team.";
     private const string ApplyingImport = "Applying 0020_import.";
     private const string ApplyingRecordingRemoved = "Applying 0021_recording_removed.";
+    private const string ApplyingIncomingQuota = "Applying 0026_incoming_quota.";
 
     private const string ApplyingRace = "Applying 0022_race_day.";
     private static readonly string[] RecordingTables = ["logger", "channel_profile", "channel_profile_version", "channel_preference", "car_profile", "recording_mapping", "recording_channel_override", "recording_clock_correction", "stint_logger", "pit_period", "pit_fragment", "pit_review", "pit_approval"];
@@ -90,7 +91,7 @@ public sealed class PolicyTests(TestCluster cluster)
         "team_role may update the column deleted_at on team.raw_file: grant update (deleted_at) on team.raw_file to team_role",
         "team_role may insert on team.raw_purge: grant insert on team.raw_purge to team_role",
         "team_role may delete on team.raw_purge: grant delete on team.raw_purge to team_role",
-        .. new[] { "team_id", "size", "state", "expires_at" }.Select(column =>
+        .. new[] { "team_id", "size", "state", "expires_at", "retain_until" }.Select(column =>
             $"team_role may select the column {column} on team.device_upload: grant select ({column}) on team.device_upload to team_role"),
     ];
 
@@ -112,11 +113,13 @@ public sealed class PolicyTests(TestCluster cluster)
         "guard_owner may select on team.device: grant select on team.device to guard_owner",
         "guard_owner may update the column last_seen_at on team.device: grant update (last_seen_at) on team.device to guard_owner",
         .. new[] { "select", "insert", "delete" }.Select(verb => $"guard_owner may {verb} on team.device_upload: grant {verb} on team.device_upload to guard_owner"),
-        .. new[] { "state", "session_url" }.Select(column => $"guard_owner may update the column {column} on team.device_upload: grant update ({column}) on team.device_upload to guard_owner"),
+        .. new[] { "state", "session_url", "retain_until" }.Select(column => $"guard_owner may update the column {column} on team.device_upload: grant update ({column}) on team.device_upload to guard_owner"),
         "guard_owner may select the column team_id on team.team: grant select (team_id) on team.team to guard_owner",
         "guard_owner may update the column raw_upload_lock on team.team: grant update (raw_upload_lock) on team.team to guard_owner",
         .. new[] { "select", "insert", "delete" }.Select(verb => $"guard_owner may {verb} on team.raw_file: grant {verb} on team.raw_file to guard_owner"),
         "guard_owner may update the column state on team.raw_file: grant update (state) on team.raw_file to guard_owner",
+        "guard_owner may update the column session_url on team.raw_file: grant update (session_url) on team.raw_file to guard_owner",
+        "guard_owner may update the column retain_until on team.raw_file: grant update (retain_until) on team.raw_file to guard_owner",
         .. new[] { "import_state", "import_reason", "import_at" }.Select(column => $"guard_owner may update the column {column} on team.raw_file: grant update ({column}) on team.raw_file to guard_owner"),
         .. new[] { "select", "insert", "delete" }.Select(verb => $"guard_owner may {verb} on team.recording: grant {verb} on team.recording to guard_owner"),
         "guard_owner may update the column removed_at on team.recording: grant update (removed_at) on team.recording to guard_owner",
@@ -160,7 +163,7 @@ public sealed class PolicyTests(TestCluster cluster)
     [
         .. new[] { "team_id", "id", "membership_id", "token_hash", "name", "created_at", "last_seen_at", "revoked_at" }
             .Select(column => $"no statistics are gathered on a column of a team table: alter table team.device alter column {column} set statistics 0"),
-        .. new[] { "team_id", "id", "device_id", "sha256", "size", "name", "modified_ms", "created_at", "expires_at", "state", "session_url" }
+        .. new[] { "team_id", "id", "device_id", "sha256", "size", "name", "modified_ms", "created_at", "expires_at", "state", "session_url", "retain_until" }
             .Select(column => $"no statistics are gathered on a column of a team table: alter table team.device_upload alter column {column} set statistics 0"),
         .. new[] { "team_id", "id", "kind", "row_key", "digest", "data_version", "changed_at" }
             .Select(column => $"no statistics are gathered on a column of a team table: alter table team.entered_stamp alter column {column} set statistics 0"),
@@ -168,7 +171,7 @@ public sealed class PolicyTests(TestCluster cluster)
 
     private const string RawSupportGrantTaken =
         "support_role may select every column but session_url on team.raw_file: "
-        + "grant select (team_id, id, sha256, size, name, modified_ms, person_id, created_at, expires_at, state, stored_at, device_id, deleted_at, import_state, import_reason, import_at) on team.raw_file to support_role";
+        + "grant select (team_id, id, sha256, size, name, modified_ms, person_id, created_at, expires_at, state, stored_at, device_id, deleted_at, import_state, import_reason, import_at, retain_until) on team.raw_file to support_role";
 
     private static readonly string[] RawPurgeSupportTaken =
     [
@@ -192,7 +195,7 @@ public sealed class PolicyTests(TestCluster cluster)
     [
         .. new[] { "team_id", "id", "membership_id", "author", "subject", "kind", "digest", "status", "client_at", "client_clock_offset_ms", "received_at", "data_version" }.Select(column => $"no statistics are gathered on a column of a team table: alter table team.race_receipt alter column {column} set statistics 0"),
         .. new[] { "team_id", "id", "member_id", "car_id", "event_id", "expires_at" }.Select(column => $"no statistics are gathered on a column of a team table: alter table team.race_scope alter column {column} set statistics 0"),
-        .. new[] { "team_id", "id", "sha256", "size", "name", "modified_ms", "person_id", "created_at", "expires_at", "state", "session_url", "stored_at", "device_id", "deleted_at", "import_state", "import_reason", "import_at" }
+        .. new[] { "team_id", "id", "sha256", "size", "name", "modified_ms", "person_id", "created_at", "expires_at", "state", "session_url", "stored_at", "device_id", "deleted_at", "import_state", "import_reason", "import_at", "retain_until" }
             .Select(column => $"no statistics are gathered on a column of a team table: alter table team.raw_file alter column {column} set statistics 0"),
         .. new[] { "team_id", "id", "sha256" }
             .Select(column => $"no statistics are gathered on a column of a team table: alter table team.raw_purge alter column {column} set statistics 0"),
@@ -918,7 +921,8 @@ public sealed class PolicyTests(TestCluster cluster)
     {
         ["team.person"] = ["support_person_id", "row_version"],
         ["team.team"] = ["raw_upload_lock", "data_version"],
-        ["team.raw_file"] = ["device_id", "deleted_at", "import_state", "import_reason", "import_at"],
+        ["team.raw_file"] = ["device_id", "deleted_at", "import_state", "import_reason", "import_at", "retain_until"],
+        ["team.device_upload"] = ["retain_until"],
         ["account.user_account"] = ["is_test"],
         ["account.credential"] = ["label"],
         ["account.webauthn_ceremony"] = ["user_id"],
@@ -1256,6 +1260,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 "Applying 0023_sheets.",
                 "Applying 0024_recording_review.",
                 "Applying 0025_entered.",
+                ApplyingIncomingQuota,
                 .. RawPoliciesTaken,
                 "team.invitation has the policy system_read, as written: create policy system_read on team.invitation for select to system_role "
                     + "using (accepted_at is null and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours')",
@@ -1314,7 +1319,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. RawStatsTaken,
                 .. LaterTriggersGiven,
                 .. LedgerTriggers,
-                "The policy script made 919 change(s).",
+                "The policy script made 925 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -1499,6 +1504,7 @@ public sealed class PolicyTests(TestCluster cluster)
         "Applying 0023_sheets.",
         "Applying 0024_recording_review.",
         "Applying 0025_entered.",
+        ApplyingIncomingQuota,
         .. RawPoliciesTaken,
         .. EnteredGrants,
         .. LedgerGrants,
@@ -1537,7 +1543,7 @@ public sealed class PolicyTests(TestCluster cluster)
         .. RawStatsTaken,
         .. LaterTriggersGiven,
         .. LedgerTriggers,
-        "The policy script made 893 change(s).",
+        "The policy script made 899 change(s).",
         "The catalog test passed.",
         CurrentVersionReached,
     ];
@@ -2189,6 +2195,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 "Applying 0023_sheets.",
                 "Applying 0024_recording_review.",
                 "Applying 0025_entered.",
+                ApplyingIncomingQuota,
                 .. RawPoliciesTaken,
                 .. EnteredGrants,
                 .. LedgerGrants,
@@ -2222,7 +2229,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. RawStatsTaken,
                 .. LaterTriggersGiven,
                 .. LedgerTriggers,
-                "The policy script made 897 change(s).",
+                "The policy script made 903 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -2424,6 +2431,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 "Applying 0023_sheets.",
                 "Applying 0024_recording_review.",
                 "Applying 0025_entered.",
+                ApplyingIncomingQuota,
                 .. RawPoliciesTaken,
                 .. EnteredGrants,
                 .. LedgerGrants,
@@ -2456,7 +2464,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. RawStatsTaken,
                 .. LaterTriggersGiven,
                 .. LedgerTriggers,
-                "The policy script made 896 change(s).",
+                "The policy script made 902 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -3000,7 +3008,8 @@ public sealed class PolicyTests(TestCluster cluster)
         ["team.membership"] = ["guardian_consent_at", "guardian_consent_by"],
         ["team.person"] = ["support_person_id", "row_version"],
         ["team.team"] = ["raw_upload_lock", "data_version"],
-        ["team.raw_file"] = ["device_id", "deleted_at", "import_state", "import_reason", "import_at"],
+        ["team.raw_file"] = ["device_id", "deleted_at", "import_state", "import_reason", "import_at", "retain_until"],
+        ["team.device_upload"] = ["retain_until"],
         ["account.credential"] = ["label"],
         ["account.webauthn_ceremony"] = ["user_id"],
         ["operator.team"] = ["deleted_at", "purge_after", "deleted_by", "is_test"],

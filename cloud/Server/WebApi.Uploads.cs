@@ -263,9 +263,8 @@ public static partial class WebApi
                 }
                 catch (Exception failed) when (failed is UploadMismatch or UploadNotReady)
                 {
-                    // A dead URL can also be reported after the final PUT succeeded. Only retire
-                    // the reservation when verification found missing or incorrect incoming bytes.
-                    var retired = await teams.InRequestAsync(hash, request => UploadCatalog.RetireAsync(request, id), cancel);
+                    var empty = failed is UploadNotReady && await storage.CancelEmptyAsync(team, id, upload.SessionUrl, cancel);
+                    var retired = await teams.InRequestAsync(hash, request => UploadCatalog.RetireAsync(request, id, empty), cancel);
                     if (retired is not Entry<RawUpload?>.Admitted authorized)
                     {
                         return SignedOut(http, logger, route, "session ended", clear: true);

@@ -36,6 +36,8 @@ public sealed partial class WebApiTests
             }
         }
 
+        public Task<bool> CancelEmptyAsync(Guid teamId, Guid id, string url, CancellationToken cancel) => throw new NotSupportedException();
+        public Task<DateTime?> IncomingRetentionAsync(Guid teamId, Guid id, CancellationToken cancel) => throw new NotSupportedException();
         public Task CancelAsync(string url, CancellationToken cancel) => Task.CompletedTask;
 
         public async Task<RawObjectPage> ListRawAsync(string? cursor, int limit, CancellationToken cancel)

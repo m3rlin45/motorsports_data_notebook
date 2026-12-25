@@ -62,7 +62,7 @@ public static class UploadCatalog
         }
 
         // The anchor lock is shared by reservation and state changes. The quota is the sum of
-        // immutable originals and unexpired reservations, examined after acquiring the lock.
+        // originals, live reservations and retained incoming uploads, examined after acquiring the lock.
         await request.ReadOneAsync(TeamSql.LockUploads, None.Value);
         await request.RunAsync(TeamSql.ExpireRawUpload, new RawHash(sha256));
         var purged = await request.ReadOneAsync(TeamSql.WasPurged, new RawHash(sha256));
@@ -159,7 +159,7 @@ public static class UploadCatalog
         return await ReadAsync(request, id);
     }
 
-    public static async Task<RawUpload?> RetireAsync(TeamRequest request, Guid id)
+    public static async Task<RawUpload?> RetireAsync(TeamRequest request, Guid id, bool empty = false)
     {
         if (!CanUpload(request))
         {
@@ -167,7 +167,7 @@ public static class UploadCatalog
         }
 
         await request.ReadOneAsync(TeamSql.LockUploads, None.Value);
-        await request.RunAsync(TeamSql.RetireRawUpload, new RawAccess(id, request.Person));
+        await request.RunAsync(TeamSql.RetireRawUpload, new RawRetirement(id, request.Person, empty));
         return await ReadAsync(request, id);
     }
 

@@ -172,11 +172,12 @@ Resolving it requires a new operation ID and the version the member reviewed.
 
 `team.raw_file` records an original by its team's SHA-256 and retains the name, original
 modification time, size, uploader and reservation and storage times. Two people can reserve the
-same file independently. The first verified commit releases all remaining reservations for that
-hash in the team. A pending reservation lasts 24
-hours. The web server locks the team's anchor while admitting an upload, counting stored bytes
-and unexpired reservations against the configured quota. Concurrent reservations use that same
-lock. Only the uploader receives a pending resumable session. Scoped members and viewers
+same file independently. The first verified commit closes the other browser reservations for
+that hash in the team. A pending reservation lasts 24 hours. The web server locks the team's
+anchor while admitting an upload. Browser and device admissions count each stored original,
+live reservation and retained incoming upload once against the team's quota. A parser
+rejection releases the original's charge after the 24-hour quarantine.
+Only the uploader receives a pending resumable session. Scoped members and viewers
 cannot reserve or commit uploads. A stored file can be identified by other members who may upload,
 without a session credential. All unscoped team members can list stored files and their own
 unexpired reservations by descending UUIDv7, 25 at a time. The list returns names, sizes,
@@ -188,8 +189,9 @@ Team → Restore files opens the separate restoration page for the next 14 days.
 link opens the app at `/#team/restore-files` without passing credentials between sites.
 The app uses its current session and checks the role and team again.
 Deleted files still count against quota. Owners and admins may purge immediately. The hourly
-job purges expired entries. Purge releases quota and leaves the team digest to block automatic
-resends (HTTP 410). It retires open transfers for cancellation and forgets device receipts.
+job purges expired entries. Purge releases the original's quota and leaves the team digest
+to block automatic resends (HTTP 410). It retires open transfers for cancellation and
+forgets device receipts.
 Only an explicit browser re-import can replace a purged file. The digest stays blocked until
 that upload commits. Physical deletion follows when the storage scan reaches the object.
 
@@ -207,12 +209,11 @@ of its database transaction. A new per-device reservation in `team.device_upload
 and verifies the bytes independently of other uploads. Commit records the helper ID on a
 new original, deduplicates the team's stored digest and retains that helper's own stored
 acknowledgement. Browser and device reservations share the anchor lock and quota.
-The browser role can sum only the pending table's team, size, state and expiry columns.
+The browser role can read only the device upload's team, size, state, expiry and retention deadline.
 
-Expiration reserves a new incoming object ID, leaving an expired session URI for cancellation.
-The system role lists at most 100 cancellation candidates and releases a reservation after the
-provider confirms cancellation. An outstanding session stays available to that cleanup after
-its grant has been revoked or deleted. An expired reservation stops counting toward quota.
+After expiry a retry gets a new incoming object ID. An attached session stays charged until
+cleanup checks for [retained incoming bytes](#raw-upload-storage), even if the grant has
+been revoked or deleted. An expired reservation that never received a URL costs nothing.
 
 ### The additive gate
 
@@ -491,7 +492,7 @@ above apply to all three browser paths. The browser never supplies a team or an 
 
 1. POST `/api/upload/init` with the base name (`name`), byte count (`size`), lowercase hex
    `sha256` and modification time in Unix milliseconds (`modifiedMs`). The staging limits
-   are 256 MiB per file and 50 GiB of stored or reserved bytes per team. Reservations expire
+   are 256 MiB per file and 50 GiB of stored, reserved or retained bytes per team. Reservations expire
    after 24 hours. A matching stored file returns its id and stored status. Only the same
    uploader can resume a pending reservation. A matching deleted file returns
    `{"status":"deleted"}`. A purged digest returns `{"status":"purged"}` and opens no
@@ -524,9 +525,10 @@ In staging, cancellation of an incomplete session and a subsequent PUT probe bot
 HTTP 499. Cancellation of a finished session returned HTTP 200. The server treats 200,
 404, 410 and 499 as terminal cancellation responses. The browser and Windows uploader
 treat PUT responses 404, 410 and 499 as dead sessions and check commit as above.
-Retrying a failed or expired upload leaves the old URL in a closed reservation for
-cleanup. Reconcile orphaned promotions, and verify usage limits, cancellation and recovery
-before rollout.
+If commit finds no object, the server cancels the session and checks again in case the final
+PUT completed during cancellation. Confirmed absence frees space immediately for a retry.
+Mismatched bytes and expired sessions with a URL stay charged pending hourly cleanup.
+Reconcile orphaned promotions and verify usage limits, cancellation and recovery before rollout.
 
 ### Reading Account, Login history and Team from an existing sign-in
 
@@ -801,6 +803,16 @@ after the 24-hour reservation window. The temporary bytes then follow the bucket
 window. Originals under `t/{team_id}/raw/` have no lifecycle deletion. The independent
 copy is a later step of #435.
 
+After cancelling an inactive session, the hourly job lists its exact incoming name, first
+among live objects and then, if absent, among soft-deleted objects. An empty result releases
+the reservation. A failed or ambiguous lookup leaves it charged for another attempt.
+For completed uploads that failed verification or expired, cleanup clears the session URL
+and keeps the closed row until the retention deadline. For a live object this is 16 days
+after upload completion, with at least 14 days left if lifecycle deletion is late. For a
+soft-deleted object the job uses Cloud Storage's `hardDeleteTime`. Both quota checks stop
+counting the row at that deadline, even before the hourly job removes it. A successful
+upload counts as a stored original. A device receipt adds no second charge.
+
 The hourly job has a separate `rawCleanup` role with list and delete permissions
 on this bucket. It expires at most 100 catalog files past their 14-day restore window and
 scans at most 20 original objects and 20 stored catalog rows per run. A normal original is
@@ -845,8 +857,8 @@ Production currently plans no raw bucket, role, grant or upload setting.
 Before enabling production uploads, resolve access logging (#941) and read back the bucket
 permissions, including inherited grants and the legacy Cloud Build account (#602). Verify
 that the server cannot list, overwrite or delete objects. Also resolve cancellation fairness
-(#943) and account for retained incoming bytes (#944). Whole-team purge (#734) must remove
-the team’s storage objects as well as its database rows.
+(#943). Whole-team purge (#734) must remove the team’s storage objects as well as its
+database rows.
 
 ## Imports
 
@@ -1267,8 +1279,8 @@ mixed credentials is refused. File history remains browser-only.
 A device can retry its own reservation. A matching original uploaded by anyone else still
 requires the device to send its bytes. The server checks the device at reservation, when
 attaching storage, before verification and at catalog publication. A dead storage session is committed for
-verification just as in the browser. A retired device reservation retains its session URL
-for cancellation and stops counting toward quota. A 401 pauses the helper.
+verification just as in the browser. The same [retention rules](#raw-upload-storage)
+apply to failed or expired transfers. A 401 pauses the helper.
 The hourly staging job asks the guard for up to 100 inactive device and browser sessions
 in total, issues a bounded DELETE to each validated storage URL and acknowledges successful
 cancellations. An inactive reservation with no attached URL is released without a provider

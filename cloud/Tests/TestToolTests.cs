@@ -135,6 +135,8 @@ public sealed class TestToolTests(TestCluster cluster) : HttpMessageHandler, IUp
             cancel, ("team", team), ("file", file!));
     }
 
+    public Task<bool> CancelEmptyAsync(Guid teamId, Guid id, string url, CancellationToken cancel) => throw new NotSupportedException();
+    public Task<DateTime?> IncomingRetentionAsync(Guid teamId, Guid id, CancellationToken cancel) => throw new NotSupportedException();
     Task IUploadStorage.CancelAsync(string url, CancellationToken cancel) => Task.CompletedTask;
 
     private async Task CheckCleanAsync(string said)
