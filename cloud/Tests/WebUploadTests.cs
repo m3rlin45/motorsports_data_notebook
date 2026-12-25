@@ -42,11 +42,14 @@ public sealed partial class WebApiTests
             Task.FromResult<DateTime?>(Incoming.TryGetValue(id, out var deadline) ? deadline : null);
 
         public bool CancelFails { get; set; }
+        public Func<string, bool>? CancelFailsFor { get; set; }
+        public List<string> Attempted { get; } = [];
         public List<string> Cancelled { get; } = [];
 
         public Task CancelAsync(string url, CancellationToken cancel)
         {
-            if (CancelFails)
+            Attempted.Add(url);
+            if (CancelFails || CancelFailsFor?.Invoke(url) == true)
             {
                 throw new UploadStorageFailed("Provider unavailable");
             }
@@ -421,5 +424,50 @@ public sealed partial class WebApiTests
         Assert.Equal(new[] { active.Id, stored.Id, replacement.Id }.Order(), listed.Json.GetProperty("files").EnumerateArray().Select(item => item.GetProperty("id").GetGuid()).Order());
         Assert.Equal(active, await Start(ownerSession, 'c'));
         Assert.Equal(replacement, await Start(ownerSession, 'b'));
+    }
+
+    [Fact]
+    public async Task FailingCancellationsInOneTeamDoNotHoldBackAnotherTeams()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var bravo = await World.MakeTeamAsync(cluster, "bravo", Cancel);
+        // The failing team sorts first by team, so the healthy row is behind every failing one in that order.
+        var (failing, healthy) = await Look<bool>("select @a < @b", ("a", alpha.Team), ("b", bravo.Team)) ? (alpha, bravo) : (bravo, alpha);
+        const string Url = "https://storage.googleapis.com/upload/storage/v1/b/test/o?upload_id=";
+        await Hand("""
+            insert into team.device_upload (team_id, id, device_id, sha256, size, name, modified_ms, created_at, expires_at, state, session_url)
+            select @team, gen_random_uuid(), gen_random_uuid(), lpad(to_hex(n), 64, '0'), 100, 'test.xrk', 0, now(), now() + interval '24 hours',
+                'closed', @url || 'failing-device-' || n
+            from generate_series(1, 60) n;
+            insert into team.raw_file (team_id, id, sha256, size, name, person_id, created_at, expires_at, state, session_url)
+            select @team, gen_random_uuid(), lpad(to_hex(n), 64, '0'), 100, 'test.xrk', @person, now(), now() + interval '24 hours',
+                'closed', @url || 'failing-browser-' || n
+            from generate_series(1, 60) n;
+            """, ("team", failing.Team), ("person", failing.Person), ("url", Url));
+        await Hand("""
+            insert into team.raw_file (team_id, id, sha256, size, name, person_id, created_at, expires_at, state, session_url)
+            values (@team, gen_random_uuid(), repeat('a', 64), 100, 'test.xrk', @person, now(), now() + interval '24 hours', 'closed', @url)
+            """, ("team", healthy.Team), ("person", healthy.Person), ("url", Url + "healthy"));
+
+        await using var jobs = cluster.Service(TestCluster.Logins.Jobs, pool: ConnectionBudget.Job);
+        var runner = new SystemDatabase(jobs);
+        var storage = new TestStorage { CancelFailsFor = url => url.Contains("failing", StringComparison.Ordinal) };
+        var tried = new List<int>();
+        for (var run = 0; run < 2; run++)
+        {
+            var before = storage.Attempted.Count;
+            Assert.False(await DeviceCleanup.RunAsync(runner, storage, Cancel));
+            tried.Add(storage.Attempted.Count - before);
+        }
+
+        // Each run keeps the bound, and every reservation is tried once before any is tried twice.
+        Assert.Equal([100, 100], tried);
+        Assert.Equal(121, storage.Attempted.Distinct().Count());
+        Assert.Equal(Url + "healthy", Assert.Single(storage.Cancelled));
+        Assert.Equal(0L, await Look<long>("select count(*) from team.raw_file where team_id = @team", ("team", healthy.Team)));
+        Assert.Equal(120L, await Look<long>(
+            "select (select count(*) from team.device_upload where team_id = @team) + (select count(*) from team.raw_file where team_id = @team)",
+            ("team", failing.Team)));
     }
 }
