@@ -196,6 +196,10 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
             insert into operator.security_ledger (transaction_id, kind)
             values ('00000000-0000-7000-8000-0000000000fe', 'credential-deleted');
             """,
+        [25] = """
+            insert into team.entered_stamp (team_id, kind, row_key, data_version)
+                values ('00000000-0000-7000-8000-0000000000e1', 'car', repeat('a',64), 1);
+            """,
         [24] = """
             insert into team.logger (team_id, id, serial, entered_by) values ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000fd', 'x', null);
             insert into team.channel_profile (team_id, id, name, entered_by) values ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000fd', 'x', null);

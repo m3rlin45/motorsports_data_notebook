@@ -222,7 +222,9 @@ public sealed class SupportAgeTests(TestCluster cluster)
                 + ")"
             )
             .ToArray();
-        Assert.Equal(24, others.Length);
+        Assert.Equal(26, others.Length);
+        Assert.Contains("select guard.entered_commit(null::text)", others);
+        Assert.Contains("select guard.entered_sync(null::uuid, null::text, null::boolean)", others);
         string[] refused =
         [
             "select login from operator.support_entry",

@@ -76,7 +76,7 @@ public static partial class WebApi
         app.UseApiChecks(deployment.WebOrigin);
 
         var api = app.MapPagesGroup();
-        MapRace(api, teams, logger);
+        MapRace(api, teams, logger, app.Services.GetService<EnteredCopy>());
         var uploads = deployment.TakesUploads ? app.Services.GetService<IUploadStorage>() : null;
         if (uploads is not null)
         {
