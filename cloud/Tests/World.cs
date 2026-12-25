@@ -167,6 +167,15 @@ internal static class World
             """
             insert into team.raw_file (team_id, id, sha256, size, name, person_id, created_at, expires_at, state)
             values (@team, uuidv7(), repeat('a', 64), 512, 'session.xrk', @person, now(), now() + interval '24 hours', 'uploading');
+            insert into team.car (team_id, id, name, manufacturer, model, model_year, chassis_number, retired_at, deleted_at, row_version) values (@team, '00000000-0000-7000-8000-0000000000fd', 'Car', null, null, null, null, null, null, 1);
+            insert into team.event (team_id, id, name, kind, time_zone, starts_on, ends_on, deleted_at, row_version) values (@team, '00000000-0000-7000-8000-0000000000fd', 'Meeting', 'practice', 'Asia/Tokyo', '2026-01-01', '2026-01-02', null, 1);
+            insert into team.session (team_id, id, event_id, name, kind, ord, venue_day, track_condition, planned_start, planned_end, actual_start, actual_end, deleted_at, row_version) values (@team, '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', 'Session', 'practice', 1, null, null, null, null, null, null, null, 1);
+            insert into team.stint (team_id, id, session_id, ord, state, car_id, driver_id, planned_start, planned_end, pit_out_at, pit_in_at, track_condition, deleted_at, row_version) values (@team, '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', 1, 'planned', '00000000-0000-7000-8000-0000000000fd', null, null, null, null, null, null, null, 1);
+
+            insert into team.race_scope (team_id,member_id,car_id)
+                values (@team,@member,'00000000-0000-7000-8000-0000000000fd');
+            insert into team.race_receipt (team_id,id,membership_id,subject,kind,digest,data_version)
+                values (@team,'00000000-0000-7000-8000-0000000000fd',@member,'00000000-0000-7000-8000-0000000000fd','car','test',1);
             insert into team.raw_purge (team_id, sha256) values (@team, repeat('d', 64));
             insert into team.recording (team_id, fingerprint, clock_source, duration_ms, samples) values (@team, repeat('e', 64), 'gps', 1000, 10);
             insert into team.recording_source (team_id, raw_file_id, ord, recording_id)
@@ -174,7 +183,7 @@ internal static class World
             """,
             cancel,
             ("team", team.Team),
-            ("person", team.Person)
+            ("member", team.Membership), ("person", team.Person)
         );
         await hand.RunAsync(
             """

@@ -175,6 +175,7 @@ public static class Policies
         // The anchor's lock column gives the web server the right to lock its own team for quota
         // reservation. Only upload state and the resumable session may change on a raw file.
         new(Roles.TeamSchema, "team", Roles.Team, "update", "raw_upload_lock"),
+        new(Roles.TeamSchema, "team", Roles.Team, "update", "data_version"),
         new(Roles.TeamSchema, "raw_file", Roles.Team, "select"),
         new(Roles.TeamSchema, "raw_file", Roles.Team, "insert"),
         new(Roles.TeamSchema, "raw_file", Roles.Team, "delete"),

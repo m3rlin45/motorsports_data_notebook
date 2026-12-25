@@ -244,6 +244,14 @@ internal sealed record TwoTeams(
                     (@team, @ownerMembership, @ownerPerson, @owner, 'owner'),
                     (@team, @firstMembership, @firstPerson, @first, 'driver'),
                     (@team, @secondMembership, @secondPerson, @second, 'viewer');
+                insert into team.car (team_id, id, name, manufacturer, model, model_year, chassis_number, retired_at, deleted_at, row_version) values (@team, @upload, 'Car', null, null, null, null, null, null, 1);
+                insert into team.event (team_id, id, name, kind, time_zone, starts_on, ends_on, deleted_at, row_version) values (@team, @upload, 'Meeting', 'practice', 'Asia/Tokyo', '2026-01-01', '2026-01-02', null, 1);
+                insert into team.session (team_id, id, event_id, name, kind, ord, venue_day, track_condition, planned_start, planned_end, actual_start, actual_end, deleted_at, row_version) values (@team, @upload, @upload, 'Session', 'practice', 1, null, null, null, null, null, null, null, 1);
+                insert into team.stint (team_id, id, session_id, ord, state, car_id, driver_id, planned_start, planned_end, pit_out_at, pit_in_at, track_condition, deleted_at, row_version) values (@team, @upload, @upload, 1, 'planned', @upload, @ownerPerson, null, null, null, null, null, null, 1);
+
+                insert into team.race_scope (team_id,id,member_id,car_id) values (@team,@upload,@firstMembership,@upload);
+                insert into team.race_receipt (team_id,id,membership_id,author,subject,kind,digest,data_version)
+                    values (@team,@upload,@ownerMembership,@ownerPerson,@upload,'car',@name,1);
                 insert into team.device (team_id, id, membership_id, name, token_hash, created_at, last_seen_at)
                 values (@team, @device, @ownerMembership, 'Uploader of ' || @name, @deviceHash, @when, @when);
                 insert into team.device_upload (team_id, id, device_id, sha256, size, name, modified_ms, created_at, expires_at, state)
@@ -584,6 +592,7 @@ internal static class ServerAlone
     /// <summary>Who sends the statements of a file, by the file; null for a file the proof does not know.</summary>
     public static Sender? SenderOf(FoundStatement statement) =>
         statement.CrossesTeams ? Sender.SignIn
+        : statement.File == Path.Combine("Data", "RaceSql.cs") ? Sender.Server
         : statement.File == Path.Combine("Data", "TeamSql.cs") ? Sender.Server
         : statement.File == Path.Combine("Data", "SignInSql.cs") ? Sender.SignIn
         : statement.File == Path.Combine("Data", "SystemSql.cs") ? Sender.System
