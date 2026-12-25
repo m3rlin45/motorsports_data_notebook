@@ -868,7 +868,11 @@ infra/bootstrap/master_access.sh grant production ask
 infra/bootstrap/master_access.sh revoke production ask
 ```
 
-Open the master's `run.app` address and sign in to Google through IAP. The application
+Open `https://auth.staging.inferno.racing/operator` for staging or
+`https://auth.inferno.racing/operator` for production, and sign in to Google through IAP. The
+sign-in service redirects it to the environment's `MasterOrigin` (`cloud/Service/Deployment.cs`),
+the only address whose page the API accepts. The console opened on another `run.app` address
+of the service forwards there too. `/operator` gives no access by itself. The application
 session lasts ten minutes and is bound to the Google subject in IAP's signed assertion.
 Every operator request requires the matching IAP identity. Legacy master keys and sessions
 cannot grant live access. Signing out ends the application session. Revoke the IAP grant

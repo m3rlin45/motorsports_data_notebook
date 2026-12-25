@@ -5,6 +5,9 @@ namespace InfernoCloud.SignIn;
 
 public sealed class SignInService
 {
+    // The operator's short address: it leads to this environment's operator console and gives no access itself.
+    public const string OperatorPath = "/operator";
+
     private SignInService() { }
 
     public static int Main(string[] args)
@@ -104,6 +107,7 @@ public sealed class SignInService
                         + "so it could not mail a recovery's link: it does not start."
                 );
             app.MapSignInApi(deployment, database, mail);
+            app.MapGet(OperatorPath, () => Results.Redirect(deployment.MasterOrigin + "/"));
         }
 
         using (made as IDisposable)

@@ -1,4 +1,5 @@
 using System.Reflection;
+using InfernoCloud.Service;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 
@@ -16,7 +17,11 @@ public static class MasterPages
         ("/master.css", "master.css", "text/css; charset=utf-8"),
     ];
 
-    public static WebApplication MapMasterPages(this WebApplication app)
+    // Marks a request that was already forwarded, which is always given the page: were Google ever to hand the service
+    // another Host than the browser's, the console would still open and not redirect without end.
+    private const string Forwarded = "forwarded";
+
+    public static WebApplication MapMasterPages(this WebApplication app, Deployment? deployment)
     {
         foreach (var (path, name, type) in Table)
         {
@@ -25,6 +30,11 @@ public static class MasterPages
                 path,
                 (HttpContext context) =>
                 {
+                    if (path == "/" && deployment is not null && IsAtAnotherAddress(context.Request, deployment))
+                    {
+                        return Results.Redirect($"{deployment.MasterOrigin}/?{Forwarded}");
+                    }
+
                     var headers = context.Response.Headers;
                     headers.ContentSecurityPolicy = ContentPolicy;
                     headers["Referrer-Policy"] = "no-referrer";
@@ -36,6 +46,13 @@ public static class MasterPages
 
         return app;
     }
+
+    // Cloud Run gives the service more than one run.app address, and the API takes requests only from a page of
+    // MasterOrigin. The Host decides only whether to forward, never where to.
+    private static bool IsAtAnotherAddress(HttpRequest request, Deployment deployment) =>
+        request.Host.Host.EndsWith(".run.app", StringComparison.OrdinalIgnoreCase)
+        && !string.Equals(request.Host.Host, new Uri(deployment.MasterOrigin).Host, StringComparison.OrdinalIgnoreCase)
+        && !request.Query.ContainsKey(Forwarded);
 
     private static byte[] Read(string name)
     {

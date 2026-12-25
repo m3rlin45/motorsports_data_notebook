@@ -137,6 +137,47 @@ public sealed class MasterServiceTests(WebApplicationFactory<MasterService> fact
         }
     }
 
+    public static TheoryData<Deployment> Environments => [Deployment.Staging, Deployment.Production];
+
+    [Theory]
+    [MemberData(nameof(Environments))]
+    public async Task ThePageOnAnotherRunAppAddressForwardsToTheConsolesOwnWithoutALoop(Deployment deployment)
+    {
+        const string other = "https://master-abc123-an.a.run.app";
+        await using var hosted = new WebApplicationFactory<MasterService>().WithWebHostBuilder(host =>
+            host.ConfigureTestServices(services =>
+            {
+                services.AddSingleton(deployment);
+                services.AddSingleton(IapSigner.Shared.Keys);
+            })
+        );
+        using var client = hosted.CreateDefaultClient();
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync($"{other}/", Cancel)).StatusCode);
+        client.DefaultRequestHeaders.Add(IapAssertion.Header, IapSigner.Shared.Assertion(audience: deployment.MasterIapAudience));
+
+        foreach (var query in new[] { "", "?next=https://example.com" })
+        {
+            using var forwarded = await client.GetAsync($"{other}/{query}", Cancel);
+            Assert.Equal(HttpStatusCode.Redirect, forwarded.StatusCode);
+            Assert.Equal($"{deployment.MasterOrigin}/?forwarded", forwarded.Headers.Location?.OriginalString);
+            Assert.True(forwarded.Headers.CacheControl?.NoStore);
+        }
+
+        // The last is what the service would be asked if every request reached it with the other address's Host.
+        foreach (var address in new[] { $"{deployment.MasterOrigin}/", $"{deployment.MasterOrigin}/?forwarded", $"{other}/?forwarded" })
+        {
+            using var page = await client.GetAsync(address, Cancel);
+            Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+            Assert.Equal(await File.ReadAllBytesAsync(PageFile("index.html"), Cancel), await page.Content.ReadAsByteArrayAsync(Cancel));
+        }
+
+        // The deploy asks these on the new revision's own run.app address.
+        foreach (var path in new[] { "/health", "/version" })
+        {
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(other + path, Cancel)).StatusCode);
+        }
+    }
+
     [Fact]
     public void ItHasNoKeyRing()
     {
