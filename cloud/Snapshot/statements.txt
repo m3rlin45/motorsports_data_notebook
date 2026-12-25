@@ -370,6 +370,7 @@ RaceSql.InsertStint
     @PlannedStart timestamptz
     @RowVersion bigint
     @SessionId uuid
+    @SetupVersionId uuid
     @State text
     @team uuid
     @TrackCondition text
@@ -567,6 +568,7 @@ RaceSql.UpdateStint
     @PlannedStart timestamptz
     @RowVersion bigint
     @SessionId uuid
+    @SetupVersionId uuid
     @State text
     @team uuid
     @TrackCondition text
@@ -583,6 +585,443 @@ RaceSql.Version
     data_version bigint
   text
     | select team_id,data_version from team.team where team_id = @team
+
+SheetSql.AddMeasurementField
+  file Data/SheetSql.cs
+  arguments NewSheetField
+    @CanonicalUnit text
+    @ClientAt timestamptz
+    @ClientClockOffsetMs bigint
+    @Codes text[]
+    @CustomUnitLabel text
+    @DefaultUnit text
+    @DisplayOrder integer
+    @EnteredBy uuid
+    @Id uuid
+    @Key text
+    @LabelEn text
+    @LabelsEn text[]
+    @Maximum numeric
+    @Minimum numeric
+    @Position text
+    @RowVersion bigint
+    @Scope text
+    @Section text
+    @Step numeric
+    @team uuid
+    @TemplateId uuid
+    @Type text
+  row None
+  text
+    | insert into team.measurement_field (team_id, id, template_id, key, label_en, section, display_order, field_position, type, scope, canonical_unit, default_unit, custom_unit_label, minimum, maximum, step, codes, labels_en, client_at, client_clock_offset_ms, entered_by, row_version)
+    | values (@team, @Id, @TemplateId, @Key, @LabelEn, @Section, @DisplayOrder, @Position, @Type, @Scope, @CanonicalUnit, @DefaultUnit, @CustomUnitLabel, @Minimum, @Maximum, @Step, @Codes, @LabelsEn, @ClientAt, @ClientClockOffsetMs, @EnteredBy, @RowVersion)
+
+SheetSql.AddMeasurementGroup
+  file Data/SheetSql.cs
+  arguments MeasurementGroup
+    @AuthorId uuid
+    @ClientAt timestamptz
+    @ClientClockOffsetMs bigint
+    @EnteredBy uuid
+    @Id uuid
+    @MeasuredAt timestamptz
+    @Phase text
+    @RowVersion bigint
+    @SessionId uuid
+    @StintId uuid
+    @team uuid
+    @TemplateId uuid
+  row None
+  text
+    | insert into team.measurement_group (team_id, id, template_id, stint_id, session_id, measured_at, phase, author_id, client_at, client_clock_offset_ms, entered_by, row_version)
+    | values (@team, @Id, @TemplateId, @StintId, @SessionId, @MeasuredAt, @Phase, @AuthorId, @ClientAt, @ClientClockOffsetMs, @EnteredBy, @RowVersion)
+
+SheetSql.AddMeasurementTemplate
+  file Data/SheetSql.cs
+  arguments MeasurementTemplate
+    @ClientAt timestamptz
+    @ClientClockOffsetMs bigint
+    @Description text
+    @EnteredBy uuid
+    @Id uuid
+    @Name text
+    @RowVersion bigint
+    @team uuid
+    @TemplateKey text
+    @Version integer
+  row None
+  text
+    | insert into team.measurement_template (team_id, id, template_key, version, name, description, client_at, client_clock_offset_ms, entered_by, row_version)
+    | values (@team, @Id, @TemplateKey, @Version, @Name, @Description, @ClientAt, @ClientClockOffsetMs, @EnteredBy, @RowVersion)
+
+SheetSql.AddReading
+  file Data/SheetSql.cs
+  arguments Reading
+    @ClientAt timestamptz
+    @ClientClockOffsetMs bigint
+    @EnteredBy uuid
+    @FieldId uuid
+    @GroupId uuid
+    @Id uuid
+    @Position text
+    @RowVersion bigint
+    @SupersedesId uuid
+    @team uuid
+    @TemplateId uuid
+    @Unit text
+    @Value numeric
+  row None
+  text
+    | insert into team.measurement (team_id, id, group_id, template_id, field_id, field_position, value, unit, supersedes_id, client_at, client_clock_offset_ms, entered_by, row_version)
+    | values (@team, @Id, @GroupId, @TemplateId, @FieldId, @Position, @Value, @Unit, @SupersedesId, @ClientAt, @ClientClockOffsetMs, @EnteredBy, @RowVersion)
+
+SheetSql.AddRunNote
+  file Data/SheetSql.cs
+  arguments RunNote
+    @AuthorId uuid
+    @Body text
+    @CarId uuid
+    @ClientAt timestamptz
+    @ClientClockOffsetMs bigint
+    @DeletedAt timestamptz
+    @EnteredBy uuid
+    @EventId uuid
+    @Id uuid
+    @RecordedAt timestamptz
+    @RowVersion bigint
+    @SessionId uuid
+    @SetupVersionId uuid
+    @StintId uuid
+    @team uuid
+  row None
+  text
+    | insert into team.note (team_id, id, event_id, session_id, stint_id, car_id, setup_version_id, body, author_id, recorded_at, deleted_at, client_at, client_clock_offset_ms, entered_by, row_version)
+    | values (@team, @Id, @EventId, @SessionId, @StintId, @CarId, @SetupVersionId, @Body, @AuthorId, @RecordedAt, @DeletedAt, @ClientAt, @ClientClockOffsetMs, @EnteredBy, @RowVersion)
+
+SheetSql.AddSetupField
+  file Data/SheetSql.cs
+  arguments NewSheetField
+    @CanonicalUnit text
+    @ClientAt timestamptz
+    @ClientClockOffsetMs bigint
+    @Codes text[]
+    @CustomUnitLabel text
+    @DefaultUnit text
+    @DisplayOrder integer
+    @EnteredBy uuid
+    @Id uuid
+    @Key text
+    @LabelEn text
+    @LabelsEn text[]
+    @Maximum numeric
+    @Minimum numeric
+    @Position text
+    @RowVersion bigint
+    @Scope text
+    @Section text
+    @Step numeric
+    @team uuid
+    @TemplateId uuid
+    @Type text
+  row None
+  text
+    | insert into team.setup_field (team_id, id, template_id, key, label_en, section, display_order, field_position, type, scope, canonical_unit, default_unit, custom_unit_label, minimum, maximum, step, codes, labels_en, client_at, client_clock_offset_ms, entered_by, row_version)
+    | values (@team, @Id, @TemplateId, @Key, @LabelEn, @Section, @DisplayOrder, @Position, @Type, @Scope, @CanonicalUnit, @DefaultUnit, @CustomUnitLabel, @Minimum, @Maximum, @Step, @Codes, @LabelsEn, @ClientAt, @ClientClockOffsetMs, @EnteredBy, @RowVersion)
+
+SheetSql.AddSetupTemplate
+  file Data/SheetSql.cs
+  arguments SetupTemplate
+    @ClientAt timestamptz
+    @ClientClockOffsetMs bigint
+    @Description text
+    @EnteredBy uuid
+    @Id uuid
+    @Name text
+    @RowVersion bigint
+    @team uuid
+    @TemplateKey text
+    @Version integer
+  row None
+  text
+    | insert into team.setup_template (team_id, id, template_key, version, name, description, client_at, client_clock_offset_ms, entered_by, row_version)
+    | values (@team, @Id, @TemplateKey, @Version, @Name, @Description, @ClientAt, @ClientClockOffsetMs, @EnteredBy, @RowVersion)
+
+SheetSql.AddSetupValue
+  file Data/SheetSql.cs
+  arguments SetupValue
+    @ClientAt timestamptz
+    @ClientClockOffsetMs bigint
+    @EnteredBy uuid
+    @FieldId uuid
+    @Id uuid
+    @NumberValue numeric
+    @Position text
+    @RowVersion bigint
+    @SetupVersionId uuid
+    @team uuid
+    @TemplateId uuid
+    @TextValue text
+  row None
+  text
+    | insert into team.setup_value (team_id, id, template_id, setup_version_id, field_id, field_position, number_value, text_value, client_at, client_clock_offset_ms, entered_by, row_version)
+    | values (@team, @Id, @TemplateId, @SetupVersionId, @FieldId, @Position, @NumberValue, @TextValue, @ClientAt, @ClientClockOffsetMs, @EnteredBy, @RowVersion)
+
+SheetSql.AddSetupVersion
+  file Data/SheetSql.cs
+  arguments SetupVersion
+    @AuthorId uuid
+    @CarId uuid
+    @ClientAt timestamptz
+    @ClientClockOffsetMs bigint
+    @EnteredBy uuid
+    @ForkedFromId uuid
+    @Id uuid
+    @Label text
+    @RecordedAt timestamptz
+    @RowVersion bigint
+    @team uuid
+    @TemplateId uuid
+  row None
+  text
+    | insert into team.setup_version (team_id, id, car_id, template_id, recorded_at, author_id, label, forked_from_id, client_at, client_clock_offset_ms, entered_by, row_version)
+    | values (@team, @Id, @CarId, @TemplateId, @RecordedAt, @AuthorId, @Label, @ForkedFromId, @ClientAt, @ClientClockOffsetMs, @EnteredBy, @RowVersion)
+
+SheetSql.EditNote
+  file Data/SheetSql.cs
+  arguments NoteEdit
+    @Body text
+    @ClientAt timestamptz
+    @ClientClockOffsetMs bigint
+    @DeletedAt timestamptz
+    @EnteredBy uuid
+    @Expected bigint
+    @Id uuid
+    @team uuid
+  row None
+  text
+    | update team.note set body = @Body, deleted_at = @DeletedAt, row_version = row_version + 1,
+    |     entered_by = @EnteredBy, received_at = now(), client_at = @ClientAt, client_clock_offset_ms = @ClientClockOffsetMs
+    | where team_id = @team and id = @Id and row_version = @Expected
+
+SheetSql.ReadMeasurementField
+  file Data/SheetSql.cs
+  arguments None
+    @team uuid
+  row MeasurementField
+    id uuid
+    template_id uuid
+    key text
+    label_en text
+    section text
+    display_order integer
+    position text
+    type text
+    scope text
+    canonical_unit text
+    default_unit text
+    custom_unit_label text
+    minimum numeric
+    maximum numeric
+    step numeric
+    codes text[]
+    labels_en text[]
+    client_at timestamp with time zone
+    client_clock_offset_ms bigint
+    entered_by uuid
+    row_version bigint
+  text
+    | select id, template_id, key, label_en, section, display_order, field_position as position, type, scope, canonical_unit, default_unit, custom_unit_label, minimum, maximum, step, codes, labels_en, client_at, client_clock_offset_ms, entered_by, row_version
+    | from team.measurement_field where team_id = @team
+
+SheetSql.ReadMeasurementGroup
+  file Data/SheetSql.cs
+  arguments None
+    @team uuid
+  row MeasurementGroup
+    id uuid
+    template_id uuid
+    stint_id uuid
+    session_id uuid
+    measured_at timestamp with time zone
+    phase text
+    author_id uuid
+    client_at timestamp with time zone
+    client_clock_offset_ms bigint
+    entered_by uuid
+    row_version bigint
+  text
+    | select id, template_id, stint_id, session_id, measured_at, phase, author_id, client_at, client_clock_offset_ms, entered_by, row_version
+    | from team.measurement_group where team_id = @team
+
+SheetSql.ReadMeasurementTemplate
+  file Data/SheetSql.cs
+  arguments None
+    @team uuid
+  row MeasurementTemplate
+    id uuid
+    template_key text
+    version integer
+    name text
+    description text
+    client_at timestamp with time zone
+    client_clock_offset_ms bigint
+    entered_by uuid
+    row_version bigint
+  text
+    | select id, template_key, version, name, description, client_at, client_clock_offset_ms, entered_by, row_version
+    | from team.measurement_template where team_id = @team
+
+SheetSql.ReadReading
+  file Data/SheetSql.cs
+  arguments None
+    @team uuid
+  row Reading
+    id uuid
+    group_id uuid
+    template_id uuid
+    field_id uuid
+    position text
+    value numeric
+    unit text
+    supersedes_id uuid
+    client_at timestamp with time zone
+    client_clock_offset_ms bigint
+    entered_by uuid
+    row_version bigint
+  text
+    | select id, group_id, template_id, field_id, field_position as position, value, unit, supersedes_id, client_at, client_clock_offset_ms, entered_by, row_version
+    | from team.measurement where team_id = @team
+
+SheetSql.ReadRunNote
+  file Data/SheetSql.cs
+  arguments None
+    @team uuid
+  row RunNote
+    id uuid
+    event_id uuid
+    session_id uuid
+    stint_id uuid
+    car_id uuid
+    setup_version_id uuid
+    body text
+    author_id uuid
+    recorded_at timestamp with time zone
+    deleted_at timestamp with time zone
+    client_at timestamp with time zone
+    client_clock_offset_ms bigint
+    entered_by uuid
+    row_version bigint
+  text
+    | select id, event_id, session_id, stint_id, car_id, setup_version_id, body, author_id, recorded_at, deleted_at, client_at, client_clock_offset_ms, entered_by, row_version
+    | from team.note where team_id = @team
+
+SheetSql.ReadSetupAssignment
+  file Data/SheetSql.cs
+  arguments None
+    @team uuid
+  row SetupAssignment
+    id uuid
+    setup_version_id uuid
+  text
+    | select id, setup_version_id from team.stint where team_id = @team and setup_version_id is not null
+
+SheetSql.ReadSetupField
+  file Data/SheetSql.cs
+  arguments None
+    @team uuid
+  row SetupField
+    id uuid
+    template_id uuid
+    key text
+    label_en text
+    section text
+    display_order integer
+    position text
+    type text
+    scope text
+    canonical_unit text
+    default_unit text
+    custom_unit_label text
+    minimum numeric
+    maximum numeric
+    step numeric
+    codes text[]
+    labels_en text[]
+    client_at timestamp with time zone
+    client_clock_offset_ms bigint
+    entered_by uuid
+    row_version bigint
+  text
+    | select id, template_id, key, label_en, section, display_order, field_position as position, type, scope, canonical_unit, default_unit, custom_unit_label, minimum, maximum, step, codes, labels_en, client_at, client_clock_offset_ms, entered_by, row_version
+    | from team.setup_field where team_id = @team
+
+SheetSql.ReadSetupTemplate
+  file Data/SheetSql.cs
+  arguments None
+    @team uuid
+  row SetupTemplate
+    id uuid
+    template_key text
+    version integer
+    name text
+    description text
+    client_at timestamp with time zone
+    client_clock_offset_ms bigint
+    entered_by uuid
+    row_version bigint
+  text
+    | select id, template_key, version, name, description, client_at, client_clock_offset_ms, entered_by, row_version
+    | from team.setup_template where team_id = @team
+
+SheetSql.ReadSetupValue
+  file Data/SheetSql.cs
+  arguments None
+    @team uuid
+  row SetupValue
+    id uuid
+    template_id uuid
+    setup_version_id uuid
+    field_id uuid
+    position text
+    number_value numeric
+    text_value text
+    client_at timestamp with time zone
+    client_clock_offset_ms bigint
+    entered_by uuid
+    row_version bigint
+  text
+    | select id, template_id, setup_version_id, field_id, field_position as position, number_value, text_value, client_at, client_clock_offset_ms, entered_by, row_version
+    | from team.setup_value where team_id = @team
+
+SheetSql.ReadSetupVersion
+  file Data/SheetSql.cs
+  arguments None
+    @team uuid
+  row SetupVersion
+    id uuid
+    car_id uuid
+    template_id uuid
+    recorded_at timestamp with time zone
+    author_id uuid
+    label text
+    forked_from_id uuid
+    client_at timestamp with time zone
+    client_clock_offset_ms bigint
+    entered_by uuid
+    row_version bigint
+  text
+    | select id, car_id, template_id, recorded_at, author_id, label, forked_from_id, client_at, client_clock_offset_ms, entered_by, row_version
+    | from team.setup_version where team_id = @team
+
+SheetSql.SetAssignment
+  file Data/SheetSql.cs
+  arguments SetupAssignment
+    @Id uuid
+    @SetupVersionId uuid
+    @team uuid
+  row None
+  text
+    | update team.stint set setup_version_id = @SetupVersionId where team_id = @team and id = @Id
 
 SignInAcrossTeamsSql.DeleteMembershipsOfAccount
   file Data/SignInAcrossTeamsSql.cs
