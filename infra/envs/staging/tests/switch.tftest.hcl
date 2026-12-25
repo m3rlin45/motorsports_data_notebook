@@ -922,6 +922,10 @@ run "an_import_gives_each_account_its_part_alone" {
         jobs   = "roles/cloudtasks.enqueuer serviceAccount:jobrunner@example.iam.gserviceaccount.com"
         server = "roles/cloudtasks.enqueuer serviceAccount:server@example.iam.gserviceaccount.com"
       }
+      && { for of, rule in google_service_account_iam_member.acts_as_importer : of => "${rule.role} ${rule.member} ${rule.service_account_id}" } == {
+        jobs   = "roles/iam.serviceAccountUser serviceAccount:jobrunner@example.iam.gserviceaccount.com projects/example/serviceAccounts/importer@example.iam.gserviceaccount.com"
+        server = "roles/iam.serviceAccountUser serviceAccount:server@example.iam.gserviceaccount.com projects/example/serviceAccounts/importer@example.iam.gserviceaccount.com"
+      }
       && google_cloud_tasks_queue.imports[0].http_target[0].uri_override[0].uri_override_enforce_mode == "ALWAYS"
       && google_cloud_tasks_queue.imports[0].http_target[0].uri_override[0].host == "worker.example"
       && google_cloud_tasks_queue.imports[0].http_target[0].oidc_token[0].service_account_email == "importer@example.iam.gserviceaccount.com"
