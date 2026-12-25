@@ -323,6 +323,19 @@ public sealed class MasterApiTests(TestCluster cluster)
         }
     }
 
+    [Fact]
+    public async Task EveryRouteIsRefusedToAPageOfAnotherRunAppAddress()
+    {
+        const string other = "https://master-abc123-an.a.run.app";
+        await using var site = new MasterSite(cluster, signedIn: false);
+        site.Client.BaseAddress = new Uri(other);
+
+        foreach (var route in MasterApi.Routes)
+        {
+            Assert.Equal((HttpStatusCode.Forbidden, Forbidden), Said(await site.PostAsync(route, origin: other)));
+        }
+    }
+
     [Theory]
     [InlineData("/enrol/begin")]
     [InlineData("/enrol/finish")]

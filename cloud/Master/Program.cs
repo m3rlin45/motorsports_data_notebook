@@ -43,7 +43,7 @@ public sealed class MasterService
             app.MapMasterApi(deployment, database);
         }
 
-        app.MapMasterPages();
+        app.MapMasterPages(deployment);
         app.Run();
         return 0;
     }
