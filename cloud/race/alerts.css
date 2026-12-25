@@ -1,0 +1,182 @@
+header .bell {
+  position: relative;
+  margin-left: auto;
+}
+.unsaved + .bell {
+  margin-left: 0;
+}
+.bell em {
+  position: absolute;
+  right: -6px;
+  top: -6px;
+  background: #c03711;
+  border: 2px solid var(--ink);
+  border-radius: 30px;
+  font: 700 12px/19px Arial;
+  min-width: 23px;
+  padding: 0 4px;
+}
+.notifications {
+  margin: 72px max(4%, calc(50% - 560px)) auto auto;
+  width: min(480px, 94%);
+  max-height: calc(100dvh - 90px);
+  border: none;
+  border-radius: 16px;
+  box-shadow: 0 12px 50px #13273433;
+  padding: 20px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.notifications::backdrop {
+  background: #13273455;
+}
+.notifications h2 {
+  flex: 1;
+  outline: none;
+}
+.notifications .bar,
+.filters {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+.notifications .bar button,
+.filters button {
+  background: transparent;
+  color: var(--ink);
+  border: none;
+  padding: 6px;
+}
+.notifications .bar button {
+  width: 44px;
+}
+.notifications .bar button:hover,
+.filters button:hover {
+  background: #eff2f4;
+}
+.filters {
+  border-bottom: 1px solid var(--line);
+  margin: 10px 0;
+}
+.filters button[aria-pressed="true"] {
+  border-bottom: 3px solid var(--accent);
+  border-radius: 0;
+  color: var(--accent);
+}
+.filters button:last-child {
+  margin-left: auto;
+  color: var(--accent);
+}
+.notifications .notice {
+  background: white;
+  color: var(--ink);
+  width: 100%;
+  align-items: start;
+  flex-direction: column;
+  text-align: left;
+  padding: 16px;
+  border: 1px solid var(--line);
+  margin: 5px 0;
+  font-weight: 400;
+}
+.notifications .notice:hover {
+  background: #f6f8f9;
+}
+.notice strong,
+.notice b span {
+  color: var(--accent);
+}
+.notifications blockquote {
+  background: #f4f6f7;
+  margin: 16px 0;
+  padding: 14px;
+  border-radius: 10px;
+}
+.notifications section button {
+  margin-top: 12px;
+}
+.notifications .grid {
+  grid-template-columns: 1fr;
+}
+.notifications .actions button.primary {
+  background: var(--accent);
+  color: white;
+}
+.notifications h4 {
+  margin: 4px 0;
+}
+.storage-risk {
+  background: #ffebd4;
+  color: #903015;
+  padding: 12px;
+  border-radius: 8px;
+}
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+dt {
+  font-weight: bold;
+  text-transform: capitalize;
+}
+@media (max-width: 650px) {
+  header .bar {
+    gap: 6px;
+  }
+  header .bell {
+    margin-left: auto;
+  }
+  header button {
+    padding: 6px;
+    font-size: 13px;
+  }
+  header a {
+    font-size: 14px;
+  }
+  .notifications {
+    margin: auto;
+    width: 96%;
+    padding: 14px;
+    max-height: 94dvh;
+  }
+  .notifications h2 {
+    font-size: 1.2rem;
+  }
+}
+.notifications .notice {
+  display: grid;
+  grid-template-columns: 38px 1fr auto;
+  gap: 5px 10px;
+  border-radius: 12px;
+}
+.notice i {
+  display: grid;
+  place-items: center;
+  grid-row: 1/4;
+  border-radius: 100%;
+  background: #edf2f5;
+  width: 38px;
+  height: 38px;
+}
+.notice[data-unread="true"] {
+  background: #fff6ef;
+  border-color: #f1c8af;
+}
+.notice[data-unread="true"] i {
+  background: #ffe4d4;
+  color: var(--accent);
+}
+.notice > span,
+.notice strong {
+  grid-column: 2/-1;
+}
+.notice small {
+  font-size: 12px;
+}
+.notifications .bar button {
+  display: grid;
+  place-items: center;
+}
+.notifications .bar button svg {
+  margin: 0;
+}

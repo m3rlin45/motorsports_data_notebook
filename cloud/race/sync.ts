@@ -49,7 +49,7 @@ export type Operation = {
   personId: string;
   clientAt: string;
 };
-export type Entry = { op: Operation; error?: string };
+export type Entry = { op: Operation; error?: string; read?: boolean };
 export type Desk = {
   state: Snapshot;
   queue: Entry[];
@@ -77,11 +77,17 @@ const generation = () => localStorage.getItem(accessKey);
 const opening = generation();
 const active = () => mark && mark === keptMark() && opening === generation();
 const keyFor = (op: Operation) => prefix + "op." + op.operationId;
+const readKey = (op: Operation) =>
+  prefix + "read." + owner(op) + "." + op.operationId;
 const pending = () =>
   Object.keys(localStorage)
     .filter((k) => k.startsWith(prefix + "op."))
     .map((k) => readLocal(k) as Entry)
     .filter(Boolean)
+    .map((entry) => ({
+      ...entry,
+      read: !!entry.error && localStorage.getItem(readKey(entry.op)) === "1",
+    }))
     .sort((a, b) => a.op.clientAt.localeCompare(b.op.clientAt));
 const stored = readLocal(cache);
 let baseline: Snapshot | null =
@@ -129,10 +135,14 @@ function reviewQueue() {
   if (!active() || !baseline) return;
   const queue = pending().filter((e) => owner(e.op) === owner(baseline!));
   publish({ queue, state: project(baseline, queue) });
+  if (view.message === "Needs your input" && !queue.some((e) => e.error))
+    notify("");
 }
 // Fence late replies and other open tabs even when the session cookie
 // expires without a new sign-in mark.
 window.addEventListener("storage", (e) => {
+  if (e.key?.startsWith(prefix + "op.") || e.key?.startsWith(prefix + "read."))
+    reviewQueue();
   if (e.key === accessKey && opening !== generation()) clearRead(false);
 });
 function clearRead(revoke = true) {
@@ -186,15 +196,33 @@ export function save(
     notify("Not saved. Free device storage and try again.");
     return null;
   }
-  if (replace) localStorage.removeItem(keyFor(replace.op));
+  if (replace) {
+    localStorage.removeItem(keyFor(replace.op));
+    localStorage.removeItem(readKey(replace.op));
+  }
   reviewQueue();
-  notify("Saved on device · Pending sync");
+  notify("");
   void refresh();
   return op.id;
+}
+export function markRead(entries: Entry[]) {
+  if (!active() || !baseline) return;
+  for (const { op } of entries) {
+    const entry: Entry = readLocal(keyFor(op));
+    if (entry?.error && owner(entry.op) === owner(baseline)) {
+      try {
+        localStorage.setItem(readKey(op), "1");
+      } catch {
+        notify("Free device storage to remember read notifications.");
+      }
+    }
+  }
+  reviewQueue();
 }
 export function discard(e: Entry) {
   if (active() && e.error) {
     localStorage.removeItem(keyFor(e.op));
+    localStorage.removeItem(readKey(e.op));
     reviewQueue();
   }
 }
@@ -215,6 +243,56 @@ async function request(route: string, data: unknown) {
   if (result.status !== 200) throw Error();
   return result.body;
 }
+// Keep only the membership that opted in, never an endpoint or key in
+// the outbox, cached snapshot or operation identity. Recheck before send.
+const pushOwner = prefix + "alerts";
+export function activeAlerts() {
+  return !!(
+    active() &&
+    baseline &&
+    localStorage.getItem(pushOwner) === owner(baseline)
+  );
+}
+export async function requestAlerts() {
+  const member = owner(current());
+  if ((await Notification.requestPermission()) !== "granted") throw Error();
+  const { publicKey } = await request("push-key", {});
+  if (!publicKey || owner(current()) !== member) throw Error();
+  const key = Uint8Array.from(
+    atob(publicKey.replaceAll("-", "+").replaceAll("_", "/") + "="),
+    (c) => c.charCodeAt(0),
+  );
+  const reg = await navigator.serviceWorker.getRegistration("/race/");
+  if (!reg?.active || owner(current()) !== member) throw Error();
+  await reg.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey: key,
+  });
+  if (owner(current()) !== member) throw Error();
+  localStorage.setItem(pushOwner, member);
+}
+export async function stopAlerts() {
+  if (!activeAlerts()) throw Error();
+  localStorage.removeItem(pushOwner);
+  const reg = await navigator.serviceWorker?.getRegistration("/race/");
+  await (await reg?.pushManager?.getSubscription())?.unsubscribe();
+}
+async function withAlerts(op: Operation) {
+  try {
+    if (activeAlerts() && Notification.permission === "granted") {
+      const subscription = await Promise.race([
+        navigator.serviceWorker
+          .getRegistration("/race/")
+          .then((reg) => reg?.pushManager?.getSubscription()),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 400)),
+      ]);
+      if (subscription && activeAlerts() && owner(op) === owner(current()))
+        return { ...op, alertEndpoint: subscription.endpoint };
+    }
+  } catch {}
+  return op;
+}
+
 async function read() {
   const state: Snapshot = await request("read", {});
   if (!active()) throw Error();
@@ -286,16 +364,16 @@ async function sync() {
         !localStorage.getItem(keyFor(op))
       )
         continue;
-      const result = await request("write", op);
+      const result = await request("write", await withAlerts(op));
       if (result.status === "stored") {
         localStorage.removeItem(keyFor(op));
-        notify("Saved");
       } else if (["denied", "invalid", "conflict"].includes(result.status)) {
         if (result.status === "denied") op.data = {};
         localStorage.setItem(
           keyFor(op),
           JSON.stringify({ op, error: result.status }),
         );
+        reviewQueue();
         notify("Needs your input");
       } else throw Error();
       await read();

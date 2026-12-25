@@ -10,6 +10,21 @@ public static partial class WebApi
 {
     private static void MapRace(RouteGroupBuilder api, TeamDatabase teams, ILogger logger)
     {
+        api.MapPost("/race/push-key", async (HttpContext http, CancellationToken cancel) =>
+        {
+            var hold = Session.Read(http.Request);
+            if (hold is Session.Held.None none) return HoldsNone(http, logger, "race", none);
+            var session = (Session.Held.Token)hold;
+            if (await StrictJson.ReadAsync(http.Request, ApiJson.Strict.Nothing, cancel) == null) return Refused;
+            try
+            {
+                var entry = await teams.InRequestAsync(SHA256.HashData(session.Bytes), request => Task.FromResult(request.Person), cancel);
+                if (entry is not Entry<Guid>.Admitted) return SignedOut(http, logger, "race", "session ended", clear: true);
+                var key = await http.RequestServices.GetRequiredService<RacePush>().PublicKeyAsync(cancel);
+                return Results.Json(new RacePushKey(key), RaceJson.Strict.RacePushKey);
+            }
+            catch (DatabaseException failed) { return Unavailable(logger, failed); }
+        });
         api.MapPost("/race/read", (HttpContext http, CancellationToken cancel) => RaceAsync(http, false, cancel));
         api.MapPost("/race/write", (HttpContext http, CancellationToken cancel) => RaceAsync(http, true, cancel));
 
@@ -24,8 +39,14 @@ public static partial class WebApi
                 {
                     var body = await StrictJson.ReadAsync(http.Request, RaceJson.Strict.RaceWrite, cancel, 512 * 1024);
                     if (body == null) return Refused;
-                    var entry = await teams.InRequestAsync(hash, request => new RaceStore(request).WriteAsync(body), cancel);
-                    return entry is Entry<string>.Admitted answer ? RaceResult(answer.Answer) : SignedOut(http, logger, "race", "session ended", clear: true);
+                    var entry = await teams.InRequestAsync(hash, request => new RaceStore(request).WriteAsync(body with { AlertEndpoint = null }), cancel);
+                    if (entry is Entry<string>.Admitted answer)
+                    {
+                        if (answer.Answer == "conflict" && body.AlertEndpoint != null && http.RequestServices.GetService<RacePush>() is RacePush push)
+                            await push.TryAlertAsync(answer.Answer, body.AlertEndpoint, cancel);
+                        return RaceResult(answer.Answer);
+                    }
+                    return SignedOut(http, logger, "race", "session ended", clear: true);
                 }
                 if (await StrictJson.ReadAsync(http.Request, ApiJson.Strict.Nothing, cancel) == null) return Refused;
                 var result = await teams.InRequestAsync(hash, request => new RaceStore(request).ReadAsync(), cancel);
@@ -46,6 +67,9 @@ public static partial class WebApi
 
 internal sealed record RaceAnswer(string Status);
 
+internal sealed record RacePushKey(string? PublicKey);
+
+[JsonSerializable(typeof(RacePushKey))]
 [JsonSerializable(typeof(RaceSnapshot))]
 [JsonSerializable(typeof(RaceWrite))]
 [JsonSerializable(typeof(RaceAnswer))]

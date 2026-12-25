@@ -5,7 +5,8 @@ using System.Text.Json.Serialization;
 namespace InfernoCloud.Data;
 
 public sealed record RaceWrite(Guid TeamId, Guid PersonId, Guid MembershipId, Guid OperationId,
-    string Kind, Guid Id, JsonElement Data, long? ExpectedVersion = null, DateTime? ClientAt = null, long? ClientClockOffsetMs = null);
+    string Kind, Guid Id, JsonElement Data, long? ExpectedVersion = null, DateTime? ClientAt = null, long? ClientClockOffsetMs = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AlertEndpoint = null);
 
 public partial record RaceSnapshot
 {
