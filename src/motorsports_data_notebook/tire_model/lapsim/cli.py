@@ -88,6 +88,7 @@ def main(argv: list[str] | None = None) -> int:
         "check-car-fit",
         help="Gate C2: the car model from the sample tables, and through the solver.",
     )
+    sub.add_parser("check-replay", help="Write held-out speed errors to docs/tire_model.md.")
     blind = sub.add_parser(
         "check-blind", help="Day-best laps without a supplied time, and with it."
     )
@@ -423,6 +424,10 @@ def _run(
         report = car_holdout.check_car_holdout(
             root, cache_dir=workspace / "cache", tracks_dir=tracks, folds_dir=folds
         )
+    elif args.cmd == "check-replay":
+        from . import replay_score
+
+        report = replay_score.check_replay(root, workspace / "cache", tracks)
     elif args.cmd == "check-blind":
         from . import blind
 
