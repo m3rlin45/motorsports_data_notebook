@@ -43,6 +43,7 @@ internal sealed class RaceSamples : SampleFile
         yield return Reads(RaceSql.Scopes, None.Value, rule);
         yield return Writes(RaceSql.ClearScopes, new RaceId(world.FirstMembership), 1);
         yield return Writes(RaceSql.AddScope, new NewScope(world.ExpiredUpload, rule.MemberId, rule.CarId, null, null), 1);
+        yield return Reads(RaceSql.Purged, None.Value, new RaceId(world.ExpiredUpload));
         yield return Reads(RaceSql.Receipt, new RaceId(world.Upload), new RaceDigest(world.OwnerMembership, world.A.Name, "stored"));
         yield return Writes(RaceSql.Record, new RaceReceipt(world.ExpiredUpload, world.OwnerMembership, world.OwnerPerson, world.Upload, "car", "test", "stored", null, null, 2L), 1);
     }

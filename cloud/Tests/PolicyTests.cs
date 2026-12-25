@@ -42,8 +42,10 @@ public sealed class PolicyTests(TestCluster cluster)
             + "using (team_id = (select guard.team_id())) with check (team_id = (select guard.team_id()))"),
         .. UploadTables.Concat(RaceTables).Concat(SheetTables).Order().Select(table => $"every team table has the policy migrator_p, as written: create policy migrator_p on team.{table} for all to migrator using (true) with check (true)"),
         "team.device has the policy signin_p, as written: create policy signin_p on team.device for all to signin_role using (true) with check (true)",
-        .. new[] { "device", "device_upload", "raw_file", "raw_purge", "recording", "recording_source", "team" }.Select(table =>
+        .. new[] { "device", "device_upload", "raw_file", "raw_purge", "recording", "recording_source", "team" }.Concat(new[] { "car", "event", "session", "stint", "note", "race_receipt", "setup_version", "measurement_group" }).Select(table =>
             $"team.{table} has the policy guard_p, as written: create policy guard_p on team.{table} for all to guard_owner using (true) with check (true)"),
+        "team.person has the policy race_purge, as written: create policy race_purge on team.person for update to guard_owner using (true) with check (true)",
+        "team.person has the policy race_remove, as written: create policy race_remove on team.person for delete to guard_owner using (true)",
         .. UploadTables.Concat(RaceTables).Concat(SheetTables).Order().Select(table => $"every team table has the policy support_p, as written: create policy support_p on team.{table} for select to support_role using (team_id = (select guard.support_team_id()))"),
     ];
 
@@ -107,6 +109,34 @@ public sealed class PolicyTests(TestCluster cluster)
         .. new[] { "select", "insert", "delete" }.Select(verb => $"guard_owner may {verb} on team.recording_source: grant {verb} on team.recording_source to guard_owner"),
         "guard_owner may select on team.raw_purge: grant select on team.raw_purge to guard_owner",
         "guard_owner may insert on team.raw_purge: grant insert on team.raw_purge to guard_owner",
+        "guard_owner may select the column data_version on team.team: grant select (data_version) on team.team to guard_owner",
+        "guard_owner may update the column data_version on team.team: grant update (data_version) on team.team to guard_owner",
+        "guard_owner may update the column name on team.person: grant update (name) on team.person to guard_owner",
+        "guard_owner may update the column row_version on team.person: grant update (row_version) on team.person to guard_owner",
+        "guard_owner may delete on team.person: grant delete on team.person to guard_owner",
+        "guard_owner may update the column name on team.raw_file: grant update (name) on team.raw_file to guard_owner",
+        "guard_owner may select on team.race_receipt: grant select on team.race_receipt to guard_owner",
+        "guard_owner may insert on team.race_receipt: grant insert on team.race_receipt to guard_owner",
+        "guard_owner may select on team.setup_version: grant select on team.setup_version to guard_owner",
+        "guard_owner may select on team.measurement_group: grant select on team.measurement_group to guard_owner",
+        "guard_owner may select on team.car: grant select on team.car to guard_owner",
+        "guard_owner may update the column deleted_at on team.car: grant update (deleted_at) on team.car to guard_owner",
+        "guard_owner may delete on team.car: grant delete on team.car to guard_owner",
+        "guard_owner may select on team.event: grant select on team.event to guard_owner",
+        "guard_owner may update the column deleted_at on team.event: grant update (deleted_at) on team.event to guard_owner",
+        "guard_owner may delete on team.event: grant delete on team.event to guard_owner",
+        "guard_owner may select on team.stint: grant select on team.stint to guard_owner",
+        "guard_owner may update the column driver_id on team.stint: grant update (driver_id) on team.stint to guard_owner",
+        "guard_owner may update the column car_id on team.stint: grant update (car_id) on team.stint to guard_owner",
+        "guard_owner may update the column row_version on team.stint: grant update (row_version) on team.stint to guard_owner",
+        "guard_owner may update the column setup_version_id on team.stint: grant update (setup_version_id) on team.stint to guard_owner",
+        "guard_owner may delete on team.stint: grant delete on team.stint to guard_owner",
+        "guard_owner may select on team.session: grant select on team.session to guard_owner",
+        "guard_owner may update the column deleted_at on team.session: grant update (deleted_at) on team.session to guard_owner",
+        "guard_owner may delete on team.session: grant delete on team.session to guard_owner",
+        "guard_owner may select on team.note: grant select on team.note to guard_owner",
+        "guard_owner may update the column deleted_at on team.note: grant update (deleted_at) on team.note to guard_owner",
+        "guard_owner may delete on team.note: grant delete on team.note to guard_owner",
         .. new[] { "select", "insert", "update" }.Select(verb => $"guard_owner may {verb} on operator.raw_scan: grant {verb} on operator.raw_scan to guard_owner"),
     ];
 
@@ -841,7 +871,9 @@ public sealed class PolicyTests(TestCluster cluster)
     }
 
     private static string BeforeRawUploads(string rights) =>
-        string.Join("\n", rights.Split('\n').Where(line => !line.StartsWith("team.team (raw_upload_lock): ", StringComparison.Ordinal)
+        string.Join("\n", rights.Replace("team.person: {guard_owner=rd/migrator,", "team.person: {guard_owner=r/migrator,", StringComparison.Ordinal)
+            .Replace("team.person (name): {guard_owner=w/migrator,team_role=w/migrator}", "team.person (name): {team_role=w/migrator}", StringComparison.Ordinal)
+            .Split('\n').Where(line => !line.StartsWith("team.team (raw_upload_lock): ", StringComparison.Ordinal)
             && !line.StartsWith("team.team (data_version): ", StringComparison.Ordinal)
             && !line.StartsWith("team.person (row_version): ", StringComparison.Ordinal)
             && !line.StartsWith("team.team (team_id): ", StringComparison.Ordinal)));
@@ -1247,7 +1279,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. RawStatsTaken,
                 .. LaterTriggersGiven,
                 .. LedgerTriggers,
-                "The policy script made 628 change(s).",
+                "The policy script made 666 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -1458,7 +1490,7 @@ public sealed class PolicyTests(TestCluster cluster)
         .. RawStatsTaken,
         .. LaterTriggersGiven,
         .. LedgerTriggers,
-        "The policy script made 602 change(s).",
+        "The policy script made 640 change(s).",
         "The catalog test passed.",
         CurrentVersionReached,
     ];
@@ -2131,7 +2163,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. RawStatsTaken,
                 .. LaterTriggersGiven,
                 .. LedgerTriggers,
-                "The policy script made 606 change(s).",
+                "The policy script made 644 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -2195,7 +2227,7 @@ public sealed class PolicyTests(TestCluster cluster)
     /// <summary>The columns and their dependent constraints and index added by 0013.</summary>
     private const string RawUploadsTakenAway =
         "drop table team.measurement, team.measurement_group, team.measurement_field, team.measurement_template, team.note, team.setup_value, team.setup_version, team.setup_field, team.setup_template, team.car,team.event,team.session,team.stint,team.race_scope,team.race_receipt; alter table team.person drop column row_version; alter table team.team drop column data_version; drop table team.recording_source, team.recording, team.device_upload, team.device, team.raw_file, team.raw_purge, operator.raw_scan; alter table team.team drop column raw_upload_lock; "
-        + "drop policy guard_p on team.team; revoke select (team_id) on team.team from guard_owner;";
+        + "drop policy race_purge on team.person; drop policy race_remove on team.person; revoke update (name), delete on team.person from guard_owner; drop policy guard_p on team.team; revoke select (team_id) on team.team from guard_owner;";
 
     private const string SessionViewsTakenAway =
         "alter table account.auth_code drop column view_hash; "
@@ -2353,7 +2385,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. RawStatsTaken,
                 .. LaterTriggersGiven,
                 .. LedgerTriggers,
-                "The policy script made 605 change(s).",
+                "The policy script made 643 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
