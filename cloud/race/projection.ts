@@ -34,6 +34,7 @@ export function project(snapshot: Snapshot, queue: Entry[]) {
     );
     if ((current?.rowVersion ?? 0) !== expectedVersion) continue;
     function patch(collection: List, item: string, props: Record<string, any>) {
+      if(!collection)return;
       const rows = state[collection];
       const old = rows.find((r) => r.id === item);
       state[collection] = [

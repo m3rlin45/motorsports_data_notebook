@@ -63,7 +63,7 @@ public static class Policies
         (Roles.GuardSchema, Roles.Migrator),
     ];
 
-    public static readonly string[] Unwritten = ["team", "membership", "audit_outbox", "invitation", "raw_file", "device", "device_upload", "raw_purge", "recording", "recording_source", "car", "setup_template", "setup_field", "measurement_template", "measurement_field", "setup_version", "setup_value", "note", "measurement_group", "measurement"];
+    public static readonly string[] Unwritten = ["team", "membership", "audit_outbox", "invitation", "raw_file", "device", "device_upload", "raw_purge", "recording", "recording_source", "car", "setup_template", "setup_field", "measurement_template", "measurement_field", "setup_version", "setup_value", "note", "measurement_group", "measurement", "logger", "channel_profile", "channel_profile_version", "channel_preference", "car_profile", "recording_mapping", "recording_channel_override", "recording_clock_correction", "stint_logger", "pit_period", "pit_fragment", "pit_review", "pit_approval"];
 
     public static readonly string[] Withheld = ["invitation", "raw_file", "device", "device_upload"];
 
@@ -111,7 +111,7 @@ public static class Policies
         new("recording", "guard_p", "all", Roles.GuardOwner, "true", "true"),
         new("recording_source", "guard_p", "all", Roles.GuardOwner, "true", "true"),
         new("team", "guard_p", "all", Roles.GuardOwner, "true", "true", WithTable: "team.device_upload"),
-        .. new[] { "car", "event", "session", "stint", "note", "race_receipt", "setup_version", "measurement_group" }.Select(table => new TablePolicy(table, "guard_p", "all", Roles.GuardOwner, "true", "true", WithTable: "team.measurement_group")),
+        .. new[] { "car", "event", "session", "stint", "note", "race_receipt", "setup_version", "measurement_group", "stint_logger", "car_profile" }.Select(table => new TablePolicy(table, "guard_p", "all", Roles.GuardOwner, "true", "true", WithTable: "team.stint_logger")),
         new("membership", "guard_p", "select", Roles.GuardOwner, "true", null),
         new("person", "guard_p", "select", Roles.GuardOwner, "true", null),
         new("person", "race_purge", "update", Roles.GuardOwner, "true", "true", WithTable: "team.measurement_group"),
@@ -184,6 +184,19 @@ public static class Policies
         // and removes the car, in that order, under the team lock.
         new(Roles.TeamSchema, "car", Roles.Team, "insert"),
         .. new[] { "name", "manufacturer", "model", "model_year", "chassis_number", "retired_at", "deleted_at", "row_version", "received_at" }.Select(column => new TableGrant(Roles.TeamSchema, "car", Roles.Team, "update", column)),
+        new(Roles.TeamSchema, "logger", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "channel_profile", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "channel_profile_version", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "channel_preference", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "car_profile", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "recording_mapping", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "recording_channel_override", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "recording_clock_correction", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "stint_logger", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "pit_period", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "pit_fragment", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "pit_review", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "pit_approval", Roles.Team, "insert"),
         new(Roles.TeamSchema, "setup_template", Roles.Team, "insert"),
         new(Roles.TeamSchema, "setup_field", Roles.Team, "insert"),
         new(Roles.TeamSchema, "measurement_template", Roles.Team, "insert"),
@@ -336,6 +349,8 @@ public static class Policies
         new(Roles.TeamSchema, "raw_file", Roles.GuardOwner, "update", "name", WithTable: "team.measurement_group"),
         new(Roles.TeamSchema, "race_receipt", Roles.GuardOwner, "select", WithTable: "team.measurement_group"),
         new(Roles.TeamSchema, "race_receipt", Roles.GuardOwner, "insert", WithTable: "team.measurement_group"),
+        new(Roles.TeamSchema, "stint_logger", Roles.GuardOwner, "select", WithTable: "team.stint_logger"),
+        new(Roles.TeamSchema, "car_profile", Roles.GuardOwner, "select", WithTable: "team.stint_logger"),
         new(Roles.TeamSchema, "setup_version", Roles.GuardOwner, "select", WithTable: "team.measurement_group"),
         new(Roles.TeamSchema, "measurement_group", Roles.GuardOwner, "select", WithTable: "team.measurement_group"),
         new(Roles.TeamSchema, "car", Roles.GuardOwner, "select", WithTable: "team.measurement_group"),

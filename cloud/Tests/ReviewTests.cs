@@ -1,0 +1,177 @@
+using System.Text.Json;
+using InfernoCloud.Data;
+
+namespace InfernoCloud.Tests;
+
+[Collection(DatabaseCollection.Name)]
+public sealed class ReviewTests(TestCluster cluster)
+{
+    [Fact]
+    public async Task ManualAcceptanceCombinesSourcesAndProtectsAChangedClock()
+    {
+        var cancel = TestContext.Current.CancellationToken;
+        await World.DeployAsync(cluster, cancel);
+        var team = await World.MakeTeamAsync(cluster, "match", cancel);
+        await using var db = cluster.Service(TestCluster.Logins.Server);
+
+        async Task<T> InTeam<T>(Func<RaceStore, Task<T>> work)
+        {
+            var request = await new TeamDatabase(db).InRequestAsync(team.Hash, r => work(new RaceStore(r)), cancel);
+            return Assert.IsType<Entry<T>.Admitted>(request).Answer;
+        }
+        async Task<RaceSnapshot> Read() => Assert.IsType<RaceSnapshot>(await InTeam(s => s.ReadAsync()));
+        var identity = await Read();
+        RaceWrite Write(string kind, Guid id, object data, long? expected = null) => new(team.Team, team.Person, identity.MembershipId, Guid.NewGuid(), kind, id, JsonSerializer.SerializeToElement(data), expected);
+        Task<string> Submit(RaceWrite w) => InTeam(s => s.WriteAsync(w));
+        async Task Save(string kind, Guid id, object data, long? expected = null) => Assert.Equal("stored", await Submit(Write(kind, id, data, expected)));
+
+        async Task<ReviewData> View() => Assert.IsType<ReviewData>((await Read()).Review);
+
+        async Task<Guid> File(char stamp, DateTime zero, string serial)
+        {
+            var id = Guid.NewGuid();
+            await using var hand = cluster.AsSuperuser();
+            await hand.RunAsync(
+                """
+                insert into team.raw_file (team_id, id, sha256, size, name, person_id, created_at, expires_at, state, stored_at)
+                values (@team, @id, repeat(@digest, 64), 10, 'session.xrk', @person, now(), now() + interval '24 hours', 'stored', now());
+                insert into team.recording (team_id,id,fingerprint,device_serial,t0_utc,clock_source,duration_ms,samples,channel_names,channel_units)
+                values (@team,@id,repeat(@digest,64),@serial,@at,'gps',900000,200,array['left','right'],array['psi','bar']);
+                insert into team.recording_source (team_id,id,raw_file_id,ord,recording_id,vehicle)
+                values (@team,@id,@id,0,@id,'Roadster');
+                """, cancel, ("team", team.Team), ("id", id), ("digest", stamp.ToString()), ("person", team.Person), ("serial", serial), ("at", zero));
+            return id;
+        }
+
+        // Noon at the venue is 03:00 UTC. Plant the import before anyone
+        // registers a car or creates a plan, using the shared logger.
+        var noon = new DateTime(2026, 1, 1, 3, 0, 0, DateTimeKind.Utc);
+        var continuous = await File('d', noon.AddMinutes(-5), "L7");
+        var unplanned = await Read();
+        Assert.Contains(unplanned.Review!.Recordings, r => r.Id == continuous);
+        Assert.Empty(unplanned.Cars);
+        Assert.Empty(unplanned.Events);
+        Assert.Empty(unplanned.Sessions);
+        Assert.Empty(unplanned.Stints);
+        Assert.Empty(unplanned.Review.Windows);
+
+        var at = new DateTime(2026, 1, 1, 9, 0, 0, DateTimeKind.Utc);
+        var carId = Guid.NewGuid();
+        var sessionId = Guid.NewGuid();
+        var eventId = Guid.NewGuid();
+        await Save("car", carId, new { name = "Roadster" });
+        await Save("event", eventId, new { name = "Test", kind = "test", timeZone = "Asia/Tokyo", startsOn = "2026-01-01", endsOn = "2026-01-02" });
+        await Save("session", sessionId, new { eventId, name = "Practice", kind = "practice", ord = 1 });
+        var run = Guid.NewGuid();
+        await Save("stint", run, new { sessionId, carId, ord = 1, state = "planned", plannedStart = at, plannedEnd = at.AddMinutes(15) });
+        var one = await File('a', at, "L7");
+        var two = await File('b', at.AddMinutes(4), "L7");
+        Assert.Empty((await View()).Windows);
+        var period = Guid.NewGuid();
+        await Save("review.observe", period, new { recordingId = one, key = "P1", startMs = 0, endMs = 240000 });
+        object Place(ReviewData d) => new { digest = d.Digest, decision = "accepted", stintId = run, carId, explanation = "Crew sheet" };
+        var prior = Write("review.decide", period, Place(await View()));
+        await Save("review.observe", period, new { recordingId = two, key = "P1", startMs = 0, endMs = 300000 });
+        Assert.Equal("conflict", await Submit(prior));
+        var combined = await View();
+        Assert.Single(combined.Proposals);
+        Assert.Empty(combined.Windows);
+        var correct = Write("review.decide", period, Place(combined));
+        Assert.Equal("stored", await Submit(correct));
+        Assert.Equal("stored", await Submit(correct));
+        var approved = await View();
+        Assert.Equal(2, approved.Windows.Count);
+        Assert.False(approved.Windows.Single(x => x.RecordingId == one).Includes(240000));
+        Assert.True(approved.Windows.Single(x => x.RecordingId == two).Includes(0));
+        var third = await File('c', at, "L9");
+        await Save("review.observe", period, new { recordingId = third, key = "P1", startMs = 0, endMs = 9000 });
+        var changed = await View();
+        Assert.True(Assert.Single(changed.Proposals).Disputed);
+        Assert.Equal(2, changed.Windows.Count);
+        Assert.Equal("invalid", await Submit(Write("review.decide", period, Place(changed), 1)));
+        await Save("review.clock", one, new { offsetMs = 2000, explanation = "GPS fix" });
+        await Save("review.clock", one, new { offsetMs = 3000, explanation = "Reference clock" }, 1);
+        var moved = await View();
+        Assert.Equal(2, moved.Clocks.Count);
+        Assert.Equal(at.AddSeconds(3), moved.At(moved.Recordings.Single(r => r.Id == one), 0));
+        Assert.Equal(two, Assert.Single(moved.Windows).RecordingId);
+        var version = Guid.NewGuid();
+        await Save("review.profile", version, new { name = "Brakes", bindings = new[] { new { standard = "pressure", sourceName = "left", unit = "kPa" } } });
+        await Save("review.pin", one, new { versionId = version }, 1);
+        var resolved = Assert.Single((await View()).Bindings);
+        Assert.InRange(resolved.Convert(1), 6.89m, 6.90m);
+        await Save("review.override", one, new { standard = "pressure", rawName = "right" });
+        Assert.Equal(100m, Assert.Single((await View()).Bindings).Convert(1));
+
+        // The file's vehicle name still says Roadster after the logger moves.
+        // Only an explicit decision can place the second period on the other car.
+        var secondCar = Guid.NewGuid();
+        await Save("car", secondCar, new { name = "Tourer" });
+        var morning = Guid.NewGuid();
+        var afternoon = Guid.NewGuid();
+        await Save("review.observe", morning, new { recordingId = continuous, key = "AM", startMs = 0, endMs = 300000 });
+        await Save("review.observe", afternoon, new { recordingId = continuous, key = "PM", startMs = 300000, endMs = 900000 });
+        Assert.Single((await Read()).Stints);
+        Assert.DoesNotContain((await View()).Windows, x => x.RecordingId == continuous);
+
+        async Task<ReviewWindow> Confirm(Guid id, Guid car)
+        {
+            var view = await View();
+            var create = Write("review.decide", id, new { digest = view.Digest, decision = "accepted", sessionId, carId = car, explanation = "Noon handover confirmed by crew" });
+            Assert.Equal("stored", await Submit(create));
+            Assert.Equal("stored", await Submit(create));
+            return Assert.Single((await View()).Windows, x => x.PeriodId == id);
+        }
+
+        var before = await Confirm(morning, carId);
+        var after = await Confirm(afternoon, secondCar);
+        var final = await Read();
+        Assert.Equal(3, final.Stints.Count);
+        Assert.NotEqual(before.StintId, after.StintId);
+        Assert.Equal(before.LoggerId, after.LoggerId);
+        Assert.Equal(noon, before.End);
+        Assert.Equal(noon, after.Start);
+        var windows = final.Review!.Windows.Where(x => x.RecordingId == continuous).ToArray();
+        Assert.Equal(2, windows.Length);
+        Assert.Equal(carId, Assert.Single(windows, x => x.Includes(299999)).CarId);
+        Assert.Equal(secondCar, Assert.Single(windows, x => x.Includes(300000)).CarId);
+        Assert.Equal(secondCar, Assert.Single(windows, x => x.Includes(899999)).CarId);
+        Assert.DoesNotContain(windows, x => x.Includes(900000));
+
+        var extra = Guid.NewGuid();
+        var link = Guid.NewGuid();
+        await Save("stint", extra, new { sessionId, carId, ord = 4, state = "planned" });
+        var left = await File('e', noon.AddHours(10), "L7");
+        var right = await File('f', noon.AddHours(10).AddMinutes(8), "L7");
+        var start = noon.AddHours(10).AddMinutes(2);
+        var end = start.AddMinutes(10);
+        async Task<RaceWrite> Link(long revision, params Guid[] recordingIds) =>
+            Write("review.link", link, new { digest = (await View()).Digest, stintId = extra, carId, start, end, recordingIds, explanation = "Driver confirmed" }, revision);
+        var stale = await Link(0, left);
+        await Save("review.clock", left, new { offsetMs = 1000, explanation = "Clock check" });
+        Assert.Equal("conflict", await Submit(stale));
+        Assert.Equal("invalid", await Submit(await Link(0, left, third)));
+        Assert.DoesNotContain((await View()).Periods, p => p.Id == link);
+        var attach = await Link(0, left);
+        Assert.Equal("stored", await Submit(attach));
+        Assert.Equal("stored", await Submit(attach));
+        Assert.Equal("conflict", await Submit(await Link(0, right)));
+        var replace = Write("review.link", link, new
+        {
+            digest = (await View()).Digest,
+            stintId = extra,
+            carId,
+            start = start.AddMinutes(1),
+            end,
+            recordingIds = new[] { right },
+            explanation = "Earlier file"
+        }, 1);
+        Assert.Equal("conflict", await Submit(replace));
+        Assert.Equal("stored", await Submit(await Link(1, right)));
+        var linked = await View();
+        Assert.Equal(2, linked.Evidence(link).Count());
+        Assert.Equal(119000, Assert.Single(linked.Windows, x => x.RecordingId == left).FirstMs);
+        Assert.Equal(240000, Assert.Single(linked.Windows, x => x.RecordingId == right).LimitMs);
+        Assert.Equal("Driver confirmed", linked.Decision(link)!.Explanation);
+    }
+}

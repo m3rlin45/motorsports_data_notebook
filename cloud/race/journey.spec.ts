@@ -21,6 +21,7 @@ async function start(page: Page) {
     scoped: false,
     role: "owner",
     people: [{ id: personId, name: "Kei", rowVersion: 1 }],
+    review: null,
     events: [],
     cars: [],
     sessions: [],
@@ -309,4 +310,279 @@ test("Expiry clears sibling views and preserves pending work until reauthenticat
   await page.reload();
   await expect.poll(() => env.ops.length).toBe(1);
   expect(env.state().cars[0].name).toBe("Kept car");
+});
+
+test("Review a proposed file and fence a stale placement", async ({
+  page,
+}, info) => {
+  const env = await start(page);
+  const state = env.state();
+  const id = randomUUID(),
+    file = randomUUID(),
+    car = randomUUID(),
+    race = randomUUID(),
+    session = randomUUID(),
+    run = randomUUID();
+  const stamp = "2026-12-26T00:00:00Z";
+  const finish = "2026-12-26T00:15:00Z";
+  state.cars.push({ id: car, name: "Apex 86", rowVersion: 1 });
+  state.events.push({
+    id: race,
+    name: "Tsukuba Club Race",
+    timeZone: "Asia/Tokyo",
+    startsOn: "2026-12-26",
+    rowVersion: 1,
+  });
+  state.sessions.push({
+    id: session,
+    name: "Morning practice",
+    eventId: race,
+    rowVersion: 1,
+  });
+  state.stints.push({
+    id: run,
+    ord: 1,
+    carId: car,
+    driverId: state.personId,
+    sessionId: session,
+    state: "driven",
+    pitOutAt: stamp,
+    pitInAt: finish,
+    plannedStart: stamp,
+    plannedEnd: finish,
+    rowVersion: 1,
+  });
+  state.review = {
+    digest: "pit-snapshot",
+    recordings: [
+      {
+        id: file,
+        deviceSerial: "L7",
+        fingerprint: "a".repeat(64),
+        clockSource: "gps",
+        samples: 66600,
+        t0Utc: stamp,
+        durationMs: 900000,
+        channelNames: ["GPS Speed", "Brake front", "Brake backup"],
+        channelUnits: ["km/h", "bar", "psi"],
+      },
+    ],
+    periods: [{ id, periodKey: "Practice · 09:00" }],
+    fragments: [
+      {
+        id: randomUUID(),
+        periodId: id,
+        recordingId: file,
+        revision: 1,
+        startMs: 60000,
+        endMs: 840000,
+      },
+    ],
+    proposals: [
+      {
+        id,
+        start: "2026-12-26T00:01:00Z",
+        end: "2026-12-26T00:14:00Z",
+        candidates: [run],
+        active: [],
+        serial: "L7",
+        status: "pending",
+        disputed: true,
+      },
+    ],
+    sources: [{ id: randomUUID(), vehicle: "Apex 86", recordingId: file }],
+    loggers: [],
+    assignments: [],
+    reviews: [],
+    windows: [],
+    approvals: [],
+    clocks: [],
+    profiles: [],
+    revisions: [],
+    preferences: [],
+    defaults: [],
+    pins: [],
+    overrides: [],
+    bindings: [],
+  };
+  state.stints.push({
+    ...state.stints[0],
+    id: randomUUID(),
+    ord: 2,
+    state: "planned",
+    pitOutAt: null,
+    pitInAt: null,
+    plannedStart: finish,
+    plannedEnd: "2026-12-26T00:30:00Z",
+  });
+  const third = randomUUID(),
+    linked = randomUUID(),
+    approved = randomUUID();
+  state.stints.push({
+    ...state.stints[0],
+    id: third,
+    ord: 3,
+    state: "driven",
+    plannedStart: "2026-12-26T00:30:00Z",
+    plannedEnd: "2026-12-26T00:44:00Z",
+    pitOutAt: "2026-12-26T00:30:00Z",
+    pitInAt: "2026-12-26T00:44:00Z",
+  });
+  state.review.recordings.push({
+    ...state.review.recordings[0],
+    id: linked,
+    t0Utc: "2026-12-26T00:30:00Z",
+  });
+  state.review.windows.push({
+    periodId: approved,
+    recordingId: linked,
+    stintId: third,
+    carId: car,
+    start: state.stints[2].pitOutAt,
+    end: state.stints[2].pitInAt,
+    firstMs: 0,
+    limitMs: 840000,
+  });
+  state.review.reviews.push({
+    id: randomUUID(),
+    periodId: approved,
+    stintId: third,
+    decision: "accepted",
+    revision: 1,
+  });
+  state.review.proposals.push({
+    id: approved,
+    start: state.stints[2].pitOutAt,
+    end: state.stints[2].pitInAt,
+    status: "accepted",
+    serial: "L7",
+    active: [linked],
+    candidates: [third],
+  });
+  state.review.laps = [66000, 65200, 64980, 63043, 64000, 65000, 64000].map(
+    (durationMs, i) => ({ number: i + 1, durationMs, stintId: third }),
+  );
+  await page.reload();
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).first().click();
+  await click("Schedule");
+  await page.getByRole("combobox", { name: "Event" }).selectOption(race);
+  await expect(page.getByText("Best L4 · 1:03.043")).toBeVisible();
+  await page.getByText(/Show 1 more lap/).click();
+  await expect(page.getByText("Lap 7")).toBeVisible();
+  if (process.env.RACE_SCREENSHOTS && info.project.name === "desktop")
+    await page.screenshot({
+      path: join(process.env.RACE_SCREENSHOTS, "stint-laps.png"),
+      fullPage: true,
+    });
+  await click("View linked file for S3");
+  const review = page.getByRole("dialog");
+  await expect(review.getByText("L7 · " + linked.slice(-6))).toBeVisible();
+  await expect(review.getByText("Decision reason")).toHaveCount(0);
+  await expect(review.getByText("Add another file")).toBeVisible();
+  await click("Close dialog");
+  await click("Confirm logger data for S1");
+  await expect(review.getByText(/Partial coverage/)).toBeVisible();
+  if (process.env.RACE_SCREENSHOTS && info.project.name === "desktop")
+    await page.screenshot({
+      path: join(process.env.RACE_SCREENSHOTS, "stint-data.png"),
+    });
+  await click("Close dialog");
+
+  await click("Add stint data for S2");
+  await page.getByRole("button", { name: /Manual entry/ }).click();
+  await page.getByLabel("Pit out (").fill("2026-12-26T09:29");
+  await page.getByLabel("Pit in (").fill("2026-12-26T09:19");
+  await click("Save pit times");
+  await expect(page.getByRole("alert")).toContainText("Pit in must follow");
+  await click("Back");
+  await page.getByRole("button", { name: /Upload logger data/ }).click();
+  await expect(review.getByRole("link")).toHaveAttribute("href", "/#uploads");
+  await click("Back");
+  await page.getByRole("button", { name: /Link an existing upload/ }).click();
+  await review.getByRole("checkbox").first().check();
+  await review.getByLabel("Pit out (").fill("2026-12-26T09:01");
+  await review.getByLabel("Pit in (").fill("2026-12-26T09:16");
+  await expect(review.getByText(/Partial coverage/)).toBeVisible();
+  if (process.env.RACE_SCREENSHOTS && info.project.name === "desktop")
+    await page.screenshot({
+      path: join(process.env.RACE_SCREENSHOTS, "stint-link.png"),
+    });
+  await review.getByRole("button", { name: /Practice/ }).click();
+  await expect(review.getByLabel("Placement")).toHaveValue(state.stints[1].id);
+  await click("Close dialog");
+  await click("Add stint data for S2");
+  await review.getByRole("button", { name: /Link an existing upload/ }).click();
+  await review.getByRole("checkbox").first().check();
+  await review.getByLabel("Pit out (").fill("2026-12-26T09:01");
+  await review.getByLabel("Pit in (").fill("2026-12-26T09:16");
+  await review.getByLabel("Decision reason").fill("Crew log");
+  await review.getByRole("button", { name: "Confirm logger data" }).click();
+  await expect.poll(() => env.ops.length).toBe(1);
+  expect(env.ops[0]).toMatchObject({
+    kind: "review.link",
+    data: {
+      stintId: state.stints[1].id,
+      carId: car,
+      digest: "pit-snapshot",
+      start: "2026-12-26T00:01:00Z",
+      end: "2026-12-26T00:16:00Z",
+      recordingIds: [file],
+      explanation: "Crew log",
+    },
+  });
+  await click("Recordings");
+  await expect(
+    page.getByRole("heading", { name: "Practice · 09:00" }).first(),
+  ).toBeVisible();
+  await page
+    .getByRole("combobox", { name: "Placement" })
+    .first()
+    .selectOption({ index: 1 });
+  await expect(
+    page.getByRole("heading", { name: /09:00/ }).first(),
+  ).toBeVisible();
+  if (process.env.RACE_SCREENSHOTS && info.project.name === "desktop")
+    await page.screenshot({
+      path: join(process.env.RACE_SCREENSHOTS, "recordings.png"),
+      fullPage: true,
+    });
+  expect(
+    await page.evaluate(() => document.body.scrollWidth <= innerWidth),
+  ).toBe(true);
+  await click("Files");
+  await page
+    .locator("summary")
+    .filter({ hasText: "Raw channels" })
+    .first()
+    .click();
+  await expect(page.getByText("Brake backup").first()).toBeVisible();
+  await page
+    .locator("summary")
+    .filter({ hasText: "Clock correction" })
+    .first()
+    .click();
+  await page.locator("input[type=number]").first().fill("3000");
+  await page.getByLabel("Reason", { exact: true }).first().fill("GPS fix");
+  page.once("dialog", (d) => d.accept());
+  await click("Save correction");
+  await expect.poll(() => env.ops.length).toBe(2);
+  expect(env.ops[1].data.offsetMs).toEqual(3000);
+  await click("Periods");
+  await page
+    .getByRole("combobox", { name: "Placement" })
+    .first()
+    .selectOption({ index: 1 });
+  await page.getByLabel("Decision reason").first().fill("Pit sheet");
+  env.conflict(true);
+  page.once("dialog", (d) => d.accept());
+  await click("Confirm logger data");
+  await expect.poll(() => env.ops.length).toBe(3);
+  expect(env.ops[2].data.digest).toBe("pit-snapshot");
+  expect(env.ops[2].data.stintId).toBe(run);
+  await expect(
+    page.getByRole("button", { name: /Unsaved changes.*1/ }),
+  ).toBeVisible();
+  expect(state.review.windows).toHaveLength(1);
+  expect(env.errors).toEqual([]);
 });

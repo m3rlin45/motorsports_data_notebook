@@ -12,6 +12,7 @@ declare function watchMark(get: () => string | null, clear: () => void): void;
 
 export type Row = { id: string; rowVersion: number; [key: string]: any };
 export type Snapshot = {
+  review: import("./recordings").Evidence | null;
   teamId: string;
   teamName: string;
   personId: string;

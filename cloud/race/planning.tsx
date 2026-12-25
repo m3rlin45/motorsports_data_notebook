@@ -22,6 +22,7 @@ import {
   Remove,
   Notes,
 } from "./ui";
+import { StintData } from "./stint-data";
 import { Checks, Setups } from "./sheets";
 
 type EditorProps = { desk: Desk; row?: Row; close: () => void };
@@ -540,53 +541,65 @@ function Run({
     (e) => e.op.id === run.id || e.op.data.stintId === run.id,
   );
   return (
-    <details className="run">
-      <summary>
-        <strong>S{run.ord}</strong>
-        <div>
-          <b>
-            {display(run.plannedStart)} – {display(run.plannedEnd)}
-          </b>
-          <small>
-            {when(run.plannedStart, zone).slice(0, 10)}{" "}
-            {run.pitOutAt &&
-              " · Actual " +
-                display(run.pitOutAt) +
-                " – " +
-                display(run.pitInAt)}
-          </small>
-        </div>
-        <div>
-          {name(state.cars, run.carId)}
-          <small>{name(state.people, run.driverId)}</small>
-        </div>
-        <div>
-          {version?.label || (version ? "V" + ref(version) : "No setup")}
-          <small>{run.trackCondition ?? session.trackCondition}</small>
-        </div>
-        <span className={run.state}>{run.state}</span>
-        {!!pending.length && <em>{pending.length} pending</em>}
-      </summary>
-      <section>
-        {write && <button onClick={() => edit(true)}>Edit stint</button>}{" "}
-        <Remove desk={desk} row={run} kind="stint" />
-        {editing && (
-          <PlanForm
-            desk={desk}
-            event={event}
-            session={session}
-            kind="stint"
-            row={run}
-            close={() => edit(false)}
-          />
-        )}
-        {car && <Setups desk={desk} key={car.id} car={car} stint={run} />}
-        <div className="grid">
-          <Notes desk={desk} kind="stint" row={run} zone={zone} />
-          <Checks desk={desk} row={run} zone={zone} stint />
-        </div>
-      </section>
-    </details>
+    <div className="stint-row">
+      <details className="run">
+        <summary>
+          <strong>S{run.ord}</strong>
+          <div>
+            <b>
+              Plan · {display(run.plannedStart)} – {display(run.plannedEnd)}
+            </b>
+            <small>
+              {when(run.plannedStart, zone).slice(0, 10)}{" "}
+              {run.pitOutAt &&
+                !(
+                  desk.edit &&
+                  state.review &&
+                  car &&
+                  run.state !== "cancelled"
+                ) &&
+                " · Actual " +
+                  display(run.pitOutAt) +
+                  " – " +
+                  display(run.pitInAt)}
+            </small>
+          </div>
+          <div>
+            {name(state.cars, run.carId)}
+            <small>{name(state.people, run.driverId)}</small>
+          </div>
+          <div>
+            {version?.label || (version ? "V" + ref(version) : "No setup")}
+            <small>{run.trackCondition ?? session.trackCondition}</small>
+          </div>
+          <span className={run.state}>{run.state}</span>
+          {!!pending.length && <em>{pending.length} pending</em>}
+        </summary>
+
+        <section>
+          {write && <button onClick={() => edit(true)}>Edit stint</button>}{" "}
+          <Remove desk={desk} row={run} kind="stint" />
+          {editing && (
+            <PlanForm
+              desk={desk}
+              event={event}
+              session={session}
+              kind="stint"
+              row={run}
+              close={() => edit(false)}
+            />
+          )}
+          {car && <Setups desk={desk} key={car.id} car={car} stint={run} />}
+          <div className="grid">
+            <Notes desk={desk} kind="stint" row={run} zone={zone} />
+            <Checks desk={desk} row={run} zone={zone} stint />
+          </div>
+        </section>
+      </details>
+      {desk.edit && state.review && car && run.state !== "cancelled" && (
+        <StintData desk={desk} d={state.review} run={run} zone={zone} />
+      )}
+    </div>
   );
 }
 function Session({ desk, event, row }: { desk: Desk; event: Row; row: Row }) {
