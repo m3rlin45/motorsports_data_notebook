@@ -117,7 +117,7 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
             string.Join(", ", page.Json.GetProperty("events").EnumerateArray().Select(each => each.GetProperty("kind").GetString()))
         );
         var latest = page.Json.GetProperty("events")[0];
-        Assert.Equal(["kind", "at", "detail"], latest.EnumerateObject().Select(member => member.Name));
+        Assert.Equal(["id", "kind", "at", "detail"], latest.EnumerateObject().Select(member => member.Name));
         Assert.Equal(TimeSpan.Zero, latest.GetProperty("at").GetDateTimeOffset().Offset);
 
         var askedAt = clock.GetUtcNow();

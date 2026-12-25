@@ -9,11 +9,15 @@ namespace InfernoCloud.SignIn;
 public static partial class SignInApi
 {
     private const string AccountViewRoute = "/view/account";
+    private const string AccountEventsViewRoute = "/view/events";
     private const string TeamViewRoute = "/view/team";
     private const string AuditViewRoute = "/view/audit";
 
     /// <summary>Read-only Account data for a redeemed browser view.</summary>
     public const string AccountViewPath = ApiRoutes.PagesPrefix + AccountViewRoute;
+
+    /// <summary>The account's login history, a page at a time, for a redeemed browser view.</summary>
+    public const string AccountEventsViewPath = ApiRoutes.PagesPrefix + AccountEventsViewRoute;
 
     /// <summary>Read-only Team data for a redeemed browser view.</summary>
     public const string TeamViewPath = ApiRoutes.PagesPrefix + TeamViewRoute;
@@ -37,12 +41,26 @@ public static partial class SignInApi
                             account.Page.Account,
                             account.Page.Address,
                             EventsOf(account.Page.Events),
+                            account.Page.MoreEvents,
                             ListOf(account.Page.Passkeys),
                             [.. account.Teams.Select(TeamOf)],
                             [.. account.DeletingTeams.Select(TeamBeingDeletedAnswer.Of)]
                         ),
                         SignInJson.Strict.AccountViewAnswer
                     ),
+                    cancel
+                )
+        );
+        api.MapPost(
+            AccountEventsViewRoute,
+            (HttpContext http, CancellationToken cancel) =>
+                ReadViewAsync(
+                    http,
+                    SignInJson.Strict.AccountEventsViewRequest,
+                    "view events",
+                    logger,
+                    (request, view, binding) => signIn.ReadAccountEventsViewAsync(view, binding, request.Before, EventsAtATime, cancel),
+                    AccountEventsAnswered,
                     cancel
                 )
         );
@@ -141,12 +159,15 @@ public static partial class SignInApi
 
 internal record ViewRequest(string View, string Binding);
 
+internal sealed record AccountEventsViewRequest(string View, string Binding, Guid? Before) : ViewRequest(View, Binding);
+
 internal sealed record AuditViewRequest(string View, string Binding, Guid? Before) : ViewRequest(View, Binding);
 
 internal sealed record AccountViewAnswer(
     Guid Account,
     string Address,
     AccountEventAnswer[] Events,
+    bool MoreEvents,
     PasskeyAnswer[] Passkeys,
     TeamAnswer[] Teams,
     TeamBeingDeletedAnswer[] DeletingTeams
@@ -167,6 +188,7 @@ internal sealed record EngineerViewAnswer(Guid Account, TeamAnswer Team, string 
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DevicesEnabled);
 
 [JsonSerializable(typeof(ViewRequest))]
+[JsonSerializable(typeof(AccountEventsViewRequest))]
 [JsonSerializable(typeof(AuditViewRequest))]
 [JsonSerializable(typeof(AccountViewAnswer))]
 [JsonSerializable(typeof(TeamViewAnswer))]

@@ -86,6 +86,7 @@ public sealed class SignInApiTests(TestCluster cluster)
                 SignInApi.AskAddressPath,
                 SignInApi.ConfirmAddressPath,
                 SignInApi.DeleteAccountPath,
+                SignInApi.ReadAccountEventsPath,
                 SignInApi.BeginPasskeyPath,
                 SignInApi.FinishPasskeyPath,
                 SignInApi.RemovePasskeyPath,
@@ -116,6 +117,7 @@ public sealed class SignInApiTests(TestCluster cluster)
                 SignInApi.AccountViewPath,
                 SignInApi.AuditViewPath,
                 SignInApi.DeviceViewPath,
+                SignInApi.AccountEventsViewPath,
                 SignInApi.TeamViewPath,
                 SignInApi.WebAppPath,
                 "/health",
@@ -146,6 +148,7 @@ public sealed class SignInApiTests(TestCluster cluster)
         SignInApi.OpenRecoveryPath,
         SignInApi.FinishRecoveryPath,
         SignInApi.ReadAccountPath,
+        SignInApi.ReadAccountEventsPath,
         SignInApi.AskAddressPath,
         SignInApi.ConfirmAddressPath,
         SignInApi.ReadMembersPath,
@@ -168,6 +171,7 @@ public sealed class SignInApiTests(TestCluster cluster)
         SignInApi.PurgeTeamNowPath,
         SignInApi.ReadAuditLogPath,
         SignInApi.AccountViewPath,
+        SignInApi.AccountEventsViewPath,
         SignInApi.AuditViewPath,
         SignInApi.TeamViewPath,
     ];
@@ -740,6 +744,7 @@ public sealed class SignInPagesTests
     [Theory]
     [InlineData("/", "index.html", "text/html")]
     [InlineData("/invitation", "invitation.html", "text/html")]
+    [InlineData("/login-history", "login-history.html", "text/html")]
     [InlineData("/team", "team.html", "text/html")]
     [InlineData("/invitation.js", "invitation.js", "text/javascript")]
     [InlineData("/style.css", "style.css", "text/css")]

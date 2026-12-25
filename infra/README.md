@@ -491,13 +491,14 @@ Retrying a failed or expired upload leaves the old URL in a closed reservation f
 cleanup. Reconcile orphaned promotions, and verify usage limits, cancellation and recovery
 before rollout.
 
-### Reading Account and Team from an existing sign-in
+### Reading Account, Login history and Team from an existing sign-in
 
 The sign-in origin keeps the read-only view secret from the code response in local storage.
-When opening Account or Team, the web app passes a browser proof in the fragment. The proof
-is base64url of `SHA-256("inferno-view-browser-v1\n" || the ASCII mark)`. The receiving page
-clears the fragment and keeps the proof in memory. The views take `view` and `binding` in
-JSON, without the cookie or original mark.
+When opening Account or Team, the web app passes a browser proof in the fragment, and those
+pages pass it to each other and to Login history. The proof is base64url of
+`SHA-256("inferno-view-browser-v1\n" || the ASCII mark)`. The receiving page clears the
+fragment and keeps the proof in memory. The views take `view` and `binding` in JSON, without
+the cookie or original mark.
 
 The view activates when the PKCE code is redeemed and is bound to that browser sign-in.
 Each read uses a read-only snapshot of the current session, membership and role. Revocation,
@@ -508,17 +509,25 @@ ordinary sign-in and web session use. The view API issues no pass and has no wri
 
 | Route | Result |
 |---|---|
-| `POST /api/view/account` | Account ID, address, security events, keys, live memberships and owned teams eligible for restore |
+| `POST /api/view/account` | Account ID, address, latest security events, keys, live memberships and owned teams eligible for restore |
+| `POST /api/view/events` | The account's security events, paginated by the nullable `before` cursor, the ID of one of its own |
 | `POST /api/view/team` | Account ID, active team, current role and role-filtered team data |
 | `POST /api/view/audit` | Audit entries for owners and admins, paginated by the nullable `before` cursor |
 
 **Your account** (`/account` on the sign-in host) is available to any signed-in role.
 A direct visit without an app session verifies a passkey, even for an account with no teams.
-**Login history** shows the latest 50 security events. Account changes verify a passkey
-for the same account. **Change email** opens a form whose **Cancel** button discards an
-unsent address. The submission verifies the passkey and gives the same response for every
-accepted request. For a new passkey, enter an optional name and select **Add key**, which checks
-an existing key in the popup below. Select **Add key** again in the form to register the new key.
+It shows the latest 5 security events. When there are more, **See more** opens **Login
+history** (`/login-history`), which lists them all, 50 at a time. That page opens the way
+Account does: with the browser view when Account had one, otherwise after its own passkey
+check, reading with the new pass at `POST /api/account/events`. No pass goes from one page to
+the other. Events are ordered by time and then ID, so entries of one time are neither skipped
+nor repeated, and a cursor that is not the account's own returns an empty page.
+
+Account changes verify a passkey for the same account. **Change email** opens a form whose
+**Cancel** button discards an unsent address. The submission verifies the passkey and gives
+the same response for every accepted request. For a new passkey, enter an optional name and
+select **Add key**, which checks an existing key in the popup below. Select **Add key** again
+in the form to register the new key.
 **Cancel** in the form then returns to the editable name and discards the verification.
 If registration returns no credential, **Try another device** opens the browser chooser
 with device hints under the same server ceremony.
@@ -537,8 +546,8 @@ Leaving a draft closes the popup, discards its prepared verification and ignores
 The popup is not modal and its shading takes no clicks, because password managers draw their own
 controls inside the page. Don't move it to the top layer (`showModal` or a popover).
 
-A successful `/signed-in` callback returns to home and reopens Account or Team if sign-in
-started there. Mailed invitations enter at `/invited` and continue at the sign-in host's
+A successful `/signed-in` callback returns to home and reopens Account, Login history or Team
+if sign-in started there. Mailed invitations enter at `/invited` and continue at the sign-in host's
 `/invitation`. The handoff requires the invitation, PKCE challenge and state, and holds
 the fragment values in memory. An incomplete handoff asks the person to reopen the email. Recovery starts
 at `/recover` and the mailed link opens `/recovery`. The address confirmation link opens

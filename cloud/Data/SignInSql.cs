@@ -345,7 +345,17 @@ internal static class SignInSql
     );
 
     internal static readonly Statement<EventsOf, EventRow> EventsOfAccount = Statement<EventsOf, EventRow>.Of(
-        "select kind, at, detail from account.user_security_event where user_id = @User order by at desc, id desc limit @Most"
+        """
+        select e.id, e.kind, e.at, e.detail
+        from account.user_security_event e
+        where e.user_id = @User
+            and (
+                @Before is null
+                or (e.at, e.id) < (select b.at, b.id from account.user_security_event b where b.id = @Before and b.user_id = @User)
+            )
+        order by e.at desc, e.id desc
+        limit @Most
+        """
     );
 
     internal static readonly Statement<AddressChangesOf, Counted> AddressChangesOfAccount = Statement<AddressChangesOf, Counted>.Of(
@@ -1325,9 +1335,9 @@ internal sealed record RecoveryAudit(Guid Team, Guid Id, Guid User, Guid Members
 
 internal sealed record AddressRow(string Email, bool IsTest);
 
-internal sealed record EventsOf(Guid User, int Most);
+internal sealed record EventsOf(Guid User, Guid? Before, int Most);
 
-internal sealed record EventRow(string Kind, DateTime At, string? Detail);
+internal sealed record EventRow(Guid Id, string Kind, DateTime At, string? Detail);
 
 internal sealed record AddressChangesOf(Guid User, DateTimeOffset Since);
 
