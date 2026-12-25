@@ -63,6 +63,7 @@ function closeTeam() {
   document.getElementById("device-code").value = "";
   document.getElementById("device-name").value = "";
   document.getElementById("devices").replaceChildren();
+  document.getElementById("clients").replaceChildren();
   show("team", false);
   show("no-team", false);
 }
@@ -1111,6 +1112,16 @@ async function loadDevices() {
   status.hidden = answered.body.devices.length > 0;
 }
 
+function showClients(clients) {
+  document.getElementById("clients").replaceChildren(...clients.map((client) => {
+    const item = clientItem(client, client.person === null ? "" : ", acts as " + client.person);
+    item.append(stepButton("Unlink", () => ask(item, "Unlink " + client.name + "? It stops working at once.", "Unlink program",
+      ["unlink the program", "Unlinking…"], (pass) => change(pass, "/api/client/end", { id: client.id }, "Program unlinked.")), true));
+    return item;
+  }));
+  show("clients-part", clients.length > 0);
+}
+
 function showDevices(page) {
   const enabled = page.devicesEnabled === true;
   show("devices-part", enabled);
@@ -1184,6 +1195,7 @@ function showTeam(name, page) {
   showInvite(page);
   showSupport(page);
   showDevices(page);
+  showClients(page.clients ?? []);
   showRestoreFiles();
   show("audit-part", hasMembers);
   if (hasMembers && audit !== null) {

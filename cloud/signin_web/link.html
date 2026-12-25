@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex">
+    <title>Link a program: Inferno Racing</title>
+    <link rel="icon" href="/favicon.ico">
+    <link rel="stylesheet" href="/style.css">
+    <script src="/common.js" defer></script>
+    <script src="/link.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>Inferno Racing</h1>
+      <section id="linking" class="asking" hidden>
+        <p>A program on some computer, calling itself <strong id="name"></strong>, will act as you in one team.</p>
+        <label for="team">Team</label>
+        <select id="team"></select>
+        <label class="check"><input id="read-only" type="radio" name="access" checked> Read-only</label>
+        <label class="check"><input id="full" type="radio" name="access"> Everything your role there allows</label>
+      </section>
+      <button id="approve" type="button" hidden>Sign in to link a program</button>
+      <section id="linked" class="asking" hidden>
+        <p>Paste this into the waiting program. It works once and for five minutes.</p>
+        <textarea id="paste" rows="3" readonly></textarea>
+        <button id="copy" type="button">Copy</button>
+      </section>
+      <p id="problem" class="problem" role="alert" hidden></p>
+      <button id="retry" type="button" hidden>Try again</button>
+    </main>
+  </body>
+</html>
