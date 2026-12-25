@@ -58,7 +58,7 @@ public static class TeamSql
     // Fetch one extra visible file to determine whether the next page exists.
     public static readonly Statement<RawPageAt, RawFileSummary> ListRawFiles = Statement<RawPageAt, RawFileSummary>.Of(
         """
-        select f.id, f.name, f.size, case when f.deleted_at is null then f.state else 'deleted' end as status, p.name as uploader, f.created_at, f.stored_at, f.deleted_at
+        select f.id, f.name, f.size, case when f.deleted_at is null then f.state else 'deleted' end as status, p.name as uploader, f.created_at, f.stored_at, f.deleted_at, f.import_state as import
         from team.raw_file f
         join team.person p on p.team_id = @team and p.id = f.person_id
         where f.team_id = @team

@@ -1011,6 +1011,18 @@ function fileRows(page) {
   }));
 }
 
+test("a stored file says how its import went", async () => {
+  const says = { parsing: "Importing", parsed: "Importing", loaded: "Imported", rejected: "Not a readable log", failed: "Import failed" };
+  const browser = new Browser();
+  browser.server.filesEnabled = true;
+  const files = Object.keys(says).map((state, i) => ({ ...file1, id: `01942000-0000-7000-8000-00000000001${i}`, import: state }));
+  browser.server.fileList = () => [200, { files, next: null }];
+  const { page } = await signedInForUploads(browser);
+  assert.deepEqual(fileRows(page).map((row) => row.status), Object.values(says));
+  const classes = page.found.get("file-list").children.map((row) => row.children[0].children[1].className);
+  assert.deepEqual(classes.map((name) => name.includes("stored")), [true, true, true, false, false]);
+});
+
 test("file history depends on read permission even for a viewer without upload permission", async () => {
   for (const enabled of [undefined, false, "true", true]) {
     const browser = new Browser();

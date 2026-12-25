@@ -27,6 +27,7 @@ jobs:
           sparse-checkout: |
             cloud
             uploader
+            workspace_template/data
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4

@@ -267,8 +267,10 @@ function fileListRow(file, session) {
   const name = document.createElement("strong");
   name.textContent = file.name;
   const status = document.createElement("span");
-  status.className = file.status === "stored" ? "file-status stored" : "file-status";
-  status.textContent = { stored: "Stored", uploading: "Uploading", deleted: "Deleted" }[file.status];
+  const problem = { rejected: "Not a readable log", failed: "Import failed" }[file.import];
+  const stored = problem ?? { parsing: "Importing", parsed: "Importing", loaded: "Imported" }[file.import] ?? "Stored";
+  status.className = file.status === "stored" && !problem ? "file-status stored" : "file-status";
+  status.textContent = { stored, uploading: "Uploading", deleted: "Deleted" }[file.status];
   title.append(name, status);
   const details = document.createElement("p");
   details.textContent = `${fileSize(file.size)} · Uploader: ${file.uploader}`;
