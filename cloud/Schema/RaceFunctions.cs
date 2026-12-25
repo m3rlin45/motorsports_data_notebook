@@ -67,6 +67,10 @@ internal static class RaceFunctions
                             ((due.kind = 'car' and car_id = item) or (due.kind = 'event' and event_id = item)
                              or setup_version_id in (select id from versions) or session_id in (select id from sessions)
                              or stint_id in (select id from runs))
+                    
+                        union select id, 'stintLogger' from team.stint_logger where team_id = tenant and
+                            (stint_id in (select id from runs) or (due.kind = 'car' and car_id = item))
+                        union select id, 'carProfile' from team.car_profile where team_id = tenant and due.kind = 'car' and car_id = item
                     )
                     insert into team.race_receipt(team_id,id,membership_id,subject,kind,digest,status,data_version)
                         select tenant,uuidv7(),'00000000-0000-0000-0000-000000000000',id,kind,'','purged',version from everyone;

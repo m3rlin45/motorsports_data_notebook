@@ -196,6 +196,21 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
             insert into operator.security_ledger (transaction_id, kind)
             values ('00000000-0000-7000-8000-0000000000fe', 'credential-deleted');
             """,
+        [23] = """
+            insert into team.logger (team_id, id, serial, entered_by) values ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000fd', 'x', null);
+            insert into team.channel_profile (team_id, id, name, entered_by) values ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000fd', 'x', null);
+            insert into team.channel_profile_version (team_id, id, profile_id, revision, entered_by) values ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', 1, null);
+            insert into team.channel_preference (team_id, id, version_id, standard, source_name, unit, entered_by) values ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', 'x', 'x', 'x', null);
+            insert into team.car_profile (team_id, id, car_id, profile_id, revision, entered_by) values ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', null, 1, null);
+            insert into team.recording_mapping (team_id, id, recording_id, version_id, revision, entered_by) values ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', null, 1, null);
+            insert into team.recording_channel_override (team_id, id, recording_id, standard, raw_name, revision, entered_by) values ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', 'x', 'x', 1, null);
+            insert into team.recording_clock_correction (team_id, id, recording_id, offset_ms, revision, explanation, entered_by) values ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', 1, 1, 'x', null);
+            insert into team.stint_logger (team_id, id, stint_id, car_id, logger_id, revision, entered_by) values ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', 1, null);
+            insert into team.pit_period (team_id, id, period_key, entered_by) values ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000fd', 'x', null);
+            insert into team.pit_fragment (team_id, id, period_id, recording_id, revision, start_ms, end_ms, entered_by) values ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', 1, 0, 1, null);
+            insert into team.pit_review (team_id, id, period_id, revision, decision, stint_id, car_id, logger_id, reviewed_set, explanation, entered_by) values ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', 1, 'held', null, null, null, 'x', 'x', null);
+            insert into team.pit_approval (team_id, id, review_id, fragment_id, clock_revision, entered_by) values ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', 1, null);
+            """,
         [22] = """
             insert into team.setup_template (team_id, id, template_key, version, name, description, client_at, client_clock_offset_ms, entered_by, row_version)
                 values ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000fd', 'x', 1, 'x', 'x', null, null, null, 1);
