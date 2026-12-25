@@ -75,7 +75,10 @@ const pass = "P".repeat(42) + "w";
 const challenge = "C".repeat(42) + "A";
 const alpha = "0193b6a0-0000-7000-8000-000000000001";
 
-async function signedIn(finished, more = {}) {
+async function opened({ finished = {}, more = {}, get = async () => credential, hash, visible = true, focused = true } = {}) {
+  const asked = [];
+  const timers = [];
+  const listeners = {};
   const found = elements(read("index.html"));
   const sent = [];
   const answers = {
@@ -89,9 +92,12 @@ async function signedIn(finished, more = {}) {
     URL,
     URLSearchParams,
     console,
-    setTimeout: () => 0,
+    setTimeout: (run) => timers.push(run),
     clearTimeout: () => {},
+    addEventListener: (type, listener) => (listeners[type] ??= []).push(listener),
     document: {
+      visibilityState: visible ? "visible" : "hidden",
+      hasFocus: () => focused,
       getElementById(id) {
         const element = found.get(id);
         if (element === undefined) {
@@ -101,16 +107,16 @@ async function signedIn(finished, more = {}) {
       },
       createElement: (tag) => node(tag),
     },
-    location: { hash: "#" + new URLSearchParams({ challenge, state: "s" }).toString(), pathname: "/", replace() {} },
+    location: { hash: hash ?? "#" + new URLSearchParams({ challenge, state: "s" }).toString(), pathname: "/", replace() {} },
     history: { replaceState() {} },
-    navigator: { credentials: { get: async () => credential } },
+    navigator: { credentials: { get: (options) => { asked.push(options); return get(asked.length); } } },
     PublicKeyCredential: { parseRequestOptionsFromJSON: (json) => ({ parsed: json }) },
     async fetch(path, init) {
       sent.push({ path, body: JSON.parse(init.body) });
       if (answers[path] === undefined) {
         throw new TypeError("no answer");
       }
-      return answers[path];
+      return typeof answers[path] === "function" ? answers[path]() : answers[path];
     },
   };
   context.window = context;
@@ -120,10 +126,19 @@ async function signedIn(finished, more = {}) {
   vm.runInContext(read("common.js"), context, { filename: "common.js" });
   vm.runInContext(read("sign-in.js"), context, { filename: "sign-in.js" });
   await settle();
-  found.get("sign-in").fire("click");
-  await settle();
-  return { found, check, paths: () => sent.map((request) => request.path), shown: (id) => !found.get(id).hidden, text: (id) => textOf(found.get(id)) };
+  return {
+    found, check, asked, document: context.document,
+    fire: (type, event) => listeners[type]?.forEach((listener) => listener(event)),
+    async click(id) { found.get(id).fire("click"); await settle(); },
+    async renewal() { timers.at(-1)(); await settle(); },
+    paths: () => sent.map((request) => request.path), shown: (id) => !found.get(id).hidden, text: (id) => textOf(found.get(id)),
+  };
 }
+
+const signedIn = (finished, more) => opened({ finished, more });
+const refusal = () => Promise.reject(Object.assign(new Error(), { name: "NotAllowedError" }));
+const never = () => new Promise(() => {});
+const count = (page, path) => page.paths().filter((each) => each === path).length;
 
 test("a team being deleted is listed under the teams to pick, with no button, and its owner is sent to the account page", async () => {
   const page = await signedIn({
@@ -176,4 +191,73 @@ test("one team and none being deleted is picked at once; none at all is no team"
   const none = await signedIn({ teams: [], deleting: [] });
   assert.equal(none.shown("no-team"), true);
   assert.equal(none.shown("teams"), false);
+});
+
+test("opened by the app, the page asks for the passkey once by itself, and a refused prompt offers Try again, which signs in", async () => {
+  const page = await opened({ finished: { teams: [], deleting: [] }, get: (time) => (time === 1 ? refusal() : credential) });
+  assert.equal(page.asked.length, 1);
+  assert.equal(page.check.state, "failed");
+  assert.equal(page.check.line, "The passkey prompt didn't open, was closed or timed out. Try again.");
+  await page.renewal();
+  assert.equal(count(page, "/api/sign-in/begin"), 2);
+  assert.equal(page.asked.length, 1, "The renewed ceremony waits for a press");
+
+  page.check.press("Try again");
+  await settle();
+  assert.equal(page.asked.length, 2);
+  assert.equal(page.shown("no-team"), true);
+});
+
+test("after Cancel, and after a renewal, only the button asks again", async () => {
+  const page = await opened({ finished: { teams: [], deleting: [] }, get: (time) => (time === 1 ? never() : credential) });
+  assert.equal(page.check.state, "waiting");
+  page.check.press("Cancel");
+  await settle();
+  await page.renewal();
+  assert.equal(page.asked.length, 1);
+  assert.equal(page.check.open, false);
+
+  await page.click("sign-in");
+  assert.equal(page.asked.length, 2);
+  assert.equal(page.shown("no-team"), true);
+});
+
+test("a passkey the service refuses, and a ceremony that could not begin, are not followed by a prompt", async () => {
+  const refused = await opened({ more: { "/api/sign-in/finish": answer(400) } });
+  assert.equal(count(refused, "/api/sign-in/begin"), 2);
+  assert.equal(refused.asked.length, 1);
+  assert.equal(refused.check.open, false);
+  assert.equal(refused.text("problem"), "We couldn't verify that passkey. Try again.");
+  assert.equal(refused.found.get("sign-in").disabled, false);
+
+  let begins = 0;
+  const busy = await opened({ more: { "/api/sign-in/begin": () => (++begins === 1 ? answer(503) : answer(200, { ceremony: "c-2", options })) } });
+  await busy.click("retry");
+  assert.equal(busy.shown("ready"), true);
+  assert.equal(busy.asked.length, 0);
+});
+
+test("no prompt without the app's request, in a hidden or unfocused tab, or on a page left before it was ready", async () => {
+  const direct = await opened({ hash: "" });
+  assert.equal(direct.shown("no-app"), true);
+  assert.deepEqual([direct.asked.length, count(direct, "/api/sign-in/begin")], [0, 0]);
+
+  for (const away of [{ visible: false }, { focused: false }]) {
+    const page = await opened({ finished: { teams: [], deleting: [] }, ...away });
+    page.document.visibilityState = "visible";
+    page.document.hasFocus = () => true;
+    await page.renewal();
+    assert.equal(page.asked.length, 0);
+    await page.click("sign-in");
+    assert.equal(page.asked.length, 1);
+    assert.equal(page.shown("no-team"), true);
+  }
+
+  const begun = Promise.withResolvers();
+  const left = await opened({ more: { "/api/sign-in/begin": () => begun.promise } });
+  left.fire("pagehide", { persisted: true });
+  begun.resolve(answer(200, { ceremony: "c-1", options }));
+  await settle();
+  assert.equal(left.shown("ready"), true);
+  assert.equal(left.asked.length, 0);
 });
