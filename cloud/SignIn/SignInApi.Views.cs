@@ -50,7 +50,7 @@ public static partial class SignInApi
                     ),
                     cancel
                 )
-        );
+        ).IsBrowserOnly(BrowserOnly.OwnAccount, Accepts.Session);
         api.MapPost(
             AccountEventsViewRoute,
             (HttpContext http, CancellationToken cancel) =>
@@ -63,7 +63,7 @@ public static partial class SignInApi
                     AccountEventsAnswered,
                     cancel
                 )
-        );
+        ).IsBrowserOnly(BrowserOnly.OwnAccount, Accepts.Session);
         api.MapPost(
             TeamViewRoute,
             (HttpContext http, CancellationToken cancel) =>
@@ -76,7 +76,7 @@ public static partial class SignInApi
                     view => TeamViewAnswered(view, devicesEnabled),
                     cancel
                 )
-        );
+        ).HasCommand(Accepts.Session);
         api.MapPost(
             AuditViewRoute,
             (HttpContext http, CancellationToken cancel) =>
@@ -89,7 +89,7 @@ public static partial class SignInApi
                     log => Results.Json(new AuditLogAnswer([.. log.Entries.Select(AuditEntryAnswer.Of)], log.More), SignInJson.Strict.AuditLogAnswer),
                     cancel
                 )
-        );
+        ).HasCommand(Accepts.Session);
     }
 
     private static async Task<IResult> ReadViewAsync<TRequest, TPage>(
