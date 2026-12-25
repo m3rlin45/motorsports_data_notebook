@@ -1,0 +1,350 @@
+import { project } from "./projection";
+import { useEffect, useSyncExternalStore } from "react";
+
+declare function post(
+  path: string,
+  data: unknown,
+  mark: string,
+  signal?: AbortSignal,
+): Promise<{ status: number; body: any }>;
+declare function keptMark(): string | null;
+declare function watchMark(get: () => string | null, clear: () => void): void;
+
+export type Row = { id: string; rowVersion: number; [key: string]: any };
+export type Snapshot = {
+  teamId: string;
+  teamName: string;
+  personId: string;
+  membershipId: string;
+  role: string;
+  scoped: boolean;
+  admin: boolean;
+  canEdit: boolean;
+  cars: Row[];
+  people: Row[];
+  members: Row[];
+  scopes: Row[];
+  events: Row[];
+  sessions: Row[];
+  stints: Row[];
+  templates: Row[];
+  fields: Row[];
+  versions: Row[];
+  values: Row[];
+  notes: Row[];
+  measurementTemplates: Row[];
+  measurementFields: Row[];
+  groups: Row[];
+  measurements: Row[];
+};
+export type Operation = {
+  kind: string;
+  data: Record<string, any>;
+  id: string;
+  operationId: string;
+  expectedVersion: number;
+  teamId: string;
+  membershipId: string;
+  personId: string;
+  clientAt: string;
+};
+export type Entry = { op: Operation; error?: string };
+export type Desk = {
+  state: Snapshot;
+  queue: Entry[];
+  save: typeof save;
+  refresh: typeof refresh;
+  admin: boolean;
+  edit: boolean;
+  write: boolean;
+  notify: typeof notify;
+};
+const mark = keptMark();
+const prefix = "inferno.race.";
+const cache = prefix + "snapshot";
+const owner = (s: Pick<Snapshot, "teamId" | "personId" | "membershipId">) =>
+  [s.teamId, s.membershipId, s.personId].join(".");
+function readLocal(key: string) {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? "null");
+  } catch {
+    return null;
+  }
+}
+const accessKey = prefix + "access";
+const generation = () => localStorage.getItem(accessKey);
+const opening = generation();
+const active = () => mark && mark === keptMark() && opening === generation();
+const keyFor = (op: Operation) => prefix + "op." + op.operationId;
+const pending = () =>
+  Object.keys(localStorage)
+    .filter((k) => k.startsWith(prefix + "op."))
+    .map((k) => readLocal(k) as Entry)
+    .filter(Boolean)
+    .sort((a, b) => a.op.clientAt.localeCompare(b.op.clientAt));
+const stored = readLocal(cache);
+let baseline: Snapshot | null =
+  active() && stored?.mark === mark ? stored.state : null;
+let view: {
+  state: Snapshot | null;
+  queue: Entry[];
+  status: string;
+  message: string;
+} = {
+  state: baseline,
+  queue: [],
+  status: "Connecting",
+  message: "",
+};
+const listeners = new Set<() => void>();
+function publish(update: Partial<typeof view>) {
+  view = { ...view, ...update };
+  listeners.forEach((fn) => fn());
+}
+export function notify(message: string) {
+  publish({ message });
+}
+function current() {
+  if (!view.state || !active()) throw Error("Sign in again to continue.");
+  return view.state;
+}
+export function draftKey(car: string) {
+  return prefix + "draft." + owner(current()) + "." + car;
+}
+export function draft(car: string) {
+  return readLocal(draftKey(car));
+}
+export function keepDraft(car: string, value: unknown) {
+  try {
+    if (value) localStorage.setItem(draftKey(car), JSON.stringify(value));
+    else localStorage.removeItem(draftKey(car));
+    return true;
+  } catch {
+    notify("Draft not saved. Check device storage.");
+    return false;
+  }
+}
+function reviewQueue() {
+  if (!active() || !baseline) return;
+  const queue = pending().filter((e) => owner(e.op) === owner(baseline!));
+  publish({ queue, state: project(baseline, queue) });
+}
+// Fence late replies and other open tabs even when the session cookie
+// expires without a new sign-in mark.
+window.addEventListener("storage", (e) => {
+  if (e.key === accessKey && opening !== generation()) clearRead(false);
+});
+function clearRead(revoke = true) {
+  baseline = null;
+  if (revoke) {
+    localStorage.removeItem(cache);
+    localStorage.setItem(accessKey, crypto.randomUUID());
+  }
+  publish({
+    state: null,
+    queue: [],
+    status:
+      "Sign in again to verify access. Pending work stays on this device.",
+  });
+}
+watchMark(
+  () => mark,
+  () => publish({ state: null, queue: [], message: "" }),
+);
+window.addEventListener("pagehide", () => publish({ state: null, queue: [] }));
+window.addEventListener("pageshow", (e) => {
+  if (e.persisted) location.reload();
+});
+
+export function save(
+  kind: string,
+  data: Record<string, any>,
+  row?: Partial<Row>,
+  replace?: Entry,
+) {
+  const { teamId, membershipId, personId } = current();
+  const op: Operation = {
+    kind,
+    data,
+    id: row?.id ?? crypto.randomUUID(),
+    expectedVersion: row?.rowVersion ?? 0,
+    teamId,
+    membershipId,
+    personId,
+    operationId: crypto.randomUUID(),
+    clientAt: new Date(
+      Math.max(
+        Date.now(),
+        ...view.queue.map((e) => Date.parse(e.op.clientAt) + 1),
+      ),
+    ).toISOString(),
+  };
+  try {
+    localStorage.setItem(keyFor(op), JSON.stringify({ op }));
+  } catch {
+    notify("Not saved. Free device storage and try again.");
+    return null;
+  }
+  if (replace) localStorage.removeItem(keyFor(replace.op));
+  reviewQueue();
+  notify("Saved on device · Pending sync");
+  void refresh();
+  return op.id;
+}
+export function discard(e: Entry) {
+  if (active() && e.error) {
+    localStorage.removeItem(keyFor(e.op));
+    reviewQueue();
+  }
+}
+async function request(route: string, data: unknown) {
+  if (!active()) throw Error();
+  const result = await post(
+    "/api/race/" + route,
+    data,
+    mark!,
+    AbortSignal.timeout(30000),
+  );
+  if (!active()) throw Error();
+
+  if (result.status === 401 || result.status === 403) {
+    clearRead();
+    throw Error();
+  }
+  if (result.status !== 200) throw Error();
+  return result.body;
+}
+async function read() {
+  const state: Snapshot = await request("read", {});
+  if (!active()) throw Error();
+  const previous = readLocal(cache)?.state;
+  if (
+    previous &&
+    (owner(previous) !== owner(state) ||
+      previous.role !== state.role ||
+      previous.scoped !== state.scoped)
+  ) {
+    publish({
+      state: null,
+      queue: [],
+      message: "Access changed. Check any pending entries.",
+    });
+  }
+  for (const key of Object.keys(localStorage)) {
+    if (
+      !key.startsWith(prefix + "draft." + owner(state) + ".") ||
+      key.includes(".unit.")
+    )
+      continue;
+    const d = readLocal(key);
+    if (key.includes(".note.")) {
+      if (
+        !d ||
+        !(state[d.collection as "cars"] ?? []).some(
+          (r) => r.id === d.subject && !r.deletedAt,
+        )
+      )
+        localStorage.removeItem(key);
+      continue;
+    }
+    if (
+      !d ||
+      !state.canEdit ||
+      (!state.cars.some((c) => c.id === d.carId) &&
+        !pending().some(
+          (e) =>
+            e.op.kind === "car" &&
+            e.op.id === d.carId &&
+            owner(e.op) === owner(state),
+        ))
+    )
+      localStorage.removeItem(key);
+  }
+  baseline = state;
+  reviewQueue();
+  publish({ status: "Online" });
+  try {
+    localStorage.setItem(cache, JSON.stringify({ state, mark }));
+  } catch {
+    localStorage.removeItem(cache);
+    notify("Not available after offline restart. Check device storage.");
+  }
+}
+async function sync() {
+  if (!mark) {
+    publish({ status: "Sign in to open race day." });
+    return;
+  }
+  try {
+    await read();
+    for (const entry of pending()) {
+      const { op, error } = entry;
+      if (
+        error ||
+        owner(op) !== owner(current()) ||
+        !localStorage.getItem(keyFor(op))
+      )
+        continue;
+      const result = await request("write", op);
+      if (result.status === "stored") {
+        localStorage.removeItem(keyFor(op));
+        notify("Saved");
+      } else if (["denied", "invalid", "conflict"].includes(result.status)) {
+        if (result.status === "denied") op.data = {};
+        localStorage.setItem(
+          keyFor(op),
+          JSON.stringify({ op, error: result.status }),
+        );
+        notify("Needs your input");
+      } else throw Error();
+      await read();
+    }
+  } catch {
+    if (active() && view.state && !view.status.includes("expired"))
+      publish({
+        status: navigator.onLine ? "Sync unavailable · Retry" : "Offline",
+      });
+    else if (active() && view.status === "Connecting")
+      publish({ status: "Open online first to prepare offline access." });
+  }
+}
+let running = false;
+let requested = false;
+export async function refresh() {
+  requested = true;
+  if (running) return;
+  running = true;
+  try {
+    do {
+      requested = false;
+      if (navigator.locks) await navigator.locks.request("inferno.race", sync);
+      else await sync();
+    } while (requested);
+  } finally {
+    running = false;
+  }
+}
+export function useRace() {
+  const snapshot = useSyncExternalStore(
+    (fn) => {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    () => view,
+  );
+  useEffect(() => {
+    reviewQueue();
+    refresh();
+    const timer = setInterval(() => {
+      if (!document.hidden) refresh();
+    }, 30000);
+    window.addEventListener("online", refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("online", refresh);
+      window.removeEventListener("focus", refresh);
+    };
+  }, []);
+  return snapshot;
+}
