@@ -24,6 +24,59 @@ public sealed record Function(
         $"create or replace function {Schema}.{Name}({Arguments}) returns {Result} language plpgsql {Volatility} "
         + $"security {(Definer ? "definer" : "invoker")} set search_path = pg_catalog, pg_temp as $function${Body}$function$";
 
+    // The server hands over the hash of the user's token, never the token, and never names a team.
+    // Refused, the transaction has seen nothing and goes on seeing nothing. The name and the
+    // arguments of enter never change: the release before calls it while a deploy rolls out.
+    private static Function Entry(string name, string kind, string mark) =>
+        new(
+            Roles.GuardSchema,
+            name,
+            "hash bytea, OUT person_id uuid, OUT role text, OUT scoped boolean, OUT fresh boolean",
+            "record",
+            "volatile",
+            Definer: true,
+            $"""
+
+            declare
+                found record;
+            begin
+                -- At REPEATABLE READ a sign-in ended after the transaction began would go on
+                -- being seen as live until it ends.
+                if current_setting('transaction_isolation') <> 'read committed' then
+                    raise exception 'guard: the transaction is not READ COMMITTED' using errcode = '28000';
+                end if;
+                if guard.team_id() is not null then
+                    raise exception 'guard: already entered' using errcode = '28000';
+                end if;
+                select r.*, s.read_only into found
+                  from guard.resolve(hash) r
+                  join account.sign_in s on s.id = r.sign_in_id
+                 where s.kind = '{kind}';
+                if found.team_id is null then
+                    raise exception 'guard: refused' using errcode = '28000';
+                end if;
+                -- A team admitted while it is not active (a support membership in a team being
+                -- deleted) is read and never written: read-only before anything is done, the
+                -- sign-in's last use included.
+                if not exists (select from operator.team o where o.id = found.team_id and o.status = 'active') then
+                    perform set_config('transaction_read_only', 'on', true);
+                end if;
+                perform set_config('guard.entered', guard.stamp() || '{mark}' || encode(hash, 'hex'), true);
+                perform guard.touch(found.sign_in_id);
+                -- After its last use, which a transaction that only reads would not record.
+                if found.read_only then
+                    perform set_config('transaction_read_only', 'on', true);
+                end if;
+                person_id := found.person_id;
+                role := found.role;
+                scoped := found.scoped;
+                fresh := found.fresh;
+            end
+
+            """,
+            Roles.Team
+        );
+
     public static readonly Function[] All =
     [
         // What the guard keeps for a transaction is stamped with the transaction's start, so that
@@ -53,7 +106,8 @@ public sealed record Function(
         // membership is live while it has not ended and its person is not removed, as the
         // sign-in service reads a live membership when it makes a sign-in, so that the two agree;
         // so the web server, which writes a person's removal, can shut a member of its own team
-        // out but never admit one. It reads the last use and never moves it.
+        // out but never admit one. It reads the last use and never moves it. It answers for every
+        // kind of sign-in: who asks it holds the kind.
         new(
             Roles.GuardSchema,
             "resolve",
@@ -123,7 +177,9 @@ public sealed record Function(
         // name and its arguments never change: the policies depend on it. Only at READ COMMITTED:
         // the server can write what enter keeps itself, and at REPEATABLE READ or SERIALIZABLE the
         // sign-in would be resolved on the transaction's first snapshot, so one ended after the
-        // transaction began would go on admitting it until it ends.
+        // transaction began would go on admitting it until it ends. For the same reason the kind
+        // kept (nothing for a browser, 'client|' for a linked client) is held to the row's, and a
+        // read-only client's row answers only in a transaction that only reads.
         new(
             Roles.GuardSchema,
             "team_id",
@@ -135,66 +191,30 @@ public sealed record Function(
 
             declare
                 kept text := current_setting('guard.entered', true);
+                said text[] := regexp_match(substr(kept, 22), '^(client\|)?([0-9a-f]{64})$');
                 found uuid;
             begin
                 if current_setting('transaction_isolation') <> 'read committed' then
                     return null;
                 end if;
-                if kept is null or length(kept) <> 85 or left(kept, 21) <> guard.stamp()
-                   or substr(kept, 22) !~ '^[0-9a-f]{64}$' then
+                if said is null or left(kept, 21) <> guard.stamp() then
                     return null;
                 end if;
-                select r.team_id into found from guard.resolve(decode(substr(kept, 22), 'hex')) r;
+                select r.team_id into found
+                  from guard.resolve(decode(said[2], 'hex')) r
+                  join account.sign_in s on s.id = r.sign_in_id
+                 where s.kind = case when said[1] is null then 'browser' else 'client' end
+                   and (not s.read_only or current_setting('transaction_read_only') = 'on');
                 return found;
             end
 
             """,
             Roles.Team
         ),
-        // How a request begins: the server hands over the hash of the user's token, never the
-        // token, and never names a team. Refused, the transaction has seen nothing and goes on
-        // seeing nothing.
-        new(
-            Roles.GuardSchema,
-            "enter",
-            "hash bytea, OUT person_id uuid, OUT role text, OUT scoped boolean, OUT fresh boolean",
-            "record",
-            "volatile",
-            Definer: true,
-            """
-
-            declare
-                found record;
-            begin
-                -- At REPEATABLE READ a sign-in ended after the transaction began would go on
-                -- being seen as live until it ends.
-                if current_setting('transaction_isolation') <> 'read committed' then
-                    raise exception 'guard: the transaction is not READ COMMITTED' using errcode = '28000';
-                end if;
-                if guard.team_id() is not null then
-                    raise exception 'guard: already entered' using errcode = '28000';
-                end if;
-                select * into found from guard.resolve(hash);
-                if found.team_id is null then
-                    raise exception 'guard: refused' using errcode = '28000';
-                end if;
-                -- A team admitted while it is not active (a support membership in a team being
-                -- deleted) is read and never written: read-only before anything is done, the
-                -- sign-in's last use included.
-                if not exists (select from operator.team o where o.id = found.team_id and o.status = 'active') then
-                    perform set_config('transaction_read_only', 'on', true);
-                end if;
-                perform set_config('guard.entered', guard.stamp() || encode(hash, 'hex'), true);
-                perform guard.touch(found.sign_in_id);
-                person_id := found.person_id;
-                role := found.role;
-                scoped := found.scoped;
-                fresh := found.fresh;
-            end
-
-            """,
-            Roles.Team
-        ),
+        // How a request begins: a browser's, and a linked client's (#971). Each admits its own kind
+        // of sign-in alone.
+        Entry("enter", "browser", ""),
+        Entry("enter_client", "client", "client|"),
         // The name of the team the transaction entered, which the web server cannot read itself:
         // it is given nothing in operator. The registry's name for the team guard.team_id answers,
         // so nothing a transaction was not admitted to, and nothing once its sign-in has ended.

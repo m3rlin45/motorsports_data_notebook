@@ -511,7 +511,14 @@ internal static class World
         );
     }
 
-    public static async Task<byte[]> SignInAsync(TestCluster cluster, Guid team, Guid user, CancellationToken cancel)
+    public static async Task<byte[]> SignInAsync(
+        TestCluster cluster,
+        Guid team,
+        Guid user,
+        CancellationToken cancel,
+        string kind = "browser",
+        bool readOnly = false
+    )
     {
         var (id, hash) = (Guid.CreateVersion7(), MadeUp());
         await AsSignInAsync(
@@ -520,10 +527,12 @@ internal static class World
             {
                 await connection.RunAsync(
                     """
-                    insert into account.sign_in (id, user_id, team_id, kind, credential_hash, expires_at)
-                    values (@id, @user, @team, 'browser', @hash, now() + interval '90 days')
+                    insert into account.sign_in (id, user_id, team_id, kind, device_name, read_only, credential_hash, expires_at)
+                    values (@id, @user, @team, @kind, case @kind when 'client' then 'A laptop' end, @only, @hash, now() + interval '90 days')
                     """,
                     cancel,
+                    ("kind", kind),
+                    ("only", readOnly),
                     ("id", id),
                     ("user", user),
                     ("team", team),
@@ -561,13 +570,14 @@ internal static class World
         TestCluster cluster,
         byte[]? hash,
         Func<NpgsqlConnection, Task<T>> work,
-        CancellationToken cancel
+        CancellationToken cancel,
+        string entry = "enter"
     )
     {
         await using var database = cluster.As(TestCluster.Logins.Server, errorDetail: true);
         await using var connection = await database.OpenConnectionAsync(cancel);
         await using var transaction = await connection.BeginTransactionAsync(cancel);
-        await EnterAsync(connection, hash, cancel);
+        await EnterAsync(connection, hash, cancel, entry);
         return await work(connection);
     }
 
@@ -603,12 +613,12 @@ internal static class World
         );
 
     /// <summary>The first statements of a request, inside a transaction already begun.</summary>
-    public static async Task EnterAsync(NpgsqlConnection connection, byte[]? hash, CancellationToken cancel)
+    public static async Task EnterAsync(NpgsqlConnection connection, byte[]? hash, CancellationToken cancel, string entry = "enter")
     {
         await connection.RunAsync($"set local role {Roles.Team}", cancel);
         if (hash is not null)
         {
-            await connection.RunAsync("select * from guard.enter(@hash)", cancel, ("hash", hash));
+            await connection.RunAsync($"select * from guard.{entry}(@hash)", cancel, ("hash", hash));
         }
     }
 
