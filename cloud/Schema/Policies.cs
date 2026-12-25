@@ -63,7 +63,7 @@ public static class Policies
         (Roles.GuardSchema, Roles.Migrator),
     ];
 
-    public static readonly string[] Unwritten = ["team", "membership", "audit_outbox", "invitation", "raw_file", "device", "device_upload", "raw_purge", "recording", "recording_source"];
+    public static readonly string[] Unwritten = ["team", "membership", "audit_outbox", "invitation", "raw_file", "device", "device_upload", "raw_purge", "recording", "recording_source", "car", "setup_template", "setup_field", "measurement_template", "measurement_field", "setup_version", "setup_value", "note", "measurement_group", "measurement"];
 
     public static readonly string[] Withheld = ["invitation", "raw_file", "device", "device_upload"];
 
@@ -175,7 +175,28 @@ public static class Policies
         // The anchor's lock column gives the web server the right to lock its own team for quota
         // reservation. Only upload state and the resumable session may change on a raw file.
         new(Roles.TeamSchema, "team", Roles.Team, "update", "raw_upload_lock"),
+        new(Roles.TeamSchema, "team", Roles.Team, "update", "data_version"),
         new(Roles.TeamSchema, "raw_file", Roles.Team, "select"),
+        // A web edit may mark a car. Only the purge job clears its assignments
+        // and removes the car, in that order, under the team lock.
+        new(Roles.TeamSchema, "car", Roles.Team, "insert"),
+        .. new[] { "name", "manufacturer", "model", "model_year", "chassis_number", "retired_at", "deleted_at", "row_version", "received_at" }.Select(column => new TableGrant(Roles.TeamSchema, "car", Roles.Team, "update", column)),
+        new(Roles.TeamSchema, "setup_template", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "setup_field", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "measurement_template", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "measurement_field", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "setup_version", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "setup_value", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "note", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "measurement_group", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "measurement", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "note", Roles.Team, "update", "body"),
+        new(Roles.TeamSchema, "note", Roles.Team, "update", "deleted_at"),
+        new(Roles.TeamSchema, "note", Roles.Team, "update", "row_version"),
+        new(Roles.TeamSchema, "note", Roles.Team, "update", "client_at"),
+        new(Roles.TeamSchema, "note", Roles.Team, "update", "client_clock_offset_ms"),
+        new(Roles.TeamSchema, "note", Roles.Team, "update", "entered_by"),
+        new(Roles.TeamSchema, "note", Roles.Team, "update", "received_at"),
         new(Roles.TeamSchema, "raw_file", Roles.Team, "insert"),
         new(Roles.TeamSchema, "raw_file", Roles.Team, "delete"),
         new(Roles.TeamSchema, "raw_file", Roles.Team, "update", "state"),

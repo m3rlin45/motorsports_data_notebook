@@ -132,7 +132,43 @@ order documented in `cloud/Data/SignInDatabase.cs`.
   `statements.txt`. Read and commit the diff alongside the migration or statement change.
   Policies, grants, functions and triggers are outside the snapshot and need review.
 
-### Raw upload catalog
+### Cars and race planning (#438)
+
+The web server mounts `POST /api/race/read` and `POST /api/race/write` with the
+session, origin, page mark and no-store checks. Read takes `{}` and returns
+the current team and person, membership ID, role and the authorized snapshot.
+The sign-in host manages membership, role and the scoped flag. Only owners
+and admins get the membership list and may replace a scoped member's rules.
+Empty rules grant nothing. A stint must match one live row on all its populated
+columns. The server projects the session and event through matching stints,
+including just the referenced cars and drivers. It checks the old assignment
+and the proposed assignment on a move. An expired rule ceases to grant access
+even when no race edit has happened.
+
+An unscoped engineer, admin or owner can register cars and plan an event.
+Car names and identifying details can repeat. Retirement and reactivation
+require an admin or owner. Retirement preserves the car ID on historic and
+planned stints. A marked event hides its sessions and stints. A marked session
+hides its stints. An admin or owner may restore the marked parent for 14 days,
+preserving each child's own mark. Remove an active driver's membership on the
+sign-in host first. Individual removal marks the team person, distinct from
+leaving, which keeps the team record. Purge and recovery are separate job
+steps. Plan fixtures in `cloud/Tests/RaceTests.cs` exercise the hierarchy
+`team → event → session → stint` with optional car and driver references.
+
+Writes carry the original team, person and membership IDs, a random operation
+UUID, kind, subject UUID, expected row version (zero for create) and data.
+Race writes allow up to 512 KiB for a complete operation. The guard selects
+the team and the server checks all three original IDs before accepting an edit.
+The anchor lock serializes reads, receipt lookup, version comparison and writes
+inside a single request transaction. A successful write advances
+`team.team.data_version` and records client time, optional clock offset, server
+time, author and subject in `team.race_receipt`. The receipt keeps this metadata
+off the editable car form. Replays need the same membership, payload and access.
+A stale version records a conflict receipt without advancing the data version.
+Resolving it requires a new operation ID and the version the member reviewed.
+
+## Raw upload catalog
 
 `team.raw_file` records an original by its team's SHA-256 and retains the name, original
 modification time, size, uploader and reservation and storage times. Two people can reserve the

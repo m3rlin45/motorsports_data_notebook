@@ -167,14 +167,42 @@ internal static class World
             """
             insert into team.raw_file (team_id, id, sha256, size, name, person_id, created_at, expires_at, state)
             values (@team, uuidv7(), repeat('a', 64), 512, 'session.xrk', @person, now(), now() + interval '24 hours', 'uploading');
+            insert into team.car (team_id, id, name, manufacturer, model, model_year, chassis_number, retired_at, deleted_at, row_version) values (@team, '00000000-0000-7000-8000-0000000000fd', 'Car', null, null, null, null, null, null, 1);
+            insert into team.event (team_id, id, name, kind, time_zone, starts_on, ends_on, deleted_at, row_version) values (@team, '00000000-0000-7000-8000-0000000000fd', 'Meeting', 'practice', 'Asia/Tokyo', '2026-01-01', '2026-01-02', null, 1);
+            insert into team.session (team_id, id, event_id, name, kind, ord, venue_day, track_condition, planned_start, planned_end, actual_start, actual_end, deleted_at, row_version) values (@team, '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', 'Session', 'practice', 1, null, null, null, null, null, null, null, 1);
+            insert into team.stint (team_id, id, session_id, ord, state, car_id, driver_id, planned_start, planned_end, pit_out_at, pit_in_at, track_condition, deleted_at, row_version) values (@team, '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', 1, 'planned', '00000000-0000-7000-8000-0000000000fd', null, null, null, null, null, null, null, 1);
+
+            insert into team.race_scope (team_id,member_id,car_id)
+                values (@team,@member,'00000000-0000-7000-8000-0000000000fd');
+            insert into team.race_receipt (team_id,id,membership_id,subject,kind,digest,data_version)
+                values (@team,'00000000-0000-7000-8000-0000000000fd',@member,'00000000-0000-7000-8000-0000000000fd','car','test',1);
             insert into team.raw_purge (team_id, sha256) values (@team, repeat('d', 64));
             insert into team.recording (team_id, fingerprint, clock_source, duration_ms, samples) values (@team, repeat('e', 64), 'gps', 1000, 10);
             insert into team.recording_source (team_id, raw_file_id, ord, recording_id)
-                select r.team_id, f.id, 0, r.id from team.recording r join team.raw_file f using (team_id) where r.team_id = @team
+                select r.team_id, f.id, 0, r.id from team.recording r join team.raw_file f using (team_id) where r.team_id = @team;
+            insert into team.setup_template (team_id, id, template_key, version, name, description, client_at, client_clock_offset_ms, entered_by, row_version)
+                values (@team, '00000000-0000-7000-8000-0000000000fd', 'x', 1, 'x', 'x', null, null, null, 1);
+            insert into team.setup_field (team_id, id, template_id, key, label_en, section, display_order, field_position, type, scope, canonical_unit, default_unit, custom_unit_label, minimum, maximum, step, codes, labels_en, client_at, client_clock_offset_ms, entered_by, row_version)
+                values (@team, '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', 'x', 'x', 'x', 1, 'x', 'x', 'x', 'x', 'x', 'x', 1, 1, 1, '{}', '{}', null, null, null, 1);
+            insert into team.measurement_template (team_id, id, template_key, version, name, description, client_at, client_clock_offset_ms, entered_by, row_version)
+                values (@team, '00000000-0000-7000-8000-0000000000fd', 'x', 1, 'x', 'x', null, null, null, 1);
+            insert into team.measurement_field (team_id, id, template_id, key, label_en, section, display_order, field_position, type, scope, canonical_unit, default_unit, custom_unit_label, minimum, maximum, step, codes, labels_en, client_at, client_clock_offset_ms, entered_by, row_version)
+                values (@team, '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', 'x', 'x', 'x', 1, 'x', 'x', 'x', 'x', 'x', 'x', 1, 1, 1, '{}', '{}', null, null, null, 1);
+            insert into team.setup_version (team_id, id, car_id, template_id, recorded_at, author_id, label, forked_from_id, client_at, client_clock_offset_ms, entered_by, row_version)
+                values (@team, '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', '2026-01-01 00:00+00', null, 'x', null, null, null, null, 1);
+            insert into team.setup_value (team_id, id, template_id, setup_version_id, field_id, field_position, number_value, text_value, client_at, client_clock_offset_ms, entered_by, row_version)
+                values (@team, '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', 'x', 1, null, null, null, null, 1);
+            update team.stint set setup_version_id = '00000000-0000-7000-8000-0000000000fd' where team_id = @team and id = '00000000-0000-7000-8000-0000000000fd';
+            insert into team.note (team_id, id, event_id, session_id, stint_id, car_id, setup_version_id, body, author_id, recorded_at, deleted_at, client_at, client_clock_offset_ms, entered_by, row_version)
+                values (@team, '00000000-0000-7000-8000-0000000000fd', null, null, '00000000-0000-7000-8000-0000000000fd', null, null, 'x', null, '2026-01-01 00:00+00', null, null, null, null, 1);
+            insert into team.measurement_group (team_id, id, template_id, stint_id, session_id, measured_at, phase, author_id, client_at, client_clock_offset_ms, entered_by, row_version)
+                values (@team, '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', null, '2026-01-01 00:00+00', 'x', null, null, null, null, 1);
+            insert into team.measurement (team_id, id, group_id, template_id, field_id, field_position, value, unit, supersedes_id, client_at, client_clock_offset_ms, entered_by, row_version)
+                values (@team, '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', 'x', 1, 'x', null, null, null, null, 1);
             """,
             cancel,
             ("team", team.Team),
-            ("person", team.Person)
+            ("member", team.Membership), ("person", team.Person)
         );
         await hand.RunAsync(
             """

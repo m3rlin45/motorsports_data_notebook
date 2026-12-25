@@ -245,6 +245,33 @@ internal sealed record TwoTeams(
                     (@team, @ownerMembership, @ownerPerson, @owner, 'owner'),
                     (@team, @firstMembership, @firstPerson, @first, 'driver'),
                     (@team, @secondMembership, @secondPerson, @second, 'viewer');
+                insert into team.car (team_id, id, name, manufacturer, model, model_year, chassis_number, retired_at, deleted_at, row_version) values (@team, @upload, 'Car', null, null, null, null, null, null, 1);
+                insert into team.event (team_id, id, name, kind, time_zone, starts_on, ends_on, deleted_at, row_version) values (@team, @upload, 'Meeting', 'practice', 'Asia/Tokyo', '2026-01-01', '2026-01-02', null, 1);
+                insert into team.session (team_id, id, event_id, name, kind, ord, venue_day, track_condition, planned_start, planned_end, actual_start, actual_end, deleted_at, row_version) values (@team, @upload, @upload, 'Session', 'practice', 1, null, null, null, null, null, null, null, 1);
+                insert into team.stint (team_id, id, session_id, ord, state, car_id, driver_id, planned_start, planned_end, pit_out_at, pit_in_at, track_condition, deleted_at, row_version) values (@team, @upload, @upload, 1, 'planned', @upload, @ownerPerson, null, null, null, null, null, null, 1);
+                insert into team.setup_template (team_id, id, template_key, version, name, description, client_at, client_clock_offset_ms, entered_by, row_version)
+                    values (@team, @upload, 'x', 1, 'x', 'x', null, null, null, 1);
+                insert into team.setup_field (team_id, id, template_id, key, label_en, section, display_order, field_position, type, scope, canonical_unit, default_unit, custom_unit_label, minimum, maximum, step, codes, labels_en, client_at, client_clock_offset_ms, entered_by, row_version)
+                    values (@team, @upload, @upload, 'x', 'x', 'x', 1, 'x', 'x', 'x', 'x', 'x', 'x', 1, 1, 1, '{}', '{}', null, null, null, 1);
+                insert into team.measurement_template (team_id, id, template_key, version, name, description, client_at, client_clock_offset_ms, entered_by, row_version)
+                    values (@team, @upload, 'x', 1, 'x', 'x', null, null, null, 1);
+                insert into team.measurement_field (team_id, id, template_id, key, label_en, section, display_order, field_position, type, scope, canonical_unit, default_unit, custom_unit_label, minimum, maximum, step, codes, labels_en, client_at, client_clock_offset_ms, entered_by, row_version)
+                    values (@team, @upload, @upload, 'x', 'x', 'x', 1, 'x', 'x', 'x', 'x', 'x', 'x', 1, 1, 1, '{}', '{}', null, null, null, 1);
+                insert into team.setup_version (team_id, id, car_id, template_id, recorded_at, author_id, label, forked_from_id, client_at, client_clock_offset_ms, entered_by, row_version)
+                    values (@team, @upload, @upload, @upload, @when, null, 'x', null, null, null, null, 1);
+                insert into team.setup_value (team_id, id, template_id, setup_version_id, field_id, field_position, number_value, text_value, client_at, client_clock_offset_ms, entered_by, row_version)
+                    values (@team, @upload, @upload, @upload, @upload, 'x', 1, null, null, null, null, 1);
+                update team.stint set setup_version_id = @upload where team_id = @team and id = @upload;
+                insert into team.note (team_id, id, event_id, session_id, stint_id, car_id, setup_version_id, body, author_id, recorded_at, deleted_at, client_at, client_clock_offset_ms, entered_by, row_version)
+                    values (@team, @upload, null, null, @upload, null, null, 'x', null, @when, null, null, null, null, 1);
+                insert into team.measurement_group (team_id, id, template_id, stint_id, session_id, measured_at, phase, author_id, client_at, client_clock_offset_ms, entered_by, row_version)
+                    values (@team, @upload, @upload, @upload, null, @when, 'x', null, null, null, null, 1);
+                insert into team.measurement (team_id, id, group_id, template_id, field_id, field_position, value, unit, supersedes_id, client_at, client_clock_offset_ms, entered_by, row_version)
+                    values (@team, @upload, @upload, @upload, @upload, 'x', 1, 'x', null, null, null, null, 1);
+
+                insert into team.race_scope (team_id,id,member_id,car_id) values (@team,@upload,@firstMembership,@upload);
+                insert into team.race_receipt (team_id,id,membership_id,author,subject,kind,digest,data_version)
+                    values (@team,@upload,@ownerMembership,@ownerPerson,@upload,'car',@name,1);
                 insert into team.device (team_id, id, membership_id, name, token_hash, created_at, last_seen_at)
                 values (@team, @device, @ownerMembership, 'Uploader of ' || @name, @deviceHash, @when, @when);
                 insert into team.device_upload (team_id, id, device_id, sha256, size, name, modified_ms, created_at, expires_at, state)
@@ -585,6 +612,7 @@ internal static class ServerAlone
     /// <summary>Who sends the statements of a file, by the file; null for a file the proof does not know.</summary>
     public static Sender? SenderOf(FoundStatement statement) =>
         statement.CrossesTeams ? Sender.SignIn
+        : statement.File == Path.Combine("Data", "RaceSql.cs") ? Sender.Server
         : statement.File == Path.Combine("Data", "TeamSql.cs") ? Sender.Server
         : statement.File == Path.Combine("Data", "SignInSql.cs") ? Sender.SignIn
         : statement.File == Path.Combine("Data", "SystemSql.cs") ? Sender.System
