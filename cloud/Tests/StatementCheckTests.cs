@@ -205,6 +205,7 @@ public sealed class StatementCheckTests(TestCluster cluster)
                 """,
                 "way in | SystemDatabase | select guard.device_cancel_done(@TeamId, @Id, @SessionUrl)",
                 "way in | SystemDatabase | select guard.operator_forget() as deleted",
+                "way in | SystemDatabase | select guard.race_purge_due()",
                 "way in | SystemDatabase | select guard.raw_object_cursor()",
                 "way in | SystemDatabase | select guard.raw_purge_due()",
                 "way in | SystemDatabase | select guard.raw_removable(@TeamId, @Sha256, @Old)",

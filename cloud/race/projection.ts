@@ -49,7 +49,9 @@ export function project(snapshot: Snapshot, queue: Entry[]) {
         },
       ];
     }
-    if (kind === "delete" || kind === "restore")
+    if (kind === "purge")
+      patch(list, id, { deletedAt: "1970-01-01T00:00:00Z" });
+    else if (kind === "delete" || kind === "restore")
       patch(list, id, { deletedAt: kind === "delete" ? clientAt : null });
     else if (kind === "retire" || kind === "reactivate")
       patch(list, id, { retiredAt: kind === "retire" ? clientAt : null });

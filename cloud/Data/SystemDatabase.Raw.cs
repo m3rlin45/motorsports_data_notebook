@@ -6,6 +6,9 @@ public sealed record RawStoredFile(Guid TeamId, Guid Id, string Sha256);
 
 public sealed partial class SystemDatabase
 {
+    public Task<int> PurgeRaceDataAsync(CancellationToken cancel) =>
+        database.InTransactionAsync(Role, tx => tx.WayInAsync<int>("select guard.race_purge_due()", null), cancel);
+
     public Task<int> PurgeExpiredFilesAsync(CancellationToken cancel) =>
         database.InTransactionAsync(Role, tx => tx.WayInAsync<int>("select guard.raw_purge_due()", null), cancel);
 

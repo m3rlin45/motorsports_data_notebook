@@ -68,6 +68,9 @@ public static class RaceSql
     public static readonly Statement<RaceId, None> ClearScopes = Statement<RaceId, None>.Of(
         "delete from team.race_scope where team_id = @team and member_id = @Id");
 
+    public static readonly Statement<None, RaceId> Purged = Statement<None, RaceId>.Of(
+        "select distinct subject as id from team.race_receipt where team_id = @team and status = 'purged' order by subject");
+
     public static readonly Statement<RaceId, RaceDigest> Receipt = Statement<RaceId, RaceDigest>.Of(
         "select membership_id,digest,status from team.race_receipt where team_id = @team and id = @Id");
 
