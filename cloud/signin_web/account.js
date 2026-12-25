@@ -17,84 +17,13 @@ const messages = {
   notDeleted: "We couldn't delete your account. Sign in again to continue.",
 };
 
-const kinds = {
-  enrolled: "Joined by invitation",
-  joined: "Joined a team by invitation",
-  "passkey used": "Passkey verified",
-  "signed in": "Signed in to the app",
-  "signed out": "Signed out of the app",
-  recovered: "Account recovered by email",
-  "address changed": "Email address changed",
-  "removed from team": "Removed from a team",
-  "role changed": "Team role changed",
-  "team handed over": "Team ownership transferred",
-  "let in as support": "Team support access granted",
-  "support ended": "Team support access ended",
-  "let in by the operator": "Emergency support access granted",
-  "told of a break-glass": "Emergency support access notification",
-  "passkey added": "Passkey added",
-  "passkey removed": "Passkey removed",
-  "team restored": "Team restored",
-  "team to be purged": "Team scheduled for permanent deletion within an hour",
-};
-
-// These describe the stored formats, including events written before the page named teams.
-const uuid = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
-const sessionEvent = new RegExp(`^sign-in ${uuid} to team (${uuid})$`, "i");
-const joinedTeam = new RegExp(`^the team (.+), by invitation ${uuid}, passkey ${uuid}$`, "i");
-const teamEvents = new Map([
-  ["enrolled", [new RegExp(`^by invitation ${uuid} of team (${uuid}), passkey ${uuid}$`, "i"), "Joined"]],
-  ["signed in", [sessionEvent, "Signed in to"]],
-  ["signed out", [sessionEvent, "Signed out of"]],
-]);
-
-const teamRole = "(?:owner|admin|engineer|driver|viewer)";
-const accessUntil = "until [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} UTC";
-const readableDetails = new Map([
-  ["removed from team", /^from the team .+$/],
-  ["role changed", new RegExp(`^in the team .+, from ${teamRole} to ${teamRole}(?:, no longer scoped)?$`)],
-  ["team handed over", new RegExp(`^the team .+, from ${teamRole} to ${teamRole}$`)],
-  ["let in as support", new RegExp(`^let in to .+ ${accessUntil}$`)],
-  ["support ended", /^from the team .+$/],
-  ["let in by the operator", new RegExp(`^let in to .+ by Inferno Racing ${accessUntil}$`)],
-  ["told of a break-glass", new RegExp(`^Inferno Racing let support in to .+ ${accessUntil}$`)],
-]);
-
-function eventLabel(event) {
-  if (event.kind === "joined") {
-    const name = joinedTeam.exec(event.detail)?.[1];
-    if (name !== undefined) {
-      return `Joined ${name}`;
-    }
-  }
-  const teamEvent = teamEvents.get(event.kind);
-  if (teamEvent !== undefined) {
-    const [format, prefix] = teamEvent;
-    const id = format.exec(event.detail)?.[1];
-    const name = teamsById.get(id?.toLowerCase());
-    if (name !== undefined) {
-      return `${prefix} ${name}`;
-    }
-  }
-  return Object.hasOwn(kinds, event.kind) ? kinds[event.kind] : "Account activity";
-}
-
 // The service takes a pass for five minutes; the page holds it for a little less.
 const passMs = 4.5 * 60 * 1000;
 
 let held = null; // only for an account opened with a standalone assertion
-const standalone = window.location.hash === "#standalone";
-if (standalone) {
-  window.history.replaceState(null, "", window.location.pathname);
-}
 let activeView = currentView();
 let reconnect = activeView === null && hasViewBinding() && viewStorageAvailable();
 let accountId = null;
-let teamsById = new Map();
-
-function rememberTeams(teams) {
-  teamsById = new Map(teams.map(({ id, name }) => [id.toLowerCase(), name]));
-}
 
 function hold({ pass, account = null, teams = [] }) {
   held = { pass, account, at: Date.now() };
@@ -195,33 +124,17 @@ function showAccount(account) {
     rememberTeams(account.teams);
   }
   document.getElementById("address").textContent = account.address;
-  showEvents(account.events);
+  showEvents(account.events, account.moreEvents);
   showPasskeys(account.passkeys ?? []);
   show("opening", false);
   show("ready", false);
   show("account", true);
 }
 
-function showEvents(events) {
-  const list = document.getElementById("events");
-  list.replaceChildren();
-  for (const event of events) {
-    const kind = document.createElement("strong");
-    kind.textContent = eventLabel(event);
-    const at = document.createElement("time");
-    at.dateTime = event.at;
-    at.textContent = new Date(event.at).toLocaleString();
-    const item = document.createElement("li");
-    item.append(kind, " ", at);
-    if (readableDetails.get(event.kind)?.test(event.detail)) {
-      const detail = document.createElement("span");
-      detail.className = "detail";
-      detail.textContent = event.detail;
-      item.append(detail);
-    }
-    list.append(item);
-  }
+function showEvents(events, more = false) {
+  document.getElementById("events").replaceChildren(...events.map(eventItem));
   show("no-events", events.length === 0);
+  show("events-more", more);
 }
 
 // Recheck without redrawing the form, including when the native passkey prompt yields focus.
@@ -432,6 +345,7 @@ async function ask(fresh, attempt) {
   }
   if (answered?.status === 200) {
     closeAddressForm(true);
+    showEvents(fresh.read.events, fresh.read.moreEvents);
     show("asked", true);
     return;
   }
@@ -705,7 +619,7 @@ async function taken(used, credential, attempt, renewStandalone) {
     if (account === null || current.body.account !== account || current.body.address !== shown) {
       return { message: messages.otherPasskey };
     }
-    return { pass: fresh };
+    return { pass: fresh, read: current.body };
   }
   const own = await posted("/api/account/read", { pass: fresh });
   if (!attempt.current()) {
@@ -724,7 +638,7 @@ async function taken(used, credential, attempt, renewStandalone) {
   if (renewStandalone) {
     hold(signed.body);
   }
-  return { pass: fresh, teams: signed.body.teams };
+  return { pass: fresh, read: own.body, teams: signed.body.teams };
 }
 
 async function refused(message) {
@@ -796,6 +710,7 @@ async function rename(fresh, attempt) {
   if (answered !== null && answered.status === 200) {
     closeRename();
     showPasskeys(answered.body.passkeys);
+    showEvents(fresh.read.events, fresh.read.moreEvents);
     said(messages.renamed);
     return;
   }
@@ -882,7 +797,7 @@ async function removeIt(fresh, attempt) {
       return;
     }
     showPasskeys(answered.body.passkeys);
-    showEvents(answered.body.events ?? []);
+    showEvents(answered.body.events ?? [], answered.body.moreEvents);
     if (answered.body.removed === true) {
       held = null;
       said(messages.removed);
@@ -1331,6 +1246,7 @@ document.getElementById("sign-in-app").addEventListener("click", async () => {
     problem(messages.unavailable);
   }
 });
+document.getElementById("events-more").href = accountPage("/login-history");
 if (activeView !== null) {
   const view = activeView;
   watchView(view, () => viewEnded(view), () => viewAccount(view));
