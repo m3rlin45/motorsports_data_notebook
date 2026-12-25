@@ -134,6 +134,14 @@ public static partial class MasterApi
         );
 
         api.MapPost(
+            EndAllAccessRoute,
+            async (HttpContext http, CancellationToken cancel) =>
+                await StrictJson.ReadAsync(http.Request, ApiJson.Strict.Nothing, cancel) is null
+                    ? RefusedFor(logger, "actions/end-all-access", "not the route's request")
+                    : await AskAsync(http, logger, master, "actions/end-all-access", new ActionAsked(OperatorActions.EndAllAccess, null, null, null, null, null, null, null), cancel)
+        );
+
+        api.MapPost(
             ActionApproveRoute,
             async (HttpContext http, CancellationToken cancel) =>
             {

@@ -32,6 +32,24 @@ internal static class SignInAcrossTeamsSql
         "select count(*) as count from team.invitation where email = @Email and created_at >= @From"
     );
 
+    // After a takeover of the web server, which saw the tokens (#442's threat table): every one of them, in every team.
+    // A pass of no team is the sign-in service's own, and lasts minutes.
+    internal static readonly Statement<None, RowId> EndEverySignIn = Statement<None, RowId>.Of(
+        "update account.sign_in s set revoked_at = now() from team.team t where t.team_id = s.team_id and s.revoked_at is null returning s.id"
+    );
+
+    internal static readonly Statement<None, RowId> RemoveEveryPass = Statement<None, RowId>.Of(
+        "delete from account.page_pass p using team.team t where t.team_id = p.team_id returning p.id"
+    );
+
+    internal static readonly Statement<None, RowId> EndEveryCode = Statement<None, RowId>.Of(
+        "update account.auth_code c set used_at = now() from team.team t where t.team_id = c.team_id and c.used_at is null returning c.id"
+    );
+
+    internal static readonly Statement<None, UploadDeviceAt> RevokeEveryDevice = Statement<None, UploadDeviceAt>.Of(
+        "update team.device set revoked_at = now() where revoked_at is null returning team_id as team, id"
+    );
+
     internal static readonly Statement<AccountId, TeamOfAccount> TeamsOfAccount = Statement<AccountId, TeamOfAccount>.Of(
         """
         select o.id, o.name, m.role

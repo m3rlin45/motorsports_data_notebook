@@ -67,13 +67,13 @@ public sealed class LastReleaseStatementsTests(TestCluster cluster)
     [InlineData(
         "a column dropped",
         "alter table team.person drop column name",
-        "SignInSql.AuditLog|SignInSql.AuditNames|SignInSql.InvitablePeople|SignInSql.InvitablePerson|SignInSql.InvitationToAccept|SignInSql.MakePerson|SignInSql.MakeSupportTeamPerson|SignInSql.MembersOfTeam|SignInSql.NamesOf|SignInSql.PendingInvitations|SignInSql.PendingInvitationsBy|TeamSql.ListRawFiles|TeamSql.PersonName",
+        "SignInSql.AuditLog|SignInSql.AuditNames|SignInSql.InvitablePeople|SignInSql.InvitablePerson|SignInSql.InvitationToAccept|SignInSql.MakePerson|SignInSql.MakeSupportTeamPerson|SignInSql.MembersOfTeam|SignInSql.NamesOf|SignInSql.PendingInvitations|SignInSql.PendingInvitationsBy|TeamSql.ListRawFiles|TeamSql.PersonName|TeamSql.UploadersWithFiles",
         "42703"
     )]
     [InlineData(
         "a table renamed",
         "alter table account.page_pass rename to pass",
-        "SignInSql.MakePass|SignInSql.PassIsFresh|SignInSql.PassOf|SignInSql.RemovePasses|SignInSql.RemoveTeamPasses|SystemSql.SweepPass",
+        "SignInSql.MakePass|SignInSql.PassIsFresh|SignInSql.PassOf|SignInAcrossTeamsSql.RemoveEveryPass|SignInSql.RemovePasses|SignInSql.RemoveTeamPasses|SystemSql.SweepPass",
         "(42P01 relation \"account.page_pass\" does not exist)"
     )]
     [InlineData(
@@ -91,13 +91,13 @@ public sealed class LastReleaseStatementsTests(TestCluster cluster)
     [InlineData(
         "a right on a table taken back from the web server's role",
         "revoke select on team.person from team_role",
-        "TeamSql.ListRawFiles|TeamSql.PersonName",
+        "TeamSql.ListRawFiles|TeamSql.PersonName|TeamSql.UploadersWithFiles",
         "(42501 permission denied for table person)"
     )]
     [InlineData(
         "a type narrowed on a column a row answers, and missed where it is only written (SignInSql.MakePerson)",
         "alter table team.person alter column name type character varying(80)",
-        "SignInSql.AuditLog|SignInSql.AuditNames|SignInSql.InvitablePeople|SignInSql.InvitablePerson|SignInSql.InvitationToAccept|SignInSql.MembersOfTeam|SignInSql.NamesOf|SignInSql.PendingInvitations|SignInSql.PendingInvitationsBy|TeamSql.ListRawFiles|TeamSql.PersonName",
+        "SignInSql.AuditLog|SignInSql.AuditNames|SignInSql.InvitablePeople|SignInSql.InvitablePerson|SignInSql.InvitationToAccept|SignInSql.MembersOfTeam|SignInSql.NamesOf|SignInSql.PendingInvitations|SignInSql.PendingInvitationsBy|TeamSql.ListRawFiles|TeamSql.PersonName|TeamSql.UploadersWithFiles",
         "TeamSql.PersonName (Data/TeamSql.cs): its row was (name text) and is (name character varying(80))"
     )]
     public async Task AChangeTheReleaseBeforeCannotRunOnIsFound(string what, string change, string broken, string said)

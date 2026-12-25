@@ -253,9 +253,10 @@ internal static class DeviceFunctions
                 if not found then
                     size := held.size;
                     insert into team.raw_file (team_id, id, sha256, size, name, modified_ms, person_id,
-                                               created_at, expires_at, state, stored_at, device_id)
+                                               created_at, expires_at, state, stored_at, device_id, uploader)
                         values (g.team_id, held.id, held.sha256, held.size, held.name, held.modified_ms, g.person_id,
-                                held.created_at, held.expires_at, 'stored', stored, g.id);
+                                held.created_at, held.expires_at, 'stored', stored, g.id,
+                                (select d.name from team.device d where d.team_id = g.team_id and d.id = g.id));
                 elsif size <> held.size then
                     status := 'conflict';
                     return;

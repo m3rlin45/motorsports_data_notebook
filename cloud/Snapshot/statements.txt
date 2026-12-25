@@ -234,6 +234,24 @@ SignInAcrossTeamsSql.DeleteMembershipsOfAccount
   text
     | delete from team.membership where user_id = @Id and role <> 'owner'
 
+SignInAcrossTeamsSql.EndEveryCode
+  file Data/SignInAcrossTeamsSql.cs
+  arguments None
+    @team uuid
+  row RowId
+    id uuid
+  text
+    | update account.auth_code c set used_at = now() from team.team t where t.team_id = c.team_id and c.used_at is null returning c.id
+
+SignInAcrossTeamsSql.EndEverySignIn
+  file Data/SignInAcrossTeamsSql.cs
+  arguments None
+    @team uuid
+  row RowId
+    id uuid
+  text
+    | update account.sign_in s set revoked_at = now() from team.team t where t.team_id = s.team_id and s.revoked_at is null returning s.id
+
 SignInAcrossTeamsSql.Invitations
   file Data/SignInAcrossTeamsSql.cs
   arguments Since
@@ -322,6 +340,25 @@ SignInAcrossTeamsSql.PendingInvitationOfAddress
     |     select from team.invitation
     |     where email = @Email and accepted_at is null and expires_at > now() and revoked_at is null
     | ) as is_taken
+
+SignInAcrossTeamsSql.RemoveEveryPass
+  file Data/SignInAcrossTeamsSql.cs
+  arguments None
+    @team uuid
+  row RowId
+    id uuid
+  text
+    | delete from account.page_pass p using team.team t where t.team_id = p.team_id returning p.id
+
+SignInAcrossTeamsSql.RevokeEveryDevice
+  file Data/SignInAcrossTeamsSql.cs
+  arguments None
+    @team uuid
+  row UploadDeviceAt
+    team uuid
+    id uuid
+  text
+    | update team.device set revoked_at = now() where revoked_at is null returning team_id as team, id
 
 SignInAcrossTeamsSql.SupportMembershipsOfAccount
   file Data/SignInAcrossTeamsSql.cs
@@ -559,6 +596,18 @@ SignInSql.AuditAddressChange
   text
     | insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail)
     | values (@team, @Id, @User, 'user', 'address changed', @Membership, 'membership', @Detail)
+
+SignInSql.AuditDeviceByOperator
+  file Data/SignInSql.cs
+  arguments OperatorDeviceAudit
+    @Detail text
+    @Device uuid
+    @Id uuid
+    @Team uuid
+  row None
+  text
+    | insert into team.audit_outbox (team_id, id, actor_kind, action, target_id, target_kind, detail)
+    | values (@team, @Id, 'operator', 'uploader revoked', @Device, 'device', @Detail)
 
 SignInSql.AuditInvitation
   file Data/SignInSql.cs
@@ -2679,6 +2728,18 @@ TeamSql.AttachRawSession
     | where team_id = @team and id = @Id and person_id = @Person
     | and state = 'uploading' and session_url is null and expires_at > clock_timestamp()
 
+TeamSql.CountSent
+  file Data/TeamSql.cs
+  arguments SentSince
+    @Since timestamptz
+    @team uuid
+    @Uploader uuid
+  row SentCount
+    files bigint
+  text
+    | select count(*) as files from team.raw_file
+    | where team_id = @team and device_id = @Uploader and state = 'stored' and deleted_at is null and stored_at >= @Since
+
 TeamSql.DeleteRawFile
   file Data/TeamSql.cs
   arguments RawFileAt
@@ -2688,6 +2749,17 @@ TeamSql.DeleteRawFile
   text
     | update team.raw_file set deleted_at = clock_timestamp()
     | where team_id = @team and id = @Id and state = 'stored' and deleted_at is null
+
+TeamSql.DeleteSent
+  file Data/TeamSql.cs
+  arguments SentSince
+    @Since timestamptz
+    @team uuid
+    @Uploader uuid
+  row None
+  text
+    | update team.raw_file set deleted_at = clock_timestamp()
+    | where team_id = @team and device_id = @Uploader and state = 'stored' and deleted_at is null and stored_at >= @Since
 
 TeamSql.ExpireRawUpload
   file Data/TeamSql.cs
@@ -2918,6 +2990,25 @@ TeamSql.StoreRawUpload
     | update team.raw_file set state = 'stored', stored_at = clock_timestamp(), session_url = null
     | where team_id = @team and id = @Id and person_id = @Person
     | and state = 'uploading' and expires_at > clock_timestamp()
+
+TeamSql.UploadersWithFiles
+  file Data/TeamSql.cs
+  arguments None
+    @team uuid
+  row SendingUploader
+    id uuid
+    name text
+    person text
+    files bigint
+    first timestamp with time zone
+    last timestamp with time zone
+  text
+    | select f.device_id as id, coalesce(f.uploader, 'Uploader') as name, p.name as person, count(*) as files, min(f.stored_at) as first, max(f.stored_at) as last
+    | from team.raw_file f
+    | join team.person p on p.team_id = @team and p.id = f.person_id
+    | where f.team_id = @team and f.state = 'stored' and f.deleted_at is null and f.device_id is not null
+    | group by f.device_id, f.uploader, p.name
+    | order by last desc, id
 
 TeamSql.WasPurged
   file Data/TeamSql.cs

@@ -201,7 +201,7 @@ operator.operator_action
   constraint operator_action_hours_range CHECK (((hours >= 1) AND (hours <= 72)))
   constraint operator_action_iap_approval CHECK (((iap_approved_at IS NULL) OR ((confirmation_hash IS NOT NULL) AND (approved_at IS NULL))))
   constraint operator_action_iap_confirmation_length CHECK ((octet_length(confirmation_hash) = 32))
-  constraint operator_action_kind CHECK ((kind = ANY (ARRAY['make team'::text, 'support person add'::text, 'support person remove'::text, 'break-glass open'::text, 'break-glass end'::text])))
+  constraint operator_action_kind CHECK ((kind = ANY (ARRAY['make team'::text, 'support person add'::text, 'support person remove'::text, 'break-glass open'::text, 'break-glass end'::text, 'end all access'::text])))
   constraint operator_action_name CHECK (((kind = ANY (ARRAY['make team'::text, 'support person add'::text])) = (name IS NOT NULL)))
   constraint operator_action_name_length CHECK (((char_length(name) >= 1) AND (char_length(name) <= 100)))
   constraint operator_action_outcome CHECK (((ended_at IS NULL) = (outcome IS NULL)))
@@ -508,6 +508,7 @@ team.raw_file
   column import_state text
   column import_reason text
   column import_at timestamp with time zone
+  column uploader text
   constraint raw_file_expiry CHECK ((expires_at = (created_at + '24:00:00'::interval)))
   constraint raw_file_hash_shape CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text))
   constraint raw_file_import_shape CHECK (((import_state IS NULL) OR ((state = 'stored'::text) AND (import_at IS NOT NULL) AND (import_state = ANY (ARRAY['parsing'::text, 'parsed'::text, 'loaded'::text, 'rejected'::text, 'failed'::text])))))

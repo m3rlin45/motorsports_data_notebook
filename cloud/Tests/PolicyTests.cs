@@ -18,8 +18,8 @@ public sealed class PolicyTests(TestCluster cluster)
     private const string PoliciesChanged = "The policy script has changed since the last run: the migrate step applies it.";
     private const string PutBack = "The grants and policies were not as the last run left them, and the policy script has not changed: ";
     private const string DisableTeamRowSecurity = "alter table team.person disable row level security";
-    private const string CurrentVersionReached = "The database is at version 21.";
-    private const string CurrentVersionUnchanged = "The database is at version 21, as the files are.";
+    private const string CurrentVersionReached = "The database is at version 22.";
+    private const string CurrentVersionUnchanged = "The database is at version 22, as the files are.";
     private const string ApplyingSessionViews = "Applying 0013_session_views.";
     private const string ApplyingOperatorIap = "Applying 0014_operator_iap.";
     private const string ApplyingRawUploads = "Applying 0015_raw_uploads.";
@@ -29,6 +29,7 @@ public sealed class PolicyTests(TestCluster cluster)
     private const string ApplyingTestTeam = "Applying 0018_test_team.";
     private const string ApplyingImport = "Applying 0020_import.";
     private const string ApplyingRecordingRemoved = "Applying 0021_recording_removed.";
+    private const string ApplyingEndAllAccess = "Applying 0022_end_all_access.";
 
     private static readonly string[] UploadTables = ["device", "device_upload", "raw_file", "raw_purge", "recording", "recording_source"];
     private static readonly string[] RawPoliciesTaken =
@@ -101,7 +102,7 @@ public sealed class PolicyTests(TestCluster cluster)
 
     private const string RawSupportGrantTaken =
         "support_role may select every column but session_url on team.raw_file: "
-        + "grant select (team_id, id, sha256, size, name, modified_ms, person_id, created_at, expires_at, state, stored_at, device_id, deleted_at, import_state, import_reason, import_at) on team.raw_file to support_role";
+        + "grant select (team_id, id, sha256, size, name, modified_ms, person_id, created_at, expires_at, state, stored_at, device_id, deleted_at, import_state, import_reason, import_at, uploader) on team.raw_file to support_role";
 
     private static readonly string[] RawPurgeSupportTaken =
     [
@@ -110,7 +111,7 @@ public sealed class PolicyTests(TestCluster cluster)
 
     private static readonly string[] RawStatsTaken =
     [
-        .. new[] { "team_id", "id", "sha256", "size", "name", "modified_ms", "person_id", "created_at", "expires_at", "state", "session_url", "stored_at", "device_id", "deleted_at", "import_state", "import_reason", "import_at" }
+        .. new[] { "team_id", "id", "sha256", "size", "name", "modified_ms", "person_id", "created_at", "expires_at", "state", "session_url", "stored_at", "device_id", "deleted_at", "import_state", "import_reason", "import_at", "uploader" }
             .Select(column => $"no statistics are gathered on a column of a team table: alter table team.raw_file alter column {column} set statistics 0"),
         .. new[] { "team_id", "id", "sha256" }
             .Select(column => $"no statistics are gathered on a column of a team table: alter table team.raw_purge alter column {column} set statistics 0"),
@@ -819,7 +820,7 @@ public sealed class PolicyTests(TestCluster cluster)
     {
         ["team.person"] = ["support_person_id"],
         ["team.team"] = ["raw_upload_lock"],
-        ["team.raw_file"] = ["device_id", "deleted_at", "import_state", "import_reason", "import_at"],
+        ["team.raw_file"] = ["device_id", "deleted_at", "import_state", "import_reason", "import_at", "uploader"],
         ["account.user_account"] = ["is_test"],
         ["account.credential"] = ["label"],
         ["account.webauthn_ceremony"] = ["user_id"],
@@ -1153,6 +1154,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingSecurityLedger,
                 ApplyingImport,
                 ApplyingRecordingRemoved,
+                ApplyingEndAllAccess,
                 .. RawPoliciesTaken,
                 "team.invitation has the policy system_read, as written: create policy system_read on team.invitation for select to system_role "
                     + "using (accepted_at is null and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours')",
@@ -1192,7 +1194,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. RawStatsTaken,
                 .. LaterTriggersGiven,
                 .. LedgerTriggers,
-                "The policy script made 267 change(s).",
+                "The policy script made 268 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -1373,6 +1375,7 @@ public sealed class PolicyTests(TestCluster cluster)
         ApplyingSecurityLedger,
         ApplyingImport,
         ApplyingRecordingRemoved,
+        ApplyingEndAllAccess,
         .. RawPoliciesTaken,
         .. LedgerGrants,
         .. RawPurgeReadTaken,
@@ -1394,7 +1397,7 @@ public sealed class PolicyTests(TestCluster cluster)
         .. RawStatsTaken,
         .. LaterTriggersGiven,
         .. LedgerTriggers,
-        "The policy script made 241 change(s).",
+        "The policy script made 242 change(s).",
         "The catalog test passed.",
         CurrentVersionReached,
     ];
@@ -2042,6 +2045,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingSecurityLedger,
                 ApplyingImport,
                 ApplyingRecordingRemoved,
+                ApplyingEndAllAccess,
                 .. RawPoliciesTaken,
                 .. LedgerGrants,
                 .. RawPurgeReadTaken,
@@ -2057,7 +2061,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. RawStatsTaken,
                 .. LaterTriggersGiven,
                 .. LedgerTriggers,
-                "The policy script made 244 change(s).",
+                "The policy script made 245 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -2255,6 +2259,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingSecurityLedger,
                 ApplyingImport,
                 ApplyingRecordingRemoved,
+                ApplyingEndAllAccess,
                 .. RawPoliciesTaken,
                 .. LedgerGrants,
                 .. RawPurgeReadTaken,
@@ -2269,7 +2274,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. RawStatsTaken,
                 .. LaterTriggersGiven,
                 .. LedgerTriggers,
-                "The policy script made 243 change(s).",
+                "The policy script made 244 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -2813,7 +2818,7 @@ public sealed class PolicyTests(TestCluster cluster)
         ["team.membership"] = ["guardian_consent_at", "guardian_consent_by"],
         ["team.person"] = ["support_person_id"],
         ["team.team"] = ["raw_upload_lock"],
-        ["team.raw_file"] = ["device_id", "deleted_at", "import_state", "import_reason", "import_at"],
+        ["team.raw_file"] = ["device_id", "deleted_at", "import_state", "import_reason", "import_at", "uploader"],
         ["account.credential"] = ["label"],
         ["account.webauthn_ceremony"] = ["user_id"],
         ["operator.team"] = ["deleted_at", "purge_after", "deleted_by", "is_test"],
