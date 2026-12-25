@@ -1,0 +1,211 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text.Json.Nodes;
+using InfernoCloud.Data;
+
+namespace InfernoCloud.Worker;
+
+/// <summary>
+/// Puts a recording where its team's questions are answered (#437 E1). All that a logger's file told
+/// stays in Cloud Storage as the Parquet the parser wrote, which BigQuery reads in place: the samples,
+/// and one row of the clock, the channels and the laps. BigQuery holds no row of it. A recording shows
+/// from the moment that second file is there, whole. A recording is known by its readings, so a file
+/// already there holds the same ones and is never replaced.
+/// </summary>
+public sealed class Warehouse(GoogleApi api, string project, string location, string bucket)
+{
+    private const string Host = "https://bigquery.googleapis.com/";
+
+    // One broken file would fail the questions asked of all of them, so each is read apart first.
+    private const string Files = """
+        CREATE EXTERNAL TABLE IF NOT EXISTS {dataset}.sample_{which} (
+            channel STRING, ord INT64, tick_ms INT64, f FLOAT64, i INT64
+        ) WITH PARTITION COLUMNS (recording_id STRING)
+        OPTIONS (format = 'PARQUET', uris = ['{files}/samples/*'], hive_partition_uri_prefix = '{files}/samples');
+        CREATE EXTERNAL TABLE IF NOT EXISTS {dataset}.recording_{which} (
+            fingerprint STRING, decoder STRING, device_serial STRING, t0_utc TIMESTAMP, clock_source STRING,
+            clock STRING, duration_ms INT64, count INT64,
+            channels ARRAY<STRUCT<name STRING, type STRING, units STRING, interpolate BOOL, count INT64,
+                invalid INT64, not_a_number INT64, first_ms INT64, last_ms INT64, rate_hz FLOAT64,
+                gaps INT64, ties INT64, backward INT64, logged STRING>>,
+            laps ARRAY<STRUCT<num INT64, kind STRING, start_ms INT64, end_ms INT64>>
+        ) WITH PARTITION COLUMNS (recording_id STRING)
+        OPTIONS (format = 'PARQUET', enable_list_inference = true, uris = ['{files}/recordings/*'],
+            hive_partition_uri_prefix = '{files}/recordings');
+        """;
+
+    // Made in this order: the last one there means that all are.
+    private const string Views = """
+        CREATE VIEW IF NOT EXISTS {dataset}.recording AS
+        SELECT * EXCEPT (channels, laps) REPLACE (PARSE_JSON(clock) AS clock) FROM {dataset}.recording_file;
+        CREATE VIEW IF NOT EXISTS {dataset}.channel AS
+        SELECT recording_id, c.* REPLACE (PARSE_JSON(c.logged) AS logged) FROM {dataset}.recording_file, UNNEST(channels) c;
+        -- The laps as the logger marked them, on the recording's clock. The laps of the analysis are computed.
+        CREATE VIEW IF NOT EXISTS {dataset}.logger_lap AS
+        SELECT recording_id, l.* FROM {dataset}.recording_file, UNNEST(laps) l;
+        CREATE VIEW IF NOT EXISTS {dataset}.sample AS
+        SELECT s.recording_id, s.channel, s.ord, s.tick_ms, s.f, s.i,
+            TIMESTAMP_ADD(r.t0_utc, INTERVAL s.tick_ms MILLISECOND) AS utc
+        FROM {dataset}.sample_file s JOIN {dataset}.recording_file r ON r.recording_id = s.recording_id;
+        """;
+
+    // The two files against each other, and against what the main database was told.
+    private const string Check = """
+        ASSERT (
+            SELECT COUNT(*) = 1 AND LOGICAL_AND(fingerprint = @fingerprint AND decoder = @decoder
+                AND device_serial IS NOT DISTINCT FROM @serial AND t0_utc IS NOT DISTINCT FROM TIMESTAMP_MILLIS(@t0)
+                AND clock_source = @clock_source AND PARSE_JSON(clock) IS NOT NULL
+                AND duration_ms = @duration AND count = @count
+                AND count = (SELECT SUM(c.count) FROM UNNEST(channels) c WHERE PARSE_JSON(c.logged) IS NOT NULL)
+                AND NOT EXISTS (SELECT 1 FROM UNNEST(laps) WHERE num < 0 OR end_ms < start_ms))
+            FROM recording_unchecked WHERE recording_id = @id
+        ) AS 'the recording is not whole';
+        ASSERT NOT EXISTS (
+            SELECT 1 FROM (
+                SELECT channel AS name, COUNT(tick_ms) AS count, MAX(ord) + 1 AS ords, COUNTIF(f IS NULL AND i IS NULL) AS invalid
+                FROM sample_unchecked WHERE recording_id = @id GROUP BY channel
+            ) s FULL JOIN (
+                SELECT c.name, c.count, c.invalid FROM recording_unchecked, UNNEST(channels) c
+                WHERE recording_id = @id AND c.count > 0
+            ) c USING (name)
+            WHERE NOT COALESCE(s.count = c.count AND s.ords = c.count AND s.invalid = c.invalid, FALSE)
+        ) AS 'the samples are not whole';
+        """;
+
+    public TimeSpan Pause { get; init; } = TimeSpan.FromSeconds(3);
+
+    private readonly string datasets = $"{Host}bigquery/v2/projects/{project}/datasets";
+
+    public static string DatasetOf(Guid team) => $"team_{team:N}";
+
+    private static string FilesOf(Guid team) => $"t/{team:D}/parsed";
+
+    private static string UncheckedOf(Guid team) => $"t/{team:D}/unchecked";
+
+    public async Task LoadAsync(Guid team, Guid recording, ParserReply.Parsed parsed, CancellationToken cancel)
+    {
+        var (dataset, attempt, row) = (DatasetOf(team), Guid.NewGuid(), parsed.Row);
+        var ready = await HasAsync(dataset, "sample", cancel);
+        // BigQuery makes no table over a place with no file, so each pair is made once a file is there.
+        await StoreAsync(UncheckedOf(team), attempt, ".unchecked", parsed, cancel);
+        if (!ready)
+        {
+            await MakeDatasetAsync(dataset, cancel);
+            await MakeAsync(dataset, "recording_unchecked", FilesIn("unchecked", UncheckedOf(team)), cancel);
+        }
+
+        var wrong = await QueryAsync(dataset, Check, cancel,
+            ("id", "STRING", attempt.ToString("D")), ("fingerprint", "STRING", row.Fingerprint), ("decoder", "STRING", parsed.Decoder),
+            ("serial", "STRING", row.DeviceSerial), ("t0", "INT64", row.T0UtcMs?.ToString()), ("clock_source", "STRING", row.ClockSource),
+            ("count", "INT64", row.Samples.ToString()), ("duration", "INT64", row.DurationMs.ToString()));
+        if (wrong is not null)
+        {
+            throw Failed("checking a recording", wrong);
+        }
+
+        await StoreAsync(FilesOf(team), recording, "", parsed, cancel);
+        if (!ready)
+        {
+            await MakeAsync(dataset, "sample", FilesIn("file", FilesOf(team)) + Views, cancel);
+        }
+
+        string FilesIn(string which, string under) => Files.Replace("{which}", which, StringComparison.Ordinal)
+            .Replace("{files}", $"gs://{bucket}/{under}", StringComparison.Ordinal);
+    }
+
+    // The samples first: the other file is what shows them. The bucket drops a name by its ending after a day.
+    private async Task StoreAsync(string under, Guid id, string ending, ParserReply.Parsed parsed, CancellationToken cancel)
+    {
+        await StoreAsync($"{under}/samples/recording_id={id:D}/samples.parquet{ending}", parsed.Samples, cancel);
+        await StoreAsync($"{under}/recordings/recording_id={id:D}/recording.parquet{ending}", parsed.Facts, cancel);
+    }
+
+    private async Task StoreAsync(string name, ReadOnlyMemory<byte> content, CancellationToken cancel)
+    {
+        var bytes = new ReadOnlyMemoryContent(content);
+        bytes.Headers.ContentType = new MediaTypeHeaderValue("application/vnd.apache.parquet");
+        using var stored = await api.SendAsync(HttpMethod.Post,
+            $"https://storage.googleapis.com/upload/storage/v1/b/{bucket}/o?uploadType=media&ifGenerationMatch=0&name={Uri.EscapeDataString(name)}", bytes, cancel);
+        if (stored.StatusCode != HttpStatusCode.PreconditionFailed)
+        {
+            await GoogleApi.ReadAsync(stored, "storing a recording", cancel);
+        }
+    }
+
+    // A new team's first files come together, and BigQuery refuses many of those who make one table at once.
+    private async Task MakeAsync(string dataset, string last, string tables, CancellationToken cancel)
+    {
+        for (var tries = 1; !await HasAsync(dataset, last, cancel); tries++)
+        {
+            if (await QueryAsync(dataset, tables, cancel) is not { } error)
+            {
+                return;
+            }
+
+            if (tries == 6)
+            {
+                throw Failed("making the tables", error);
+            }
+
+            await Task.Delay(Pause * (1 + Random.Shared.NextDouble()), cancel);
+        }
+    }
+
+    private async Task<bool> HasAsync(string dataset, string table, CancellationToken cancel)
+    {
+        using var last = await api.SendAsync(HttpMethod.Get, $"{datasets}/{dataset}/tables/{table}", null, cancel);
+        if (last.StatusCode == HttpStatusCode.NotFound)
+        {
+            return false;
+        }
+
+        await GoogleApi.ReadAsync(last, "looking for the tables", cancel);
+        return true;
+    }
+
+    // For the team's first recording. Another load may be making it too.
+    private async Task MakeDatasetAsync(string dataset, CancellationToken cancel)
+    {
+        var reference = new JsonObject { ["datasetReference"] = new JsonObject { ["projectId"] = project, ["datasetId"] = dataset }, ["location"] = location };
+        using var made = await api.SendAsync(HttpMethod.Post, datasets, GoogleApi.Json(reference), cancel);
+        if (made.StatusCode != HttpStatusCode.Conflict)
+        {
+            await GoogleApi.ReadAsync(made, "making a dataset", cancel);
+        }
+    }
+
+    // Null, or why the query failed: a word of BigQuery's. Its message can quote a team's data.
+    private async Task<string?> QueryAsync(string dataset, string text, CancellationToken cancel, params (string Name, string Type, string? Value)[] values)
+    {
+        var job = await api.JsonAsync(HttpMethod.Post, $"{Host}bigquery/v2/projects/{project}/jobs", new JsonObject
+        {
+            ["jobReference"] = new JsonObject { ["projectId"] = project, ["location"] = location },
+            ["configuration"] = new JsonObject
+            {
+                ["query"] = new JsonObject
+                {
+                    ["query"] = text.Replace("{dataset}", dataset, StringComparison.Ordinal),
+                    ["useLegacySql"] = false,
+                    ["defaultDataset"] = new JsonObject { ["projectId"] = project, ["datasetId"] = dataset },
+                    ["parameterMode"] = "NAMED",
+                    ["queryParameters"] = new JsonArray([.. values.Select(value => new JsonObject
+                    {
+                        ["name"] = value.Name,
+                        ["parameterType"] = new JsonObject { ["type"] = value.Type },
+                        ["parameterValue"] = new JsonObject { ["value"] = value.Value },
+                    })]),
+                },
+            },
+        }, "starting a query", cancel);
+        while ((string?)job["status"]?["state"] != "DONE")
+        {
+            await Task.Delay(TimeSpan.FromSeconds(1), cancel);
+            var id = (string?)job["jobReference"]?["jobId"] ?? throw new AttemptFailed("BigQuery answered no job.");
+            job = await api.JsonAsync(HttpMethod.Get, $"{Host}bigquery/v2/projects/{project}/jobs/{Uri.EscapeDataString(id)}?location={location}", null, "reading a job", cancel);
+        }
+
+        return job["status"]?["errorResult"] is { } error ? (string?)error["reason"] ?? "unknown" : null;
+    }
+
+    private static AttemptFailed Failed(string what, string why) => new($"BigQuery failed at {what}: {why}.");
+}
