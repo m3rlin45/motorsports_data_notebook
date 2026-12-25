@@ -1,7 +1,8 @@
 // The sign-in page (#434 B2, "The web app's session, by redirect"): the web app opens it with a
-// PKCE challenge and its own state in the fragment; the person signs in with a passkey, picks a
-// team where the account has more than one, and the page returns to the web app with a code that
-// the app's server redeems. Loaded after common.js.
+// PKCE challenge and its own state in the fragment; the page asks for the passkey by itself, once,
+// so the press of "Sign in" in the app is the only one; the person picks a team where the account
+// has more than one, and the page returns to the web app with a code that the app's server redeems.
+// Loaded after common.js.
 //
 // The fragment is read here, taken out of the address bar at once and kept in this page alone
 // (no storage: a reload asks the app to start again). The challenge goes to the service in the
@@ -13,7 +14,7 @@ const messages = {
   noPasskeys:
     "Passkeys are unavailable here. Try another browser or device.",
   cancelled:
-    "Passkey verification was canceled or timed out. Try again.",
+    "The passkey prompt didn't open, was closed or timed out. Try again.",
   notSignedIn: "We couldn't verify that passkey. Try again.",
   notFinished: "We couldn't finish signing you in. Try again.",
   pressAgain: "Select Sign in again.",
@@ -32,7 +33,16 @@ function readRequest() {
 
 const open = openSignIn;
 
+// The first ceremony asks for the passkey with no press here, and no later one does. The browser
+// refuses a page that is hidden or has no focus, so there the button is left to the person, as it
+// is on a page left before the ceremony was ready, which the browser may bring back.
+let asksItself = true;
+window.addEventListener("pagehide", () => {
+  asksItself = false;
+});
+
 function failed(error) {
+  asksItself = false;
   show("opening", false);
   show("ready", false);
   problem(beginFailure(error, messages.unavailable));
@@ -45,6 +55,11 @@ const keeper = keepCeremony({
   ready() {
     show("opening", false);
     show("ready", true);
+    const asks = asksItself && document.visibilityState === "visible" && document.hasFocus();
+    asksItself = false;
+    if (asks) {
+      keeper.press();
+    }
   },
   refused: failed,
   failed,
