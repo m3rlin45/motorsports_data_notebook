@@ -2,6 +2,7 @@ using System.Reflection;
 using InfernoCloud.Data;
 using InfernoCloud.Jobs;
 using InfernoCloud.Schema;
+using InfernoCloud.Service;
 
 namespace InfernoCloud.Tests;
 
@@ -142,6 +143,41 @@ public sealed class JobRunTests(TestCluster cluster)
             said[^5..]
         );
         Assert.Equal("pass f, sign-in f, its use f, address f, audit entry t, support entry f", await LeftAsync(planted));
+    }
+
+    private sealed class Queue(int fits) : IImportQueue
+    {
+        public List<Guid> Added { get; } = [];
+
+        public Task AddAsync(Guid team, Guid file, CancellationToken cancel)
+        {
+            Added.Add(file);
+            return Added.Count > fits ? throw new AttemptFailed("Google answered 429 to queueing an import.") : Task.CompletedTask;
+        }
+    }
+
+    [Theory]
+    [InlineData(2, 0, "imports: 2 queued.")]
+    [InlineData(1, 1, "imports: not all of 2 queued. Google answered 429 to queueing an import.")]
+    public async Task TheFilesWhoseImportNeverStartedAreQueued(int fits, int expected, string line)
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        await using (var hand = cluster.AsSuperuser())
+        {
+            await hand.RunAsync(
+                """
+                insert into team.raw_file (team_id, id, sha256, size, name, person_id, created_at, expires_at, state, stored_at)
+                select @team, uuidv7(), repeat(i::text, 64), 10, 'a.xrk', @person, now(), now() + interval '24 hours', 'stored', now() - i * interval '10 minutes'
+                from generate_series(1, 3) i
+                """, Cancel, ("team", alpha.Team), ("person", alpha.Person));
+        }
+
+        var queue = new Queue(fits);
+        using var output = new StringWriter();
+        var code = await JobRun.RunAsync(["run"], () => cluster.Service(Logins.Jobs, pool: ConnectionBudget.Job), output, output, Cancel, imports: queue);
+        Assert.Equal((expected, 2), (code, queue.Added.Count));
+        Assert.Contains(line, output.ToString(), StringComparison.Ordinal);
     }
 
     [Theory]

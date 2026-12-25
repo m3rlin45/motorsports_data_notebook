@@ -11,7 +11,7 @@ public static partial class WebApi
     private const long MaxUploadBytes = 256L << 20;
     private const long TeamStorageBytes = 50L << 30;
 
-    private static void MapUploads(RouteGroupBuilder api, TeamDatabase teams, DeviceDatabase devices, IUploadStorage storage, ILogger logger)
+    private static void MapUploads(RouteGroupBuilder api, TeamDatabase teams, DeviceDatabase devices, IUploadStorage storage, IImportQueue? imports, ILogger logger)
     {
         api.MapPost("/upload/device", ContactAsync).WithMetadata(new ApiRoutes.DeviceUpload());
         api.MapPost("/upload/init", (HttpContext http, CancellationToken cancel) => HandleAsync(http, true, cancel))
@@ -165,7 +165,7 @@ public static partial class WebApi
 
                 return device == Guid.Empty
                     ? await CommitAsync(commit.Id)
-                    : await DeviceCommitAsync(devices, storage, hash, device, commit.Id, cancel);
+                    : await DeviceCommitAsync(devices, storage, QueueAsync, hash, device, commit.Id, cancel);
             }
             catch (DatabaseException failed)
             {
@@ -268,7 +268,34 @@ public static partial class WebApi
                 }
 
                 var stored = await teams.InRequestAsync(hash, request => UploadCatalog.MarkStoredAsync(request, id), cancel);
-                return stored is Entry<RawUpload?>.Admitted { Answer: { State: "stored" } result } ? Answer(result) : Error(409);
+                if (stored is not Entry<RawUpload?>.Admitted { Answer: { State: "stored" } result })
+                {
+                    return Error(409);
+                }
+
+                await QueueAsync(team, id);
+                return Answer(result);
+            }
+        }
+
+        // The file is stored whatever happens here, and whether or not its uploader waits for the answer.
+        // The hourly job queues what this did not.
+        async Task QueueAsync(Guid team, Guid file)
+        {
+            if (imports is null)
+            {
+                return;
+            }
+
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            try
+            {
+                await imports.AddAsync(team, file, deadline.Token);
+            }
+            catch (Exception failed) when (failed is AttemptFailed or HttpRequestException or OperationCanceledException)
+            {
+                logger.LogWarning("The import of file {File} of team {Team} was not queued: {Why}", file, team,
+                    failed is AttemptFailed ? failed.Message : failed.GetType().Name);
             }
         }
     }
