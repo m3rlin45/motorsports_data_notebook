@@ -22,21 +22,21 @@ public static class StrictJson
             AllowDuplicateProperties = false,
         };
 
-    public static Task<T?> ReadAsync<T>(HttpRequest request, JsonTypeInfo<T> type, CancellationToken cancel)
+    public static Task<T?> ReadAsync<T>(HttpRequest request, JsonTypeInfo<T> type, CancellationToken cancel, int limit = MaxBodyBytes)
         where T : class =>
-        !request.HasJsonContentType() || request.ContentLength > MaxBodyBytes ? Task.FromResult<T?>(null) : ReadAsync(request.Body, type, cancel);
+        !request.HasJsonContentType() || request.ContentLength > limit ? Task.FromResult<T?>(null) : ReadAsync(request.Body, type, cancel, limit);
 
-    public static async Task<T?> ReadAsync<T>(Stream body, JsonTypeInfo<T> type, CancellationToken cancel)
+    public static async Task<T?> ReadAsync<T>(Stream body, JsonTypeInfo<T> type, CancellationToken cancel, int limit = MaxBodyBytes)
         where T : class
     {
-        var buffer = new byte[MaxBodyBytes + 1];
+        var buffer = new byte[limit + 1];
         var length = 0;
         while (length < buffer.Length && await body.ReadAsync(buffer.AsMemory(length), cancel) is > 0 and var read)
         {
             length += read;
         }
 
-        if (length > MaxBodyBytes)
+        if (length > limit)
         {
             return null;
         }
