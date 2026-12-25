@@ -560,11 +560,11 @@ run "the_database_is_as_declared" {
 
   assert {
     condition = (
-      toset(keys(google_sql_user.login)) == toset(["setup", "migrator", "server", "signin", "jobs", "master"])
+      toset(keys(google_sql_user.login)) == toset(["setup", "migrator", "server", "signin", "jobs", "master", "worker"])
       && [for program, login in google_sql_user.login : program if length(login.database_roles) > 0] == ["setup"]
       && tolist(google_sql_user.login["setup"].database_roles) == tolist(["cloudsqlsuperuser"])
     )
-    error_message = "The logins are not the six of #434 so far, with the setup login alone able to make roles."
+    error_message = "The logins are not the seven of #434 and #437, with the setup login alone able to make roles."
   }
 
   assert {
@@ -591,7 +591,7 @@ run "the_database_is_as_declared" {
   assert {
     condition = alltrue([
       for job in google_cloud_run_v2_job.database_step : length(setsubtract(
-        ["DATABASE_ADMIN_ROLE", "DATABASE_LOGIN_SETUP", "DATABASE_LOGIN_MIGRATOR", "DATABASE_LOGIN_SERVER", "DATABASE_LOGIN_SIGNIN", "DATABASE_LOGIN_JOBS", "DATABASE_LOGIN_MASTER"],
+        ["DATABASE_ADMIN_ROLE", "DATABASE_LOGIN_SETUP", "DATABASE_LOGIN_MIGRATOR", "DATABASE_LOGIN_SERVER", "DATABASE_LOGIN_SIGNIN", "DATABASE_LOGIN_JOBS", "DATABASE_LOGIN_MASTER", "DATABASE_LOGIN_WORKER"],
         [for variable in job.template[0].template[0].containers[0].env : variable.name],
       )) == 0
     ])

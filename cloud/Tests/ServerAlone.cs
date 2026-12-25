@@ -235,6 +235,8 @@ internal sealed record TwoTeams(
                 values (@team, @storedUpload, @storedHash, 10, @name || '-stored.xrk', @ownerPerson, @when, @when + interval '24 hours', 'stored', @when, null),
                        (@team, @deletedUpload, @deletedHash, 10, @name || '-deleted.xrk', @ownerPerson, @when, @when + interval '24 hours', 'stored', @when, @when);
                 insert into team.raw_purge (team_id, id, sha256) values (@team, @purgedUpload, @purgedHash);
+                insert into team.recording (team_id, id, fingerprint, clock_source, duration_ms, samples) values (@team, @storedUpload, @storedHash, 'gps', 1000, 10);
+                insert into team.recording_source (team_id, id, raw_file_id, ord, recording_id) values (@team, @storedUpload, @storedUpload, 0, @storedUpload);
                 insert into account.user_account (id, email, email_verified_at, birth_date, country) values
                     (@owner, 'owner@' || @name || '.example', @when, date '1985-07-21', 'JP'),
                     (@joiner, 'joiner@' || @name || '.example', @when, null, null);
