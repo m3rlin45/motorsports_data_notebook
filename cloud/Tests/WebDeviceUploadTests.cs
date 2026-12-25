@@ -103,6 +103,74 @@ public sealed partial class WebApiTests
     }
 
     [Fact]
+    public async Task FailedAndExpiredIncomingObjectsFillTheSharedQuotaUntilRetentionEnds()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await using var site = new SignInSite(cluster, uploadsEnabled: true);
+        var storage = new TestStorage();
+        await using var web = new WebSite(cluster, WebSite.Calling(site), services => services.AddSingleton<IUploadStorage>(storage));
+        var owner = await EnrolAsync(site);
+        var secret = Secret.New();
+        await ApproveAsync(site, owner, Base64Url.EncodeToString(secret.Hash));
+        var device = (await DevicePostAsync(web, secret, null, Contact)).Json.GetProperty("id").GetGuid();
+        var session = await SignInAsync(web, site, owner);
+        Task<WebAnswer> Browser(string path, string body) => web.PostAsync(path, body, cookie: session.Cookie, mark: session.Mark);
+        Task<WebAnswer> Device(string path, string body) => DevicePostAsync(web, secret, device, path, body);
+
+        // Leave room for exactly three transfers.
+        await Hand("""
+            insert into team.raw_file (team_id, id, sha256, size, name, person_id, created_at, expires_at, state, stored_at)
+            values (@team, @id, repeat('a', 64), @size, 'existing.xrk', @person, now(), now() + interval '24 hours', 'stored', now())
+            """, ("team", owner.Team), ("id", Guid.CreateVersion7()), ("person", owner.Person), ("size", (50L << 30) - 300));
+        var file = JsonSerializer.Serialize(new { name = "test.xrk", size = 100, sha256 = new string('b', 64), modifiedMs = 0 });
+        var expired = (await Browser(Init, file)).Json.GetProperty("id").GetGuid();
+        await Hand("""
+            update team.raw_file set created_at = now() - interval '25 hours', expires_at = now() - interval '1 hour'
+            where team_id = @team and id = @id
+            """, ("team", owner.Team), ("id", expired));
+        storage.Incoming[expired] = DateTime.UtcNow.AddDays(15);
+
+        storage.DuringCommit = () => throw new UploadNotReady();
+        foreach (var send in new Func<string, string, Task<WebAnswer>>[] { Browser, Device })
+        {
+            var empty = (await send(Init, file)).Json.GetProperty("id").GetGuid();
+            Assert.Equal(HttpStatusCode.Conflict, (await send(Commit, JsonSerializer.Serialize(new { id = empty }))).Status);
+        }
+
+        storage.DuringCommit = () => throw new UploadMismatch();
+        async Task FailAsync(Func<string, string, Task<WebAnswer>> send)
+        {
+            var start = await send(Init, file);
+            Assert.Equal(HttpStatusCode.OK, start.Status);
+            var id = start.Json.GetProperty("id").GetGuid();
+            storage.Incoming.Add(id, DateTime.UtcNow.AddDays(16));
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, (await send(Commit, JsonSerializer.Serialize(new { id }))).Status);
+        }
+
+        await FailAsync(Browser);
+        await FailAsync(Device);
+        Assert.Equal((HttpStatusCode)413, (await Browser(Init, file)).Status);
+        Assert.Equal((HttpStatusCode)413, (await Device(Init, file)).Status);
+
+        await using var database = cluster.Service(TestCluster.Logins.Jobs, pool: ConnectionBudget.Job);
+        var jobs = new SystemDatabase(database);
+        Assert.True(await DeviceCleanup.RunAsync(jobs, storage, Cancel));
+        Assert.Empty(await jobs.DeviceCancellationsAsync(Cancel));
+        Assert.Equal((HttpStatusCode)413, (await Browser(Init, file)).Status);
+        Assert.Equal((HttpStatusCode)413, (await Device(Init, file)).Status);
+
+        await Hand("""
+            update team.raw_file set retain_until = now() - interval '1 hour' where team_id = @team and retain_until is not null;
+            update team.device_upload set retain_until = now() - interval '1 hour' where team_id = @team and retain_until is not null
+            """, ("team", owner.Team));
+        var full = JsonSerializer.Serialize(new { name = "full.xrk", size = 200, sha256 = new string('c', 64), modifiedMs = 0 });
+        Assert.Equal(HttpStatusCode.OK, (await Browser(Init, full)).Status);
+        Assert.Equal(HttpStatusCode.OK, (await Device(Init, file)).Status);
+        Assert.True(await DeviceCleanup.RunAsync(jobs, storage, Cancel));
+        Assert.Empty(await jobs.DeviceCancellationsAsync(Cancel));
+    }
+
+    [Fact]
     public async Task DeviceCanReplaceItsFailedReservationAndKeepCompletedBytes()
     {
         await World.DeployAsync(cluster, Cancel);
@@ -144,9 +212,9 @@ public sealed partial class WebApiTests
 
         await using var database = cluster.Service(TestCluster.Logins.Jobs, pool: ConnectionBudget.Job);
         var jobs = new SystemDatabase(database);
-        Assert.Equal(
-            new[] { start.Json.GetProperty("url").GetString(), second.Json.GetProperty("url").GetString() }.Order(),
-            (await jobs.DeviceCancellationsAsync(Cancel)).Select(candidate => candidate.SessionUrl).Order());
+        Assert.Equal(start.Json.GetProperty("url").GetString(), Assert.Single(storage.Cancelled));
+        var pending = await jobs.DeviceCancellationsAsync(Cancel);
+        Assert.Equal(second.Json.GetProperty("url").GetString(), Assert.Single(pending, item => item.SessionUrl is not null).SessionUrl);
         Assert.True(await DeviceCleanup.RunAsync(jobs, storage, Cancel));
         Assert.Empty(await jobs.DeviceCancellationsAsync(Cancel));
 

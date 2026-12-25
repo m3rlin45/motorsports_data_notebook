@@ -17,9 +17,10 @@ public sealed partial class SystemDatabase(MainDatabase database)
             return batch.Ids.Select((id, index) => new DeviceCancellation(batch.TeamIds[index], id, batch.SessionUrls[index])).ToArray();
         }, cancel);
 
-    public Task<bool> FinishDeviceCancellationAsync(DeviceCancellation item, CancellationToken cancel) =>
+    public Task<bool> FinishDeviceCancellationAsync(DeviceCancellation item, CancellationToken cancel, DateTime? retainUntil = null) =>
         database.InTransactionAsync(Role, transaction => transaction.WayInAsync<bool>(
-            "select guard.device_cancel_done(@TeamId, @Id, @SessionUrl)", item), cancel);
+            "select guard.device_reconcile(@TeamId, @Id, @SessionUrl, @RetainUntil)",
+            new { item.TeamId, item.Id, item.SessionUrl, RetainUntil = retainUntil }), cancel);
 
     public const int MostOfAKind = 5000;
 

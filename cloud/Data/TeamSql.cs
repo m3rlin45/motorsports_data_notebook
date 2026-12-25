@@ -14,9 +14,11 @@ public static class TeamSql
         "update team.raw_file set state = 'closed' where team_id = @team and sha256 = @Sha256 and state = 'uploading' and (@Stored or expires_at <= clock_timestamp())"
     );
 
-    public static readonly Statement<RawAccess, None> RetireRawUpload = Statement<RawAccess, None>.Of(
+    public static readonly Statement<RawRetirement, None> RetireRawUpload = Statement<RawRetirement, None>.Of(
         """
-        update team.raw_file set state = 'closed' where team_id = @team and id = @Id and person_id = @Person
+        update team.raw_file set state = 'closed',
+            session_url = case when @Empty then null else session_url end
+        where team_id = @team and id = @Id and person_id = @Person
         and state = 'uploading'
         """
     );
@@ -35,10 +37,13 @@ public static class TeamSql
         """
         select coalesce(sum(size), 0) + @Size + (
             select coalesce(sum(d.size), 0) from team.device_upload d
-            where d.team_id = @team and d.state = 'uploading' and d.expires_at > clock_timestamp()
+            where d.team_id = @team and d.state <> 'stored'
+              and ((d.state = 'uploading' and d.expires_at > clock_timestamp())
+                   or d.retain_until is null or d.retain_until > clock_timestamp())
         ) <= @QuotaBytes as allowed
         from team.raw_file where team_id = @team and (state = 'uploading' and expires_at > clock_timestamp()
-            or state = 'stored' and (import_state = 'rejected' and clock_timestamp() - import_at >= interval '24 hours') is not true)
+            or state = 'stored' and (import_state = 'rejected' and clock_timestamp() - import_at >= interval '24 hours') is not true
+            or session_url is not null or retain_until > clock_timestamp())
         """
     );
 
@@ -140,6 +145,7 @@ public sealed record RawHashForPerson(string Sha256, Guid Person);
 public sealed record RawQuotaRequest(long Size, long QuotaBytes);
 public sealed record RawQuota(bool Allowed);
 public sealed record RawReservation(Guid Id, string Sha256, long Size, string Name, long? ModifiedMs, Guid Person, DateTime CreatedAt, DateTime ExpiresAt);
+public sealed record RawRetirement(Guid Id, Guid Person, bool Empty);
 public sealed record RawAccess(Guid Id, Guid Person);
 public sealed record RawPageAt(Guid Person, Guid? Before, bool Deleted = false);
 public sealed record RawPurge(Guid Id, string Sha256);

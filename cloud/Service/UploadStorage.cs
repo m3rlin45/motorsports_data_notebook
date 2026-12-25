@@ -12,6 +12,8 @@ public interface IUploadStorage
 {
     Task<string> StartAsync(Guid teamId, Guid id, long size, CancellationToken cancel);
     Task CommitAsync(Guid teamId, Guid id, long size, string sha256, CancellationToken cancel);
+    Task<bool> CancelEmptyAsync(Guid teamId, Guid id, string url, CancellationToken cancel);
+    Task<DateTime?> IncomingRetentionAsync(Guid teamId, Guid id, CancellationToken cancel);
     Task CancelAsync(string url, CancellationToken cancel);
 }
 
@@ -178,6 +180,66 @@ public sealed partial class UploadStorage : IUploadStorage, IRawCleanupStorage
         {
             throw new UploadStorageFailed($"Storage answered {(int)response.StatusCode} to cancellation.");
         }
+    }
+
+    public async Task<bool> CancelEmptyAsync(Guid teamId, Guid id, string url, CancellationToken cancel)
+    {
+        // A final PUT can win between the failed commit's GET and cancellation.
+        // Within the reservation window the two-day lifecycle cannot have run yet.
+        await CancelAsync(url, cancel);
+        return await ObjectAsync(Incoming(teamId, id), await TokenAsync(cancel), cancel) is null;
+    }
+
+    public async Task<DateTime?> IncomingRetentionAsync(Guid teamId, Guid id, CancellationToken cancel)
+    {
+        using var timeout = Deadline(cancel);
+        var token = await TokenAsync(timeout.Token);
+        var name = Incoming(teamId, id);
+        // Check live first so a concurrent lifecycle delete cannot hide the object
+        // between reads. Create-only uploads have a single generation per reservation.
+        return await DeadlineAsync(name, token, false, timeout.Token)
+            ?? await DeadlineAsync(name, token, true, timeout.Token);
+    }
+
+    private async Task<DateTime?> DeadlineAsync(string name, string token, bool deleted, CancellationToken cancel)
+    {
+        var field = deleted ? "hardDeleteTime" : "timeCreated";
+        var address = $"{Storage}{objects.TrimEnd('/')}?prefix={Uri.EscapeDataString(name)}"
+            + $"&maxResults=1&fields=kind,items(bucket,name,{field}),nextPageToken";
+        using var request = Authorized(HttpMethod.Get, deleted ? address + "&softDeleted=true" : address, token);
+        using var response = await SendAsync(request, cancel);
+        RequireOk(response, "listing incoming objects");
+        using var result = await ReadJsonAsync(response, cancel);
+        var root = result.RootElement;
+        if (StringOf(root, "kind") != "storage#objects" || root.TryGetProperty("nextPageToken", out _))
+        {
+            throw new UploadStorageFailed("Incomplete incoming object list.");
+        }
+
+        if (!root.TryGetProperty("items", out var items) || items.ValueKind == JsonValueKind.Array && items.GetArrayLength() == 0)
+        {
+            return null;
+        }
+
+        if (items.ValueKind != JsonValueKind.Array || items.GetArrayLength() != 1
+            || StringOf(items[0], "bucket") != bucket || StringOf(items[0], "name") != name
+            || StringOf(items[0], field) is not { } timestamp || !timestamp.EndsWith('Z')
+            || !items[0].GetProperty(field).TryGetDateTime(out var instant) || instant > DateTime.MaxValue.AddDays(-16))
+        {
+            throw new UploadStorageFailed("Unexpected incoming object metadata.");
+        }
+
+        // Two days to lifecycle deletion, then fourteen days of soft delete.
+        // Lifecycle processing can lag. A still-live object has its full
+        // soft-delete window ahead of it even if already eligible for deletion.
+        if (deleted)
+        {
+            return instant;
+        }
+
+        var minimum = DateTime.UtcNow.AddDays(14);
+        var planned = instant.AddDays(16);
+        return planned < minimum ? minimum : planned;
     }
 
     private static string Incoming(Guid teamId, Guid id) => $"incoming/{teamId:D}/{id:D}";

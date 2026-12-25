@@ -101,6 +101,68 @@ public sealed class UploadStorageTests
         Assert.Equal(0, google.TokenCalls);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AFinalPutThatWinsCancellationKeepsItsCharge(bool completed)
+    {
+        var deleted = false;
+        using var google = new Google(request =>
+        {
+            if (request.Method == HttpMethod.Delete)
+            {
+                deleted = true;
+                return new HttpResponseMessage(HttpStatusCode.OK);
+            }
+
+            Assert.True(deleted);
+            return completed ? Read(request, Incoming, "7", Bytes) : new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+        using var http = new HttpClient(google);
+        Assert.Equal(!completed, await new UploadStorage(http, Bucket, Origin).CancelEmptyAsync(Team, Id, Session, Cancel));
+    }
+
+    [Theory]
+    [InlineData("live")]
+    [InlineData("deleted")]
+    [InlineData("absent")]
+    public async Task CleanupChecksLiveBeforeSoftDeletedUsingOnlyList(string state)
+    {
+        var created = DateTime.UtcNow.AddHours(-1);
+        var hardDelete = created.AddDays(17);
+        var calls = 0;
+        using var google = new Google(request =>
+        {
+            Assert.Equal(HttpMethod.Get, request.Method);
+            Assert.Equal(Objects.TrimEnd('/'), request.RequestUri!.AbsolutePath);
+            var query = QueryHelpers.ParseQuery(request.RequestUri.Query);
+            Assert.Equal(Incoming, query["prefix"].ToString());
+            Assert.Equal(calls++ == 0 ? "" : "true", query.GetValueOrDefault("softDeleted").ToString());
+            if (state == "absent" || state == "deleted" && calls == 1)
+            {
+                return Json("""{"kind":"storage#objects"}""");
+            }
+
+            var item = new { bucket = Bucket, name = Incoming, timeCreated = created, hardDeleteTime = hardDelete };
+            return Json(JsonSerializer.Serialize(new { kind = "storage#objects", items = new[] { item } }));
+        });
+        using var http = new HttpClient(google);
+        var deadline = await new UploadStorage(http, Bucket, Origin).IncomingRetentionAsync(Team, Id, Cancel);
+        Assert.Equal(state == "live" ? 1 : 2, calls);
+        Assert.Equal(state switch { "live" => created.AddDays(16), "deleted" => hardDelete, _ => (DateTime?)null }, deadline);
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"kind":"storage#objects","nextPageToken":"more"}""")]
+    [InlineData("""{"kind":"storage#objects","items":[{}]}""")]
+    public async Task UncertainIncomingListsLeaveCleanupPending(string response)
+    {
+        using var google = new Google(_ => Json(response));
+        using var http = new HttpClient(google);
+        await Assert.ThrowsAsync<UploadStorageFailed>(() => new UploadStorage(http, Bucket, Origin).IncomingRetentionAsync(Team, Id, Cancel));
+    }
+
     [Fact]
     public async Task ProviderErrorsNeverEchoASessionCredential()
     {

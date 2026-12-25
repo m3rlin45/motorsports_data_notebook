@@ -222,7 +222,7 @@ public sealed class SupportAgeTests(TestCluster cluster)
                 + ")"
             )
             .ToArray();
-        Assert.Equal(26, others.Length);
+        Assert.Equal(27, others.Length);
         Assert.Contains("select guard.entered_commit(null::text)", others);
         Assert.Contains("select guard.entered_sync(null::uuid, null::text, null::boolean)", others);
         string[] refused =
@@ -265,7 +265,7 @@ public sealed class SupportAgeTests(TestCluster cluster)
         await World.DeployAsync(cluster, Cancel);
         await using var look = cluster.AsSuperuser();
         Assert.Equal(
-            "device_cancel_done, device_reserve, import_parsed, operator_forget, race_purge_due, raw_forget, raw_purge_due, recording_removed, support_forget",
+            "device_reconcile, device_reserve, import_parsed, operator_forget, race_purge_due, raw_forget, raw_purge_due, recording_removed, support_forget",
             await look.ScalarAsync<string>(
                 $"""
                 select coalesce(string_agg(p.proname, ', ' order by p.proname), 'none')

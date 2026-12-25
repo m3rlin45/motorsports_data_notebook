@@ -48,7 +48,8 @@ public static partial class WebApi
         }
         catch (Exception failed) when (failed is UploadMismatch or UploadNotReady)
         {
-            var closed = await devices.CloseAsync(hash, device, id, cancel);
+            var empty = failed is UploadNotReady && await storage.CancelEmptyAsync(upload.TeamId, id, upload.SessionUrl, cancel);
+            var closed = await devices.CloseAsync(hash, device, id, cancel, empty);
             return closed is { Status: "conflict" } && failed is UploadMismatch
                 ? Error(422)
                 : DeviceAnswer(closed);

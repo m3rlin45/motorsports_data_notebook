@@ -19,11 +19,13 @@ internal static class RawFunctions
                     raise exception 'unexpected purge source';
                 end if;
                 delete from team.device_upload d
-                    where d.team_id = new.team_id and d.sha256 = new.sha256 and d.session_url is null;
+                    where d.team_id = new.team_id and d.sha256 = new.sha256 and d.session_url is null
+                    and (d.retain_until is null or d.retain_until <= clock_timestamp());
                 update team.device_upload d set state = 'closed'
                     where d.team_id = new.team_id and d.sha256 = new.sha256;
                 delete from team.raw_file f
-                    where f.team_id = new.team_id and f.sha256 = new.sha256 and f.state in ('uploading','closed') and f.session_url is null;
+                    where f.team_id = new.team_id and f.sha256 = new.sha256 and f.state in ('uploading','closed') and f.session_url is null
+                    and (f.retain_until is null or f.retain_until <= clock_timestamp());
                 update team.raw_file f set state = 'closed'
                     where f.team_id = new.team_id and f.sha256 = new.sha256 and f.state = 'uploading';
                 return new;
