@@ -36,10 +36,10 @@ public sealed class DeviceDatabase(MainDatabase database)
             transaction.WayInAsync<DeviceTransfer>("select * from guard.device_store(@Hash, @Device, @Id)",
                 new { Hash = hash, Device = device, Id = id })), cancel);
 
-    public Task<DeviceTransfer?> CloseAsync(byte[] hash, Guid device, Guid id, CancellationToken cancel) =>
+    public Task<DeviceTransfer?> CloseAsync(byte[] hash, Guid device, Guid id, CancellationToken cancel, bool empty = false) =>
         database.InTransactionAsync(Role, transaction => AdmitAsync(transaction, () =>
-            transaction.WayInAsync<DeviceTransfer>("select * from guard.device_close(@Hash, @Device, @Id)",
-                new { Hash = hash, Device = device, Id = id })), cancel);
+            transaction.WayInAsync<DeviceTransfer>("select * from guard.device_retire(@Hash, @Device, @Id, @Empty)",
+                new { Hash = hash, Device = device, Id = id, Empty = empty })), cancel);
 
     private static async Task<T?> AdmitAsync<T>(Transaction transaction, Func<Task<T>> work) where T : class
     {

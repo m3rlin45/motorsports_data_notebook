@@ -89,7 +89,7 @@ public sealed class UploadCatalogTests(TestCluster cluster)
     }
 
     [Fact]
-    public async Task ExpiredReservationsNoLongerCountAndCannotBeResumedOrCommitted()
+    public async Task ExpiredSessionsStillCountAndCannotBeResumedOrCommitted()
     {
         await World.DeployAsync(cluster, Cancel);
         var team = await World.MakeTeamAsync(cluster, "alpha", Cancel);
@@ -106,6 +106,10 @@ public sealed class UploadCatalogTests(TestCluster cluster)
         Assert.Null(await InRequest(team.Hash, request => UploadCatalog.AttachSessionAsync(request, first.Id, "https://example.test/new")));
         Assert.Null(await InRequest(team.Hash, request => UploadCatalog.MarkStoredAsync(request, first.Id)));
         Assert.Equal("reserved", (await Reserve(team.Hash, 'b', 10, 100)).Status);
+        Assert.Equal("quota", (await Reserve(team.Hash, 'a', 80, 100)).Status);
+        await using var jobs = cluster.Service(TestCluster.Logins.Jobs, pool: 1);
+        var cleaner = new SystemDatabase(jobs);
+        Assert.True(await cleaner.FinishDeviceCancellationAsync(Assert.Single(await cleaner.DeviceCancellationsAsync(Cancel)), Cancel));
         var retry = Assert.IsType<RawUpload>((await Reserve(team.Hash, 'a', 80, 100)).Upload);
         Assert.NotEqual(first.Id, retry.Id);
         Assert.Null(retry.SessionUrl);

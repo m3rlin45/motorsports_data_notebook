@@ -131,13 +131,23 @@ public sealed class DeviceDatabaseTests(TestCluster cluster)
         Assert.Empty(await cleaner.DeviceCancellationsAsync(Cancel));
         await HandAsync("update team.device_upload set created_at = now() - interval '25 hours', expires_at = now() - interval '1 hour' where id = @id", ("id", old.Id));
         Assert.Equal("conflict", (await device.StoreAsync(grant.Hash, grant.Id, old.Id, Cancel))?.Status);
-        var replacement = Assert.IsType<DeviceTransfer>(await Reserve(device, grant, 'a', 60));
+        Assert.Equal("quota", (await Reserve(device, grant, 'a', 60))?.Status);
+        var replacement = Assert.IsType<DeviceTransfer>(await Reserve(device, grant, 'a', 60, 120));
         Assert.NotEqual(old.Id, replacement.Id);
         await device.AttachAsync(grant.Hash, grant.Id, replacement.Id, Session + "-new", Cancel);
         var oldCancellation = Assert.Single(await cleaner.DeviceCancellationsAsync(Cancel));
         Assert.Equal(new DeviceCancellation(team.Team, old.Id, Session), oldCancellation);
         Assert.Equal(oldCancellation, Assert.Single(await cleaner.DeviceCancellationsAsync(Cancel)));
-        Assert.True(await cleaner.FinishDeviceCancellationAsync(oldCancellation, Cancel));
+        Assert.True(await cleaner.FinishDeviceCancellationAsync(oldCancellation, Cancel, DateTime.UtcNow.AddDays(16)));
+        Assert.Empty(await cleaner.DeviceCancellationsAsync(Cancel));
+        Assert.Equal(1L, await Look<long>(
+            "select count(*) from team.device_upload where id = @id and state = 'closed' and session_url is null", ("id", old.Id)));
+        await HandAsync("update team.device_upload set retain_until = now() - interval '1 second' where id = @id", ("id", old.Id));
+        var due = Assert.Single(await cleaner.DeviceCancellationsAsync(Cancel));
+        Assert.Null(due.SessionUrl);
+        Assert.False(await cleaner.FinishDeviceCancellationAsync(oldCancellation, Cancel));
+        Assert.True(await cleaner.FinishDeviceCancellationAsync(due, Cancel));
+        Assert.Equal(0L, await Look<long>("select count(*) from team.device_upload where id = @id", ("id", old.Id)));
         Assert.False(await cleaner.FinishDeviceCancellationAsync(oldCancellation, Cancel));
 
         await HandAsync("update team.device set revoked_at = now() where team_id = @team and id = @id", ("team", team.Team), ("id", grant.Id));
@@ -279,9 +289,10 @@ public sealed class DeviceDatabaseTests(TestCluster cluster)
         Assert.Equal(1, await cleanup.PurgeExpiredFilesAsync(Cancel));
         Assert.Equal(0, await cleanup.PurgeExpiredFilesAsync(Cancel));
         Assert.Equal("suppressed", (await Reserve(device, a, 'a'))?.Status);
-        Assert.Equal("uploading", (await Reserve(device, a, 'c', quota: 10))?.Status);
+        Assert.Equal("quota", (await Reserve(device, a, 'c', quota: 10))?.Status);
         var retired = Assert.Single(await cleanup.DeviceCancellationsAsync(Cancel));
         Assert.True(await cleanup.FinishDeviceCancellationAsync(retired, Cancel));
+        Assert.Equal("uploading", (await Reserve(device, a, 'c', quota: 10))?.Status);
         Assert.Equal(0L, await Look<long>("select count(*) from team.device_upload where sha256=@hash", ("hash", Digest('a'))));
         Assert.Equal(RawCleanupResult.Deleted, await cleanup.DeleteRawIfOrphanedAsync(team.Team, Digest('a'), false, async _ =>
         {

@@ -190,10 +190,10 @@ public sealed class StatementCheckTests(TestCluster cluster)
                 "role | TeamDatabase | team_role",
                 "role | WorkerDatabase | worker_role",
                 "way in | DeviceDatabase | select * from guard.device_attach(@Hash, @Device, @Id, @Url)",
-                "way in | DeviceDatabase | select * from guard.device_close(@Hash, @Device, @Id)",
                 "way in | DeviceDatabase | select * from guard.device_contact(@Hash)",
                 "way in | DeviceDatabase | select * from guard.device_lookup(@Hash, @Device, @Id)",
                 "way in | DeviceDatabase | select * from guard.device_reserve(@Hash, @Device, @Id, @Sha256, @Size, @Name, @ModifiedMs, @Quota)",
+                "way in | DeviceDatabase | select * from guard.device_retire(@Hash, @Device, @Id, @Empty)",
                 "way in | DeviceDatabase | select * from guard.device_store(@Hash, @Device, @Id)",
                 "way in | SystemDatabase | select * from guard.import_overdue(@Limit)",
                 "way in | SystemDatabase | select * from guard.import_troubled(@Limit)",
@@ -204,7 +204,7 @@ public sealed class StatementCheckTests(TestCluster cluster)
                     coalesce(array_agg(session_url order by team_id, id), array[]::text[]) as session_urls
                 from guard.device_cancel_candidates()
                 """,
-                "way in | SystemDatabase | select guard.device_cancel_done(@TeamId, @Id, @SessionUrl)",
+                "way in | SystemDatabase | select guard.device_reconcile(@TeamId, @Id, @SessionUrl, @RetainUntil)",
                 "way in | SystemDatabase | select guard.entered_teams()",
                 "way in | SystemDatabase | select guard.entered_verify(@Team)",
                 "way in | SystemDatabase | select guard.operator_forget() as deleted",

@@ -6,8 +6,15 @@ internal static class DeviceFunctions
 {
     private const string TransferResult = "OUT team_id uuid, OUT id uuid, OUT status text, OUT size bigint, OUT sha256 text, OUT session_url text";
 
+    private const string InactiveDevice = """
+        u.state <> 'stored' and (u.state = 'uploading' or u.retain_until is null or u.retain_until <= clock_timestamp())
+        and (u.state = 'closed' or u.expires_at <= clock_timestamp()
+             or not exists (select from team.device d where d.team_id = u.team_id and d.id = u.device_id
+                            and d.revoked_at is null and d.last_seen_at > clock_timestamp() - interval '180 days'))
+        """;
+
     private const string InactiveBrowser = """
-        f.state <> 'stored'
+        f.state <> 'stored' and (f.retain_until is null or f.retain_until <= clock_timestamp())
         and (f.state = 'closed' or f.expires_at <= clock_timestamp()
              or not exists (select from team.membership m
                             join team.person p on p.team_id = m.team_id and p.id = m.person_id
@@ -130,21 +137,25 @@ internal static class DeviceFunctions
                     return;
                 end if;
 
-                -- Account for originals and all live reservations, independent of whether
-                -- another uploader has ever used this digest.
+                -- Match TeamSql.RawQuota. Keep an attached session charged through
+                -- reconciliation and count a retained object until its deadline.
                 select coalesce(sum(f.size), 0) into used from team.raw_file f
-                    where f.team_id = g.team_id and (f.state = 'stored' and not {{RawFunctions.Expired}} or (f.state = 'uploading' and f.expires_at > reserved_at));
+                    where f.team_id = g.team_id and (f.state = 'stored' and not {{RawFunctions.Expired}}
+                        or (f.state = 'uploading' and f.expires_at > reserved_at)
+                        or f.session_url is not null or f.retain_until > reserved_at);
                 select used + coalesce(sum(d.size), 0) into used from team.device_upload d
-                    where d.team_id = g.team_id and d.state = 'uploading' and d.expires_at > reserved_at;
+                    where d.team_id = g.team_id and d.state <> 'stored'
+                    and ((d.state = 'uploading' and d.expires_at > reserved_at)
+                         or d.retain_until is null or d.retain_until > reserved_at);
                 if used + bytes > quota then
                     status := 'quota';
                     return;
                 end if;
 
                 insert into team.device_upload (team_id, id, device_id, sha256, size, name, modified_ms,
-                                                created_at, expires_at, state)
+                                                created_at, expires_at, state, retain_until)
                     values (g.team_id, new_id, g.id, digest, bytes, file_name, modified,
-                            reserved_at, reserved_at + interval '24 hours', 'uploading');
+                            reserved_at, reserved_at + interval '24 hours', 'uploading', '-infinity');
                 status := 'uploading';
             end
 
@@ -193,7 +204,7 @@ internal static class DeviceFunctions
                     raise exception 'guard: refused' using errcode = '28000';
                 end if;
                 select * into g from guard.device_grant(hash, which);
-                update team.device_upload d set session_url = url
+                update team.device_upload d set session_url = url, retain_until = null
                     where d.team_id = g.team_id and d.device_id = g.id and d.id = upload
                     and d.state = 'uploading' and d.expires_at > clock_timestamp() and d.session_url is null;
                 select l.team_id, l.id, l.status, l.size, l.sha256, l.session_url
@@ -268,9 +279,20 @@ internal static class DeviceFunctions
             """,
             Roles.Device
         ),
+        // The previous server cannot confirm absence after cancellation.
         new(
             Roles.GuardSchema, "device_close",
             "hash bytea, which uuid, upload uuid, " + TransferResult,
+            "record", "volatile", Definer: true,
+            """
+            begin
+                select * into team_id, id, status, size, sha256, session_url
+                    from guard.device_retire(hash, which, upload, false);
+            end
+            """, Roles.Device),
+        new(
+            Roles.GuardSchema, "device_retire",
+            "hash bytea, which uuid, upload uuid, empty boolean, " + TransferResult,
             "record", "volatile", Definer: true,
             """
 
@@ -283,7 +305,9 @@ internal static class DeviceFunctions
                 select * into g from guard.device_grant(hash, which);
                 perform t.team_id from team.team t where t.team_id = g.team_id for no key update;
                 -- Preserve the failed session for the same cancellation runner as expiry.
-                update team.device_upload d set state = 'closed'
+                update team.device_upload d set state = 'closed',
+                    session_url = case when empty then null else d.session_url end,
+                    retain_until = case when empty then '-infinity'::timestamptz end
                     where d.team_id = g.team_id and d.device_id = g.id and d.id = upload
                     and d.state = 'uploading' and d.session_url is not null;
                 select l.team_id, l.id, l.status, l.size, l.sha256, l.session_url
@@ -304,10 +328,7 @@ internal static class DeviceFunctions
             begin
                 return query select c.team_id, c.id, c.session_url from (
                     select u.team_id, u.id, u.session_url from team.device_upload u
-                    where u.state <> 'stored'
-                    and (u.state = 'closed' or u.expires_at <= clock_timestamp()
-                         or not exists (select from team.device d where d.team_id = u.team_id and d.id = u.device_id
-                                        and d.revoked_at is null and d.last_seen_at > clock_timestamp() - interval '180 days'))
+                    where {InactiveDevice}
                     union all
                     select f.team_id, f.id, f.session_url from team.raw_file f
                     where {InactiveBrowser}
@@ -317,20 +338,41 @@ internal static class DeviceFunctions
             """,
             Roles.System
         ),
+        // The previous job only cancels the URL. Allow the full 2 + 14 days
+        // when that job runs during rollout and cannot report object metadata.
         new(
             Roles.GuardSchema, "device_cancel_done", "which_team uuid, which_upload uuid, url text",
+            "boolean", "volatile", Definer: true,
+            """
+            begin
+                return guard.device_reconcile(which_team, which_upload, url,
+                    case when url is not null then clock_timestamp() + interval '384 hours' end);
+            end
+            """, Roles.System),
+        new(
+            Roles.GuardSchema, "device_reconcile", "which_team uuid, which_upload uuid, url text, deadline timestamp with time zone",
             "boolean", "volatile", Definer: true,
             $"""
 
             declare
                 gone uuid;
             begin
+                if deadline > clock_timestamp() then
+                    update team.device_upload u set state = 'closed', session_url = null, retain_until = deadline
+                        where u.team_id = which_team and u.id = which_upload and u.session_url = url
+                        and {InactiveDevice}
+                        returning u.id into gone;
+                    if gone is null then
+                        update team.raw_file f set state = 'closed', session_url = null, retain_until = deadline
+                            where f.team_id = which_team and f.id = which_upload and f.session_url = url
+                            and {InactiveBrowser}
+                            returning f.id into gone;
+                    end if;
+                    return gone is not null;
+                end if;
                 delete from team.device_upload u
                     where u.team_id = which_team and u.id = which_upload and u.session_url is not distinct from url
-                    and u.state <> 'stored'
-                    and (u.state = 'closed' or u.expires_at <= clock_timestamp()
-                         or not exists (select from team.device d where d.team_id = u.team_id and d.id = u.device_id
-                                        and d.revoked_at is null and d.last_seen_at > clock_timestamp() - interval '180 days'))
+                    and {InactiveDevice}
                     returning u.id into gone;
                 if gone is null then
                     delete from team.raw_file f

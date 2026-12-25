@@ -30,6 +30,17 @@ public sealed partial class WebApiTests
             }
         }
 
+        public Dictionary<Guid, DateTime> Incoming { get; } = [];
+
+        public async Task<bool> CancelEmptyAsync(Guid teamId, Guid id, string url, CancellationToken cancel)
+        {
+            await CancelAsync(url, cancel);
+            return !Incoming.ContainsKey(id);
+        }
+
+        public Task<DateTime?> IncomingRetentionAsync(Guid teamId, Guid id, CancellationToken cancel) =>
+            Task.FromResult<DateTime?>(Incoming.TryGetValue(id, out var deadline) ? deadline : null);
+
         public bool CancelFails { get; set; }
         public List<string> Cancelled { get; } = [];
 
