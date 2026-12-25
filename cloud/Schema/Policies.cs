@@ -63,7 +63,7 @@ public static class Policies
         (Roles.GuardSchema, Roles.Migrator),
     ];
 
-    public static readonly string[] Unwritten = ["team", "membership", "audit_outbox", "invitation", "raw_file", "device", "device_upload", "raw_purge", "recording", "recording_source"];
+    public static readonly string[] Unwritten = ["team", "membership", "audit_outbox", "invitation", "raw_file", "device", "device_upload", "raw_purge", "recording", "recording_source", "setup_template", "setup_field", "measurement_template", "measurement_field", "setup_version", "setup_value", "note", "measurement_group", "measurement"];
 
     public static readonly string[] Withheld = ["invitation", "raw_file", "device", "device_upload"];
 
@@ -177,6 +177,22 @@ public static class Policies
         new(Roles.TeamSchema, "team", Roles.Team, "update", "raw_upload_lock"),
         new(Roles.TeamSchema, "team", Roles.Team, "update", "data_version"),
         new(Roles.TeamSchema, "raw_file", Roles.Team, "select"),
+        new(Roles.TeamSchema, "setup_template", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "setup_field", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "measurement_template", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "measurement_field", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "setup_version", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "setup_value", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "note", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "measurement_group", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "measurement", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "note", Roles.Team, "update", "body"),
+        new(Roles.TeamSchema, "note", Roles.Team, "update", "deleted_at"),
+        new(Roles.TeamSchema, "note", Roles.Team, "update", "row_version"),
+        new(Roles.TeamSchema, "note", Roles.Team, "update", "client_at"),
+        new(Roles.TeamSchema, "note", Roles.Team, "update", "client_clock_offset_ms"),
+        new(Roles.TeamSchema, "note", Roles.Team, "update", "entered_by"),
+        new(Roles.TeamSchema, "note", Roles.Team, "update", "received_at"),
         new(Roles.TeamSchema, "raw_file", Roles.Team, "insert"),
         new(Roles.TeamSchema, "raw_file", Roles.Team, "delete"),
         new(Roles.TeamSchema, "raw_file", Roles.Team, "update", "state"),

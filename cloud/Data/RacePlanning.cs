@@ -29,7 +29,7 @@ public partial class RaceStore
         var version = expected + 1;
         if (type == "scope" && !lifecycle) return await ScopesAsync(state, w);
         if (type is not ("car" or "retire" or "reactivate" or "person" or "event" or "session" or "stint"))
-            return "invalid";
+            return await ApplySetupAsync(state, w);
 
         if ((lifecycle && type is "retire" or "reactivate") || !state.CanEdit || (state.Scoped && type != "stint") || ((lifecycle || type is "retire" or "reactivate") && !state.Admin))
             return "denied";
@@ -104,7 +104,11 @@ public partial class RaceStore
                             || (old?.State == "driven" && s.State != "driven")) return "invalid";
                     }
                     var row = s with { Id = id, RowVersion = version, DeletedAt = mark };
-                    return await ChangeAsync(RaceSql.InsertStint, RaceSql.UpdateStint, row, version);
+                    var result = await ChangeAsync(RaceSql.InsertStint, RaceSql.UpdateStint, row, version);
+                    if (result != "stored" || lifecycle) return result;
+                    var assignment = await AssignAsync(state, row, w);
+                    if (assignment != "stored") throw new RaceRefused(assignment);
+                    return "stored";
                 }
             default: return "invalid";
         }

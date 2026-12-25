@@ -1177,3 +1177,26 @@ existing deployment checks. These roots are inactive. The staging pipeline
 continues to apply only the existing platform root until #917 activates the
 staging vault after its project, state, role and channel setup. Production
 vault setup is the dormant account's responsibility.
+
+### Setup versions and observations
+
+Migration 0022 adds the engineering records behind the race API. The server copies the
+application starter into a team template on first explicit save. Revisions keep their own
+ordered fields, canonical units, optional ranges and choice codes with matching English
+labels. The server role can insert and read definitions, versions and readings. Only a
+note's text, deletion mark and edit metadata can change through the note update statement.
+Every subject, cell and history edge includes the team in its foreign key.
+
+A setup version belongs to one car and pins one template revision. A fork starts from an
+authorized parent on that revision, applies explicit clears and replacements, and stores
+the complete result. Its optional reason is a note. A stint stores one assignment. The
+car/version foreign key is checked at commit so the car and assignment can change in the
+same transaction. Saving and assigning uses the expected stint version and the same
+operation receipt as the rest of the day's plan. A scoped reader sees versions through
+visible stints, including their fields and notes. A parent outside that view is omitted.
+
+The measurement group records the observation time and one session or stint. Each populated
+position has one original reading. A correction links to the prior reading in that same
+group, field and position. A unique predecessor and a partial unique index on roots prevent
+competing corrections and duplicate originals. The client can resolve environmental values
+per field from those observations without writing inferred values into the setup or group.

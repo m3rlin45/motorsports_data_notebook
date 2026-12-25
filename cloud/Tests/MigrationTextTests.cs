@@ -196,6 +196,27 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
             insert into operator.security_ledger (transaction_id, kind)
             values ('00000000-0000-7000-8000-0000000000fe', 'credential-deleted');
             """,
+        [22] = """
+            insert into team.setup_template (team_id, id, template_key, version, name, description, client_at, client_clock_offset_ms, entered_by, row_version)
+                values ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000fd', 'x', 1, 'x', 'x', null, null, null, 1);
+            insert into team.setup_field (team_id, id, template_id, key, label_en, section, display_order, field_position, type, scope, canonical_unit, default_unit, custom_unit_label, minimum, maximum, step, codes, labels_en, client_at, client_clock_offset_ms, entered_by, row_version)
+                values ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', 'x', 'x', 'x', 1, 'x', 'x', 'x', 'x', 'x', 'x', 1, 1, 1, '{}', '{}', null, null, null, 1);
+            insert into team.measurement_template (team_id, id, template_key, version, name, description, client_at, client_clock_offset_ms, entered_by, row_version)
+                values ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000fd', 'x', 1, 'x', 'x', null, null, null, 1);
+            insert into team.measurement_field (team_id, id, template_id, key, label_en, section, display_order, field_position, type, scope, canonical_unit, default_unit, custom_unit_label, minimum, maximum, step, codes, labels_en, client_at, client_clock_offset_ms, entered_by, row_version)
+                values ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', 'x', 'x', 'x', 1, 'x', 'x', 'x', 'x', 'x', 'x', 1, 1, 1, '{}', '{}', null, null, null, 1);
+            insert into team.setup_version (team_id, id, car_id, template_id, recorded_at, author_id, label, forked_from_id, client_at, client_clock_offset_ms, entered_by, row_version)
+                values ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', '2026-01-01 00:00+00', null, 'x', null, null, null, null, 1);
+            insert into team.setup_value (team_id, id, template_id, setup_version_id, field_id, field_position, number_value, text_value, client_at, client_clock_offset_ms, entered_by, row_version)
+                values ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', 'x', 1, null, null, null, null, 1);
+            update team.stint set setup_version_id = '00000000-0000-7000-8000-0000000000fd' where team_id = '00000000-0000-7000-8000-0000000000e1' and id = '00000000-0000-7000-8000-0000000000fd';
+            insert into team.note (team_id, id, event_id, session_id, stint_id, car_id, setup_version_id, body, author_id, recorded_at, deleted_at, client_at, client_clock_offset_ms, entered_by, row_version)
+                values ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000fd', null, null, '00000000-0000-7000-8000-0000000000fd', null, null, 'x', null, '2026-01-01 00:00+00', null, null, null, null, 1);
+            insert into team.measurement_group (team_id, id, template_id, stint_id, session_id, measured_at, phase, author_id, client_at, client_clock_offset_ms, entered_by, row_version)
+                values ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', null, '2026-01-01 00:00+00', 'x', null, null, null, null, 1);
+            insert into team.measurement (team_id, id, group_id, template_id, field_id, field_position, value, unit, supersedes_id, client_at, client_clock_offset_ms, entered_by, row_version)
+                values ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', 'x', 1, 'x', null, null, null, null, 1);
+            """,
         [20] = """
             insert into team.recording (team_id, id, fingerprint, clock_source, duration_ms, samples)
             values ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000fd', repeat('e', 64), 'gps', 1000, 10);
