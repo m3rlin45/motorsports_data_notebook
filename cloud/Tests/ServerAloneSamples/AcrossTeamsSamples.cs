@@ -26,6 +26,11 @@ internal sealed class AcrossTeamsSamples : SampleFile
             ),
             Reads(SignInAcrossTeamsSql.PendingInvitationOfAddress, new Address(b.InvitedAddress), new Taken(true))
                 .Or(new Address("nobody@charlie.example"), new Taken(false)),
+            // Everyone's, of both teams.
+            Reads(SignInAcrossTeamsSql.EndEverySignIn, None.Value, new RowId(a.SignIn), new RowId(b.SignIn)),
+            Reads(SignInAcrossTeamsSql.RemoveEveryPass, None.Value, new RowId(a.TeamPass), new RowId(b.TeamPass)),
+            Reads(SignInAcrossTeamsSql.EndEveryCode, None.Value, new RowId(a.Code), new RowId(b.Code)),
+            Reads(SignInAcrossTeamsSql.RevokeEveryDevice, None.Value, new UploadDeviceAt(a.Team, world.Device), new UploadDeviceAt(b.Team, world.Device)),
         ];
     }
 }

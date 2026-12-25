@@ -784,10 +784,23 @@ If grants have not propagated, rerun the workflow. If `infra`, `check` or `settl
 because of configuration, fix or revert the change through the pipeline. Candidate revisions
 get traffic only after the service checks pass.
 
+### After a takeover of the web server
+
+Whoever held it saw the tokens that passed through it: sign-ins of up to 90 days, uploaders until
+revoked. In this order:
+
+1. Merge a release that closes the way in and let the pipeline deploy it, so the taken server is gone. A
+   token ended before that is only replaced by the next one it sees.
+2. In the master tool, choose "Review ending all access" and approve. Every sign-in, page pass and
+   code of every team ends, and every uploader is revoked. Members sign in again with the passkeys they have.
+   The operator's own session, invitations and recovery links stay: the web server sees none of them.
+3. Tell each team's owner. An owner or admin approves the uploaders again, checks the audit log, and
+   deletes what an uploader sent since the takeover ("Delete what one uploader sent" by the team's files).
+
 ### The operator's actions
 
-The master tool can ask for team creation, support-list addition or removal, or break-glass
-opening or ending. The operator reviews the action details and explicitly approves within
+The master tool can ask for team creation, support-list addition or removal, break-glass
+opening or ending, or the end of all access. The operator reviews the action details and explicitly approves within
 five minutes of requesting the review, using the same live IAP-bound session. The service
 then starts `operator-action`, which validates the request, takes the approved action once
 and records the result. The job accepts no arguments or overrides and takes at most 20 actions

@@ -12,7 +12,9 @@ public static class OperatorActions
 
     public const string BreakGlassEnd = "break-glass end";
 
-    public static IReadOnlyList<string> Built { get; } = [MakeTeam, SupportPersonAdd, SupportPersonRemove, BreakGlassOpen, BreakGlassEnd];
+    public const string EndAllAccess = "end all access";
+
+    public static IReadOnlyList<string> Built { get; } = [MakeTeam, SupportPersonAdd, SupportPersonRemove, BreakGlassOpen, BreakGlassEnd, EndAllAccess];
 
     public static readonly TimeSpan StartWithin = TimeSpan.FromHours(1);
 
@@ -32,6 +34,8 @@ public static class OperatorActions
             BreakGlassEnd =>
                 $"End the break-glass of “{action.ListedName}” of the support list ({action.SupportPersonId:D}) in the team “{action.TeamName}” ({action.TeamId:D}) now, "
                     + "with every sign-in, pass and code of theirs there.",
+            EndAllAccess =>
+                "Sign out every member of every team, and revoke every uploader. Everyone signs in again with their passkey, and each uploader must be approved again.",
             _ => throw new InvalidOperationException($"No sentence for the kind {action.Kind}."),
         };
 
@@ -43,6 +47,7 @@ public static class OperatorActions
             SupportPersonRemove => $"Take “{action.ListedName}” off the support list",
             BreakGlassOpen => $"Open {TeamOf(action)} to “{action.ListedName}” for {Hours(action.Hours)}, without its consent",
             BreakGlassEnd => $"End the break-glass of “{action.ListedName}” in {TeamOf(action)}",
+            EndAllAccess => "Sign everyone out and revoke every uploader",
             _ => action.Kind,
         };
 

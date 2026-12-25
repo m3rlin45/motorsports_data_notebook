@@ -307,6 +307,8 @@ function startConsole() {
     ask(ending ? "/api/actions/break-glass/end" : "/api/actions/break-glass/open", breakGlassBody(fields, ending));
   });
 
+  element("end-all-access").addEventListener("click", () => ask("/api/actions/end-all-access", {}));
+
   element("run-again").addEventListener("click", () => {
     if (home.hidden || retry.hidden || review !== null) return;
     run(async () => {

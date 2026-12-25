@@ -136,6 +136,8 @@ function clearTeamFiles() {
   show("file-list-more", false);
   show("file-list-retry", false);
   show("file-action-status", false);
+  show("sent-files", false);
+  document.getElementById("sent-files").open = false;
   show("team-files", false);
 }
 
@@ -147,6 +149,7 @@ function openTeamFiles(mark, role, deleted = false) {
     teamFiles = { mark, role, deleted, next: null, request: null };
     document.getElementById("team-files-heading").textContent = deleted ? "Restore files" : "Team files";
     show("team-files", true);
+    show("sent-files", !deleted && (role === "owner" || role === "admin"));
     refreshTeamFiles(mark);
   }
 }
@@ -314,6 +317,80 @@ function fileListRow(file, session) {
   return item;
 }
 
+// The files of one uploader since a time (#1120): counted, confirmed, then deleted like any other.
+async function sentFiles(path, body, work) {
+  const session = teamFiles;
+  if (session === null || !teamFilesCurrent(session)) return;
+  const status = document.getElementById("file-action-status");
+  const say = (text) => {
+    status.textContent = text;
+    show("file-action-status", true);
+  };
+  const button = document.getElementById("sent-delete");
+  button.disabled = true;
+  try {
+    const ask = async (more) => {
+      const answer = await post(path, { ...body, ...more }, session.mark);
+      if (!teamFilesCurrent(session)) return null;
+      if (answer.status === 401) {
+        clearTeamFiles();
+        reload();
+        return null;
+      }
+      if (answer.status === 200) return answer.body;
+      say(answer.status === 403 ? "You no longer have permission to delete these files." : "Couldn't do this. Try again.");
+      return null;
+    };
+    await work(ask, say, session);
+  } catch {
+    if (teamFilesCurrent(session)) say("Couldn't do this. Try again.");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function listUploaders() {
+  const chosen = document.getElementById("sent-uploader");
+  chosen.replaceChildren();
+  return sentFiles("/api/files/uploaders", {}, async (ask, say) => {
+    const answer = await ask();
+    if (answer === null) return;
+    chosen.replaceChildren(...answer.uploaders.map((uploader) => {
+      const option = document.createElement("option");
+      option.value = uploader.id;
+      option.textContent = `${uploader.name} (${uploader.person}), last sent ${new Date(uploader.last).toLocaleString()}`;
+      return option;
+    }));
+    if (answer.uploaders.length === 0) say("No uploader has sent files.");
+  });
+}
+
+function deleteSent() {
+  const uploader = document.getElementById("sent-uploader").value;
+  const since = new Date(document.getElementById("sent-since").value);
+  return sentFiles("/api/files/sent", { uploader, since: Number.isNaN(since.getTime()) ? null : since.toISOString() }, async (ask, say, session) => {
+    if (!uploader || Number.isNaN(since.getTime())) {
+      say("Choose an uploader and a time.");
+      return;
+    }
+    const counted = await ask();
+    if (counted === null) return;
+    const count = (files) => `${files} ${files === 1 ? "file" : "files"}`;
+    if (counted.files === 0) {
+      say("This uploader has sent no files since then.");
+      return;
+    }
+    if (!window.confirm(`Delete ${count(counted.files)} sent since ${since.toLocaleString()}? They can be restored for 14 days.`)) {
+      say(`${count(counted.files)} found. Nothing was deleted.`);
+      return;
+    }
+    const deleted = await ask({ delete: true });
+    if (deleted === null) return;
+    say(`${count(deleted.files)} deleted. Restore them within 14 days from the Team page.`);
+    refreshTeamFiles(session.mark);
+  });
+}
+
 function fileAction(action, file, session) {
   const button = document.createElement("button");
   button.type = "button";
@@ -466,6 +543,12 @@ document.getElementById("file-list-retry").addEventListener("click", () => {
     loadTeamFiles(teamFiles, teamFiles.next);
   }
 });
+document.getElementById("sent-files").addEventListener("toggle", (event) => {
+  if (event.target.open) {
+    listUploaders();
+  }
+});
+document.getElementById("sent-delete").addEventListener("click", deleteSent);
 watchMark(() => mark, () => {
   clearUploadSession();
   clearTeamFiles();
