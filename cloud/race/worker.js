@@ -40,3 +40,18 @@ self.addEventListener("fetch", (event) => {
     );
   }
 });
+
+// A wake-up carries no data. The session-checked outbox supplies all details.
+self.addEventListener("push", (event) => {
+  event.waitUntil(
+    self.registration.showNotification("Race day", {
+      body: "Open the outbox to review a sync conflict.",
+      tag: "race-conflict",
+      icon: "/race/icon.png",
+    }),
+  );
+});
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(self.clients.openWindow("/race/desk#outbox"));
+});

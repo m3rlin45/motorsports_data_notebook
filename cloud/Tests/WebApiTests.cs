@@ -311,11 +311,11 @@ public sealed partial class WebApiTests(TestCluster cluster)
         }
 
         var (all, create) = await Told(Deployment.Staging, database);
-        Assert.Equal(["/api/race/read", "/api/race/write", WebApi.CreatePath, WebApi.EndPath, WebApi.ReadPath, WebApi.SignInHostPath, "/health", "/version"], all);
+        Assert.Equal(["/api/race/push-key", "/api/race/read", "/api/race/write", WebApi.CreatePath, WebApi.EndPath, WebApi.ReadPath, WebApi.SignInHostPath, "/health", "/version"], all);
         Assert.Equal(HttpStatusCode.BadRequest, create);
     }
 
-    private static readonly string[] Paths = ["/api/race/read", "/api/race/write", WebApi.SignInHostPath, WebApi.CreatePath, WebApi.ReadPath, WebApi.EndPath];
+    private static readonly string[] Paths = ["/api/race/push-key", "/api/race/read", "/api/race/write", WebApi.SignInHostPath, WebApi.CreatePath, WebApi.ReadPath, WebApi.EndPath];
 
     public static readonly TheoryData<string, string?> NotTheWebApp = new()
     {

@@ -287,6 +287,10 @@ public sealed class ImportTests(TestCluster cluster)
     public void AReplyNotOfItsFormIsAFailedAttempt()
     {
         Assert.IsType<ParserReply.Parsed>(InfernoCloud.Worker.Parser.Read(Reply()));
+        var listed = Assert.IsType<ParserReply.Parsed>(InfernoCloud.Worker.Parser.Read(Reply(doc =>
+            doc["recordings"]![0]!["channel_catalogue"] = new JsonArray(new JsonObject { ["name"] = "LF", ["units"] = "bar" }))));
+        Assert.Equal("LF", Assert.Single(listed.Row.ChannelNames!));
+        Assert.Equal("bar", Assert.Single(listed.Row.ChannelUnits!));
         Assert.Null(Assert.IsType<ParserReply.Parsed>(InfernoCloud.Worker.Parser.Read(Reply(of => of["recordings"]![0]!["clock"] = new JsonObject { ["source"] = "logger_local", ["t0_utc_ms"] = null }))).Row.T0UtcMs);
         byte[][] wrong =
         [

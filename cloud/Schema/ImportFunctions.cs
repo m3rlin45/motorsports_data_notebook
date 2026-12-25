@@ -33,9 +33,11 @@ internal static class ImportFunctions
                     where f.team_id = which_team and f.id = which_file and f.state = 'stored' and f.deleted_at is null
                         and f.import_state in ('parsing', 'parsed', 'failed');
                 if not found then return null; end if;
-                insert into team.recording(team_id, fingerprint, device_serial, t0_utc, clock_source, duration_ms, samples)
+                insert into team.recording(team_id, fingerprint, device_serial, t0_utc, clock_source, duration_ms, samples, channel_names, channel_units)
                     select which_team, p.one->>'fingerprint', p.one->>'device_serial', to_timestamp((p.one->>'t0_utc_ms')::bigint / 1000.0),
-                        p.one->>'clock_source', (p.one->>'duration_ms')::bigint, (p.one->>'samples')::bigint
+                        p.one->>'clock_source', (p.one->>'duration_ms')::bigint, (p.one->>'samples')::bigint,
+                        array(select jsonb_array_elements_text(nullif(p.one->'channel_names', 'null'::jsonb))),
+                        array(select jsonb_array_elements_text(nullif(p.one->'channel_units', 'null'::jsonb)))
                     from jsonb_array_elements(parsed) p(one)
                     order by p.one->>'fingerprint' on conflict (team_id, fingerprint) do nothing;
                 delete from team.recording_source s where s.team_id = which_team and s.raw_file_id = which_file;

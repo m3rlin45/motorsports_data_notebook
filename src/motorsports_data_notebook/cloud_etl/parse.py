@@ -248,6 +248,7 @@ def parse(data: bytes, output: Path) -> dict:
     declared = {ours: str(log.metadata.get(theirs) or "") for theirs, ours in DECLARED.items()}
     recording = {
         "ord": 0,
+        "channel_catalogue": [{"name": c["name"], "units": c["units"]} for c in channels],
         **told,
         "clock": clock,
         "declared": declared,

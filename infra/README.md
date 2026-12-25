@@ -620,6 +620,50 @@ Signing out clears the snapshot and private drafts. Unsent entries wait for the 
 Browser eviction or clearing site data also removes local-only work. Backups cover only
 what reached the server. Revocation takes effect on the next successful access check.
 
+### Race day conflict alerts (#438)
+
+Team → On this device offers persistent storage and optional alerts. The
+browser can refuse either request. Outbox review works with both disabled.
+On an iPhone, add Race day to the Home Screen and open it there before
+asking for notification permission. Before a weekend, open the app online
+and verify access with the account you intend to use. The session guard
+reports whether the session is fresh but does not give the app its end time.
+
+Push defaults to off. To enable it in a deployment, generate a distinct
+P-256 Web Push VAPID pair per environment with a trusted Web Push tool.
+Store the JSON object with fields `publicKey` and `privateKey` as a single
+Secret Manager version outside OpenTofu. Use unpadded base64url for the
+65-byte uncompressed public point and 32-byte private scalar. Grant just
+the web server's runtime identity Secret Accessor on that secret. Set
+`RACE_PUSH_SECRET` to its resource name (`projects/PROJECT/secrets/SECRET`)
+through the release configuration. Keep both the private key and subscription
+URLs out of logs and build inputs. The web app uses the deployment's web
+origin as the VAPID contact. After rotation allow ten minutes for cached
+keys, then disable and re-enable alerts to refresh a subscription.
+
+The browser keeps its own subscription. The desk remembers the consenting
+team membership on the device and attaches the endpoint only during a
+sync. The server checks the session and the view mark and sends an empty
+notification only after a conflict. The push service receives a signed
+request, short lifetime and a fixed topic. It learns timing and endpoint,
+without any team or setup content. Only Apple, Mozilla and Google push
+service hosts are accepted. The server stores neither subscriptions nor
+delivery jobs. Another member's change by itself does not trigger a push.
+The originating desk must be open for sync. Repeated alerts may coalesce.
+A provider refusal or timeout leaves review in the outbox. Disable alerts
+on a shared device before handing it over. Revoke the browser's permission
+to block delivery of any outstanding alerts.
+
+Verify on a physical iPhone before release. Install from Safari, opt in on
+the Home Screen, edit offline, change the same row on another device,
+then reopen online. Check for a generic notification that opens Outbox,
+verify both edits are available and resolve once. Repeat with notifications
+denied, storage persistence refused and sign-in expired. Compare delivery
+times, browser storage retention, Secret Manager reads, Cloud Run duration
+and network charges. No paid push broker is required. Provider delivery,
+billing and iOS storage retention still need real-device checks.
+
+
 After a staging deploy, check the headers on the main and sign-in sites:
 
 ```sh
@@ -630,6 +674,48 @@ done
 ```
 
 The pinned record holds the browser and Hosting measurements.
+
+### Recording review · #1048
+
+An unscoped engineer opens **Recordings** in Race day. Enter a known pit interval
+from an uploaded recording. Each observation has a stable team key and original
+millisecond offsets. Add later files to the same period. A correction creates a new
+fragment or clock revision. A different disputed observation gets its own key.
+Review identity, vehicle claims and venue-local times across the schedule. Hold a
+period to withhold it, or confirm the existing stint or create a new one under an
+existing session. A manual decision needs a reason. A changed review set forces a
+new comparison. The team anchor, row versions and operation receipts also cover
+logger assignment, clock correction and channel profiles.
+
+#437 has yet to establish detector completeness, so suggestions require human
+acceptance. Fixture intervals exercise the same placement path as manual entry.
+A disputed or changed source stays out of a confirmed stint until reviewed.
+Retaining earlier approved fragments depends on each fragment's identity, the
+logger serial on the accepted stint and that recording's absolute clock revision.
+A clock correction replaces the entire offset. Neither source UTC nor sample
+ticks are rewritten. Files lacking a placed clock or logger serial can be
+inspected and held for more evidence.
+
+The worker forwards channel names and units with newly parsed recording metadata.
+Files parsed by older decoders may have an empty catalogue. A car profile selects
+a revision on the first confirmed placement, or an engineer can pin one directly.
+Editing a recording changes only its own source preferences. Publishing a new
+revision changes subsequent defaults. Reapply intentionally to revisit a pin.
+
+The team-scoped review document exposes raw catalogue entries and the
+`review.windows` selector for #437. Join on recording identity and keep
+`firstMs <= tick_ms < limitMs` for the selected fragments only. The analysis
+engine reads the original samples, with their validity and ordering, from the
+existing recording dataset. Resolve each standard key independently using
+`review.bindings`. Only a resolved binding permits `raw * factor + offset`.
+The web review reads the catalogue and approved windows. Rendering sample traces
+and inferring pit times from them belong to #437.
+
+To reproduce the review journey on both desktop and phone after the app build,
+run `npm test -- -g 'Review a proposed'` under `cloud/race`. Set
+`RACE_SCREENSHOTS` to an existing folder outside the repo to save the desktop
+review. The API receipt test runs against PostgreSQL with fixed observations.
+The browser test supplies the review response and injects a stale placement.
 
 ## The ledger
 

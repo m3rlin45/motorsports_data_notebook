@@ -18,3 +18,7 @@ Npgsql
 # The data layer's mapper of statements' arguments and rows (#433, ruling 54), which only the data
 # layer refers to; it brings nothing.
 Dapper
+
+# The web server signs the short-lived VAPID authorization for optional conflict alerts.
+WebPush
+BouncyCastle.Crypto     # WebPush's signing dependency

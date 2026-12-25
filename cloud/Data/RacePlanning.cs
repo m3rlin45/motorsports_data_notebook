@@ -22,6 +22,7 @@ public partial class RaceStore
 
     private async Task<string> ApplyAsync(RaceSnapshot state, RaceWrite w)
     {
+        if (w.Kind.StartsWith("review.", StringComparison.Ordinal)) return await ReviewAsync(state, w);
         var lifecycle = w.Kind is "delete" or "restore" or "purge";
         var type = lifecycle ? Parse<Mark>(w.Data).Type : w.Kind;
         var id = w.Id;
@@ -102,6 +103,11 @@ public partial class RaceStore
                         if (!Window(s.PlannedStart, s.PlannedEnd) || !Window(s.PitOutAt, s.PitInAt)
                             || (s.State == "driven" ? s.CarId == null || s.PitOutAt == null : s.State is not ("planned" or "cancelled") || s.PitOutAt != null)
                             || (old?.State == "driven" && s.State != "driven")) return "invalid";
+                    }
+                    if (!lifecycle && old != null && old.CarId != s.CarId)
+                    {
+                        var reviews = (await db.ReadAsync(ReviewSql.ReadPitReview, None.Value)).GroupBy(r => r.PeriodId);
+                        if (reviews.Any(g => g.MaxBy(r => r.Revision)?.StintId == id)) return "conflict";
                     }
                     var row = s with { Id = id, RowVersion = version, DeletedAt = mark };
                     var result = await ChangeAsync(RaceSql.InsertStint, RaceSql.UpdateStint, row, version);

@@ -595,6 +595,382 @@ RaceSql.Version
   text
     | select team_id,data_version from team.team where team_id = @team
 
+ReviewSql.AddCarProfile
+  file Data/ReviewSql.cs
+  arguments CarProfile
+    @CarId uuid
+    @EnteredBy uuid
+    @Id uuid
+    @ProfileId uuid
+    @Revision bigint
+    @team uuid
+  row None
+  text
+    | insert into team.car_profile (team_id, id, car_id, profile_id, revision, entered_by) values (@team, @Id, @CarId, @ProfileId, @Revision, @EnteredBy)
+
+ReviewSql.AddChannelOverride
+  file Data/ReviewSql.cs
+  arguments ChannelOverride
+    @EnteredBy uuid
+    @Id uuid
+    @RawName text
+    @RecordingId uuid
+    @Revision bigint
+    @Standard text
+    @team uuid
+  row None
+  text
+    | insert into team.recording_channel_override (team_id, id, recording_id, standard, raw_name, revision, entered_by) values (@team, @Id, @RecordingId, @Standard, @RawName, @Revision, @EnteredBy)
+
+ReviewSql.AddChannelPreference
+  file Data/ReviewSql.cs
+  arguments ChannelPreference
+    @EnteredBy uuid
+    @Id uuid
+    @SourceName text
+    @Standard text
+    @team uuid
+    @Unit text
+    @VersionId uuid
+  row None
+  text
+    | insert into team.channel_preference (team_id, id, version_id, standard, source_name, unit, entered_by) values (@team, @Id, @VersionId, @Standard, @SourceName, @Unit, @EnteredBy)
+
+ReviewSql.AddChannelProfile
+  file Data/ReviewSql.cs
+  arguments ChannelProfile
+    @EnteredBy uuid
+    @Id uuid
+    @Name text
+    @team uuid
+  row None
+  text
+    | insert into team.channel_profile (team_id, id, name, entered_by) values (@team, @Id, @Name, @EnteredBy)
+
+ReviewSql.AddClockChange
+  file Data/ReviewSql.cs
+  arguments ClockChange
+    @EnteredBy uuid
+    @Explanation text
+    @Id uuid
+    @OffsetMs bigint
+    @RecordingId uuid
+    @Revision bigint
+    @team uuid
+  row None
+  text
+    | insert into team.recording_clock_correction (team_id, id, recording_id, offset_ms, revision, explanation, entered_by) values (@team, @Id, @RecordingId, @OffsetMs, @Revision, @Explanation, @EnteredBy)
+
+ReviewSql.AddPitApproval
+  file Data/ReviewSql.cs
+  arguments PitApproval
+    @ClockRevision bigint
+    @EnteredBy uuid
+    @FragmentId uuid
+    @Id uuid
+    @ReviewId uuid
+    @team uuid
+  row None
+  text
+    | insert into team.pit_approval (team_id, id, review_id, fragment_id, clock_revision, entered_by) values (@team, @Id, @ReviewId, @FragmentId, @ClockRevision, @EnteredBy)
+
+ReviewSql.AddPitFragment
+  file Data/ReviewSql.cs
+  arguments PitFragment
+    @EndMs bigint
+    @EnteredBy uuid
+    @Id uuid
+    @PeriodId uuid
+    @RecordingId uuid
+    @Revision bigint
+    @StartMs bigint
+    @team uuid
+  row None
+  text
+    | insert into team.pit_fragment (team_id, id, period_id, recording_id, revision, start_ms, end_ms, entered_by) values (@team, @Id, @PeriodId, @RecordingId, @Revision, @StartMs, @EndMs, @EnteredBy)
+
+ReviewSql.AddPitPeriod
+  file Data/ReviewSql.cs
+  arguments PitPeriod
+    @EnteredBy uuid
+    @Id uuid
+    @PeriodKey text
+    @team uuid
+  row None
+  text
+    | insert into team.pit_period (team_id, id, period_key, entered_by) values (@team, @Id, @PeriodKey, @EnteredBy)
+
+ReviewSql.AddPitReview
+  file Data/ReviewSql.cs
+  arguments PitReview
+    @CarId uuid
+    @Decision text
+    @EnteredBy uuid
+    @Explanation text
+    @Id uuid
+    @LoggerId uuid
+    @PeriodId uuid
+    @ReviewedSet text
+    @Revision bigint
+    @StintId uuid
+    @team uuid
+  row None
+  text
+    | insert into team.pit_review (team_id, id, period_id, revision, decision, stint_id, car_id, logger_id, reviewed_set, explanation, entered_by) values (@team, @Id, @PeriodId, @Revision, @Decision, @StintId, @CarId, @LoggerId, @ReviewedSet, @Explanation, @EnteredBy)
+
+ReviewSql.AddProfileRevision
+  file Data/ReviewSql.cs
+  arguments ProfileRevision
+    @EnteredBy uuid
+    @Id uuid
+    @ProfileId uuid
+    @Revision integer
+    @team uuid
+  row None
+  text
+    | insert into team.channel_profile_version (team_id, id, profile_id, revision, entered_by) values (@team, @Id, @ProfileId, @Revision, @EnteredBy)
+
+ReviewSql.AddRaceLogger
+  file Data/ReviewSql.cs
+  arguments RaceLogger
+    @EnteredBy uuid
+    @Id uuid
+    @Serial text
+    @team uuid
+  row None
+  text
+    | insert into team.logger (team_id, id, serial, entered_by) values (@team, @Id, @Serial, @EnteredBy)
+
+ReviewSql.AddRecordingMapping
+  file Data/ReviewSql.cs
+  arguments RecordingMapping
+    @EnteredBy uuid
+    @Id uuid
+    @RecordingId uuid
+    @Revision bigint
+    @team uuid
+    @VersionId uuid
+  row None
+  text
+    | insert into team.recording_mapping (team_id, id, recording_id, version_id, revision, entered_by) values (@team, @Id, @RecordingId, @VersionId, @Revision, @EnteredBy)
+
+ReviewSql.AddStintLogger
+  file Data/ReviewSql.cs
+  arguments StintLogger
+    @CarId uuid
+    @EnteredBy uuid
+    @Id uuid
+    @LoggerId uuid
+    @Revision bigint
+    @StintId uuid
+    @team uuid
+  row None
+  text
+    | insert into team.stint_logger (team_id, id, stint_id, car_id, logger_id, revision, entered_by) values (@team, @Id, @StintId, @CarId, @LoggerId, @Revision, @EnteredBy)
+
+ReviewSql.Claims
+  file Data/ReviewSql.cs
+  arguments None
+    @team uuid
+  row RecordingClaim
+    id uuid
+    recording_id uuid
+    raw_file_id uuid
+    vehicle text
+  text
+    | select s.id, s.recording_id, s.raw_file_id, s.vehicle from team.recording_source s join team.raw_file f on f.team_id = @team and s.raw_file_id = f.id where s.team_id = @team and f.deleted_at is null and f.state = 'stored' order by s.id
+
+ReviewSql.Data
+  file Data/ReviewSql.cs
+  arguments None
+    @team uuid
+  row LoggedRow
+    id uuid
+    fingerprint text
+    device_serial text
+    t0_utc timestamp with time zone
+    clock_source text
+    duration_ms bigint
+    samples bigint
+    channel_names text[]
+    channel_units text[]
+  text
+    | select id, fingerprint, device_serial, t0_utc, clock_source, duration_ms, samples, channel_names, channel_units from team.recording where team_id = @team order by id
+
+ReviewSql.ReadCarProfile
+  file Data/ReviewSql.cs
+  arguments None
+    @team uuid
+  row CarProfile
+    id uuid
+    car_id uuid
+    profile_id uuid
+    revision bigint
+    entered_by uuid
+  text
+    | select id, car_id, profile_id, revision, entered_by from team.car_profile where team_id = @team order by id
+
+ReviewSql.ReadChannelOverride
+  file Data/ReviewSql.cs
+  arguments None
+    @team uuid
+  row ChannelOverride
+    id uuid
+    recording_id uuid
+    standard text
+    raw_name text
+    revision bigint
+    entered_by uuid
+  text
+    | select id, recording_id, standard, raw_name, revision, entered_by from team.recording_channel_override where team_id = @team order by id
+
+ReviewSql.ReadChannelPreference
+  file Data/ReviewSql.cs
+  arguments None
+    @team uuid
+  row ChannelPreference
+    id uuid
+    version_id uuid
+    standard text
+    source_name text
+    unit text
+    entered_by uuid
+  text
+    | select id, version_id, standard, source_name, unit, entered_by from team.channel_preference where team_id = @team order by id
+
+ReviewSql.ReadChannelProfile
+  file Data/ReviewSql.cs
+  arguments None
+    @team uuid
+  row ChannelProfile
+    id uuid
+    name text
+    entered_by uuid
+  text
+    | select id, name, entered_by from team.channel_profile where team_id = @team order by id
+
+ReviewSql.ReadClockChange
+  file Data/ReviewSql.cs
+  arguments None
+    @team uuid
+  row ClockEntry
+    id uuid
+    recording_id uuid
+    offset_ms bigint
+    revision bigint
+    explanation text
+    entered_by uuid
+    received_at timestamp with time zone
+  text
+    | select id, recording_id, offset_ms, revision, explanation, entered_by, received_at from team.recording_clock_correction where team_id = @team order by id
+
+ReviewSql.ReadPitApproval
+  file Data/ReviewSql.cs
+  arguments None
+    @team uuid
+  row PitApproval
+    id uuid
+    review_id uuid
+    fragment_id uuid
+    clock_revision bigint
+    entered_by uuid
+  text
+    | select id, review_id, fragment_id, clock_revision, entered_by from team.pit_approval where team_id = @team order by id
+
+ReviewSql.ReadPitFragment
+  file Data/ReviewSql.cs
+  arguments None
+    @team uuid
+  row PitFragment
+    id uuid
+    period_id uuid
+    recording_id uuid
+    revision bigint
+    start_ms bigint
+    end_ms bigint
+    entered_by uuid
+  text
+    | select id, period_id, recording_id, revision, start_ms, end_ms, entered_by from team.pit_fragment where team_id = @team order by id
+
+ReviewSql.ReadPitPeriod
+  file Data/ReviewSql.cs
+  arguments None
+    @team uuid
+  row PitPeriod
+    id uuid
+    period_key text
+    entered_by uuid
+  text
+    | select id, period_key, entered_by from team.pit_period where team_id = @team order by id
+
+ReviewSql.ReadPitReview
+  file Data/ReviewSql.cs
+  arguments None
+    @team uuid
+  row PitReview
+    id uuid
+    period_id uuid
+    revision bigint
+    decision text
+    stint_id uuid
+    car_id uuid
+    logger_id uuid
+    reviewed_set text
+    explanation text
+    entered_by uuid
+  text
+    | select id, period_id, revision, decision, stint_id, car_id, logger_id, reviewed_set, explanation, entered_by from team.pit_review where team_id = @team order by id
+
+ReviewSql.ReadProfileRevision
+  file Data/ReviewSql.cs
+  arguments None
+    @team uuid
+  row ProfileRevision
+    id uuid
+    profile_id uuid
+    revision integer
+    entered_by uuid
+  text
+    | select id, profile_id, revision, entered_by from team.channel_profile_version where team_id = @team order by id
+
+ReviewSql.ReadRaceLogger
+  file Data/ReviewSql.cs
+  arguments None
+    @team uuid
+  row RaceLogger
+    id uuid
+    serial text
+    entered_by uuid
+  text
+    | select id, serial, entered_by from team.logger where team_id = @team order by id
+
+ReviewSql.ReadRecordingMapping
+  file Data/ReviewSql.cs
+  arguments None
+    @team uuid
+  row RecordingMapping
+    id uuid
+    recording_id uuid
+    version_id uuid
+    revision bigint
+    entered_by uuid
+  text
+    | select id, recording_id, version_id, revision, entered_by from team.recording_mapping where team_id = @team order by id
+
+ReviewSql.ReadStintLogger
+  file Data/ReviewSql.cs
+  arguments None
+    @team uuid
+  row StintLogger
+    id uuid
+    stint_id uuid
+    car_id uuid
+    logger_id uuid
+    revision bigint
+    entered_by uuid
+  text
+    | select id, stint_id, car_id, logger_id, revision, entered_by from team.stint_logger where team_id = @team order by id
+
 SheetSql.AddMeasurementField
   file Data/SheetSql.cs
   arguments NewSheetField
