@@ -193,7 +193,8 @@ migration. Explain why the old release writes no row it would refuse.
 -- additive gate: account.credential.credential_label_shape: the release before this one writes no label.
 ```
 
-The gate refuses unused or duplicate lines, symlinks and wrongly named migration files.
+The gate refuses duplicate lines, symlinks and wrongly named migration files. It refuses an unused
+line only in a migration that is new to every base: a merged file cannot be edited.
 The PR's gate code itself is subject to review. Separately, `LastReleaseStatementsTests`
 checks old statements' argument and result types and generic plans under their roles on the
 new schema. On CI it reads checkouts named in `INFERNO_RELEASED_STATEMENTS`. This catches

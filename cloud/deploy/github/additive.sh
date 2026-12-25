@@ -43,8 +43,10 @@
 #
 # A line lets through that one constraint or index and nothing else, and nothing else can be let
 # through: not a changed or a dropped index, nor a filled column made not null. A line that names
-# nothing the gate refuses against any base, names one thing twice, or is not of that form, is
-# refused itself.
+# one thing twice, or is not of that form, is refused itself, and so is one that names nothing the
+# gate refuses against any base, if its file is new to every base. A file a base holds was judged
+# when it merged and is never edited (no_edit.sh), so its line may have nothing left to let through:
+# master has the constraint by then, and the newest release may not have its table yet.
 
 set -euo pipefail
 
@@ -235,7 +237,7 @@ END {
     }
   }
   # Whether each line let something through here; one that lets nothing through against any base
-  # is refused once every base is compared.
+  # is refused once every base is compared, unless a base holds its file.
   for (i = 1; i <= lines; i++) {
     split(order[i], k, SUBSEP)
     print ((order[i] in used) ? "used" : "unused") "\t" where[order[i]] "\t" k[1] "." k[2] >> SIDE
@@ -274,6 +276,7 @@ for file in "$head/$MIGRATIONS"/*; do
 done
 shopt -u nullglob dotglob
 
+: > "$work/held"
 for named in "$@"; do
   name="${named%%=*}"
   base="${named#*=}"
@@ -282,6 +285,11 @@ for named in "$@"; do
     exit 2
   fi
   echo "== against $name"
+  # The files any base holds, one with no snapshot too.
+  for file in "$base/$MIGRATIONS"/*.sql; do
+    [ -e "$file" ] || continue
+    echo "$MIGRATIONS/$(basename "$file")" >> "$work/held"
+  done
   if [ ! -f "$base/$SCHEMA" ]; then
     echo "additive against $name: $name has no $SCHEMA, so there is nothing to compare: passed"
     continue
@@ -304,18 +312,26 @@ done
 if [ -s "$work/side" ]; then
   echo "== the lines"
   awk -F '\t' '
+    part == "held" { held[$0] = 1; next }
     $1 == "used" { used[$2 "\t" $3] = 1 }
     { if (!(($2 "\t" $3) in seen)) { seen[$2 "\t" $3] = 1; order[++n] = $2 "\t" $3 } }
     END {
       for (i = 1; i <= n; i++) {
         if (order[i] in used) continue
         split(order[i], k, "\t")
+        file = k[1]
+        sub(/:[0-9]+$/, "", file)
+        if (file in held) {
+          print "not needed: " k[1] ": the line names " k[2] ", and a base holds its file"
+          spent++
+          continue
+        }
         print "REFUSED: " k[1] ": the line names " k[2] ", which the gate refuses against no base"
         refused++
       }
       if (refused) { print "the lines: " refused " let nothing through"; exit 1 }
-      print "the lines: each lets something through"
-    }' "$work/side" || failed=1
+      print "the lines: each lets something through" (spent ? ", but " spent " in a file a base holds" : "")
+    }' part=held "$work/held" part=side "$work/side" || failed=1
 fi
 
 if [ "$failed" -ne 0 ]; then

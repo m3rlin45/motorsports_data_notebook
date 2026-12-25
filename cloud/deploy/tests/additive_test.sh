@@ -433,6 +433,52 @@ else
   failures=$((failures + 1))
 fi
 
+plant table_after_release
+release="$work/table_after_release/release"
+cp -R "$base" "$release"
+cat >> "$head/$SCHEMA" <<'TEXT'
+
+account.device
+  column id uuid not null default uuidv7()
+  column name text
+  constraint device_name_length CHECK ((length(name) <= 80))
+  constraint device_pkey PRIMARY KEY (id)
+TEXT
+cp "$head/$SCHEMA" "$base/$SCHEMA"
+echo "-- additive gate: account.device.device_name_length: the release before writes no name." \
+  > "$base/$MIGRATIONS/0002_device.sql"
+cp "$base/$MIGRATIONS/0002_device.sql" "$head/$MIGRATIONS/0002_device.sql"
+readonly SPENT="not needed: $MIGRATIONS/0002_device.sql:1: the line names account.device.device_name_length, and a base holds its file"
+code=0
+said="$("$GATE" "$head" "master=$base" "v1.0.0=$release" 2>&1)" || code=$?
+if [ "$code" -eq 0 ] && grep --quiet --fixed-strings "$SPENT" <<< "$said"; then
+  echo "ok    a line in a file master has passes, though neither master nor a release without the table needs it"
+else
+  echo "FAIL  a line in a file master has, needed by no base (code $code): $said"
+  failures=$((failures + 1))
+fi
+says "$LINE"
+code=0
+said="$("$GATE" "$head" "master=$base" "v1.0.0=$release" 2>&1)" || code=$?
+if [ "$code" -eq 1 ] && grep --quiet --fixed-strings "$SPENT" <<< "$said" \
+  && grep --quiet --fixed-strings "REFUSED: $MIGRATIONS/0002_new.sql:2: the line names account.user_account.user_account_name_length, which the gate refuses against no base" <<< "$said" \
+  && grep --quiet --fixed-strings "the lines: 1 let nothing through" <<< "$said"; then
+  echo "ok    and one in a file new to every base is refused beside it"
+else
+  echo "FAIL  an unused line in a file new to every base (code $code): $said"
+  failures=$((failures + 1))
+fi
+sed --in-place '/additive gate/d' "$head/$MIGRATIONS/0002_new.sql"
+rm "$base/$SCHEMA"
+code=0
+said="$("$GATE" "$head" "master=$base" "v1.0.0=$release" 2>&1)" || code=$?
+if [ "$code" -eq 0 ] && grep --quiet --fixed-strings "$SPENT" <<< "$said"; then
+  echo "ok    and a base with no snapshot holds its files too"
+else
+  echo "FAIL  a line in a file held by a base with no snapshot (code $code): $said"
+  failures=$((failures + 1))
+fi
+
 code=0
 "$GATE" "$head" > /dev/null 2>&1 || code=$?
 if [ "$code" -eq 2 ]; then echo "ok    no base is a mistake of the caller's"; else echo "FAIL  no base (code $code)"; failures=$((failures + 1)); fi
