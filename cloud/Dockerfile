@@ -34,6 +34,8 @@ RUN dotnet run --project Check/InfernoCloud.Check.csproj -c Release -- Check/shi
 
 FROM mcr.microsoft.com/dotnet/aspnet:11.0-resolute-chiseled
 WORKDIR /app
+# Race planning validates venue time zones against the system's IANA database.
+COPY --from=build /usr/share/zoneinfo/ /usr/share/zoneinfo/
 COPY --from=build /app ./
 ENV ASPNETCORE_HTTP_PORTS=8080
 EXPOSE 8080
