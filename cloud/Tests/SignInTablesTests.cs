@@ -65,6 +65,9 @@ public sealed class SignInTablesTests(TestCluster cluster)
         PostgresErrorCodes.UniqueViolation,
         "auth_code_code_hash_key"
     )]
+    [InlineData("update account.auth_code set client = 'client', device_name = 'A laptop'", PostgresErrorCodes.CheckViolation, "auth_code_client")]
+    [InlineData("update account.sign_in set kind = 'client'", PostgresErrorCodes.CheckViolation, "sign_in_kind")]
+    [InlineData("update account.sign_in set read_only = true", PostgresErrorCodes.CheckViolation, "sign_in_kind")]
     [InlineData("update account.user_security_event set user_id = uuidv7()", PostgresErrorCodes.ForeignKeyViolation, "user_security_event_user_id_fkey")]
     [InlineData(
         "update team.invitation set accepted_at = null, email = 'Owner@alpha.example'",
@@ -249,6 +252,7 @@ public sealed class SignInTablesTests(TestCluster cluster)
             "update account.auth_code set pkce_challenge = pkce_challenge",
             "update account.auth_code set expires_at = expires_at",
             "update account.auth_code set team_id = team_id",
+            "update account.auth_code set read_only = read_only",
             "delete from account.auth_code",
             "update account.user_security_event set kind = kind",
             "delete from account.user_security_event",
