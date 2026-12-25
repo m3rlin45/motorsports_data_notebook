@@ -7,10 +7,8 @@ telemetry files there, and talks to its client over stdio.
 
 You need an MCP client that can start local (stdio) servers, and
 [uv](https://docs.astral.sh/uv/getting-started/installation/), with
-`uvx` on the client's `PATH`. The package runs on Python 3.12 to 3.14,
-and uv downloads a Python if you have none. If it picks a newer one, the
-install fails: put `--python` and `3.14` before the package name in the
-arguments.
+`uvx` on the client's `PATH`. The package runs on Python 3.12 to 3.15,
+and uv downloads a Python if you have none.
 
 In any client, set the command to `uvx` and its one argument to
 `inferno-driving-coach`. The first start downloads over 100 MB of
