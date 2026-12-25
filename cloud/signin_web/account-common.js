@@ -23,6 +23,7 @@ const kinds = {
   "signed out": "Signed out of the app",
   recovered: "Account recovered by email",
   "address changed": "Email address changed",
+  "client linked": "Program linked",
   "removed from team": "Removed from a team",
   "role changed": "Team role changed",
   "team handed over": "Team ownership transferred",

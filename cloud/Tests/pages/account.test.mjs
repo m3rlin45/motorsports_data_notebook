@@ -20,6 +20,8 @@ function node(tag, attributes = "") {
       this.open = false;
     },
     disabled: false,
+    checked: /\schecked\b/.test(attributes),
+    select() {},
     textContent: "",
     value: "",
     className: "",
@@ -2031,4 +2033,40 @@ test("an account that owns a team it is deleting is told to purge it and come ba
     /^You own Alpha Racing, which is scheduled for deletion\. Select Delete permanently to remove it sooner, or check back after .+\. You can also restore the team and transfer ownership\.$/,
   );
   assert.equal(page.shown("account"), true);
+});
+
+test("a link page keeps its fragment to itself, offers read-only, and shows the text to paste once", async () => {
+  const [challenge, finished] = ["C".repeat(43), answer(200, { account: rowId, pass, teams: [inferno] })];
+  const answers = { "/api/sign-in/begin": answer(200, { ceremony: "c-1", options }), "/api/sign-in/finish": finished,
+    "/api/sign-in/team": answer(200, { pass: token }), "/api/client/link": answer(400) };
+  const page = load("link", { hash: `#challenge=${challenge}&name=Pit%20laptop`, answers, get: async () => credential });
+  await settle();
+  assert.deepEqual([page.replaced, page.paths()], [["/link"], ["/api/sign-in/begin"]]);
+  const approve = async () => {
+    page.found.get("approve").fire("click");
+    await settle();
+  };
+  await approve();
+  assert.equal(page.text("name"), "Pit laptop");
+  await approve();
+  assert.match(page.text("problem"), /wasn't linked/);
+  answers["/api/client/link"] = answer(200, { paste: "made-up.text" });
+  await approve();
+  assert.equal(page.asked.length, 3);
+  assert.deepEqual(page.sent.at(-1).body, { pass: token, challenge, name: "Pit laptop", readOnly: true });
+  assert.deepEqual([page.found.get("paste").value, page.shown("linking"), page.shown("approve")], ["made-up.text", false, false]);
+});
+
+test("Account lists a linked program and ends it only after the key", async () => {
+  const client = { id: "c-9", team: inferno.id, name: "Pit laptop", readOnly: true, linkedAt: phone.addedAt, lastUsedAt: phone.lastUsedAt };
+  const page = await viewing({ "/api/view/account": answer(200, { ...viewAccount, clients: [client] }),
+    "/api/sign-in/finish": answer(200, { account: rowId, pass }), "/api/client/end": answer(200, { done: true }) });
+  const [item] = page.found.get("clients").children;
+  assert.match(textOf(item), /^Pit laptopRead-only in Inferno\. Linked .+, last used /);
+  item.children.at(-1).fire("click");
+  await settle();
+  assert.equal(page.paths().includes("/api/client/end"), false);
+  page.found.get("unlink-do").fire("click");
+  await settle();
+  assert.deepEqual(page.sent.find((request) => request.path === "/api/client/end").body, { pass, id: "c-9" });
 });
