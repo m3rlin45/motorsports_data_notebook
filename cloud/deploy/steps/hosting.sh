@@ -46,6 +46,7 @@ if [[ "$ENVIRONMENT" == staging ]]; then
   cp -R cloud/staging/. cloud/
 fi
 
+(cd cloud/race && npm ci --ignore-scripts && npm run build)
 (cd cloud && npx --yes firebase-tools@15.38.1 deploy --only "$only" \
   --project "$PROJECT_ID" --non-interactive)
 

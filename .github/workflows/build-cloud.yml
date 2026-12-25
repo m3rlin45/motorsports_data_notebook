@@ -262,6 +262,13 @@ jobs:
             grep --fixed-strings 'No database: DATABASE_INSTANCE is not set.' "$step.log"
           done
 
+      - name: Check race day at phone and desktop sizes
+        working-directory: cloud/race
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+          RACE_BROWSER="$(command -v google-chrome)" npm test
+
       - name: Start the image with no command, which is the web server
         run: |
           docker run --detach --name default --publish 8080:8080 --env PORT=8080 inferno-cloud

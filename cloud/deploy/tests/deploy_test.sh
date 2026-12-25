@@ -43,6 +43,11 @@ expect_not() {
 }
 
 mkdir -p "$work/src/cloud/deploy" "$work/src/infra/envs/staging" "$work/bin"
+mkdir -p "$work/src/cloud/race"
+cat > "$work/bin/npm" <<'STUB'
+#!/usr/bin/env bash
+echo "npm $*" >> "$CALLS"
+STUB
 cp -R "$ROOT/cloud/deploy/steps" "$work/src/cloud/deploy/steps"
 cp "$ROOT/cloud/deploy/staging.yaml" "$ROOT/cloud/deploy/production.yaml" "$work/src/cloud/deploy/"
 cp -R "$ROOT/cloud/firebase.json" "$ROOT/cloud/web" "$ROOT/cloud/signin_web" "$ROOT/cloud/staging" "$work/src/cloud/"
@@ -747,6 +752,7 @@ expect_not "production's run marks nothing and has no acceptance run" grep --qui
 
 fresh staging
 expect "hosting runs in staging" step hosting
+expect "  builds the race-day site" called "npm run build"
 expect "  releasing both sites in one release" called "deploy --only hosting:server,hosting:signin --project inferno-racing-staging --non-interactive"
 expect "  each target meaning staging's site" called 'firebaserc {"targets":{"inferno-racing-staging":{"hosting":{"server":["inferno-racing-staging"],"signin":["inferno-racing-staging-auth"]}}}}'
 expect "  and finds the main site's page" said "https://inferno-racing-staging.web.app/ shows the page (<title>Inferno Racing</title>)"
