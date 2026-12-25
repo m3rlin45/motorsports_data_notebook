@@ -1185,6 +1185,11 @@ creation to finish before removing that copy. The copies incur temporary
 Cloud SQL charges. The synthetic teams stay on
 staging under the same lifecycle as other test teams. No vault is involved.
 
+The drill also makes the restored files agree with the originals (`originals`, in
+[Recovery](../cloud/Recovery/README.md)), twice, and prints the counts. It lists staging's raw bucket, or
+the bucket named to `submit.sh`, such as a copy made for the drill. The listing travels in a setting of
+the job, which holds about 200 files.
+
 ## Independent recovery vaults
 
 The Osaka vault definitions for #435 share the backup and monitoring module in
@@ -1195,3 +1200,22 @@ existing deployment checks. These roots are inactive. The staging pipeline
 continues to apply only the existing platform root until #917 activates the
 staging vault after its project, state, role and channel setup. Production
 vault setup is the dormant account's responsibility.
+
+### The originals in the vault
+
+Production's uploaded files are copied to the vault every hour (`modules/platform/raw_copy.tf`), so that every
+recording can be made again. The vault's bucket is made to hold what the raw bucket holds: a deleted file stays
+while it can be restored, a purged file goes with the next copy, and what goes from the vault can be brought back
+for 14 days. So a purged file is gone everywhere within 14 days and two hours. The copy is off until all of this
+is done, in this order:
+
+1. Production stores uploads (#1122).
+2. Read the agent's name: `curl -H "Authorization: Bearer $(gcloud auth print-access-token)" https://storagetransfer.googleapis.com/v1/googleServiceAccounts/inferno-racing-prod`.
+   It holds the project's number, so keep it out of the repository.
+3. The vault's administrator applies `envs/vault` with `transfer_agent` set to it.
+4. Set `originals_copy = "inferno-racing-vault-originals"` in `envs/production`, and run
+   `infra/bootstrap/owner_alerts.sh` for the new alert's mail.
+
+To restore, follow [Recovery](../cloud/Recovery/README.md). At most the last hour or so of uploads is lost.
+Google's prices on 2026-12-25: $0.023 a GB each month in Osaka and $0.08 a GB once to copy it there, so 10 GB is
+$0.80 and then $0.23 a month. The transfer service itself is free between buckets.

@@ -16,6 +16,11 @@ cat > gcloud <<'STUB'
 set -eu
 echo "$1 $2 $3 $4" >> calls
 if [[ "$1" == builds ]]; then echo FAILURE; exit 0; fi
+if [[ "$1 $2" == 'storage cat' ]]; then printf '%s' "$CONTENT"; exit 0; fi
+if [[ "$1 $2" == 'storage objects' ]]; then
+  printf '6\tt/01234567-89ab-cdef-0123-456789abcdef/raw/%s\n' "$(printf sample | sha256sum | cut -d' ' -f1)"
+  exit 0
+fi
 case "$3" in
   get-latest-recovery-time) date --utc --date='1 minute' --iso-8601=seconds ;;
   clone)
@@ -32,6 +37,7 @@ case "$3" in
 esac
 STUB
 chmod +x gcloud
+export CONTENT=sample
 if PROJECT_ID=other bash "$script" || [[ -e calls ]]; then exit 1; fi
 for FAIL in source wait execute none; do
   export FAIL
@@ -49,6 +55,9 @@ for FAIL in source wait execute none; do
     done
   } | diff - cleanup
 done
+
+# A damaged original fails the listing.
+if CONTENT=damage bash "$(dirname "$script")/../Recovery/list.sh" bucket; then exit 1; fi
 
 : > calls
 if INSTANCE=main bash "$script" cleanup "$BUILD_ID"; then exit 1; fi

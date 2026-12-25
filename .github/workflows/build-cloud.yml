@@ -368,7 +368,7 @@ jobs:
           shellcheck --version
 
       - name: Check the shell scripts
-        run: shellcheck -x infra/bootstrap/*.sh cloud/deploy/steps/*.sh cloud/deploy/github/*.sh cloud/deploy/tests/*.sh cloud/Tests/*.sh cloud/Drill/*.sh
+        run: shellcheck -x infra/bootstrap/*.sh cloud/deploy/steps/*.sh cloud/deploy/github/*.sh cloud/deploy/tests/*.sh cloud/Tests/*.sh cloud/Drill/*.sh cloud/Recovery/*.sh
 
       - name: Test staging recovery cleanup and timestamp parsing
         run: bash cloud/Drill/test.sh

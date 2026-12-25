@@ -113,6 +113,45 @@ public sealed class StatementCheckTests(TestCluster cluster)
                 "driver | MainDatabase | select 1",
                 "driver | MainDatabase | set transaction read only; set local role {role}",
                 "driver | MainDatabase | set transaction read write; set local role {role}",
+                """
+                driver | Originals | select count(*) from team.raw_file f
+                    join unnest(@teams, @hashes, @sizes) as o(team_id, sha256, size) using (team_id, sha256, size)
+                where f.state = 'stored'
+                """,
+                """
+                driver | Originals | select count(*) from unnest(@teams, @hashes, @sizes) as o(team_id, sha256, size)
+                where not exists (select from team.membership m where m.team_id = o.team_id and m.role = 'owner')
+                    and not exists (select from team.raw_file f where f.team_id = o.team_id and f.sha256 = o.sha256 and f.state = 'stored')
+                """,
+                """
+                driver | Originals | with f as (delete from team.raw_file f where f.state = 'stored'
+                        and (f.import_state = 'rejected' and f.import_at <= now() - interval '24 hours') is not true
+                        and (f.team_id, f.sha256, f.size) not in (select * from unnest(@teams, @hashes, @sizes))
+                        returning f.team_id, f.sha256),
+                    p as (insert into team.raw_purge (team_id, sha256) select team_id, sha256 from f on conflict do nothing)
+                select count(*) from f
+                """,
+                """
+                driver | Originals | with f as (insert into team.raw_file (team_id, id, sha256, size, name, person_id, created_at, expires_at, state, stored_at)
+                    select o.team_id, uuidv7(), o.sha256, o.size, 'recovered-' || left(o.sha256, 12) || '.xrk', m.person_id,
+                        now(), now() + interval '24 hours', 'stored', now()
+                    from unnest(@teams, @hashes, @sizes) as o(team_id, sha256, size)
+                        join team.membership m on m.team_id = o.team_id and m.role = 'owner'
+                    where not exists (select from team.raw_file f where f.team_id = o.team_id and f.sha256 = o.sha256 and f.state = 'stored')
+                        and not exists (select from team.raw_purge p where p.team_id = o.team_id and p.sha256 = o.sha256)
+                    returning 1)
+                select count(*) from f
+                """,
+                """
+                driver | Originals | with f as (update team.raw_file set import_state = null, import_reason = null, import_at = null
+                    where state = 'stored' and import_state is distinct from 'rejected' returning deleted_at)
+                select count(*) from f where deleted_at is null
+                """,
+                """
+                driver | Originals | with f as (update team.raw_file set state = 'closed' where state = 'uploading' returning 1),
+                    d as (update team.device_upload set state = 'closed' where state = 'uploading' returning 1)
+                select (select count(*) from f) + (select count(*) from d)
+                """,
                 "driver | Replay | delete from account.credential where id = @target and user_id = @account",
                 """
                 driver | Replay | delete from account.webauthn_ceremony;
