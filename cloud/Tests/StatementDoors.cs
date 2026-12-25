@@ -56,7 +56,7 @@ internal static partial class StatementScan
         var findings = new List<string>();
         foreach (var name in OursByTheManifests())
         {
-            var (found, refused) = Doors(AssemblyLoadContext.Default.LoadFromAssemblyName(new AssemblyName(name)), typeof(TeamDatabase), typeof(SystemDatabase), typeof(DeviceDatabase));
+            var (found, refused) = Doors(AssemblyLoadContext.Default.LoadFromAssemblyName(new AssemblyName(name)), typeof(TeamDatabase), typeof(SystemDatabase), typeof(WorkerDatabase), typeof(DeviceDatabase));
             doors.AddRange(found);
             findings.AddRange(refused);
         }

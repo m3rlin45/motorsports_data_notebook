@@ -2,11 +2,11 @@ using InfernoCloud.Data;
 
 namespace InfernoCloud.Schema;
 
-public sealed record Logins(string Setup, string Migrator, string Server, string SignIn, string Jobs, string Master)
+public sealed record Logins(string Setup, string Migrator, string Server, string SignIn, string Jobs, string Master, string Worker)
 {
-    public string[] Others => [Migrator, Server, SignIn, Jobs, Master];
+    public string[] Others => [Migrator, Server, SignIn, Jobs, Master, Worker];
 
-    public string[] All => [Setup, Migrator, Server, SignIn, Jobs, Master];
+    public string[] All => [Setup, Migrator, Server, SignIn, Jobs, Master, Worker];
 }
 
 /// <summary>
@@ -48,7 +48,10 @@ public static class Roles
 
     public const string Master = "master_role";
 
-    public static readonly string[] All = [Migrator, GuardOwner, Team, SignIn, Support, System, Master, Device];
+    // The import worker (#437): it runs its own functions of the guard's and has no table rights.
+    public const string Worker = "worker_role";
+
+    public static readonly string[] All = [Migrator, GuardOwner, Team, SignIn, Support, System, Master, Device, Worker];
 
     public static readonly string[] Owners = [Migrator, GuardOwner];
 
@@ -79,6 +82,7 @@ public static class Roles
             (SignIn, logins.SignIn),
             (System, logins.Jobs),
             (Master, logins.Master),
+            (Worker, logins.Worker),
         ];
 
     public static (string Login, int Connections)[] Limits(Logins logins) =>
@@ -89,6 +93,7 @@ public static class Roles
             (logins.SignIn, ConnectionBudget.ServiceLogin),
             (logins.Jobs, ConnectionBudget.Job),
             (logins.Master, ConnectionBudget.MasterLogin),
+            (logins.Worker, ConnectionBudget.WorkerLogin),
         ];
 
     public static (string Login, string Name, string Value)[] Settings(Logins logins) =>

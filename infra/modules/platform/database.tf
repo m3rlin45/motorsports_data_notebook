@@ -112,6 +112,15 @@ resource "google_service_account" "migrator" {
   display_name = "The migrate step: owns the database's tables"
 }
 
+# The import worker (#437): takes a queued file through the parser and into the team's dataset.
+resource "google_service_account" "worker" {
+  count = var.identity ? 1 : 0
+
+  project      = var.project_id
+  account_id   = "worker"
+  display_name = "The import worker: parses and loads uploaded logs"
+}
+
 locals {
   database_accounts = var.identity ? {
     setup    = google_service_account.setup[0].email
@@ -120,6 +129,7 @@ locals {
     signin   = google_service_account.sign_in[0].email
     jobs     = google_service_account.jobrunner[0].email
     master   = google_service_account.master[0].email
+    worker   = google_service_account.worker[0].email
   } : {}
 
   database_users = {
@@ -206,6 +216,7 @@ resource "google_cloud_run_v2_job" "database_step" {
               DATABASE_LOGIN_SIGNIN   = local.database_users["signin"]
               DATABASE_LOGIN_JOBS     = local.database_users["jobs"]
               DATABASE_LOGIN_MASTER   = local.database_users["master"]
+              DATABASE_LOGIN_WORKER   = local.database_users["worker"]
             },
           )
 

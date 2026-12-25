@@ -26,6 +26,14 @@ public sealed partial class SystemDatabase
             return batch.Ids.Select((id, index) => new RawStoredFile(batch.TeamIds[index], id, batch.Hashes[index])).ToArray();
         }, cancel);
 
+    /// <summary>Fails the imports that stopped part way and answers the files still waiting to be parsed or loaded, oldest first.</summary>
+    public Task<IReadOnlyList<(Guid Team, Guid File)>> OverdueImportsAsync(int limit, CancellationToken cancel) =>
+        database.InTransactionAsync<IReadOnlyList<(Guid Team, Guid File)>>(Role, async tx =>
+        {
+            var batch = await tx.WayInAsync<StoredBatch>("select * from guard.import_overdue(@Limit)", new { Limit = limit });
+            return batch.TeamIds.Zip(batch.Ids).ToArray();
+        }, cancel);
+
     private sealed class StoredBatch
     {
         public Guid[] TeamIds { get; init; } = [];
