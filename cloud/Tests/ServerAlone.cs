@@ -234,7 +234,7 @@ internal sealed record TwoTeams(
                 insert into team.raw_file (team_id, id, sha256, size, name, person_id, created_at, expires_at, state, stored_at, deleted_at)
                 values (@team, @storedUpload, @storedHash, 10, @name || '-stored.xrk', @ownerPerson, @when, @when + interval '24 hours', 'stored', @when, null),
                        (@team, @deletedUpload, @deletedHash, 10, @name || '-deleted.xrk', @ownerPerson, @when, @when + interval '24 hours', 'stored', @when, @when);
-                update team.raw_file set import_state = 'failed', import_reason = 'stopped', import_at = @when where team_id = @team and id = @storedUpload;
+                update team.raw_file set import_state = 'failed', import_reason = 'stopped', import_at = @when, device_id = @device, uploader = 'Uploader of ' || @name where team_id = @team and id = @storedUpload;
                 insert into team.raw_purge (team_id, id, sha256) values (@team, @purgedUpload, @purgedHash);
                 insert into team.recording (team_id, id, fingerprint, clock_source, duration_ms, samples) values (@team, @storedUpload, @storedHash, 'gps', 1000, 10);
                 insert into team.recording_source (team_id, id, raw_file_id, ord, recording_id) values (@team, @storedUpload, @storedUpload, 0, @storedUpload);

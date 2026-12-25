@@ -44,6 +44,64 @@ public sealed partial class WebApiTests
         });
 
     [Fact]
+    public async Task AnOwnerCountsThenDeletesWhatOneUploaderSentSinceATimeAndNothingElse()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await using var site = new SignInSite(cluster, uploadsEnabled: true);
+        var imports = new TestQueue();
+        await using var web = new WebSite(cluster, WebSite.Calling(site), services => services.AddSingleton<IUploadStorage>(new TestStorage()).AddSingleton<IImportQueue>(imports));
+        var owner = await EnrolAsync(site);
+        var browser = await SignInAsync(web, site, owner);
+        var driver = await SignInAsync(web, site, await EnrolDriverAsync(site, owner));
+        var (stolen, other) = (Secret.New(), Secret.New());
+        var ids = new List<Guid>();
+        foreach (var secret in new[] { stolen, other })
+        {
+            await ApproveAsync(site, owner, Base64Url.EncodeToString(secret.Hash));
+            ids.Add((await DevicePostAsync(web, secret, null, Contact)).Json.GetProperty("id").GetGuid());
+        }
+
+        async Task<Guid> Send(Secret secret, Guid device, char digest)
+        {
+            var file = JsonSerializer.Serialize(new { name = "day.xrk", size = 10, sha256 = new string(digest, 64), modifiedMs = 0 });
+            var id = (await DevicePostAsync(web, secret, device, Init, file)).Json.GetProperty("id").GetGuid();
+            Assert.Equal(HttpStatusCode.OK, (await DevicePostAsync(web, secret, device, Commit, JsonSerializer.Serialize(new { id }))).Status);
+            return id;
+        }
+
+        var old = await Send(stolen, ids[0], 'a');
+        Guid[] recent = [await Send(stolen, ids[0], 'b'), await Send(stolen, ids[0], 'c')];
+        await Send(other, ids[1], 'd');
+        await Hand("update team.raw_file set stored_at = now() - interval '3 days' where id = @id", ("id", old));
+        await RevokeAsync(site, owner, ids[0]); // what it sent stays, and is still its own
+
+        Task<WebAnswer> Ask(string path, object body, WebSession? of = null) =>
+            web.PostAsync(path, JsonSerializer.Serialize(body), cookie: (of ?? browser).Cookie, mark: (of ?? browser).Mark);
+        const string sent = "/api/files/sent";
+        var since = DateTimeOffset.UtcNow.AddDays(-1);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Ask("/api/files/uploaders", new { }, driver)).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Ask(sent, new { uploader = ids[0], since, delete = true }, driver)).Status);
+        var listed = (await Ask("/api/files/uploaders", new { })).Json.GetProperty("uploaders").EnumerateArray().Select(each =>
+            (each.GetProperty("id").GetGuid(), each.GetProperty("name").GetString(), each.GetProperty("files").GetInt64()));
+        Assert.Equal([(ids[1], "Track laptop", 1L), (ids[0], "Track laptop", 3L)], listed);
+
+        imports.Added.Clear();
+        Assert.Equal("""{"files":2}""", (await Ask(sent, new { uploader = ids[0], since })).Body);
+        Assert.Empty(imports.Added);
+        Assert.Equal("""{"files":2}""", (await Ask(sent, new { uploader = ids[0], since, delete = true })).Body);
+        Assert.Equal([(owner.Team, (Guid?)null)], imports.Added);
+        Assert.Equal("""{"files":0}""", (await Ask(sent, new { uploader = ids[0], since, delete = true })).Body);
+        Assert.Single(imports.Added);
+
+        async Task<IEnumerable<Guid>> Files(bool deleted) => (await Ask(ListFiles, new { before = (Guid?)null, deleted })).Json
+            .GetProperty("files").EnumerateArray().Select(each => each.GetProperty("id").GetGuid());
+        Assert.Equal(recent.Order(), (await Files(true)).Order());
+        Assert.Contains(old, await Files(false));
+        Assert.Equal(2, (await Files(false)).Count());
+        Assert.Equal(HttpStatusCode.OK, (await Ask("/api/files/restore", new { id = recent[0] })).Status);
+    }
+
+    [Fact]
     public async Task UploadCredentialIsBoundToItsGrantAndCannotReadOrReuseABrowserReservation()
     {
         await World.DeployAsync(cluster, Cancel);

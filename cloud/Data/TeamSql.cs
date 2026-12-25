@@ -97,6 +97,32 @@ public static class TeamSql
         """
     );
 
+    // By the name the uploader had when it sent them: the web server may not read the uploaders themselves.
+    public static readonly Statement<None, SendingUploader> UploadersWithFiles = Statement<None, SendingUploader>.Of(
+        """
+        select f.device_id as id, coalesce(f.uploader, 'Uploader') as name, p.name as person, count(*) as files, min(f.stored_at) as first, max(f.stored_at) as last
+        from team.raw_file f
+        join team.person p on p.team_id = @team and p.id = f.person_id
+        where f.team_id = @team and f.state = 'stored' and f.deleted_at is null and f.device_id is not null
+        group by f.device_id, f.uploader, p.name
+        order by last desc, id
+        """
+    );
+
+    public static readonly Statement<SentSince, SentCount> CountSent = Statement<SentSince, SentCount>.Of(
+        """
+        select count(*) as files from team.raw_file
+        where team_id = @team and device_id = @Uploader and state = 'stored' and deleted_at is null and stored_at >= @Since
+        """
+    );
+
+    public static readonly Statement<SentSince, None> DeleteSent = Statement<SentSince, None>.Of(
+        """
+        update team.raw_file set deleted_at = clock_timestamp()
+        where team_id = @team and device_id = @Uploader and state = 'stored' and deleted_at is null and stored_at >= @Since
+        """
+    );
+
     public static readonly Statement<RawFileAt, None> RestoreRawFile = Statement<RawFileAt, None>.Of(
         """
         update team.raw_file set deleted_at = null
@@ -146,4 +172,7 @@ public sealed record RawPurge(Guid Id, string Sha256);
 public sealed record RawPurged(bool Purged);
 public sealed record RawFileAt(Guid Id);
 public sealed record RawDigest(string Sha256);
+public sealed record SendingUploader(Guid Id, string Name, string Person, long Files, DateTime First, DateTime Last);
+public sealed record SentSince(Guid Uploader, DateTime Since);
+public sealed record SentCount(long Files);
 public sealed record RawSession(Guid Id, Guid Person, string SessionUrl);

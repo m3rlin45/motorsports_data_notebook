@@ -1051,6 +1051,47 @@ test("a file says why it was not imported, or what the log is, and a failed one 
   assert.match(failed.page.text("file-action-status"), /being imported again/);
 });
 
+test("an owner or admin counts, confirms and then deletes what one uploader sent since a time", async () => {
+  for (const role of ["owner", "admin", "engineer", "driver"]) {
+    const browser = new Browser();
+    browser.server.filesEnabled = true;
+    browser.server.role = role;
+    browser.server.fileList = () => [200, { files: [file1], next: null }];
+    const asked = [];
+    browser.server.fileAction = (path, body) => {
+      asked.push([path, body]);
+      return path.endsWith("/uploaders")
+        ? [200, { uploaders: [{ id: file1.id, name: "Laptop", person: "Ada", files: 3, first: file1.createdAt, last: file1.createdAt }] }]
+        : [200, { files: 2 }];
+    };
+    const { page } = await signedInForUploads(browser);
+    assert.equal(page.shown("sent-files"), role === "owner" || role === "admin");
+    if (!page.shown("sent-files")) continue;
+    page.found.get("sent-files").fire("toggle", { target: { open: true } });
+    await settle();
+    const [option] = page.found.get("sent-uploader").children;
+    assert.match(option.textContent, /^Laptop \(Ada\)/);
+    page.click("sent-delete");
+    await settle();
+    assert.match(page.text("file-action-status"), /Choose an uploader and a time/);
+    page.found.get("sent-uploader").value = option.value;
+    page.found.get("sent-since").value = "2026-12-20T10:00:00Z";
+    page.click("sent-delete");
+    await settle();
+    const count = { uploader: file1.id, since: "2026-12-20T10:00:00.000Z" };
+    assert.deepEqual(asked.slice(1), [["/api/files/sent", count]]);
+    assert.match(page.text("file-action-status"), /2 files found\. Nothing was deleted/);
+    browser.confirm = (message) => {
+      assert.match(message, /^Delete 2 files sent since .* restored for 14 days\.$/);
+      return true;
+    };
+    page.click("sent-delete");
+    await settle();
+    assert.deepEqual(asked.slice(2), [["/api/files/sent", count], ["/api/files/sent", { ...count, delete: true }]]);
+    assert.match(page.text("file-action-status"), /2 files deleted/);
+  }
+});
+
 test("a file refused before says so and is not sent", async () => {
   const browser = new Browser();
   browser.server.uploadsEnabled = true;

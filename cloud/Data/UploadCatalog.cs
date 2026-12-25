@@ -147,6 +147,27 @@ public static class UploadCatalog
         }
     }
 
+    /// <summary>The uploaders that sent files, for whoever may delete all of one's.</summary>
+    public static async Task<IReadOnlyList<SendingUploader>?> UploadersAsync(TeamRequest request) =>
+        CanPurge(request) ? await request.ReadAsync(TeamSql.UploadersWithFiles, None.Value) : null;
+
+    /// <summary>How many files an uploader sent since a time, or how many of them were deleted now.</summary>
+    public static async Task<SentCount?> SentAsync(TeamRequest request, SentSince sent, bool delete)
+    {
+        if (!CanPurge(request))
+        {
+            return null;
+        }
+
+        if (!delete)
+        {
+            return await request.ReadOneAsync(TeamSql.CountSent, sent);
+        }
+
+        await request.ReadOneAsync(TeamSql.LockUploads, None.Value);
+        return new SentCount(await request.RunAsync(TeamSql.DeleteSent, sent));
+    }
+
     public static async Task<RawUpload?> AttachSessionAsync(TeamRequest request, Guid id, string sessionUrl)
     {
         if (!CanUpload(request))

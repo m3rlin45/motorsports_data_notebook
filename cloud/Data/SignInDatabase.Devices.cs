@@ -60,6 +60,28 @@ public sealed partial class SignInDatabase
             cancel
         );
 
+    // Whatever a held web server saw, ended in one transaction: no member of any team, and no uploader, stays in.
+    public Task<AllAccessEnded> EndAllAccessAsync(CancellationToken cancel) =>
+        database.InTransactionAsync(
+            Role,
+            async transaction =>
+            {
+                await transaction.ActAsAsync(Actor.Operator);
+                var codes = await transaction.ReadAsync(SignInAcrossTeamsSql.EndEveryCode, None.Value);
+                var passes = await transaction.ReadAsync(SignInAcrossTeamsSql.RemoveEveryPass, None.Value);
+                var signIns = await transaction.ReadAsync(SignInAcrossTeamsSql.EndEverySignIn, None.Value);
+                var devices = await transaction.ReadAsync(SignInAcrossTeamsSql.RevokeEveryDevice, None.Value);
+                foreach (var device in devices)
+                {
+                    await transaction.RunAsync(SignInSql.AuditDeviceByOperator,
+                        new OperatorDeviceAudit(device.Team, Guid.CreateVersion7(), device.Id, $"Uploader id {device.Id:D}"));
+                }
+
+                return new AllAccessEnded(signIns.Count, passes.Count, codes.Count, devices.Count);
+            },
+            cancel
+        );
+
     private static async Task<ActingMember?> HoldDeviceStepAsync(Transaction transaction, byte[] pass)
     {
         if (await HoldMembersStepAsync(transaction, pass, []) is not { } actor ||
@@ -78,5 +100,7 @@ public sealed partial class SignInDatabase
 
     private static bool CanManageDevices(string role, bool scoped) => !scoped && role is "owner" or "admin" or "engineer";
 }
+
+public sealed record AllAccessEnded(int SignIns, int Passes, int Codes, int Uploaders);
 
 public sealed record UploadDevice(Guid Id, string Name, DateTimeOffset CreatedAt, DateTimeOffset LastSeenAt);

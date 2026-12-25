@@ -819,6 +819,13 @@ internal static class SignInSql
         """
     );
 
+    internal static readonly Statement<OperatorDeviceAudit, None> AuditDeviceByOperator = Statement<OperatorDeviceAudit, None>.Of(
+        $"""
+        insert into team.audit_outbox (team_id, id, actor_kind, action, target_id, target_kind, detail)
+        values (@team, @Id, '{Actor.OperatorKind}', 'uploader revoked', @Device, 'device', @Detail)
+        """
+    );
+
     internal static readonly Statement<AccountId, None> DeleteSignInUsesOfAccount = Statement<AccountId, None>.Of(
         "delete from account.sign_in_use where sign_in_id in (select id from account.sign_in where user_id = @Id)"
     );
@@ -1453,6 +1460,8 @@ internal sealed record UploadDeviceRow(Guid Id, string Name, DateTime CreatedAt,
 internal sealed record NewUploadDevice(Guid Team, Guid Id, Guid Membership, byte[] TokenHash, string Name);
 
 internal sealed record UploadDeviceAt(Guid Team, Guid Id);
+
+internal sealed record OperatorDeviceAudit(Guid Team, Guid Id, Guid Device, string Detail);
 
 internal sealed record UploadDeviceAudit(Guid Team, Guid Id, Guid Person, Guid Device, string Action, string Detail);
 
