@@ -93,6 +93,10 @@ fi
 if [[ "$1 $2 $3" == "config get-value account" ]]; then
   echo "${ACCOUNT-pipeline@inferno-racing-staging.iam.gserviceaccount.com}"
 fi
+if [[ "$1 $2" == "auth print-identity-token" ]]; then
+  [[ -z "${SIGN_FAILS:-}" ]] || exit 1
+  echo "stand-in-token"
+fi
 if [[ "$1 $2 $3" == "iam service-accounts sign-jwt" ]]; then
   [[ -z "${SIGN_FAILS:-}" ]] || exit 1
   echo "claims $(cat "$4")" >> "$CALLS"
@@ -132,6 +136,30 @@ if [[ "$url" == *master* ]]; then
     */version) printf '{"commit":"%s"}' "$SERVING" ;;
     */health) [[ "$*" == *--write-out* ]] || printf '{"status":"ok","service":"master"%s}' "${SIGNED_IN:-}" ;;
   esac
+  exit 0
+fi
+# The parser and the worker answer a header file with the stand-in token, and refuse any other request
+# ($OPEN: the one that answers all). The parser signs in to no database.
+if [[ "$url" == *parser* || "$url" == *worker* ]]; then
+  service=parser
+  if [[ "$url" == *worker* ]]; then service=worker; fi
+  authorized=""
+  for argument in "$@"; do
+    if [[ "$argument" == @* ]] && grep --quiet "^Authorization: Bearer stand-in-token$" "${argument#@}"; then authorized=yes; fi
+  done
+  if [[ -z "$authorized" && "${OPEN:-}" != "$service" ]]; then
+    [[ "$*" != *--write-out* ]] || printf 403
+    exit 0
+  fi
+  if [[ "$*" == *--write-out* ]]; then
+    printf 200
+  elif [[ "$url" == */version ]]; then
+    printf '{"commit":"%s"}' "$SERVING"
+  elif [[ "$service" == parser ]]; then
+    printf '{"status":"ok","service":"parser"}'
+  else
+    printf '{"status":"ok","service":"worker"%s}' "${SIGNED_IN:-}"
+  fi
   exit 0
 fi
 case "$url" in
@@ -177,6 +205,7 @@ case "$*" in
   "output -raw commands") echo -n "break-glass make-team operator-action prove-mail support-person" ;;
   "output -raw scheduled") echo -n "jobs" ;;
   "output -raw iap") echo -n "master" ;;
+  "output -raw private") echo -n "parser worker" ;;
 esac
 STUB
 cat > "$work/bin/npx" <<'STUB'
@@ -216,7 +245,7 @@ fresh() {
   rm -rf "$work/workspace" "$CALLS" "$CLOCK" "$work/src/cloud/.firebaserc"
   mkdir -p "$work/workspace/run"
   export ENVIRONMENT="$1"
-  unset STALE_AT STALE DISABLED WRONG_AT JOB_FAILS SIGNED_IN PASSED_ON DELETE_REFUSALS UNASKED UNASKED_TO UNASKED_IAP SIGN_FAILS ACCOUNT LIST_FAILS_FROM BUILD_ID
+  unset STALE_AT STALE DISABLED WRONG_AT JOB_FAILS SIGNED_IN PASSED_ON DELETE_REFUSALS UNASKED UNASKED_TO UNASKED_IAP SIGN_FAILS ACCOUNT LIST_FAILS_FROM BUILD_ID OPEN
   echo inferno > "$DATABASES"
   rm -f "$DATABASES.refused" "$DATABASES.lists"
   case "$1" in
@@ -241,6 +270,7 @@ fresh() {
       echo -n "" > "$work/workspace/run/iap"
       ;;
   esac
+  echo -n "" > "$work/workspace/run/private"
   echo "server-00007 https://candidate.server.example https://server.example" > "$work/workspace/run/revision.server"
   echo "asia-northeast1-docker.pkg.dev/inferno-racing-staging/images/server@sha256:1234" > "$work/workspace/run/image"
 }
@@ -251,6 +281,16 @@ with_master() {
   echo -n "server=$SETTINGS_SERVER signin=$SETTINGS_SIGNIN master=$SETTINGS_MASTER" > "$work/workspace/run/settings"
   echo -n "master" > "$work/workspace/run/iap"
   echo "master-00007 https://candidate.master.example https://master.example" > "$work/workspace/run/revision.master"
+}
+
+readonly SETTINGS_WORKER="DATABASE_INSTANCE=inferno-racing-staging:asia-northeast1:main,DATABASE_NAME=inferno,DATABASE_USER=worker@inferno-racing-staging.iam,INFERNO_ENVIRONMENT=staging,INFERNO_PARSER=https://parser.example"
+with_imports() {
+  echo -n "server parser worker" > "$work/workspace/run/services"
+  echo -n "server=$SETTINGS_SERVER worker=$SETTINGS_WORKER" > "$work/workspace/run/settings"
+  echo -n "parser worker" > "$work/workspace/run/private"
+  echo "asia-northeast1-docker.pkg.dev/inferno-racing-staging/images/parser@sha256:5678" > "$work/workspace/run/image.parser"
+  echo "parser-00007 https://candidate.parser.example https://parser.example" > "$work/workspace/run/revision.parser"
+  echo "worker-00007 https://candidate.worker.example https://worker.example" > "$work/workspace/run/revision.worker"
 }
 
 
@@ -359,8 +399,37 @@ export SERVING="$COMMIT_A"
 expect_not "check fails when the infra step left no word of the services behind IAP" step check
 expect_not "  and asks nothing of any service's address" said "answers"
 
+fresh staging
+with_imports
+export SERVING="$COMMIT_A"
+expect "check passes with the import worker and the parser, which are private" step check
+for service in parser worker; do
+  expect "  $service having refused a request with no token" said "$service: refused with no token (403)"
+  expect "  and been asked with a token for its own address, not its revision's" called "auth print-identity-token --impersonate-service-account=pipeline@inferno-racing-staging.iam.gserviceaccount.com --audiences=https://$service.example --include-email"
+  expect "  and answered as itself" said "https://candidate.$service.example/health answers as $service"
+done
+expect_not "  the token never printed" said "stand-in-token"
+expect "traffic moves to both" step traffic
+expect "  the parser's" called "update-traffic parser --project=inferno-racing-staging --region=asia-northeast1 --quiet --to-revisions=parser-00007=100"
+expect "  the worker's" called "update-traffic worker --project=inferno-racing-staging --region=asia-northeast1 --quiet --to-revisions=worker-00007=100"
+
+for open in parser worker; do
+  fresh staging
+  with_imports
+  export SERVING="$COMMIT_A" OPEN="$open"
+  expect_not "check fails when the $open answers anyone" step check
+  expect "  saying so" said "https://candidate.$open.example/health answers 200, not 403, when asked with no token: $open is not private"
+done
 
 fresh staging
+with_imports
+export SERVING="$COMMIT_A" SIGN_FAILS=1
+expect_not "check fails when the pipeline gets no token for a private service" step check
+expect "  saying so" said "parser: the pipeline's account could not get a token for Cloud Run"
+
+
+fresh staging
+rm "$work/workspace/run/private"
 rm "$work/workspace/run/services" "$work/workspace/run/sites" "$work/workspace/run/database" "$work/workspace/run/settings" "$work/workspace/run/commands" "$work/workspace/run/scheduled" "$work/workspace/run/iap"
 expect "infra applies the environment's infrastructure" step infra
 expect "  with no approval" called "tofu apply -input=false -no-color -auto-approve -lock-timeout=120s"
@@ -371,6 +440,7 @@ expect "  and what its services are told of it" test "$(cat "$work/workspace/run
 expect "  and its operator's commands" test "$(cat "$work/workspace/run/commands")" = "break-glass make-team operator-action prove-mail support-person"
 expect "  and its scheduled jobs" test "$(cat "$work/workspace/run/scheduled")" = "jobs"
 expect "  and its services behind IAP" test "$(cat "$work/workspace/run/iap")" = "master"
+expect "  and its private services" test "$(cat "$work/workspace/run/private")" = "parser worker"
 
 
 readonly IMAGE_REF="asia-northeast1-docker.pkg.dev/inferno-racing-staging/images/server@sha256:1234"
@@ -549,6 +619,12 @@ with_master
 expect "deploy runs in staging with the master tool" step deploy
 expect "  the master tool, from the same image, by its own command, with the database's socket, its own login and the environment's name" called "run deploy master --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=master/InfernoCloud.Master.dll --no-traffic --tag=candidate --set-cloudsql-instances=inferno-racing-staging:asia-northeast1:main --update-env-vars=$SETTINGS_MASTER"
 expect "  the web server as before" called "run deploy server --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=server/InfernoCloud.Server.dll --no-traffic --tag=candidate --set-cloudsql-instances=inferno-racing-staging:asia-northeast1:main --update-env-vars=$SETTINGS_SERVER"
+
+fresh staging
+with_imports
+expect "deploy runs in staging with the import worker and the parser" step deploy
+expect "  the worker, from the services' image, with the database's socket and its settings" called "run deploy worker --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=worker/InfernoCloud.Worker.dll --no-traffic --tag=candidate --set-cloudsql-instances=inferno-racing-staging:asia-northeast1:main --update-env-vars=$SETTINGS_WORKER"
+expect "  the parser, from its own image, told this commit and nothing of a database" called "run deploy parser --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=asia-northeast1-docker.pkg.dev/inferno-racing-staging/images/parser@sha256:5678 --args=motorsports_data_notebook.cloud_etl.serve --no-traffic --tag=candidate --update-env-vars=COMMIT=$COMMIT_A"
 
 fresh production
 expect "deploy runs in production, which is held back" step deploy

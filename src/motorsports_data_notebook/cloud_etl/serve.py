@@ -2,6 +2,8 @@
 
     POST / {"url": "https://storage.googleapis.com/..."}
 
+GET /health and GET /version answer the release that deploys it, as the other services do.
+
 The reply is the result document on one line, then the two Parquet files where there is a recording.
 It is streamed, and nothing is kept. Any status but 200 is a failed attempt.
 
@@ -61,7 +63,8 @@ def _decode(source: Path, output: Path) -> None:
     try:
         subprocess.run(command, check=True, timeout=TIMEOUT, **as_nobody)
     finally:
-        end = f"import os; os.kill(-1, {int(signal.SIGKILL)})"
+        # None left is the usual case, and an error to kill.
+        end = f"import os, contextlib as c\nwith c.suppress(ProcessLookupError): os.kill(-1, {int(signal.SIGKILL)})"
         subprocess.run([sys.executable, "-I", "-c", end], **as_nobody)
 
 
@@ -70,6 +73,22 @@ class Handler(BaseHTTPRequestHandler):
 
     def _chunk(self, data: bytes) -> None:
         self.wfile.write(b"%x\r\n%s\r\n" % (len(data), data))
+
+    def do_GET(self) -> None:
+        answers = {
+            "/health": {"status": "ok", "service": "parser"},
+            "/version": {"commit": os.environ.get("COMMIT", "dev")},
+        }
+        if self.path not in answers:
+            self.send_error(404)
+            return
+        body = json.dumps(answers[self.path], separators=(",", ":")).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
 
     def do_POST(self) -> None:
         work = Path(tempfile.mkdtemp())

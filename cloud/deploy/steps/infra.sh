@@ -7,7 +7,7 @@ cd "infra/envs/$ENVIRONMENT" || exit 1
 tofu init -input=false -no-color
 tofu apply -input=false -no-color -auto-approve -lock-timeout=120s
 
-for list in services sites database settings commands scheduled iap; do
+for list in services sites database settings commands scheduled iap private; do
   tofu output -raw "$list" > "$RUN_DIR/$list"
   echo "$list: $(cat "$RUN_DIR/$list")"
 done

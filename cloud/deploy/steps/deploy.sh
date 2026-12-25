@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Deploys the image to each service of the environment, as a new revision that gets no traffic
-# and is reachable at an address of its own. One image; the command makes it that service.
+# and is reachable at an address of its own. One image; the command makes it that service. The
+# parser alone has another, which is not built for each commit, so it is told this one.
 # Where the environment has a database the revision is also given Cloud Run's socket to it and
 # told which it is, as whom to sign in and which environment it is in (OpenTofu's `settings`: the
 # environment's name is behind the same switch as the database, so the two come together). That is
@@ -11,21 +12,23 @@
 set -o pipefail
 
 services="$(read_list services)"
-image="$(cat "$RUN_DIR/image")"
-instance="$(database)"
 
 for service in $services; do
   command="$(command_of "$service")"
   settings="$(settings_of "$service")"
+  image="$(image_of "$service")"
+  instance="$(database_of "$service")"
 
-  database_flags=()
+  flags=()
   if [[ -n "$instance" ]]; then
     [[ -n "$settings" ]] || { echo "$service has no settings for the environment's database"; exit 1; }
-    database_flags=(--set-cloudsql-instances="$instance" --update-env-vars="$settings")
+    flags=(--set-cloudsql-instances="$instance" --update-env-vars="$settings")
+  elif [[ "$service" == parser ]]; then
+    flags=(--update-env-vars="COMMIT=$COMMIT")
   fi
 
   gcloud run deploy "$service" --project="$PROJECT_ID" --region="$REGION" --quiet \
-    --image="$image" --args="$command" --no-traffic --tag=candidate "${database_flags[@]}"
+    --image="$image" --args="$command" --no-traffic --tag=candidate "${flags[@]}"
 
   gcloud run services describe "$service" --project="$PROJECT_ID" --region="$REGION" \
     --flatten='status.traffic[]' \

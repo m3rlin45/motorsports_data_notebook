@@ -8,15 +8,17 @@
 # a revision IAP does not hold never gets traffic. Cloud Run's own invoker check refuses a request
 # with no token too (403), which proves only that the revision is not public: IAP's refusal is a
 # 401, a 302 to Google's sign-in, or any answer that carries IAP's header
-# x-goog-iap-generated-response.
+# x-goog-iap-generated-response. A private service (the parser, the worker) is asked with an identity
+# token; asked with none, Cloud Run must refuse it (403).
 . cloud/deploy/steps/lib.sh
 set -o pipefail
 
 services="$(read_list services)"
 behind="$(iap)"
+hidden="$(private)"
 
 for service in $services; do
-  read -r _ candidate_url _ < "$RUN_DIR/revision.$service"
+  read -r _ candidate_url service_url < "$RUN_DIR/revision.$service"
 
   header=""
   if [[ " $behind " == *" $service "* ]]; then
@@ -38,9 +40,16 @@ for service in $services; do
       exit 1
     fi
     rm -f "$unasked_headers"
-    header="$(authorization "$service" "$candidate_url")"
-    trap 'rm -f "$header"' EXIT
+  elif [[ " $hidden " == *" $service "* ]]; then
+    unasked_code="$(curl --silent --output /dev/null --max-time 60 --write-out '%{http_code}' "$candidate_url/health" || true)"
+    if [[ "$unasked_code" != 403 ]]; then
+      echo "$candidate_url/health answers $unasked_code, not 403, when asked with no token: $service is not private"
+      exit 1
+    fi
+    echo "$service: refused with no token (403)"
   fi
+  header="$(authorization "$service" "$candidate_url" "$service_url")"
+  trap 'rm -f "$header"' EXIT
 
   curl --silent --output /dev/null --max-time 60 ${header:+--header "@$header"} \
     --write-out "$service: first request: %{http_code} in %{time_total} s\n" "$candidate_url/health" || true
