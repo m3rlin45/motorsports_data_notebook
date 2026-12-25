@@ -49,15 +49,20 @@ const keeper = keepCeremony({
   refused: failed,
   failed,
   answer: finish,
+  words: ["sign in", "Signing in…"],
   messages,
 });
 
-async function finish(used, credential) {
+async function finish(used, credential, attempt) {
   const answered = await finishSignIn(used, credential);
+  if (!attempt.current()) {
+    return undefined;
+  }
   if (answered?.status !== 200) {
     problem(answered?.status === 400 ? messages.notSignedIn : messages.unavailable);
     return keeper.renew();
   }
+  attempt.accept();
   const { pass, teams, deleting } = answered.body;
   show("ready", false);
   if (teams.length === 0 && deleting.length === 0) {

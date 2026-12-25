@@ -7,6 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { identityPopup } from "./identity-popup.mjs";
 
 const read = (name) => readFileSync(new URL(`../../signin_web/${name}`, import.meta.url), "utf8");
 
@@ -115,7 +116,7 @@ function load({
     navigator: {
       credentials: {
         create: (asked) => create(asked),
-        get: (asked) => get(asked),
+        get: ({ publicKey }) => get({ publicKey }),
       },
     },
     CredentialsContainer,
@@ -140,11 +141,14 @@ function load({
     },
   };
   context.window = context;
+  context.AbortController = AbortController;
+  const check = identityPopup(context.document);
   vm.createContext(context);
   vm.runInContext(read("common.js"), context, { filename: "common.js" });
   vm.runInContext(read("invitation.js"), context, { filename: "invitation.js" });
   return {
     found,
+    check,
     sent,
     replaced,
     went,
@@ -373,16 +377,49 @@ test("an existing invite can retry with another device without opening registrat
   await settle();
   page.press();
   await settle();
-  assert.equal(page.text("save"), "Try another device");
+  assert.equal(page.text("save"), "Join team");
+  assert.equal(page.check.state, "failed");
   assert.deepEqual(native, []);
   assert.deepEqual(paths(page), ["/api/invitation/open"]);
 
-  page.press();
+  page.check.press("Use another device");
   assert.deepEqual(structuredClone(native), [{ parsedRequest: assertionOptions, hints: ["security-key", "hybrid"] }]);
   await settle();
   assert.equal(page.text("save"), "Join team");
   assert.equal(page.sent[1].body.ceremony, "c-1");
   assert.deepEqual(page.went, [`${returnTo}#code=${code}&state=${state}`]);
+});
+
+test("joining claims no confirmed identity before the service has answered, and cannot be canceled meanwhile", async () => {
+  for (const status of [200, 400]) {
+    let finish;
+    let code;
+    const page = load({ hash: fromTheApp(), answers: withAccount({
+      "/api/invitation/accept": () => new Promise((resolve) => { finish = () => resolve(status === 200 ? answer(200, { pass, team }) : answer(400)); }),
+      "/api/sign-in/code": () => new Promise((resolve) => { code = () => resolve(answer(400)); }),
+    }) });
+    await settle();
+    page.press();
+    await settle();
+    assert.equal(page.check.state, "sending");
+    assert.equal(page.check.title, "Checking your identity for security");
+    assert.equal(page.check.line, "Joining the team…");
+    assert.throws(() => page.check.press("Cancel"));
+    page.check.escape();
+    assert.equal(page.check.state, "sending");
+
+    finish();
+    await settle();
+    if (status === 200) {
+      assert.equal(page.check.state, "accepted");
+      assert.equal(page.check.title, "Identity confirmed");
+      code();
+      await settle();
+    } else {
+      assert.match(page.text("problem"), /couldn't accept this invitation/);
+    }
+    assert.equal(page.check.open, false);
+  }
 });
 
 test("joining with an existing account stands if the app sign-in code is refused", async () => {
