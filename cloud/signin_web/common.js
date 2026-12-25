@@ -81,8 +81,8 @@ function viewStorageAvailable() {
   }
 }
 
-// Account and Team call this on entry, before any navigation or network request. Keep the
-// browser proof in memory and remove it from the address bar.
+// Account, Login history and Team call this on entry, before any navigation or network request.
+// Keep the browser proof in memory and remove it from the address bar.
 function hasViewBinding() {
   if (viewBinding === undefined) {
     const given = new URLSearchParams(window.location.hash.slice(1));
@@ -145,7 +145,7 @@ function watchView(view, invalidate, refresh) {
 }
 
 async function openViewFromApp(page, signInAgain = false) {
-  if (page !== "account" && page !== "team") {
+  if (page !== "account" && page !== "team" && page !== "login-history") {
     return false;
   }
   const app = await webApp();

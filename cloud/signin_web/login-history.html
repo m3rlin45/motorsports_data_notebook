@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <meta name="robots" content="noindex">
+    <title>Login history: Inferno Racing</title>
+    <link rel="stylesheet" href="/style.css">
+    <script src="/common.js" defer></script>
+    <script src="/account-common.js" defer></script>
+    <script src="/login-history.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>Inferno Racing</h1>
+      <p id="opening">Loading your login history…</p>
+      <noscript><p class="problem">This page needs JavaScript to sign in with a passkey.</p></noscript>
+
+      <section id="ready" hidden>
+        <button id="sign-in" type="button">Sign in</button>
+        <button id="sign-in-app" type="button" hidden>Sign in from the app</button>
+        <p class="aside"><a href="/recover">Recover account</a></p>
+      </section>
+
+      <p id="reading" hidden>Loading your login history…</p>
+
+      <section id="history" class="account" hidden>
+        <h2>Login history</h2>
+        <p id="no-events" hidden>No account activity yet.</p>
+        <ol id="events" class="events"></ol>
+        <button id="older" type="button" class="more-events" aria-controls="events" hidden>Show older</button>
+      </section>
+
+      <p id="problem" class="problem" role="alert" hidden></p>
+      <button id="retry" type="button" hidden>Try again</button>
+      <p class="aside"><a id="back-to-account" href="/account">Back to account</a></p>
+    </main>
+  </body>
+</html>

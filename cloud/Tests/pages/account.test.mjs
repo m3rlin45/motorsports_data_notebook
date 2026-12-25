@@ -166,8 +166,9 @@ function load(page, { hash = "", answers = {}, get, browserGet, create, browserC
   context.AbortController = AbortController;
   const check = identityPopup(context.document);
   vm.createContext(context);
-  vm.runInContext(read("common.js"), context, { filename: "common.js" });
-  vm.runInContext(read(`${page}.js`), context, { filename: `${page}.js` });
+  for (const [, script] of read(`${page}.html`).matchAll(/<script src="\/([^"]+)"/g)) {
+    vm.runInContext(read(script), context, { filename: script });
+  }
   return {
     found,
     check,
@@ -433,6 +434,265 @@ test("login history uses current team names for stored IDs and keeps names recor
   assert.equal(eventItems(page)[0].children[0].children.length, 0);
   assert.equal(eventItems(page)[7].children[3].textContent, "in the team Inferno, from driver to engineer");
   assert.doesNotMatch(page.text("events"), /00000000-/);
+});
+
+const numbered = (from, to) =>
+  Array.from({ length: to - from + 1 }, (_, i) => ({ ...event("role changed", `in the team N${from + i}, from driver to engineer`), id: `e-${from + i}` }));
+const eventNumbers = (page) => eventItems(page).map((item) => Number(/N(\d+),/.exec(item.children[3].textContent)[1]));
+const upTo = (last) => Array.from({ length: last }, (_, i) => i + 1);
+
+test("Account shows the entries it is given, and See more only when there are more", async () => {
+  for (const [events, moreEvents] of [[[], false], [numbered(1, 5), false], [numbered(1, 5), true]]) {
+    const page = await viewing({ "/api/view/account": answer(200, { ...viewAccount, events, moreEvents }) });
+    assert.equal(eventItems(page).length, events.length);
+    assert.equal(page.shown("no-events"), events.length === 0);
+    assert.equal(page.shown("events-more"), moreEvents);
+  }
+});
+
+test("See more and Back to account open the other page the way this one was opened, and never with a pass", async () => {
+  const more = { moreEvents: true };
+  for (const [page, hash] of [
+    [await viewing({ "/api/view/account": answer(200, { ...viewAccount, ...more }) }), `#binding=${binding}`],
+    [await signedIn({ "/api/account/read": answer(200, { ...account, ...more }) }), ""],
+    [await signedIn({ "/api/account/read": answer(200, { ...account, ...more }) }, { hash: "#standalone" }), "#standalone"],
+  ]) {
+    assert.equal(page.shown("events-more"), true);
+    assert.equal(page.found.get("events-more").href, "/login-history" + hash);
+  }
+  for (const [page, hash] of [
+    [await viewingHistory(), `#binding=${binding}`],
+    [await signedInToHistory(), ""],
+    [await signedInToHistory({}, { hash: "#standalone", storage: new Map([[viewKey, view]]) }), "#standalone"],
+  ]) {
+    assert.equal(page.shown("history"), true);
+    assert.equal(page.found.get("back-to-account").href, "/account" + hash);
+  }
+});
+
+test("an action that finishes draws the newest history", async () => {
+  let events = numbered(2, 6);
+  const page = await viewing({
+    "/api/view/account": () => answer(200, { ...viewAccount, events, moreEvents: true }),
+    "/api/sign-in/finish": () => ((events = numbered(1, 5)), answer(200, { account: rowId, pass: freshPass })),
+    "/api/account/passkeys/rename": answer(200, { passkeys: [phone, key] }),
+  });
+  page.found.get("passkeys").children[0].children[2].fire("click");
+  await settle();
+  page.found.get("rename-name").value = "Renamed";
+  page.found.get("rename-do").fire("click");
+  await settle();
+  assert.deepEqual(eventNumbers(page), upTo(5));
+});
+
+// Login history of 64 entries, 50 at a time.
+const historyPages = ({ before }) => (before === null
+  ? answer(200, { entries: numbered(1, 50), more: true })
+  : answer(200, { entries: numbered(51, 64), more: false }));
+const showOlder = (page) => page.found.get("older").fire("click");
+
+async function viewingHistory(answers = {}, overrides = {}) {
+  const page = load("login-history", {
+    hash: `#binding=${binding}`,
+    storage: new Map([[viewKey, view]]),
+    answers: {
+      "/api/view/account": answer(200, viewAccount),
+      "/api/view/events": historyPages,
+      "/api/web-app": answer(200, { webApp: "https://staging.inferno.racing" }),
+      ...answers,
+    },
+    ...overrides,
+  });
+  await settle();
+  return page;
+}
+
+async function signedInToHistory(answers = {}, overrides = {}) {
+  const page = load("login-history", {
+    answers: {
+      "/api/sign-in/begin": answer(200, { ceremony: "c-1", options }),
+      "/api/sign-in/finish": answer(200, { pass, teams: [inferno, bravo] }),
+      "/api/account/events": historyPages,
+      ...answers,
+    },
+    get: async () => credential,
+    ...overrides,
+  });
+  await settle();
+  page.found.get("sign-in").fire("click");
+  await settle();
+  return page;
+}
+
+test("Login history opens with the app's session, without a passkey, and reads as Account does", async () => {
+  const entries = [
+    { ...event("signed in", `sign-in ${rowId} to team ${inferno.id}`), id: "e-1" },
+    { ...event("role changed", "in the team Inferno, from driver to engineer"), id: "e-2" },
+  ];
+  const page = await viewingHistory({ "/api/view/events": answer(200, { entries, more: false }) });
+  assert.deepEqual(page.replaced, ["/login-history"]);
+  assert.deepEqual(page.sent.map((each) => [each.path, each.body]), [
+    ["/api/view/account", viewRequest], ["/api/view/events", { ...viewRequest, before: null }],
+  ]);
+  assert.equal(page.shown("ready"), false);
+  assert.equal(page.shown("older"), false);
+  const preview = await viewing({ "/api/view/account": answer(200, { ...viewAccount, events: entries, moreEvents: false }) });
+  assert.deepEqual(eventLabels(page), ["Signed in to Inferno", "Team role changed"]);
+  assert.equal(page.text("events"), preview.text("events"));
+
+  const empty = await viewingHistory({ "/api/view/events": answer(200, { entries: [], more: false }) });
+  assert.equal(empty.shown("no-events"), true);
+});
+
+test("Show older adds entries below by the last one's ID until there are none, through the view or the pass", async () => {
+  for (const [page, path, proof] of [
+    [await viewingHistory(), "/api/view/events", viewRequest],
+    [await signedInToHistory(), "/api/account/events", { pass }],
+  ]) {
+    assert.deepEqual(eventNumbers(page), upTo(50));
+    assert.equal(page.shown("older"), true);
+    showOlder(page);
+    showOlder(page);
+    await settle();
+    assert.deepEqual(eventNumbers(page), upTo(64));
+    assert.equal(page.shown("older"), false);
+    assert.deepEqual(page.sent.filter((each) => each.path === path).map((each) => each.body), [
+      { ...proof, before: null }, { ...proof, before: "e-50" },
+    ]);
+  }
+});
+
+test("a failed read of Login history can be tried again and keeps what is shown", async () => {
+  let given;
+  const page = await viewingHistory({ "/api/view/events": () => given });
+  assert.match(page.text("problem"), /temporarily unavailable/);
+  given = historyPages({ before: null });
+  page.found.get("retry").fire("click");
+  await settle();
+  assert.equal(page.shown("problem"), false);
+  for (given of [undefined, answer(503, { error: "unavailable" })]) {
+    showOlder(page);
+    await settle();
+    assert.match(page.text("problem"), /temporarily unavailable/);
+    assert.deepEqual(eventNumbers(page), upTo(50));
+  }
+  given = historyPages({ before: "e-50" });
+  showOlder(page);
+  await settle();
+  assert.equal(page.shown("problem"), false);
+  assert.deepEqual(eventNumbers(page), upTo(64));
+});
+
+test("an ended view closes Login history and signs in through the app; an ended pass is renewed on the page", async () => {
+  const closed = (page, fromApp) => {
+    assert.equal(page.shown("history"), false);
+    assert.equal(eventItems(page).length, 0);
+    assert.match(page.text("problem"), /Your session expired/);
+    assert.equal(page.shown("sign-in-app"), fromApp);
+    assert.equal(page.shown("sign-in"), !fromApp);
+  };
+  const refusedOlder = ({ before }) => (before === null ? historyPages({ before }) : answer(400));
+
+  const rejected = await viewingHistory({ "/api/view/events": refusedOlder });
+  showOlder(rejected);
+  await settle();
+  closed(rejected, true);
+  assert.equal(rejected.paths().includes("/api/sign-in/begin"), false);
+  rejected.found.get("sign-in-app").fire("click");
+  await settle();
+  assert.deepEqual(rejected.navigated, ["https://staging.inferno.racing/#sign-in=login-history"]);
+
+  // Signed out in another tab, with older entries on their way.
+  let arrive;
+  const storage = new Map([[viewKey, view]]);
+  const signedOut = await viewingHistory({
+    "/api/view/events": ({ before }) => (before === null ? historyPages({ before }) : new Promise((resolve) => { arrive = resolve; })),
+  }, { storage });
+  showOlder(signedOut);
+  storage.delete(viewKey);
+  signedOut.fireWindow("storage", { key: viewKey });
+  closed(signedOut, true);
+  arrive(historyPages({ before: "e-50" }));
+  await settle();
+  closed(signedOut, true);
+
+  const expired = await signedInToHistory({ "/api/account/events": refusedOlder });
+  showOlder(expired);
+  await settle();
+  closed(expired, false);
+  expired.found.get("sign-in").fire("click");
+  await settle();
+  assert.deepEqual(eventNumbers(expired), upTo(50));
+});
+
+test("Login history without a session checks a passkey in the popup, reads once after it, and does nothing after Cancel", async () => {
+  const prompts = [];
+  let signedIn = () => answer(200, { pass, teams: [] });
+  let read;
+  const page = load("login-history", {
+    answers: {
+      "/api/sign-in/begin": answer(200, { ceremony: "c-1", options }),
+      "/api/sign-in/finish": () => signedIn(),
+      "/api/account/events": () => new Promise((resolve) => { read = resolve; }),
+    },
+    get: () => new Promise((resolve) => prompts.push(resolve)),
+  });
+  await settle();
+  const reads = () => page.paths().filter((path) => path === "/api/account/events").length;
+  const press = () => page.found.get("sign-in").fire("click");
+
+  // Canceled before the browser answers.
+  press();
+  assert.equal(page.check.state, "waiting");
+  assert.equal(page.check.line, "Use your passkey to see your login history.");
+  page.check.press("Cancel");
+  prompts[0](credential);
+  await settle();
+  assert.equal(page.paths().includes("/api/sign-in/finish"), false);
+
+  // Canceled before the service answers.
+  let finish;
+  signedIn = () => new Promise((resolve) => { finish = resolve; });
+  press();
+  prompts[1](credential);
+  await settle();
+  page.check.press("Cancel");
+  finish(answer(200, { pass, teams: [] }));
+  await settle();
+  assert.equal(page.check.open, false);
+  assert.equal(reads(), 0);
+  assert.equal(page.shown("ready"), true);
+  assert.equal(page.shown("history"), false);
+
+  signedIn = () => answer(200, { pass, teams: [] });
+  press();
+  prompts[2](credential);
+  await settle();
+  assert.equal(page.check.state, "accepted");
+  assert.equal(page.check.line, "Loading your login history…");
+  read(historyPages({ before: null }));
+  await settle();
+  assert.equal(page.check.open, false);
+  assert.equal(reads(), 1);
+  assert.deepEqual(eventNumbers(page), upTo(50));
+});
+
+test("Login history opened without a session verifies a passkey first, and with a view alone asks the app for its session", async () => {
+  const page = load("login-history", { answers: { "/api/sign-in/begin": answer(200, { ceremony: "c-1", options }) } });
+  await settle();
+  assert.deepEqual(page.paths(), ["/api/sign-in/begin"]);
+  assert.equal(page.shown("ready"), true);
+  assert.equal(page.shown("history"), false);
+
+  const storage = new Map();
+  const signed = await signedInToHistory({}, { storage });
+  assert.equal(signed.asked.length, 1);
+  assert.equal(signed.shown("history"), true);
+  assert.equal(storage.size, 0);
+
+  const direct = await viewingHistory({}, { hash: "" });
+  assert.deepEqual(direct.paths(), ["/api/web-app"]);
+  assert.deepEqual(direct.navigated, ["https://staging.inferno.racing/#open=login-history"]);
 });
 
 async function enterAddress(page, address) {

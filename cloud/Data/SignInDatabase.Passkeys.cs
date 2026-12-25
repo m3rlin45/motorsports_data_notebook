@@ -204,9 +204,9 @@ public sealed partial class SignInDatabase
                 {
                     // Nothing is written by then; rolled back all the same, so that it stays so.
                     var kept = await PasskeysAsync(transaction, account);
-                    var events = await EventsAsync(transaction, user, most);
+                    var events = await EventsAsync(transaction, user, null, most);
                     transaction.Abandon();
-                    return new SignInStep<PasskeyRemoval>.Done(new PasskeyRemoval(user, Removed: false, kept, events, 0, 0, 0));
+                    return new SignInStep<PasskeyRemoval>.Done(new PasskeyRemoval(user, Removed: false, kept, events.Entries, events.More, 0, 0, 0));
                 }
 
                 if (await transaction.ReadOptionalAsync(SignInSql.RemovePasskey, new PasskeyOf(user, passkey)) is null)
@@ -225,12 +225,15 @@ public sealed partial class SignInDatabase
                         $"passkey {passkey}: {passes.Count} passes removed, {codes.Count} codes and {signIns.Count} sign-ins ended"
                     )
                 );
+                var remaining = await PasskeysAsync(transaction, account);
+                var latest = await EventsAsync(transaction, user, null, most);
                 return new SignInStep<PasskeyRemoval>.Done(
                     new PasskeyRemoval(
                         user,
                         Removed: true,
-                        await PasskeysAsync(transaction, account),
-                        await EventsAsync(transaction, user, most),
+                        remaining,
+                        latest.Entries,
+                        latest.More,
                         passes.Count,
                         codes.Count,
                         signIns.Count
@@ -264,6 +267,7 @@ public sealed record PasskeyRemoval(
     bool Removed,
     IReadOnlyList<AccountPasskey> Passkeys,
     IReadOnlyList<AccountEvent> Events,
+    bool MoreEvents,
     int PassesRemoved,
     int CodesEnded,
     int SignInsEnded

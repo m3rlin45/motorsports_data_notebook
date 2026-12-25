@@ -123,7 +123,7 @@ async function read() {
   }
   const open = destination;
   destination = null;
-  if (open === "account" || (open === "team" && opensMembers.includes(role))) {
+  if (open === "account" || open === "login-history" || (open === "team" && opensMembers.includes(role))) {
     await openSignInPage(open);
   }
 }
@@ -341,10 +341,10 @@ async function signedOut() {
   if (host === null) {
     return wentWrong();
   }
-  if (destination === "account" && signInAgain === null) {
-    // A direct Account visit asked for a live session. An account without a team can still
-    // verify a passkey on Account itself.
-    window.location.replace(host + "/account#standalone");
+  if ((destination === "account" || destination === "login-history") && signInAgain === null) {
+    // A direct Account or Login history visit asked for a live session. An account without a team
+    // can still verify a passkey on the page itself.
+    window.location.replace(`${host}/${destination}#standalone`);
     return undefined;
   }
   const unable = cannotSignIn();
