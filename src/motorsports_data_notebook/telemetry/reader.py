@@ -272,6 +272,30 @@ class Telemetry:
     def catalog(self) -> pa.Table:
         return _select(self._catalog, "session_id", self._sessions)
 
+    def sql(self, query: str, parameters: Any = None) -> pa.Table:
+        """Run one SELECT over this selection's recordings, laps, verdicts and catalog."""
+        import duckdb
+
+        config: dict[str, Any] = {
+            "enable_external_access": False,
+            "threads": self.settings.threads,
+            "memory_limit": f"{self.settings.memory_mb}MB",
+        }
+        with duckdb.connect(config=config) as con:
+            for name in ("recordings", "verdicts", "catalog"):
+                con.register(name, getattr(self, name))
+            con.register("lap_intervals", self.laps)
+            con.execute(
+                "CREATE VIEW laps AS SELECT * FROM lap_intervals LEFT JOIN "
+                "(SELECT DISTINCT session_id, car, vehicle, layout_id, date FROM recordings) "
+                "USING (session_id)"
+            )
+            con.execute("SET lock_configuration = true")
+            statements = con.extract_statements(query)
+            if [s.type for s in statements] != [duckdb.StatementType.SELECT]:
+                raise ValueError("sql() takes a single SELECT")
+            return con.execute(statements[0], parameters).to_arrow_table()
+
     def only(self, sessions: Iterable[str]) -> Telemetry:
         ids = frozenset(sessions)
         for sid in ids:
