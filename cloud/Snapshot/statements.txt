@@ -342,19 +342,21 @@ RaceSql.InsertSession
     @ActualStart timestamptz
     @DeletedAt timestamptz
     @EventId uuid
+    @Goals text
     @Id uuid
     @Kind text
     @Name text
     @Ord integer
     @PlannedEnd timestamptz
     @PlannedStart timestamptz
+    @Plans text
     @RowVersion bigint
     @team uuid
     @TrackCondition text
     @VenueDay text
   row None
   text
-    | insert into team.session (team_id, id, event_id, name, kind, ord, venue_day, track_condition, planned_start, planned_end, actual_start, actual_end, deleted_at, row_version) values (@team, @Id, @EventId, @Name, @Kind, @Ord, @VenueDay::date, @TrackCondition, @PlannedStart, @PlannedEnd, @ActualStart, @ActualEnd, @DeletedAt, @RowVersion)
+    | insert into team.session (team_id, id, event_id, name, kind, ord, venue_day, track_condition, planned_start, planned_end, actual_start, actual_end, plans, goals, deleted_at, row_version) values (@team, @Id, @EventId, @Name, @Kind, @Ord, @VenueDay::date, @TrackCondition, @PlannedStart, @PlannedEnd, @ActualStart, @ActualEnd, @Plans, @Goals, @DeletedAt, @RowVersion)
 
 RaceSql.InsertStint
   file Data/RaceSql.cs
@@ -470,10 +472,12 @@ RaceSql.Sessions
     planned_end timestamp with time zone
     actual_start timestamp with time zone
     actual_end timestamp with time zone
+    plans text
+    goals text
     deleted_at timestamp with time zone
     row_version bigint
   text
-    | select id, event_id, name, kind, ord, venue_day::text as venue_day, track_condition, planned_start, planned_end, actual_start, actual_end, deleted_at, row_version from team.session where team_id = @team order by id
+    | select id, event_id, name, kind, ord, venue_day::text as venue_day, track_condition, planned_start, planned_end, actual_start, actual_end, plans, goals, deleted_at, row_version from team.session where team_id = @team order by id
 
 RaceSql.Stints
   file Data/RaceSql.cs
@@ -549,19 +553,21 @@ RaceSql.UpdateSession
     @ActualStart timestamptz
     @DeletedAt timestamptz
     @EventId uuid
+    @Goals text
     @Id uuid
     @Kind text
     @Name text
     @Ord integer
     @PlannedEnd timestamptz
     @PlannedStart timestamptz
+    @Plans text
     @RowVersion bigint
     @team uuid
     @TrackCondition text
     @VenueDay text
   row None
   text
-    | update team.session set event_id = @EventId, name = @Name, kind = @Kind, ord = @Ord, venue_day = @VenueDay::date, track_condition = @TrackCondition, planned_start = @PlannedStart, planned_end = @PlannedEnd, actual_start = @ActualStart, actual_end = @ActualEnd, deleted_at = @DeletedAt, row_version = @RowVersion, received_at = now() where team_id = @team and id = @Id and row_version = @RowVersion - 1
+    | update team.session set event_id = @EventId, name = @Name, kind = @Kind, ord = @Ord, venue_day = @VenueDay::date, track_condition = @TrackCondition, planned_start = @PlannedStart, planned_end = @PlannedEnd, actual_start = @ActualStart, actual_end = @ActualEnd, plans = @Plans, goals = @Goals, deleted_at = @DeletedAt, row_version = @RowVersion, received_at = now() where team_id = @team and id = @Id and row_version = @RowVersion - 1
 
 RaceSql.UpdateStint
   file Data/RaceSql.cs

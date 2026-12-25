@@ -243,11 +243,20 @@ type PlanType = "event" | "session" | "stint";
 function PlanForm({
   desk,
   kind,
-  row,
+  row: initialRow,
   close,
   event,
   session,
-}: { kind: PlanType; event?: Row; session?: Row } & EditorProps) {
+  focusPlans = false,
+}: {
+  kind: PlanType;
+  event?: Row;
+  session?: Row;
+  focusPlans?: boolean;
+} & EditorProps) {
+  // Keep the version that supplied the form defaults across background syncs.
+  const [original] = useState(initialRow);
+  const row = kind === "session" ? original : initialRow;
   const { state } = desk;
   const [issue, report] = useState("");
   const [adding, add] = useState(false);
@@ -328,6 +337,8 @@ function PlanForm({
         Object.assign(data, {
           eventId: event!.id,
           venueDay: get("venueDay") || null,
+          plans: get("plans") || null,
+          goals: get("goals") || null,
         });
     }
     const id = desk.save(kind, data, row);
@@ -350,7 +361,7 @@ function PlanForm({
               Name
               <input
                 required
-                autoFocus
+                autoFocus={!focusPlans}
                 name="name"
                 pattern=".*\S.*"
                 defaultValue={row?.name}
@@ -509,6 +520,30 @@ function PlanForm({
             </div>
           </>
         )}
+        {kind === "session" && (
+          <fieldset className="session-brief">
+            <legend>Plans and goals</legend>
+            <div className="grid">
+              <label>
+                Plans
+                <textarea
+                  autoFocus={focusPlans}
+                  name="plans"
+                  defaultValue={row?.plans ?? ""}
+                  placeholder="Run five laps, pit, then try the softer rear springs."
+                />
+              </label>
+              <label>
+                Goals
+                <textarea
+                  name="goals"
+                  defaultValue={row?.goals ?? ""}
+                  placeholder="Keep three clean laps within 0.5 s of each other."
+                />
+              </label>
+            </div>
+          </fieldset>
+        )}
         {issue && <aside role="alert">{issue}</aside>}
         <div>
           <button className="primary">Save {kind}</button>
@@ -604,6 +639,8 @@ function Run({
 }
 function Session({ desk, event, row }: { desk: Desk; event: Row; row: Row }) {
   const [mode, set] = useState("");
+  const editingSession = mode === "session" || mode === "brief";
+  const hasBrief = row.plans || row.goals;
   const runs = live(desk.state.stints)
     .filter((s) => s.sessionId === row.id)
     .sort(byOrder);
@@ -643,12 +680,46 @@ function Session({ desk, event, row }: { desk: Desk; event: Row; row: Row }) {
         <PlanForm
           key={mode}
           desk={desk}
-          kind={mode as PlanType}
-          row={mode === "session" ? row : undefined}
+          kind={editingSession ? "session" : "stint"}
+          focusPlans={mode === "brief"}
+          row={editingSession ? row : undefined}
           close={() => set("")}
           event={event}
           session={row}
         />
+      )}
+      {!editingSession && ((!mode && desk.edit) || hasBrief) && (
+        <section className="session-brief">
+          <div className="bar">
+            <h3>Plans and goals</h3>
+            {!mode && desk.edit && (
+              <button
+                aria-label={
+                  hasBrief ? "Edit plans and goals" : "Add plans and goals"
+                }
+                onClick={() => set("brief")}
+              >
+                {hasBrief ? "Edit" : "Add"}
+              </button>
+            )}
+          </div>
+          {hasBrief && (
+            <div className="grid">
+              {row.plans && (
+                <div>
+                  <strong>Plans</strong>
+                  <p className="body">{row.plans}</p>
+                </div>
+              )}
+              {row.goals && (
+                <div>
+                  <strong>Goals</strong>
+                  <p className="body">{row.goals}</p>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
       )}
       {runs.map((run) => (
         <Run desk={desk} key={run.id} event={event} session={row} run={run} />
@@ -661,7 +732,7 @@ function Session({ desk, event, row }: { desk: Desk; event: Row; row: Row }) {
           <Checks desk={desk} row={row} zone={event.timeZone} />
         </div>
       </details>
-      {mode === "session" && <Remove desk={desk} kind="session" row={row} />}
+      {editingSession && <Remove desk={desk} kind="session" row={row} />}
     </article>
   );
 }
