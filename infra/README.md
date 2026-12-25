@@ -823,7 +823,7 @@ returns to the beginning after its last page, including when individual objects 
 Malformed object names or metadata are counted and left alone. Logs contain counts and
 object identities, and no session URLs, provider response bodies or access tokens.
 
-The bucket CORS configuration lists only `https://staging.inferno.racing`, method `PUT`,
+The bucket CORS configuration lists only the environment's web app, method `PUT`,
 and `Content-Type`, `Content-Range` and `Range` headers. The JSON API used by the server and
 browser accepts cross-origin requests independently of the bucket configuration. The server
 supplies the configured origin when opening a resumable session. IAM, application authorization
@@ -845,16 +845,16 @@ checks pass. In raw.tf, `local.raw_upload_settings` sets `INFERNO_RAW_BUCKET` to
 name. The pipeline distributes this setting to the web and sign-in revisions. After enabling
 staging, interrupt and resume a real XRK, retry a lost commit, and submit it from two accounts.
 Verify one stored original, delete, restore and purge it, then check the next hourly run.
-Production currently plans no raw bucket, role, grant or upload setting.
-Before enabling production uploads, resolve access logging (#941) and read back the bucket
-permissions, including inherited grants and the legacy Cloud Build account (#602). Verify
-that the server cannot list, overwrite or delete objects. Also resolve cancellation fairness
-(#943) and account for retained incoming bytes (#944). Whole-team purge (#734) must remove
-the team’s storage objects as well as its database rows.
+Production has the same resources behind its identity switch. After the release that first makes
+them, read back the bucket permissions, including inherited grants and the legacy Cloud Build
+account (#602), verify that the server cannot list, overwrite or delete objects, and take one
+real file from upload to BigQuery, then purge it. Still open in both environments: access
+logging (#941), cancellation fairness (#943), retained incoming bytes in the quota (#944) and
+whole-team purge of storage objects (#734).
 
 ## Imports
 
-`infra/modules/platform/imports.tf` runs the import of each stored file (#437 E1), in staging alone, with
+`infra/modules/platform/imports.tf` runs the import of each stored file (#437 E1), with
 the raw store:
 
     the server, when a file is stored --\
@@ -1002,7 +1002,7 @@ It excludes names, reasons and addresses.
 3. The pipeline runs the following steps.
    1. `fetch` retrieves the commit and `order` stops superseded runs before they change anything.
    2. `infra` applies OpenTofu and writes the environment outputs for the later steps.
-   3. Staging's `image` builds the commit's one image, and the parser's when it has changed. Production's `resolve` takes the one
+   3. Staging's `image` builds the commit's one image, and the parser's when it has changed. Production's `resolve` takes the two
       previously marked by staging. There is no production rebuild.
    4. `guard` and `migrate` run if the database exists.
    5. `deploy` creates candidate revisions without traffic. `check` verifies each commit,

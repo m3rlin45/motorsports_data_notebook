@@ -57,9 +57,6 @@ public sealed record Deployment(
             null
         );
 
-    public bool TakesUploads => this == Staging || this == Local;
-#else
-    public bool TakesUploads => this == Staging;
 #endif
 
 #if DEBUG

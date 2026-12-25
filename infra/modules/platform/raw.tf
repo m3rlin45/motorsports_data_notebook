@@ -1,7 +1,12 @@
 # The first upload store (#436 D1). Storage's API is already on for the state bucket.
-# Enable uploads and upload helpers in staging only.
+# Uploads, upload helpers and imports come with the identity switch, in both environments.
 locals {
-  raw_store_enabled = var.identity && var.environment == "staging"
+  raw_store_enabled = var.identity
+  # The web app's own address, which sends the files (cloud/Service/Deployment.cs).
+  raw_upload_origin = {
+    staging    = "https://staging.inferno.racing"
+    production = "https://inferno.racing"
+  }[var.environment]
   # The deploy sets it for both the server and sign-in service. An empty value also disables
   # features on a later deployment, since deploy updates the existing environment variables.
   raw_upload_settings = local.raw_store_enabled ? {
@@ -39,7 +44,7 @@ resource "google_storage_bucket" "raw" {
   # The browser only sends and probes chunks with PUT. The JSON API used by the server
   # and browser uses its own CORS responses; this configuration restricts the XML API.
   cors {
-    origin          = ["https://staging.inferno.racing"]
+    origin          = [local.raw_upload_origin]
     method          = ["PUT"]
     response_header = ["Content-Type", "Content-Range", "Range"]
     max_age_seconds = 3600
