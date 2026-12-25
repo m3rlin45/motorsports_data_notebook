@@ -164,6 +164,59 @@ test("Home shares a single schedule, files and team", async ({ page }) => {
   expect(env.errors).toEqual([]);
 });
 
+test("Plan a session and keep the debrief separate", async ({ page }) => {
+  const { ops } = await start(page);
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await click("Schedule");
+  await click("New event");
+  await page.getByLabel("Name", { exact: true }).fill("Testing");
+  await page.getByLabel("Start date", { exact: true }).fill("2026-12-26");
+  await click("Save event");
+  await page
+    .getByLabel("Event", { exact: true })
+    .selectOption({ label: "Testing" });
+  await click("Add session");
+  await page.getByLabel("Name", { exact: true }).fill("Practice");
+  const group = page.getByRole("group", { name: "Plans and goals" });
+  const plans = group.getByRole("textbox", { name: "Plans", exact: true });
+  const goals = group.getByRole("textbox", { name: "Goals", exact: true });
+  await plans.fill("  Warm up\nCheck pressures  ");
+  await goals.fill("Five clean laps");
+  await click("Save session");
+  await expect
+    .poll(() => ops.find((op) => op.kind === "session")?.data)
+    .toMatchObject({
+      plans: "Warm up\nCheck pressures",
+      goals: "Five clean laps",
+    });
+  await page.reload();
+  const brief = page.locator(".session-brief");
+  await expect(brief.getByText("Warm up Check pressures")).toBeVisible();
+  await expect(brief.getByText("Five clean laps")).toBeVisible();
+  await click("Edit plans and goals");
+  await expect(plans).toBeFocused();
+  await expect(plans).toHaveValue("Warm up\nCheck pressures");
+  await goals.fill("Three clean laps");
+  await plans.fill("  ");
+  await click("Save session");
+  await expect
+    .poll(() => ops.at(-1)?.data)
+    .toMatchObject({
+      plans: null,
+      goals: "Three clean laps",
+    });
+  await page.getByText("Session notes and conditions").click();
+  const notes = page
+    .locator("details")
+    .filter({ hasText: "Session notes and conditions" });
+  await notes.getByLabel(/Add note/).fill("Rear grip faded");
+  await notes.getByRole("button", { name: "Save note" }).click();
+  await expect(page.getByText("Rear grip faded")).toBeVisible();
+  await expect(brief.getByText("Three clean laps")).toBeVisible();
+  await expect(brief).not.toContainText("Rear grip faded");
+});
+
 test("Plan a day and reopen offline", async ({ page }, info) => {
   const env = await start(page);
   const click = (name: string) =>
