@@ -639,6 +639,63 @@ done
 
 The pinned record holds the browser and Hosting measurements.
 
+### Recording review · #1048
+
+On **Schedule**, an engineer can add data to a stint. Choose **Manual entry**
+to record actual pit times in the venue time zone without linking a logger.
+**Upload logger data** opens the team uploader. After processing, return to
+the stint and choose **Link an existing upload**. Select one or more files
+from the same logger and check the car, times and coverage before confirming.
+Another stint can use a different part of the same recording. Missing coverage
+stays visible. A later file can extend a partial link.
+
+The desk submits the chosen files, stint, actual times and the review digest
+together. The server checks the digest and clock corrections, clips each
+new fragment to the pit interval and records the decision in one transaction.
+If another edit changes the evidence, review the updated data before trying again.
+The original recording stays unchanged.
+
+**Recordings** also lets engineers inspect unmatched files, enter an observed
+pit interval, hold a disputed period and review competing plans. Each observation
+has a stable team key and original millisecond offsets. A correction creates
+a new fragment or clock revision. A different disputed observation gets its
+own key. A manual decision needs a reason. The team anchor, row versions and
+operation receipts also cover logger assignment, clock correction and channel
+profiles.
+
+#437 has yet to establish detector completeness, so suggestions require human
+acceptance. Fixture intervals exercise the same placement path as manual entry.
+A disputed or changed source stays out of a confirmed stint until reviewed.
+Retaining earlier approved fragments depends on each fragment's identity, the
+logger serial on the accepted stint and that recording's absolute clock revision.
+A clock correction replaces the entire offset. Neither source UTC nor sample
+ticks are rewritten. Files lacking a placed clock or logger serial can be
+inspected and held for more evidence.
+
+The worker forwards channel names and units with newly parsed recording metadata.
+Files parsed by older decoders may have an empty catalogue. A car profile selects
+a revision on the first confirmed placement, or an engineer can pin one directly.
+Editing a recording changes only its own source preferences. Publishing a new
+revision changes subsequent defaults. Reapply intentionally to revisit a pin.
+
+The team-scoped review document exposes raw catalogue entries and the
+`review.windows` selector for #437. Join on recording identity and keep
+`firstMs <= tick_ms < limitMs` for the selected fragments only. The analysis
+engine reads the original samples, with their validity and ordering, from the
+existing recording dataset. Resolve each standard key independently using
+`review.bindings`. Only a resolved binding permits `raw * factor + offset`.
+The web review reads the catalogue and approved windows. Rendering sample traces
+and inferring pit times from them belong to #437. The schedule can show
+numbered lap times and the best lap when the review supplies them. The
+current API supplies windows only. The browser test uses sample laps to
+exercise that display without inferring lap times from the pit interval.
+
+To reproduce the review journey on both desktop and phone after the app build,
+run `npm test -- -g 'Review a proposed'` under `cloud/race`. Set
+`RACE_SCREENSHOTS` to an existing folder outside the repo to save the desktop
+review. The API receipt test runs against PostgreSQL with fixed observations.
+The browser test supplies the review response and injects a stale placement.
+
 ## The ledger
 
 Migration 0019 creates `operator.security_ledger` in PostgreSQL. The sign-in
@@ -1237,7 +1294,7 @@ vault setup is the dormant account's responsibility.
 
 ### Setup versions and observations
 
-Migration 0022 adds the engineering records behind the race API. The server copies the
+Migration 0023 adds the engineering records behind the race API. The server copies the
 application starter into a team template on first explicit save. Revisions keep their own
 ordered fields, canonical units, optional ranges and choice codes with matching English
 labels. The server role can insert and read definitions, versions and readings. Only a

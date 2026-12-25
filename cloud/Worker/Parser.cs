@@ -82,6 +82,8 @@ public sealed partial class Parser(HttpClient http, IGoogleIdentity identity, st
             var one = recordings[0];
             var clock = one.GetProperty("clock");
             var start = clock.GetProperty("t0_utc_ms");
+            var channels = one.TryGetProperty("channel_catalogue", out var catalogue)
+                ? catalogue.EnumerateArray().ToArray() : [];
             var row = new ParsedRecording(
                 Text(one, "fingerprint") ?? "",
                 Text(one, "device_serial"),
@@ -89,9 +91,13 @@ public sealed partial class Parser(HttpClient http, IGoogleIdentity identity, st
                 Text(clock, "source") ?? "",
                 one.GetProperty("duration_ms").GetInt64(),
                 one.GetProperty("count").GetInt64(),
-                new DeclaredDetails(Typed("driver"), Typed("vehicle"), Typed("venue"), Typed("series"), Typed("session"), Typed("comment"))
+                new DeclaredDetails(Typed("driver"), Typed("vehicle"), Typed("venue"), Typed("series"), Typed("session"), Typed("comment")),
+                channels.Select(c => Text(c, "name") ?? throw Malformed()).ToArray(),
+                channels.Select(c => Text(c, "units") ?? "").ToArray()
             );
             // The start is between 2000 and 2100, or the logger's clock was never placed.
+            if (channels.Length > 10000 || channels.Any(c => Text(c, "name") is not { Length: > 0 and <= 1024 }
+                || Text(c, "units")?.Length > 200)) throw Malformed();
             if (!Digest().IsMatch(row.Fingerprint) || row.DeviceSerial?.Length > 100 || row.ClockSource is not ("gps" or "logger_local")
                 || row.T0UtcMs is < 946_684_800_000 or > 4_102_444_800_000 || row.DurationMs < 0 || row.Samples <= 0
                 || one.GetProperty("files").GetArrayLength() != 2)

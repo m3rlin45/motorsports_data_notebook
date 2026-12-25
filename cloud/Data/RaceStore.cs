@@ -105,6 +105,7 @@ public partial class RaceStore(TeamRequest db)
             People = people.Where(p => !db.Scoped || drivers.Contains(p.Id) || p.Id == db.Person).ToArray(),
         };
         await LoadSetupAsync(state);
+        await LoadReviewAsync(state);
         return state;
     }
 
