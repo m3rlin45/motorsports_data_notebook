@@ -188,6 +188,7 @@ internal static class Released
     {
         ["Data/SignInSql.cs"] = SignInDatabase.Role,
         ["Data/SignInAcrossTeamsSql.cs"] = SignInDatabase.Role,
+        ["Data/SheetSql.cs"] = TeamDatabase.Role,
         ["Data/RaceSql.cs"] = TeamDatabase.Role,
         ["Data/TeamSql.cs"] = TeamDatabase.Role,
         ["Data/SystemSql.cs"] = SystemDatabase.Role,
