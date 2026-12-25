@@ -73,6 +73,11 @@ public sealed class Warehouse(GoogleApi api, string project, string location, st
         ) AS 'the samples are not whole';
         """;
 
+    // Parquet of no rows and one column, which no table names.
+    private static readonly byte[] NoRows = Convert.FromBase64String(
+        "UEFSMRUEFQAVAEwVABUAEgAAFQQZLDUAGAZzY2hlbWEVAgAVAiUCGARub25lABYAGRwZHCYAHBUCGSUABhkYBG5vbmUVABYAFhwWHCYA" +
+        "JggpHBUEFQAVAgAAABYcFgAmCBYcACggcGFycXVldC1jcHAtYXJyb3cgdmVyc2lvbiAyMi4wLjAZHBwAAAB6AAAAUEFSMQ==");
+
     public TimeSpan Pause { get; init; } = TimeSpan.FromSeconds(3);
 
     private readonly string datasets = $"{Host}bigquery/v2/projects/{project}/datasets";
@@ -122,9 +127,14 @@ public sealed class Warehouse(GoogleApi api, string project, string location, st
     private static (string Samples, string Facts) NamesOf(string under, Guid id) =>
         ($"{under}/samples/recording_id={id:D}/samples.parquet", $"{under}/recordings/recording_id={id:D}/recording.parquet");
 
-    /// <summary>Removes a recording, first the file that shows it. Nothing deleted is kept (infra/modules/platform/imports.tf).</summary>
+    /// <summary>
+    /// Removes a recording, first the file that shows it. Nothing deleted is kept (infra/modules/platform/imports.tf).
+    /// BigQuery fails a question asked of a place with no file (#1143), so one of no rows is left in each.
+    /// </summary>
     public async Task RemoveAsync(Guid team, Guid recording, CancellationToken cancel)
     {
+        await StoreAsync($"{FilesOf(team)}/samples/recording_id=none/none.parquet", NoRows, cancel);
+        await StoreAsync($"{FilesOf(team)}/recordings/recording_id=none/none.parquet", NoRows, cancel);
         var (samples, facts) = NamesOf(FilesOf(team), recording);
         foreach (var name in (string[])[facts, samples])
         {
