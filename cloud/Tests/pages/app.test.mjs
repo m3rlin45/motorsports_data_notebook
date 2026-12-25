@@ -34,6 +34,7 @@ function node(tag, attributes = "") {
   return {
     tag,
     hidden: /\shidden\b/.test(attributes),
+    dataset: {},
     disabled: false,
     textContent: "",
     children: [],
@@ -312,7 +313,7 @@ class Tab {
 
   get shows() {
     const page = this.page;
-    return page !== null && page.shown("signed-in") ? page.text("team") : null;
+    return page !== null && page.shown("signed-in") ? page.found.get("signed-in").dataset.team : null;
   }
 }
 
@@ -373,6 +374,14 @@ function load(tab, name, hash) {
       (documentListeners[type] ??= []).push(listener);
     },
   };
+  if (name === "index") {
+    page.document.body = found.get("home");
+    page.document.body.classList = {
+      toggle(name, on) {
+        page.document.body.className = on ? name : "";
+      },
+    };
+  }
   const context = {
     atob,
     btoa,
@@ -852,10 +861,13 @@ test("home shows the public brand when identity is off and offers sign-in when i
   browser.server.signInHostAnswer = [200, { signInHost }];
   const home = tab.go("index");
   await settle();
-  assert.equal(home.document.getElementById("home").className, "");
+  assert.equal(home.document.body.className, "public-home");
+  assert.equal(home.shown("landing"), true);
   assert.equal(home.shown("signed-out"), true);
   await signIn(tab, "Alpha Racing");
   assert.equal(tab.shows, "Alpha Racing");
+  assert.equal(tab.page.document.body.className, "");
+  assert.equal(tab.page.shown("landing"), false);
 });
 
 const bindingFragment = (mark) => `binding=${createHash("sha256").update(`inferno-view-browser-v1\n${mark}`).digest("base64url")}`;
@@ -913,7 +925,7 @@ test("Your account opens the sign-in host for every signed-in role with only the
 });
 
 test("Team is offered to an owner, an admin and an engineer, and opens Team with only the view binding", async () => {
-  assert.match(read("index.html"), /<button id="members"[^>]*>Team<\/button>/);
+  assert.match(read("index.html"), /<button id="members"[^>]*>Manage membership<\/button>/);
   for (const role of ["owner", "admin", "engineer"]) {
     const browser = new Browser();
     browser.server.role = role;
@@ -956,6 +968,8 @@ test("Team is not offered to a driver or a viewer, and goes away when the page i
   await settle();
   assert.equal(tab.page.shown("signed-out"), true);
   assert.equal(tab.page.shown("members"), false);
+  assert.equal(tab.page.found.get("signed-in").dataset.team, undefined);
+  assert.equal(tab.page.shown("signed-in"), false);
 });
 
 const uploadId = "00000000-0000-0000-0000-000000000001";
@@ -975,6 +989,18 @@ async function signedInForUploads(browser) {
   await signIn(tab, "Alpha Racing");
   return tab;
 }
+
+test("loss of race access also hides the team and closes file transfers", async () => {
+  const browser = new Browser();
+  browser.server.uploadsEnabled = true;
+  const { page } = await signedInForUploads(browser);
+  assert.equal(page.shown("uploads"), true);
+  page.fireWindow("access-ended");
+  assert.equal(page.shown("signed-in"), false);
+  assert.equal(page.shown("retry"), true);
+  assert.equal(page.shown("uploads"), false);
+  assert.equal(page.text("upload-team"), "");
+});
 
 function chooseFiles(page, files) {
   const input = page.found.get("upload-input");
@@ -1463,20 +1489,20 @@ test("changing team in another tab aborts outstanding storage requests and preve
   assert.deepEqual(uploadRows(first.page), []);
 });
 
-test("only the main home document allows connections to the Cloud Storage endpoint", () => {
+test("only the two addresses of the app allow connections to the Cloud Storage endpoint", () => {
   const { hosting } = JSON.parse(readFileSync(new URL("../../firebase.json", import.meta.url), "utf8"));
   for (const site of hosting) {
     for (const rule of site.headers) {
       const policy = rule.headers.find(({ key }) => key === "Content-Security-Policy").value;
       const connect = policy.split("; ").find((directive) => directive.startsWith("connect-src "));
-      if (site.target === "server" && rule.source === "/") {
+      if (site.target === "server" && ["/", "/race/desk"].includes(rule.source)) {
         assert.equal(connect, "connect-src 'self' https://storage.googleapis.com");
       } else if (connect !== undefined) {
         assert.equal(connect, "connect-src 'self'");
       }
-      if (site.target === "server" && ["/race/desk", "/race/worker.js"].includes(rule.source)) {
+      if (site.target === "server" && ["/", "/race/desk", "/race/worker.js"].includes(rule.source)) {
         assert.match(policy, /worker-src .self./);
-        assert.equal(rule.headers.find(({ key }) => key === "Service-Worker-Allowed").value, "/race/");
+        assert.equal(rule.headers.find(({ key }) => key === "Service-Worker-Allowed").value, rule.source === "/" ? "/no-service-worker/" : "/race/");
         continue;
       }
       assert.match(policy, /worker-src 'none'/);
@@ -1581,7 +1607,7 @@ function fileActions(page) {
   return children.at(-1).className === "file-actions" ? children.at(-1).children : [];
 }
 
-test("restoring and purging deleted files takes place on the Team administration page", async () => {
+test("eligible members can restore and purge deleted files from Files", async () => {
   const browser = new Browser();
   browser.server.filesEnabled = true;
   browser.server.uploadsEnabled = true;
@@ -1604,13 +1630,15 @@ test("restoring and purging deleted files takes place on the Team administration
   fileActions(home)[0].fire("click");
   await settle();
   assert.deepEqual(fileRows(home), []);
-  assert.match(home.text("file-action-status"), /Team page/);
+  assert.match(home.text("file-action-status"), /from Files/);
+  assert.equal(home.shown("restore-files"), true);
 
   const restorePage = tab.go("index", restoreHash);
   await settle();
   assert.equal(restorePage.shown("uploads"), false);
   assert.equal(restorePage.text("team-files-heading"), "Restore files");
-  assert.equal(restorePage.text("members"), "Back to Team");
+  assert.equal(restorePage.shown("restore-files"), false);
+  assert.equal(restorePage.shown("members"), true);
   assert.deepEqual(fileActions(restorePage).map(button => button.textContent), ["Restore", "Purge"]);
   fileActions(restorePage)[0].fire("click");
   await settle();
@@ -1695,13 +1723,13 @@ test("the restoration address survives sign-in, reload and history navigation", 
   const home = tab.page;
   assert.equal(home.shown("uploads"), true);
   assert.equal(home.text("team-files-heading"), "Team files");
-  assert.deepEqual(fileRequests(home).map(({ deleted }) => deleted), [undefined]);
+  assert.deepEqual(fileRequests(home).map(({ deleted }) => deleted), [true, undefined]);
   home.navigateHash(restoreHash);
   await settle();
   const returned = tab.page;
   assert.equal(returned.text("team-files-heading"), "Restore files");
   assert.equal(returned.shown("uploads"), false);
-  assert.deepEqual(fileRequests(returned).map(({ deleted }) => deleted), [true]);
+  assert.deepEqual(fileRequests(returned).map(({ deleted }) => deleted), [true, undefined, true]);
 
   const other = browser.tab();
   other.go("index");
@@ -1709,7 +1737,7 @@ test("the restoration address survives sign-in, reload and history navigation", 
   other.page.click("sign-out");
   await settle();
   await signIn(other, "Bravo Racing");
-  assert.equal(tab.page.text("team"), "Bravo Racing");
+  assert.equal(tab.page.found.get("signed-in").dataset.team, "Bravo Racing");
   assert.equal(tab.page.text("team-files-heading"), "Restore files");
   assert.deepEqual(fileRequests(tab.page).map(({ deleted }) => deleted), [true]);
   sentOnlyItsOwnMark(tab);

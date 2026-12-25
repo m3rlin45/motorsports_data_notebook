@@ -752,7 +752,7 @@ expect_not "production's run marks nothing and has no acceptance run" grep --qui
 
 fresh staging
 expect "hosting runs in staging" step hosting
-expect "  builds the race-day site" called "npm run build"
+expect "  builds the signed-in home page" called "npm run build"
 expect "  releasing both sites in one release" called "deploy --only hosting:server,hosting:signin --project inferno-racing-staging --non-interactive"
 expect "  each target meaning staging's site" called 'firebaserc {"targets":{"inferno-racing-staging":{"hosting":{"server":["inferno-racing-staging"],"signin":["inferno-racing-staging-auth"]}}}}'
 expect "  and finds the main site's page" said "https://inferno-racing-staging.web.app/ shows the page (<title>Inferno Racing</title>)"
@@ -760,7 +760,7 @@ expect "  and the page a sign-in returns to" said "https://inferno-racing-stagin
 expect "  and the page an invitation's link opens" said "https://inferno-racing-staging.web.app/invited shows the page (<title>Opening your invitation: Inferno Racing</title>)"
 expect "  and the sign-in host's" said "https://inferno-racing-staging-auth.web.app/ shows the page (<title>Sign in: Inferno Racing</title>)"
 expect "  and its invitation page, at its address without .html" said "https://inferno-racing-staging-auth.web.app/invitation shows the page (<title>Your invitation: Inferno Racing</title>)"
-expect "  and its Team page" said "https://inferno-racing-staging-auth.web.app/team shows the page (<title>Team: Inferno Racing</title>)"
+expect "  and its membership page" said "https://inferno-racing-staging-auth.web.app/team shows the page (<title>Manage membership · Inferno Racing</title>)"
 expect "  each site reaching its own service" said "https://inferno-racing-staging-auth.web.app reaches signin"
 for art in web/logo.svg web/favicon.ico signin_web/favicon.ico; do
   expect "  with staging's own $art" cmp --silent "$work/src/cloud/$art" "$ROOT/cloud/staging/$art"

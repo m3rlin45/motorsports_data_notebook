@@ -5,7 +5,7 @@ import type { Snapshot, Operation } from "./sync";
 import { project } from "./projection";
 
 const mark = "a".repeat(43);
-async function start(page: Page) {
+async function start(page: Page, path = "/race/desk") {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   const teamId = randomUUID(),
@@ -35,7 +35,16 @@ async function start(page: Page) {
     measurements: [],
     measurementTemplates: [],
     measurementFields: [],
-    members: [],
+    members: [
+      {
+        id: membershipId,
+        personId,
+        name: "Kei",
+        role: "owner",
+        scoped: false,
+        rowVersion: 1,
+      },
+    ],
     scopes: [],
   };
   await page.addInitScript((m) => {
@@ -67,7 +76,24 @@ async function start(page: Page) {
     }
     return route.fulfill({ json: { status: "stored" } });
   });
-  await page.goto("/race/desk");
+  await page.route("**/api/session/read", (route) => {
+    if (!online) return route.abort();
+    if (expired) return route.fulfill({ status: 401 });
+    expect(route.request().headers()["x-inferno-session"]).toBe(accepted);
+    return route.fulfill({
+      json: {
+        team: { id: teamId, name: state.teamName },
+        person: { id: personId, name: "Kei" },
+        role: state.role,
+        uploadsEnabled: true,
+        filesEnabled: true,
+      },
+    });
+  });
+  await page.route("**/api/files/list", (route) =>
+    route.fulfill({ json: { files: [], next: null } }),
+  );
+  await page.goto(path);
   await expect(page.getByRole("button", { name: "Online" })).toBeVisible();
   expect(errors).toEqual([]);
   return {
@@ -83,6 +109,61 @@ async function start(page: Page) {
     state: () => state,
   };
 }
+test("Home shares a single schedule, files and team", async ({ page }) => {
+  const env = await start(page, "/");
+  const go = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Schedule" })).toBeVisible();
+  await go("Files");
+  await expect(page.locator("#team-files")).toBeVisible();
+  await page.route("**/api/upload/init", (route) => {
+    expect(route.request().headers()["x-inferno-session"]).toBe(mark);
+    return route.fulfill({ json: { id: randomUUID(), status: "stored" } });
+  });
+  await page.locator("#upload-input").setInputFiles({
+    name: "test.xrk",
+    mimeType: "application/octet-stream",
+    buffer: Buffer.from("sample"),
+  });
+  await expect(page.locator("#upload-files")).toContainText("Already stored");
+  await go("Team");
+  await expect(page.locator("#members")).toBeVisible();
+  await expect(
+    page.getByRole("main").getByText("Kei", { exact: true }),
+  ).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Delete person" })).toHaveCount(
+    0,
+  );
+  await expect(page.getByRole("button", { name: "Rename" })).toHaveCount(0);
+  await go("Files");
+  await expect(page.locator("#upload-files")).toContainText("Already stored");
+  await go("Schedule");
+  await expect(page.getByRole("heading", { name: "Schedule" })).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe("/");
+  await page.locator("#profile summary").click();
+  await expect(
+    page.getByRole("button", { name: "Your account" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#sign-out")).toBeHidden();
+  await page.route("**/api/session/end", (route) =>
+    route.fulfill({ json: {} }),
+  );
+  await page.route("**/api/sign-in-host", (route) =>
+    route.fulfill({ json: { signInHost: "https://auth.example.test" } }),
+  );
+  await page.locator("#profile summary").click();
+  await go("Sign out");
+  await expect(page.locator("#sign-in")).toBeVisible();
+  await expect(page.getByRole("navigation")).toHaveCount(0);
+  await expect(page.locator("#upload-files")).toBeEmpty();
+  expect(
+    await page.evaluate(() => localStorage.getItem("inferno.race.snapshot")),
+  ).toBeNull();
+  expect(page.context().pages()).toHaveLength(1);
+  expect(env.errors).toEqual([]);
+});
+
 test("Plan a day and reopen offline", async ({ page }, info) => {
   const env = await start(page);
   const click = (name: string) =>
@@ -303,7 +384,8 @@ test("A new membership cannot replay an earlier outbox", async ({ page }) => {
     localStorage.setItem("inferno.session.mark", "b".repeat(43)),
   );
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Schedule" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Cars" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Online" })).toBeVisible();
   await expect(page.getByText("Private pending vehicle")).toHaveCount(0);
   expect(env.ops).toHaveLength(0);
 });
@@ -314,6 +396,7 @@ test("Expiry clears sibling views and preserves pending work until reauthenticat
   const env = await start(page);
   const second = await page.context().newPage();
   await second.route("**/api/race/*", (r) => r.abort());
+  await second.route("**/api/session/read", (r) => r.abort());
   await second.goto("/race/desk");
   await expect(second.getByRole("heading", { name: "Schedule" })).toBeVisible();
   env.network(false);
@@ -326,7 +409,7 @@ test("Expiry clears sibling views and preserves pending work until reauthenticat
   ).toBeVisible();
   env.network(true);
   env.expire(true);
-  await page.reload();
+  await page.getByRole("button", { name: /Sync unavailable|Online/ }).click();
   await expect(page.getByText(/Sign in again to verify/)).toBeVisible();
   await expect(second.getByText(/Sign in again to verify/)).toBeVisible();
   expect(
@@ -528,8 +611,11 @@ test("Review a proposed file and fence a stale placement", async ({
   await expect(page.getByRole("alert")).toContainText("Pit in must follow");
   await click("Back");
   await page.getByRole("button", { name: /Upload logger data/ }).click();
-  await expect(review.getByRole("link")).toHaveAttribute("href", "/#uploads");
-  await click("Back");
+  await expect(page.locator("#upload-input")).toBeVisible();
+  expect(page.context().pages()).toHaveLength(1);
+  await page.goBack();
+  await expect(page.getByLabel("Event", { exact: true })).toHaveValue(race);
+  await click("Add stint data for S2");
   await page.getByRole("button", { name: /Link an existing upload/ }).click();
   await review.getByRole("checkbox").first().check();
   await review.getByLabel("Pit out (").fill("2026-12-26T09:01");
@@ -581,7 +667,7 @@ test("Review a proposed file and fence a stale placement", async ({
   expect(
     await page.evaluate(() => document.body.scrollWidth <= innerWidth),
   ).toBe(true);
-  await click("Files");
+  await click("Logger files");
   await page
     .locator("summary")
     .filter({ hasText: "Raw channels" })

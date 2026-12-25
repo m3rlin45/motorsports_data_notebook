@@ -1,11 +1,19 @@
+import { createHash } from "node:crypto";
 import { defineConfig } from "vite";
-import { readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
 
 const out = "../web/race";
 export default defineConfig({
   base: "/race/",
   build: {
-    rollupOptions: { input: "desk.html" },
+    rollupOptions: {
+      input: "main.tsx",
+      output: {
+        entryFileNames: "assets/home.js",
+        assetFileNames: "assets/home[extname]",
+      },
+    },
+    cssCodeSplit: false,
     outDir: out,
     emptyOutDir: true,
     assetsInlineLimit: 0,
@@ -14,20 +22,27 @@ export default defineConfig({
     {
       name: "offline-shell",
       closeBundle() {
-        const page = readFileSync(out + "/desk.html", "utf8");
+        copyFileSync("../web/index.html", out + "/desk.html");
         const files = [
           "/race/desk",
           "/session.js",
+          "/app.js",
+          "/app.css",
+          "/upload.js",
+          "/logo.svg",
+          "/favicon.ico",
           "/race/app.webmanifest",
           "/race/icon.png",
-          ...Array.from(
-            page.matchAll(/(?:href|src)="(\/race\/assets\/[^"]+)"/g),
-            (m) => m[1],
-          ),
+          "/race/assets/home.js",
+          "/race/assets/home.css",
         ];
+        const revision = createHash("sha256");
+        for (const path of files.slice(1))
+          revision.update(readFileSync("../web" + path));
+        revision.update(readFileSync(out + "/desk.html"));
         writeFileSync(
           out + "/worker.js",
-          "const files=" +
+          `const revision="${revision.digest("hex")}", files=` +
             JSON.stringify(files) +
             ";\n" +
             readFileSync("worker.js", "utf8"),

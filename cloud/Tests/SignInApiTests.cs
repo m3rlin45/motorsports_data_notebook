@@ -632,7 +632,7 @@ public sealed class SignInPagesTests
     /// <remarks>
     /// Every path of the site that is not one of its files goes to the web server, so the first rule
     /// lands on the server's answers too. Hosting gives a rule's headers to a file and to a service's
-    /// answer with 200 and gives an error none (staging, infra/README.md "Worker scope and race day"), so a
+    /// answer with 200 and gives an error none (staging, infra/README.md "Signed-in Home and offline access"), so a
     /// web server that was taken over could answer an error with a page that registers a worker,
     /// and no policy of ours reaches that page. The worker's script must come with a 2xx, and
     /// <c>Service-Worker-Allowed</c> on it bounds the scope: that is what refuses it. Where two of
@@ -652,16 +652,21 @@ public sealed class SignInPagesTests
             ["**/*.@(js|css)", "/", "/invited", "/race/desk", "/race/worker.js", "/signed-in"],
             rules.Skip(1).Select(rule => rule.GetProperty("source").GetString()).Order(StringComparer.Ordinal)
         );
-        // Only the home page transfers files directly to Cloud Storage.
-        var uploadHeaders = PageHeaders.ToArray();
-        uploadHeaders[0] = ("Content-Security-Policy", Policy.Replace("connect-src 'self'", "connect-src 'self' https://storage.googleapis.com", StringComparison.Ordinal));
+        // Both addresses of the app transfer files directly to Cloud Storage.
         var raceHeaders = PageHeaders.ToArray();
-        raceHeaders[0] = ("Content-Security-Policy", Policy.Replace("worker-src 'none'", "worker-src 'self'; manifest-src 'self'", StringComparison.Ordinal));
+        var racePolicy = Policy.Replace("worker-src 'none'", "worker-src 'self'; manifest-src 'self'", StringComparison.Ordinal);
+        raceHeaders[0] = ("Content-Security-Policy", racePolicy);
         raceHeaders[^1] = ("Service-Worker-Allowed", "/race/");
+        var uploadHeaders = raceHeaders.ToArray();
+        uploadHeaders[0] = ("Content-Security-Policy", racePolicy.Replace("connect-src 'self'", "connect-src 'self' https://storage.googleapis.com", StringComparison.Ordinal));
+        uploadHeaders[^1] = PageHeaders[^1];
+        var deskHeaders = uploadHeaders.ToArray();
+        deskHeaders[^1] = raceHeaders[^1];
         Assert.All(rules.Skip(1), rule => Assert.Equal(rule.GetProperty("source").GetString() switch
         {
             "/" => uploadHeaders,
-            "/race/desk" or "/race/worker.js" => raceHeaders,
+            "/race/desk" => deskHeaders,
+            "/race/worker.js" => raceHeaders,
             _ => PageHeaders,
         }, HeadersOf(rule)));
         Assert.Contains("; worker-src 'none';", Policy, StringComparison.Ordinal);
@@ -676,7 +681,7 @@ public sealed class SignInPagesTests
     }
 
     [Fact]
-    public void OnlyRaceDayCanRegisterAWorkerAndOnlyWithinItsOwnPath()
+    public void OnlyTheUnifiedAppCanRegisterAWorkerWithinTheRacePath()
     {
         Assert.Matches("^/[a-z-]+/$", NoWorker);
         foreach (var target in new[] { "server", "signin" })

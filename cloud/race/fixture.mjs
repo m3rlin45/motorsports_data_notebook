@@ -12,13 +12,25 @@ const types = {
   ".js": "text/javascript",
   ".css": "text/css",
   ".webmanifest": "application/manifest+json",
+  ".svg": "image/svg+xml",
+  ".ico": "image/x-icon",
   ".png": "image/png",
 };
 createServer(async (req, res) => {
   try {
     const path = new URL(req.url, "http://localhost").pathname;
-    if (path !== "/session.js" && !path.startsWith("/race/")) throw Error();
-    const file = path === "/race/desk" ? path + ".html" : path;
+    if (
+      !/^\/(?:race\/.*|(?:session|app|upload)\.js|app\.css|logo\.svg|favicon\.ico)?$/.test(
+        path,
+      )
+    )
+      throw Error();
+    const file =
+      path === "/"
+        ? "/index.html"
+        : path === "/race/desk"
+          ? path + ".html"
+          : path;
     const data = await readFile(web + file);
     for (const rule of rules) {
       if (

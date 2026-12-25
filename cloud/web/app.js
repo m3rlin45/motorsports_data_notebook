@@ -1,7 +1,7 @@
 // The app's page (#434 B2, as amended by #433 ruling 83). Signed out, it offers "Sign in", which
 // makes a PKCE verifier and a state, keeps them in this site's session storage and sends the
 // browser to the sign-in host; /signed-in finishes it. Signed in, it shows the team, the person
-// and the role, and offers "Your account", "Sign out", and "Team" to eligible roles.
+// and the role. The Team section offers "Manage membership" to eligible roles.
 // Loaded after session.js.
 //
 // The page keeps the mark it loaded with and sends that one, and reloads when the kept mark is no
@@ -31,7 +31,8 @@ const views = ["signed-out", "signed-in", "retry"];
 
 let mark = keptMark();
 let teamFiles = null;
-const restoreFiles = window.location.hash === "#team/restore-files";
+let restoreFiles = window.location.hash === "#team/restore-files";
+let fileAccess = null;
 
 let signInHost = null;
 
@@ -47,11 +48,14 @@ if (requested.has("sign-in") || requested.has("open")) {
 const opensMembers = ["owner", "admin", "engineer"];
 
 function only(id) {
-  document.getElementById("home").className = id === "opening" || id === "closed" ? "public-home" : "";
+  document.body.classList.toggle("public-home", id !== "signed-in");
+  show("landing", id !== "signed-in");
   for (const each of views) {
     show(each, each === id);
   }
   if (id !== "signed-in") {
+    fileAccess = null;
+    window.closeHome?.();
     clearUploadSession();
     clearTeamFiles();
   }
@@ -86,11 +90,21 @@ function forgetThisMark() {
 }
 
 async function read() {
-  const answer = await send("/api/session/read");
+  let answer;
+  try {
+    answer = await send("/api/session/read");
+  } catch (error) {
+    if (location.pathname !== "/race/desk" || mark === null) throw error;
+    only("signed-in");
+    window.openHome?.();
+    window.addEventListener("online", () => read().catch(wentWrong), { once: true });
+    return;
+  }
   if (answer === null) {
     return undefined;
   }
   if (answer.status === 401) {
+    only("opening");
     return forgetThisMark() ? signedOut() : undefined;
   }
   if (answer.status === 404) {
@@ -100,31 +114,38 @@ async function read() {
     return wentWrong();
   }
   const { team, person, role } = answer.body;
-  document.getElementById("team").textContent = team.name;
+  document.getElementById("signed-in").dataset.team = team.name;
   document.getElementById("person").textContent = person.name;
   document.getElementById("role").textContent = roles[role] ?? role;
   document.getElementById("sign-out").disabled = false;
   show("members", opensMembers.includes(role));
   only("signed-in");
-  document.getElementById("members").textContent = restoreFiles ? "Back to Team" : "Team";
+  fileAccess = answer.body;
+  openFiles();
+  window.openHome?.();
+  const open = destination;
+  destination = null;
+  if (open === "account" || open === "login-history" || (open === "team" && opensMembers.includes(role))) {
+    await openSignInPage(open);
+  }
+}
+
+function openFiles() {
+  const { role, team, uploadsEnabled, filesEnabled } = fileAccess;
+  clearTeamFiles();
   if (restoreFiles) {
-    if (answer.body.filesEnabled === true && opensMembers.includes(role)) {
+    show("uploads", false);
+    if (filesEnabled === true && opensMembers.includes(role)) {
       openTeamFiles(mark, role, true);
     } else {
       problem("You do not have permission to restore files in this team.");
     }
   } else {
-    if (answer.body.uploadsEnabled === true) {
-      openUploads(mark, team.name);
+    if (uploadsEnabled === true) {
+      if (uploadSession) show("uploads", true);
+      else openUploads(mark, team.name);
     }
-    if (answer.body.filesEnabled === true) {
-      openTeamFiles(mark, role);
-    }
-  }
-  const open = destination;
-  destination = null;
-  if (open === "account" || open === "login-history" || (open === "team" && opensMembers.includes(role))) {
-    await openSignInPage(open);
+    if (filesEnabled === true) openTeamFiles(mark, role);
   }
 }
 
@@ -136,6 +157,7 @@ function clearTeamFiles() {
   show("file-list-more", false);
   show("file-list-retry", false);
   show("file-action-status", false);
+  show("restore-files", false);
   show("team-files", false);
 }
 
@@ -146,6 +168,7 @@ function openTeamFiles(mark, role, deleted = false) {
   } else if (mark !== null) {
     teamFiles = { mark, role, deleted, next: null, request: null };
     document.getElementById("team-files-heading").textContent = deleted ? "Restore files" : "Team files";
+    show("restore-files", !deleted && opensMembers.includes(role));
     show("team-files", true);
     refreshTeamFiles(mark);
   }
@@ -335,7 +358,7 @@ function fileAction(action, file, session) {
         return;
       }
       status.textContent = answer.status === 200
-        ? { delete: "File deleted. Restore it within 14 days from the Team page.", restore: "File restored.", purge: "File purged. Storage quota released.", retry: "The file is being imported again." }[action]
+        ? { delete: "File deleted. Restore it within 14 days from Files.", restore: "File restored.", purge: "File purged. Storage quota released.", retry: "The file is being imported again." }[action]
         : answer.status === 403 ? "You no longer have permission to change this file." : "Couldn't change this file. Refresh and try again.";
       refreshTeamFiles(session.mark);
     } catch {
@@ -418,9 +441,10 @@ async function signOut() {
   for (const key of Object.keys(localStorage)) {
     if (key.startsWith("inferno.race.draft.") || key === "inferno.race.event") localStorage.removeItem(key);
   }
-  for (const id of ["team", "person", "role"]) {
+  for (const id of ["person", "role"]) {
     document.getElementById(id).textContent = "";
   }
+  delete document.getElementById("signed-in").dataset.team;
   show("members", false);
   only("opening");
   signedOut().catch(wentWrong);
@@ -458,7 +482,7 @@ document.getElementById("members").addEventListener("click", () => {
   openSignInPage("team").catch(() => problem(messages.unavailable));
 });
 document.getElementById("sign-out").addEventListener("click", signOut);
-document.getElementById("retry").addEventListener("click", start);
+document.getElementById("retry").addEventListener("click", reload);
 document.getElementById("file-list-more").addEventListener("click", () => {
   if (teamFiles !== null && teamFiles.request === null && teamFiles.next !== null) {
     loadTeamFiles(teamFiles, teamFiles.next);
@@ -469,15 +493,26 @@ document.getElementById("file-list-retry").addEventListener("click", () => {
     loadTeamFiles(teamFiles, teamFiles.next);
   }
 });
+window.addEventListener("access-ended", () => {
+  only("retry");
+  problem("Sign in again to verify access. Pending work stays on this device.");
+});
 watchMark(() => mark, () => {
   clearUploadSession();
   clearTeamFiles();
 });
+// #uploads is also a section ID. Change routes without fragment scrolling.
+function navigateHome(hash) {
+  if (location.hash === hash) return;
+  history.pushState(null, "", location.pathname + location.search + hash);
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
+}
 window.addEventListener("hashchange", () => {
-  if ((window.location.hash === "#team/restore-files") !== restoreFiles) {
-    clearUploadSession();
-    clearTeamFiles();
-    reload();
+  const restore = location.hash === "#team/restore-files";
+  if (restore !== restoreFiles) {
+    restoreFiles = restore;
+    problem(null);
+    if (fileAccess) openFiles();
   }
 });
 window.addEventListener("pageshow", (event) => {
