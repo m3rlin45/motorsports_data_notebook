@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { identityPopup } from "./identity-popup.mjs";
 
 const read = (name) => readFileSync(new URL(`../../signin_web/${name}`, import.meta.url), "utf8");
 
@@ -140,6 +141,8 @@ function load({ answers = {}, get = async () => credential, nativeGet = get, now
     },
   };
   context.window = context;
+  context.AbortController = AbortController;
+  const check = identityPopup(context.document);
   vm.createContext(context);
   vm.runInContext(read("common.js"), context, { filename: "common.js" });
   // The shared session handoff is tested with the app and Account. Stand in for its
@@ -160,6 +163,7 @@ function load({ answers = {}, get = async () => credential, nativeGet = get, now
   vm.runInContext(read("members.js"), context, { filename: "members.js" });
   return {
     context,
+    check,
     found,
     sent,
     replaced,
@@ -441,6 +445,7 @@ test("a stale view discards a late team read and returns to the app", async () =
 });
 
 
+const saying = ["do it", "Doing it…"];
 const question = (entry) => entry.children.find((each) => each.className === "question");
 
 test("ask puts the words, as text, and two buttons into the entry, the focus on the one that leaves it", async () => {
@@ -448,7 +453,7 @@ test("ask puts the words, as text, and two buttons into the entry, the focus on 
   const entry = page.found.get("members").children[1];
   const before = entry.children.length;
 
-  page.context.ask(entry, "Remove " + markup + "?", "Remove", async () => {});
+  page.context.ask(entry, "Remove " + markup + "?", "Remove", saying, async () => {});
 
   const asked = question(entry);
   assert.equal(entry.children.length, before + 1);
@@ -466,8 +471,8 @@ test("one question is open at a time, and leaving it takes it away and sends not
   const [first, second] = page.found.get("members").children;
   const sent = page.sent.length;
 
-  page.context.ask(first, "First?", "Do it", async () => {});
-  page.context.ask(second, "Second?", "Do it", async () => {});
+  page.context.ask(first, "First?", "Do it", saying, async () => {});
+  page.context.ask(second, "Second?", "Do it", saying, async () => {});
   assert.equal(question(first), undefined);
   assert.notEqual(question(second), undefined);
 
@@ -486,9 +491,9 @@ test("replacing a question discards its pending challenge and ignores a late ref
       : answer(200, { ceremony: "current", options }),
   });
   const [first, second] = page.found.get("members").children;
-  page.context.ask(first, "First?", "Confirm", async () => {});
+  page.context.ask(first, "First?", "Confirm", saying, async () => {});
   const oldButton = question(first).children[1];
-  page.context.ask(second, "Second?", "Confirm", async () => {});
+  page.context.ask(second, "Second?", "Confirm", saying, async () => {});
   const currentButton = question(second).children[1];
   await settle();
 
@@ -511,7 +516,7 @@ test("a busy service lets confirmation prepare another challenge before the next
     "/api/sign-in/begin": () => ++begins === 1 ? answer(503) : answer(200, { ceremony: "current", options }),
   });
   const entry = page.found.get("members").children[1];
-  page.context.ask(entry, "Remove?", "Remove", async () => {});
+  page.context.ask(entry, "Remove?", "Remove", saying, async () => {});
   await settle();
 
   const yes = question(entry).children[1];
@@ -536,7 +541,7 @@ test("a confirmed step uses its fresh team pass and rereads the team with the we
     "/api/members/step": () => new Promise((resolve) => (release = () => resolve(answer(200, { done: true })))),
   });
   const entry = page.found.get("members").children[1];
-  page.context.ask(entry, "Remove?", "Remove", (fresh) => page.context.change(fresh, "/api/members/step", { membership: "m-2" }, "Removed."));
+  page.context.ask(entry, "Remove?", "Remove", saying, (fresh) => page.context.change(fresh, "/api/members/step", { membership: "m-2" }, "Removed."));
   await settle();
   const [, yes, no] = question(entry).children;
 
@@ -544,6 +549,10 @@ test("a confirmed step uses its fresh team pass and rereads the team with the we
   await settle();
 
   assert.ok(yes.disabled && no.disabled);
+  assert.equal(page.check.state, "accepted");
+  assert.equal(page.check.line, "Doing it…");
+  page.check.escape();
+  assert.equal(page.check.state, "accepted", "A change already sent cannot be canceled");
   assert.deepEqual(page.sent.at(-1).body, { membership: "m-2", pass: teamPass });
   release();
   await settle();
@@ -559,7 +568,7 @@ test("a confirmed step uses its fresh team pass and rereads the team with the we
 test("a different account's passkey cannot authorize any team selection or write", async () => {
   const page = await opened({ "/api/sign-in/finish": answer(200, { pass, account: otherAccount, teams: [{ id: alpha }] }) });
   const entry = page.found.get("members").children[1];
-  page.context.ask(entry, "Remove?", "Remove", (fresh) => page.context.change(fresh, "/api/members/step", {}, "Removed."));
+  page.context.ask(entry, "Remove?", "Remove", saying, (fresh) => page.context.change(fresh, "/api/members/step", {}, "Removed."));
   await settle();
   question(entry).children[1].fire("click");
   await settle();
@@ -567,6 +576,7 @@ test("a different account's passkey cannot authorize any team selection or write
   assert.equal(page.asked.length, 1);
   assert.equal(page.shown("team"), true);
   assert.match(page.text("problem"), /Use a passkey for the account signed in to the app/);
+  assert.equal(page.check.open, false);
   assert.ok(!page.paths().includes("/api/sign-in/team"));
   assert.ok(!page.paths().includes("/api/members/step"));
 });
@@ -575,7 +585,7 @@ test("a session change during verification prevents the team pass from being use
   let complete;
   const page = await opened({ "/api/sign-in/team": new Promise((resolve) => { complete = resolve; }) });
   const entry = page.found.get("members").children[1];
-  page.context.ask(entry, "Remove?", "Remove", (fresh) => page.context.change(fresh, "/api/members/step", {}, "Removed."));
+  page.context.ask(entry, "Remove?", "Remove", saying, (fresh) => page.context.change(fresh, "/api/members/step", {}, "Removed."));
   await settle();
   question(entry).children[1].fire("click");
   await settle();
@@ -599,7 +609,7 @@ test("a server-ended web session cannot make a change after verifying the passke
     },
   });
   const entry = page.found.get("members").children[1];
-  page.context.ask(entry, "Remove?", "Remove", (fresh) => page.context.change(fresh, "/api/members/step", {}, "Removed."));
+  page.context.ask(entry, "Remove?", "Remove", saying, (fresh) => page.context.change(fresh, "/api/members/step", {}, "Removed."));
   await settle();
   question(entry).children[1].fire("click");
   await settle();
@@ -860,7 +870,7 @@ test("Change role opens one labelled picker of the other roles; choosing a role 
     "Change " + markup + " (dan@example.com) from a driver to a viewer? " +
       "They will stay signed in. The new role applies to their next action."
   );
-  assert.deepEqual([yes.textContent, no.textContent], ["Verify identity and change role", "Cancel"]);
+  assert.deepEqual([yes.textContent, no.textContent], ["Change role", "Cancel"]);
   assert.deepEqual(
     actions.children.map((each) => each.textContent),
     ["Change role"]
@@ -1545,9 +1555,10 @@ test("a canceled passkey offers another device for the same confirmed change", a
 
   assert.deepEqual(page.paths(), before);
   assert.equal(page.shown("team"), true);
-  assert.equal(page.shown("problem"), true);
-  assert.equal(yes.textContent, "Try another device to transfer ownership");
-  yes.fire("click");
+  assert.equal(page.shown("problem"), false);
+  assert.equal(page.check.state, "failed");
+  assert.equal(yes.textContent, "Transfer ownership");
+  page.check.press("Use another device");
   assert.equal(page.asked.length, 2);
   assert.deepEqual(Array.from(page.asked[1].publicKey.hints), ["security-key", "hybrid"]);
   await settle();
@@ -1555,6 +1566,40 @@ test("a canceled passkey offers another device for the same confirmed change", a
   assert.equal(page.sent.find(({ path }) => path === "/api/sign-in/finish").body.ceremony, "c-1");
   assert.equal(page.paths().filter((path) => path === "/api/sign-in/begin").length, 1);
   assert.deepEqual(page.sent.find(({ path }) => path === "/api/members/hand-over").body, { membership: "m-a", pass: newTeamPass });
+});
+
+test("canceling the check while the passkey is being verified sends no change, and the button works again", async () => {
+  const waiting = [];
+  const page = await opened({
+    "/api/sign-in/team": () => new Promise((resolve) => waiting.push(() => resolve(answer(200, { pass: teamPass })))),
+    "/api/members/step": answer(200, { done: true }),
+  });
+  const entry = page.found.get("members").children[1];
+  page.context.ask(entry, "Remove?", "Remove", saying, (fresh) => page.context.change(fresh, "/api/members/step", {}, "Removed."));
+  await settle();
+  const [, yes, no] = question(entry).children;
+  yes.fire("click");
+  await settle();
+  assert.equal(page.check.state, "waiting");
+  assert.equal(no.disabled, true);
+  page.check.press("Cancel");
+  assert.equal(no.disabled, false);
+  assert.equal(page.check.open, false);
+  await settle();
+  assert.equal(focused, yes);
+
+  waiting[0]();
+  await settle();
+  assert.equal(page.paths().includes("/api/members/step"), false);
+  assert.equal(page.shown("problem"), false);
+
+  yes.fire("click");
+  await settle();
+  waiting[1]();
+  await settle();
+  assert.equal(page.paths().filter((path) => path === "/api/members/step").length, 1);
+  assert.equal(page.check.open, false);
+  assert.equal(page.text("done"), "Removed.");
 });
 
 test("a ceremony four minutes old is not used: the dialog is not opened and the person presses again", async () => {

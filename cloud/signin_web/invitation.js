@@ -254,10 +254,12 @@ const keeper = keepCeremony({
     return navigator.credentials.create({ publicKey: creationOptions(options) });
   },
   answer: accept,
+  words: ["join the team", "Joining the team…"],
   messages,
 });
 
-async function accept(used, credential) {
+async function accept(used, credential, attempt) {
+  attempt.send(); // this one request both checks the passkey and joins
   let answered;
   try {
     answered = await post("/api/invitation/accept", {
@@ -272,6 +274,7 @@ async function accept(used, credential) {
     return keeper.renew();
   }
   if (answered.status === 200) {
+    attempt.accept();
     show("invited", false);
     show("going", true);
     if ((await backToApp(answered.body.pass, answered.body.team, link.request)) === 200) {

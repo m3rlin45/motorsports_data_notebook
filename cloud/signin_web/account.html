@@ -77,7 +77,7 @@
             <div id="add-draft">
               <label for="add-name">Name (optional)</label>
               <input id="add-name" type="text" autocomplete="off" maxlength="60">
-              <button id="add-review" type="button" aria-haspopup="dialog" aria-controls="add-popup">Add key</button>
+              <button id="add-verify" type="button">Add key</button>
             </div>
             <div id="add-creation" hidden>
               <p id="add-verified-name"></p>
@@ -85,13 +85,6 @@
             </div>
             <p id="add-retry" class="problem" role="alert" hidden></p>
             <button id="add-keep" type="button" class="begin">Cancel</button>
-            <dialog id="add-popup" aria-labelledby="add-popup-title" aria-describedby="add-reviewed-name">
-              <h2 id="add-popup-title">Add key</h2>
-              <p id="add-reviewed-name" tabindex="-1" autofocus></p>
-              <p id="add-popup-problem" class="problem" role="alert" hidden></p>
-              <button id="add-confirm" type="button" disabled>Verify identity</button>
-              <button id="add-popup-cancel" type="button" class="begin">Cancel</button>
-            </dialog>
           </div>
           <p id="adding-wait" hidden>Working…</p>
         </section>
@@ -130,7 +123,7 @@
             </p>
             <label for="leave-word">Type delete to continue.</label>
             <input id="leave-word" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="20">
-            <button id="leave-do" type="button" hidden>Verify identity and delete my account</button>
+            <button id="leave-do" type="button" hidden>Delete my account</button>
             <button id="leave-keep" type="button" class="begin">Keep my account</button>
           </div>
           <p id="deleting" hidden>Deleting…</p>
