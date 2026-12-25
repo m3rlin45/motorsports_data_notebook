@@ -20,7 +20,8 @@ public sealed record RawUpload(
 public sealed record UploadReservation(string Status, RawUpload? Upload = null);
 
 public sealed record RawFileSummary(Guid Id, string Name, long Size, string Status, string Uploader, DateTime CreatedAt, DateTime? StoredAt,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTime? DeletedAt = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTime? DeletedAt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Import = null);
 
 public sealed record RawFilePage(IReadOnlyList<RawFileSummary> Files, Guid? Next);
 
