@@ -165,6 +165,25 @@ def test_raw_samples_and_lap_boundaries(dataset):
         reopened.samples(["gear"])
 
 
+def test_sql_reads_only_the_selection_and_feeds_frame(dataset):
+    tel = Telemetry(dataset)
+    query = "SELECT session_id, lap_num FROM laps WHERE car = ? AND lap_type = 'full'"
+    keys = tel.sql(query, ["KK-SII"])
+    assert keys.to_pylist() == [{"session_id": "a", "lap_num": 1}]
+    assert tel.frame(["gear"], keys).equals(tel.frame(["gear"], tel.only(["a"]).laps))
+
+    train = tel.only(["b"])
+    for name in ("recordings", "laps", "verdicts", "catalog"):
+        rows = train.sql(f"SELECT DISTINCT session_id FROM {name}")
+        assert rows["session_id"].to_pylist() == ["b"], name
+    assert train.sql(query, ["KK-SII"]).num_rows == 0
+    with pytest.raises(Exception, match="disabled by configuration"):
+        train.sql(f"SELECT * FROM read_parquet('{dataset}/telemetry/laps.parquet')")
+    for refused in ("CREATE TABLE t (a INT)", "SELECT 1; SELECT 2", ""):
+        with pytest.raises(ValueError, match="single SELECT"):
+            train.sql(refused)
+
+
 def test_motion_matches_legacy_and_blank_spans(dataset):
     tel = Telemetry(dataset).only(["a"])
     src = pq.read_table(dataset / "timeseries/2025-01/a.parquet")

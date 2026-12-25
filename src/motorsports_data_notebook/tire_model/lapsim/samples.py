@@ -243,17 +243,59 @@ def _f32(a: np.ndarray) -> np.ndarray:
     return np.asarray(a, dtype=np.float32)
 
 
+def full_throttle(sig: Signals) -> np.ndarray:
+    return np.asarray(np.nan_to_num(sig.throttle, nan=0.0) >= FULL_THROTTLE)
+
+
+def full_held(sig: Signals) -> np.ndarray:
+    """The throttle fully open long enough before and after the fix."""
+    t, full = sig.geom.t, full_throttle(sig)
+    return (held_for(t, full) >= FULL_HELD_S) & (held_after(t, full) >= WINDOW_AFTER_S)
+
+
+def clear_of_shifts(sig: Signals) -> np.ndarray:
+    """No change of gear within ``SHIFT_CLEAR_S`` of the fix."""
+    t = sig.geom.t
+    same = np.concatenate([[True], np.diff(np.nan_to_num(sig.gear, nan=-1.0)) == 0])
+    return (held_for(t, same) >= SHIFT_CLEAR_S) & (held_after(t, same) >= SHIFT_CLEAR_S)
+
+
+def coasting(sig: Signals) -> np.ndarray:
+    """The throttle closed and the brakes off."""
+    return np.asarray((np.nan_to_num(sig.throttle, nan=1.0) <= CLOSED_THROTTLE) & ~sig.brake_on)
+
+
+def coast_held(sig: Signals) -> np.ndarray:
+    t, off = sig.geom.t, coasting(sig)
+    return (held_for(t, off) >= COAST_HELD_S) & (held_after(t, off) >= WINDOW_AFTER_S)
+
+
+def in_straight_line(sig: Signals) -> np.ndarray:
+    with np.errstate(invalid="ignore"):
+        return np.asarray(np.abs(sig.lat_g) < STRAIGHT_LAT_G)
+
+
+def brake_spans(sig: Signals) -> list[tuple[int, int]]:
+    """``(first, last)`` fix of every brake application, short releases closed."""
+    t, v = sig.geom.t, sig.geom.speed
+    on = sig.brake_on & np.isfinite(v)
+    with np.errstate(invalid="ignore"):
+        on &= v >= MIN_SPEED_MS
+    merged = on.copy()
+    spans = runs(on)
+    for (_, last), (first, _) in zip(spans[:-1], spans[1:]):
+        if t[first] - t[last] <= ZONE_MERGE_S and sig.geom.seg[first] == sig.geom.seg[last]:
+            merged[last:first] = True
+    return runs(merged)
+
+
 def throttle_samples(
     sig: Signals, s: np.ndarray, grade: np.ndarray, lap_of: np.ndarray
 ) -> pd.DataFrame:
     """The full-throttle fixes of the session's laps (module docstring)."""
-    t = sig.geom.t
-    full = np.nan_to_num(sig.throttle, nan=0.0) >= FULL_THROTTLE
-    pick = (held_for(t, full) >= FULL_HELD_S) & (held_after(t, full) >= WINDOW_AFTER_S)
-    pick &= _base_mask(sig, s, grade, lap_of)
+    pick = full_held(sig) & _base_mask(sig, s, grade, lap_of)
     if np.isfinite(sig.gear).any():
-        same = np.concatenate([[True], np.diff(np.nan_to_num(sig.gear, nan=-1.0)) == 0])
-        pick &= (held_for(t, same) >= SHIFT_CLEAR_S) & (held_after(t, same) >= SHIFT_CLEAR_S)
+        pick &= clear_of_shifts(sig)
     return _sample_frame(sig, s, grade, lap_of, pick, straight=True)
 
 
@@ -261,14 +303,10 @@ def coast_samples(
     sig: Signals, s: np.ndarray, grade: np.ndarray, lap_of: np.ndarray
 ) -> pd.DataFrame:
     """The fixes with the throttle closed and the brakes off, in a straight line."""
-    t = sig.geom.t
     if not sig.info["throttle_channel"] or not sig.info["brake_channel"]:
-        return _sample_frame(sig, s, grade, lap_of, np.zeros(len(t), bool), straight=False)
-    off = (np.nan_to_num(sig.throttle, nan=1.0) <= CLOSED_THROTTLE) & ~sig.brake_on
-    pick = (held_for(t, off) >= COAST_HELD_S) & (held_after(t, off) >= WINDOW_AFTER_S)
-    pick &= _base_mask(sig, s, grade, lap_of)
-    with np.errstate(invalid="ignore"):
-        pick &= np.abs(sig.lat_g) < STRAIGHT_LAT_G
+        none = np.zeros(len(sig.geom.t), bool)
+        return _sample_frame(sig, s, grade, lap_of, none, straight=False)
+    pick = coast_held(sig) & _base_mask(sig, s, grade, lap_of) & in_straight_line(sig)
     return _sample_frame(sig, s, grade, lap_of, pick, straight=False)
 
 
@@ -341,16 +379,8 @@ def brake_zones(sig: Signals, s: np.ndarray, grade: np.ndarray, lap_of: np.ndarr
     """One row per brake application that begins inside one of the laps (:data:`BRAKE_COLUMNS`)."""
     t = sig.geom.t
     v = sig.geom.speed
-    on = sig.brake_on & np.isfinite(v)
-    with np.errstate(invalid="ignore"):
-        on &= v >= MIN_SPEED_MS
-    merged = on.copy()
-    spans = runs(on)
-    for (_, last), (first, _) in zip(spans[:-1], spans[1:]):
-        if t[first] - t[last] <= ZONE_MERGE_S and sig.geom.seg[first] == sig.geom.seg[last]:
-            merged[last:first] = True
     source = "pressure" if sig.info["brake_channel"] else "decel"
-    full = np.nan_to_num(sig.throttle, nan=0.0) >= FULL_THROTTLE
+    full = full_throttle(sig)
     with np.errstate(invalid="ignore"):
         decel = -circ.tire_long_g(sig.long_g, grade)
         lat_abs = np.abs(sig.lat_g)
@@ -358,7 +388,7 @@ def brake_zones(sig: Signals, s: np.ndarray, grade: np.ndarray, lap_of: np.ndarr
     long_acc = sig.long_acc if sig.long_acc is not None else np.full(len(t), np.nan)
     period = float(np.median(np.diff(t))) if len(t) > 1 else float("nan")
     rows: list[dict] = []
-    for first, last in runs(merged):
+    for first, last in brake_spans(sig):
         if lap_of[first] < 0 or t[last] - t[first] < ZONE_MIN_S:
             continue
         sl = slice(first, last + 1)
