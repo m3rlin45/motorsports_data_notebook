@@ -717,6 +717,28 @@ session P99.5. Hold change-logged channels for at most 2.5 s.
   road-frame readings. Mark grip-limited corners where P90 of peaks is
   within 15% of the car's highest corner at the layout.
 
+`maneuvers.maneuver_windows` applies the same rules to every lap of
+every session, out-laps and slow laps included, and returns one table of
+coast, pull, shift and braking windows. `just tire-lapsim
+maneuver-windows` builds it into `workspace/lapsim/cache/` and counts
+it by maneuver, layout and car. Join `lap_num` to the lap index for a
+narrower population.
+
+- A window lasts at least 0.3 s and holds no gap, rejected fix or missing
+  reading of a channel it is found in. `reason` is null when it is
+  eligible. `window_id` is the session, the kind and the first fix's time.
+- A pull stays in one gear where the gear is logged. A coast that the
+  tires push along by over 0.05 g is excluded as `driven`: idle creep or
+  a failed throttle channel. A shift runs from 0.3 s before the old gear
+  ends to 0.3 s after the new one starts. Readings of 0 or 100 in between
+  belong to the shift. For KK-SII, `source=inferred` marks a shift from
+  the last fix in one gear to the first in another, at most 1.5 s apart.
+  Each gear must hold for 0.3 s within 3% of its speed per thousand rpm,
+  using the day's ratios completed from days running the same gear set
+  as in C2. Only these stable gears can supply KK-SII pulls.
+- `source` is the channel read. Braking from `speed_ms` is by
+  deceleration alone. Grade is zero on a layout without a survey.
+
 #### C2. Chassis and powertrain — `check-car-fit`
 
 The owner distinguishes chassis, engine and driver setup. Chassis
