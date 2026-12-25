@@ -125,15 +125,20 @@ const keeper = keepCeremony({
   refused: failed,
   failed,
   answer: finish,
+  words: ["sign in", "Signing in…"],
   messages,
 });
 
-async function finish(used, credential) {
+async function finish(used, credential, attempt) {
   const answered = await finishSignIn(used, credential);
+  if (!attempt.current()) {
+    return undefined;
+  }
   if (answered?.status !== 200) {
     problem(answered?.status === 400 ? messages.notSignedIn : messages.unavailable);
     return keeper.renew();
   }
+  attempt.accept();
   hold(answered.body);
   show("ready", false);
   return read();
@@ -295,8 +300,8 @@ let addressDraft = null;
 // Capture the reviewed form before opening the browser prompt. It can outlive either the form
 // or the signed-in view, so both must still match before an action can use the fresh pass.
 function verifyChange({
-  button, draft, value = () => undefined, check, beforeAsk, answer, busy,
-  report = problem, retryLabel, pressAgain = "Select the button again to verify.", renewStandalone = true,
+  button, draft, value = () => undefined, check, answer, busy, words,
+  report = problem, pressAgain = "Select the button again to verify.", renewStandalone = true,
 }) {
   let pending = null;
   const verifier = keepCeremony({
@@ -328,7 +333,6 @@ function verifyChange({
         },
       };
       pending = attempt;
-      beforeAsk?.();
     },
     busy(active) {
       if (!active) {
@@ -336,10 +340,10 @@ function verifyChange({
       }
       busy?.(active);
     },
-    async answer(used, credential) {
+    async answer(used, credential, checked) {
       const attempt = pending;
       const fresh = attempt?.current() ? await taken(used, credential, attempt, renewStandalone) : null;
-      if (fresh !== null && attempt.current()) {
+      if (fresh !== null && attempt.current() && (fresh.pass === undefined || checked.accept())) {
         return answer(fresh, attempt);
       }
       if (attempt?.sameDraft()) {
@@ -347,8 +351,8 @@ function verifyChange({
       }
     },
     report,
-    get retryLabel() {
-      return typeof retryLabel === "function" ? retryLabel() : retryLabel;
+    get words() {
+      return typeof words === "function" ? words() : words;
     },
     messages: { ...messages, pressAgain },
   });
@@ -366,6 +370,7 @@ const addressVerifier = verifyChange({
   check: () => input.value.trim() === "" ? messages.empty : null,
   answer: ask,
   busy: setAddressBusy,
+  words: ["send the verification email", "Sending verification email…"],
 });
 
 function setAddressBusy(busy) {
@@ -479,7 +484,7 @@ const leaver = verifyChange({
     }
   },
   answer: leave,
-  retryLabel: "Try another device to delete my account",
+  words: ["delete your account", "Deleting your account…"],
 });
 
 function closeQuestion() {
@@ -752,6 +757,7 @@ const renameVerifier = verifyChange({
     renameKeep.disabled = busy;
   },
   answer: rename,
+  words: ["save the new name", "Saving name…"],
 });
 
 function openRename(passkey) {
@@ -828,7 +834,7 @@ const remover = verifyChange({
     }
   },
   answer: removeIt,
-  retryLabel: "Try another device to remove this passkey",
+  words: () => ["remove " + nameOf(removing), "Removing passkey…"],
 });
 
 function openRemove(passkey) {
@@ -903,37 +909,27 @@ removeKeep.addEventListener("click", () => {
 
 const addName = document.getElementById("add-name");
 const addButton = document.getElementById("add");
-const addReview = document.getElementById("add-review");
-const addPopup = document.getElementById("add-popup");
-const addReviewedName = document.getElementById("add-reviewed-name");
+const addVerify = document.getElementById("add-verify");
 const addVerifiedName = document.getElementById("add-verified-name");
-const addConfirm = document.getElementById("add-confirm");
 const addMake = document.getElementById("add-make");
 const addKeep = document.getElementById("add-keep");
-let adding = null; // null name while editing, validated name while creating
+let adding = null; // the open form
 let making = null; // the new passkey's ceremony and whether to use the browser's device chooser
 
 const adder = verifyChange({
-  button: addConfirm,
-  draft: () => adding?.name != null && making === null ? adding : null,
-  value: () => adding?.name,
-  check: () => addPopup.open ? null : messages.ended,
+  button: addVerify,
+  draft: () => making === null ? adding : null,
+  value: () => keptName(addName.value),
+  check: () => keptName(addName.value) === null ? messages.badName : null,
   report: showAddRetry,
   busy(busy) {
     addButton.disabled = busy;
+    addName.disabled = busy;
     addKeep.disabled = busy;
-    show("adding-wait", busy);
-    if (!busy && adding?.name != null && making === null && !addPopup.open) {
-      const message = document.getElementById("add-retry").textContent;
-      showAddRetry(null);
-      openAddPopup(message || null);
-    }
-  },
-  beforeAsk() {
-    addPopup.close();
   },
   answer: beginAdding,
-  pressAgain: "Select Verify identity again.",
+  words: ["add a passkey", "Preparing your new passkey…"],
+  pressAgain: "Select Add key again.",
   renewStandalone: false,
 });
 
@@ -943,7 +939,7 @@ addButton.addEventListener("click", () => {
   }
   closeQuestions();
   said(null);
-  adding = { name: null };
+  adding = {};
   making = null;
   addName.value = "";
   addKeep.disabled = false;
@@ -953,32 +949,8 @@ addButton.addEventListener("click", () => {
   show("add-keep", true);
   show("add-question", true);
   addName.focus?.();
-});
-
-addReview.addEventListener("click", () => {
-  if (adding === null || adding.name !== null || !sameAccountView(activeView)) {
-    return;
-  }
-  const name = keptName(addName.value);
-  if (name === null) {
-    showAddRetry(messages.badName);
-    addName.focus?.();
-    return;
-  }
-  adding.name = name;
-  addReviewedName.textContent = name || "Unnamed passkey";
-  showAddRetry(null);
-  show("add-draft", false);
   adder.renew();
-  openAddPopup();
 });
-
-function openAddPopup(message = null) {
-  show("add-keep", false);
-  addPopup.show();
-  showAddRetry(message);
-  (addConfirm.disabled ? addReviewedName : addConfirm).focus?.();
-}
 
 function closeAdd() {
   if (adding === null) {
@@ -986,14 +958,9 @@ function closeAdd() {
   }
   adding = null;
   making = null;
-  if (addPopup.open) {
-    showAddRetry(null);
-    addPopup.close();
-  }
   adder.reset();
   showAddRetry(null);
   addName.value = "";
-  addReviewedName.textContent = "";
   addVerifiedName.textContent = "";
   show("add-question", false);
   show("adding-wait", false);
@@ -1002,41 +969,18 @@ function closeAdd() {
 
 function editAddName() {
   showAddRetry(null);
-  if (addPopup.open) {
-    addPopup.close();
-  }
-  adding.name = null;
   making = null;
-  adder.reset();
   show("add-creation", false);
   show("add-draft", true);
-  show("add-keep", true);
   addName.focus?.();
+  adder.renew();
 }
-
-document.getElementById("add-popup-cancel").addEventListener("click", () => {
-  if (addPopup.open) {
-    editAddName();
-  }
-});
-addPopup.addEventListener("cancel", (event) => {
-  event.preventDefault();
-  if (addPopup.open) {
-    editAddName();
-  }
-});
-document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && addPopup.open) {
-    event.preventDefault();
-    editAddName();
-  }
-});
 
 addKeep.addEventListener("click", () => {
   if (adding === null || addKeep.disabled) {
     return;
   }
-  if (adding.name === null) {
+  if (making === null) {
     closeAdd();
     addButton.focus?.();
   } else {
@@ -1065,8 +1009,8 @@ async function beginAdding(fresh, attempt) {
   if (begun !== null && begun.status === 200) {
     making = { ceremony: begun.body.ceremony, options: begun.body.options, pass: fresh.pass, teams: fresh.teams, name, view, at: Date.now(), anotherDevice: false };
     addVerifiedName.textContent = name || "Unnamed passkey";
+    show("add-draft", false);
     show("add-creation", true);
-    show("add-keep", true);
     addMake.textContent = "Add key";
     addMake.disabled = false;
     show("add-make", true);
@@ -1087,9 +1031,8 @@ function setPasskeyCreationBusy(busy) {
 }
 
 function showAddRetry(message) {
-  const id = addPopup.open ? "add-popup-problem" : "add-retry";
-  document.getElementById(id).textContent = message ?? "";
-  show(id, message !== null);
+  document.getElementById("add-retry").textContent = message ?? "";
+  show("add-retry", message !== null);
 }
 
 // Each attempt opens its prompt within the click. A failed attempt leaves the ceremony available.
@@ -1284,9 +1227,9 @@ const mover = verifyChange({
     }
   },
   answer: moveTeam,
-  retryLabel: () => chosen?.purge
-    ? "Try another device to permanently delete this team"
-    : "Try another device to restore this team",
+  words: () => chosen.purge
+    ? ["permanently delete " + chosen.name, "Scheduling permanent deletion…"]
+    : ["restore " + chosen.name, "Restoring " + chosen.name + "…"],
 });
 
 function askTeam(team, purge) {

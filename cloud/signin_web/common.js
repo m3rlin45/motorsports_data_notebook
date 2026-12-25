@@ -318,6 +318,85 @@ function beginFailure(error, unavailable) {
     : unavailable;
 }
 
+// The popup shown while a page asks for an existing passkey, made on first use. It is not modal:
+// a password manager draws its own controls in the page, and they must stay above it and work.
+let checkPopup = null;
+let checkActions = null; // what the open popup's buttons do, from the keeper it serves
+
+function makeCheckPopup() {
+  const make = (tag, className, text = "") => {
+    const element = document.createElement(tag);
+    element.className = className;
+    element.textContent = text;
+    return element;
+  };
+  const button = (className, text, action) => {
+    const made = make("button", className, text);
+    made.type = "button";
+    made.addEventListener("click", () => checkActions?.[action]());
+    return made;
+  };
+  const dialog = make("dialog", "checking");
+  const title = make("h2", "");
+  title.id = "checking-title";
+  const line = make("p", "line");
+  line.id = "checking-line";
+  const says = make("div", "says");
+  says.setAttribute("aria-atomic", "true");
+  says.append(title, line);
+  const again = button("", "Try again", "again");
+  const other = button("second", "Use another device", "other");
+  const cancel = button("cancel", "Cancel", "cancel");
+  const choices = make("div", "");
+  choices.append(again, other);
+  const retry = make("div", "retry");
+  retry.append(choices);
+  dialog.tabIndex = -1;
+  dialog.setAttribute("aria-labelledby", title.id);
+  dialog.setAttribute("aria-describedby", line.id);
+  dialog.append(make("span", "mark"), says, retry, cancel);
+  document.body.append(dialog);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && checkActions !== null) {
+      event.preventDefault();
+      checkActions.cancel();
+    }
+  });
+  return { dialog, says, title, line, again, other };
+}
+
+// The popup's states and titles. Sending is an action that itself checks the passkey: nothing is
+// confirmed yet, and it is too late to cancel. style.css shows the buttons each state has.
+const checkTitles = {
+  waiting: "Checking your identity for security",
+  sending: "Checking your identity for security",
+  accepted: "Identity confirmed",
+  failed: "Identity check not finished",
+};
+
+function showCheck(state, text, actions = checkActions) {
+  checkPopup ??= makeCheckPopup();
+  const { dialog, says, title, line, again } = checkPopup;
+  checkActions = actions;
+  // A screen reader reads the popup's words when the focus enters or moves to it. They are
+  // announced as a change only when it does not, so that they are heard once.
+  const focused = document.activeElement;
+  const read = state === "failed" ? !dialog.contains(focused) : focused !== dialog;
+  says.setAttribute("aria-live", read ? "off" : "polite");
+  dialog.className = "checking " + state;
+  title.textContent = checkTitles[state];
+  line.textContent = text;
+  if (!dialog.open) {
+    dialog.show();
+  }
+  (state === "failed" ? again : dialog).focus();
+}
+
+function closeCheck() {
+  checkActions = null;
+  checkPopup.dialog.close();
+}
+
 // A ceremony that the page's button uses. A press calls the browser with nothing awaited before
 // it: a browser ties the passkey's dialog to the person's gesture, and a wait between the two can
 // lose it. So the ceremony a press uses is opened ahead of the press and replaced away from one:
@@ -327,9 +406,14 @@ function beginFailure(error, unavailable) {
 // open() prepares { id, options }; ready, refused and failed report the result if supplied.
 // With no ask() hook, an explicit press requests an assertion through the usual provider.
 // A mixed flow may select assertion mode with isAssertion(ceremony) and supply ask() for creation.
+// An assertion shows the popup, which says words: [what the passkey is for, what happens now].
 // beforeAsk(options, used) may synchronously prepare the UI before an assertion. It must not await.
 // check(used) may return a reason to stop a press. isCurrent() may invalidate a stale form.
-// answer(used, credential) consumes a credential and may renew. Reset when leaving a draft.
+// answer(used, credential, attempt) consumes a credential and may renew. Once the service has
+// verified the passkey, and before it sends the action, it calls attempt.accept(), and stops if
+// that is false: the person canceled. From then on the popup cannot be canceled. Where the action's
+// own request verifies the passkey, it calls attempt.send() first and accept() after the answer.
+// Reset when leaving a draft.
 function keepCeremony(page) {
   const usableMs = 4 * 60 * 1000;
   const report = page.report ?? problem;
@@ -337,39 +421,57 @@ function keepCeremony(page) {
   let ceremony = null;
   let opening = null;
   let renewal = 0;
-  let pressing = false;
   let active = false;
   let generation = 0;
-  let originalLabel = null;
+  let attempt = null; // the press under way; a failed check keeps it until the popup closes
+  let refocus = false;
 
   function current(given) {
     // A page's stale-view check can itself reset this keeper.
     return given === generation && (page.isCurrent?.() ?? true) && given === generation;
   }
 
-  function tryAnotherDevice() {
-    originalLabel ??= page.button.textContent;
-    page.button.textContent = page.retryLabel ?? "Try another device";
+  function offer() {
+    page.button.disabled = ceremony === null || attempt !== null;
+    if (attempt?.popup) {
+      checkPopup.again.disabled = checkPopup.other.disabled = ceremony === null;
+    }
   }
 
-  function restoreLabel() {
-    if (originalLabel !== null) {
-      page.button.textContent = originalLabel;
-      originalLabel = null;
+  function end() {
+    const ended = attempt;
+    attempt = null;
+    offer();
+    page.busy?.(false);
+    if (ended.popup) {
+      closeCheck();
     }
+    ended.abort?.abort();
   }
 
   function reset() {
     generation++;
     active = false;
+    refocus = false;
     clearTimeout(renewal);
     opening = null;
     ceremony = null;
     page.button.disabled = true;
-    restoreLabel();
-    if (pressing) {
-      pressing = false;
-      page.busy?.(false);
+    if (attempt !== null) {
+      end();
+    }
+  }
+
+  function cancel() {
+    if (attempt.sent) {
+      return;
+    }
+    end();
+    if (ceremony === null || stale(ceremony)) {
+      refocus = true;
+      renew();
+    } else {
+      page.button.focus?.();
     }
   }
 
@@ -394,48 +496,66 @@ function keepCeremony(page) {
   async function replace(given) {
     clearTimeout(renewal);
     ceremony = null;
-    page.button.disabled = true;
-    let fresh;
+    offer();
+    let fresh = null;
+    let failure;
     try {
       fresh = await page.open();
     } catch (error) {
-      if (current(given)) {
-        page.failed?.(error);
-      }
-      return;
+      failure = { error };
     }
     if (!current(given)) {
       return;
     }
     if (fresh === null) {
-      page.refused?.();
+      if (attempt !== null) {
+        end();
+      }
+      if (failure) {
+        page.failed?.(failure.error);
+      } else {
+        page.refused?.();
+      }
       return;
     }
-    const retrying = originalLabel !== null;
-    restoreLabel();
     ceremony = { ...fresh, openedAt: Date.now() };
     page.ready?.(ceremony);
     if (!current(given)) {
       return;
     }
-    if (retrying && isAssertion(ceremony)) {
-      tryAnotherDevice();
+    if (attempt?.popup && !isAssertion(ceremony)) {
+      end();
     }
-    page.button.disabled = false;
+    offer();
+    if (refocus) {
+      refocus = false;
+      page.button.focus?.();
+    }
     renewal = setTimeout(() => {
-      if (given === generation && !pressing) {
+      if (given === generation && (attempt === null || attempt.failed)) {
         renew();
       }
     }, usableMs);
   }
 
   function press() {
+    // One check at a time: the page under the popup can still be clicked.
+    if (attempt === null && checkActions === null) {
+      request(false);
+    }
+  }
+
+  function request(another) {
     const given = generation;
-    if (!active || pressing || !current(given)) {
+    if (!active || !current(given)) {
       return;
     }
     if (ceremony === null || stale(ceremony)) {
-      report(page.messages.pressAgain);
+      if (attempt === null) {
+        report(page.messages.pressAgain);
+      } else {
+        showCheck("failed", "Passkey verification expired. Try again.");
+      }
       renew();
       return;
     }
@@ -444,33 +564,37 @@ function keepCeremony(page) {
       return;
     }
     if (stop !== null) {
+      if (attempt !== null) {
+        end();
+      }
       report(stop);
       return;
     }
     const used = ceremony;
-    const assertion = isAssertion(used);
-    const native = assertion && originalLabel !== null;
-    const browserGet = native ? window.CredentialsContainer?.prototype?.get : null;
-    if (native && typeof browserGet !== "function") {
-      restoreLabel();
-      report("This browser can’t open a prompt for another device. Try again or use another browser.");
+    const popup = isAssertion(used);
+    const browserGet = another ? window.CredentialsContainer?.prototype?.get : null;
+    if (another && typeof browserGet !== "function") {
+      showCheck("failed", "This browser can’t open a prompt for another device. Try again or use another browser.");
       return;
     }
-    pressing = true;
+    const mine = { popup, abort: popup ? new AbortController() : null, failed: false, answering: false, sent: false };
+    mine.current = () => current(given) && attempt === mine;
+    attempt = mine;
     page.button.disabled = true;
     page.busy?.(true);
     report(null);
     let asking;
-    let assertionCalled = false;
     try {
-      if (assertion) {
+      if (popup) {
+        showCheck("waiting", `Use your passkey to ${page.words[0]}.`, {
+          again: () => request(false), other: () => request(true), cancel,
+        });
         const options = requestOptions(used.options);
-        const publicKey = native ? { ...options, hints: ["security-key", "hybrid"] } : options;
+        const publicKey = another ? { ...options, hints: ["security-key", "hybrid"] } : options;
         page.beforeAsk?.(publicKey, used);
-        if (current(given)) {
-          assertionCalled = true;
-          asking = native ? browserGet.call(navigator.credentials, { publicKey })
-            : navigator.credentials.get({ publicKey });
+        if (mine.current()) {
+          const asked = { publicKey, signal: mine.abort.signal };
+          asking = another ? browserGet.call(navigator.credentials, asked) : navigator.credentials.get(asked);
         }
       } else {
         asking = page.ask(used.options, used);
@@ -478,15 +602,10 @@ function keepCeremony(page) {
     } catch (error) {
       asking = Promise.reject(error);
     }
-    settle(given, used, asking, assertion, native, assertionCalled).finally(() => {
-      if (given === generation) {
-        pressing = false;
-        page.busy?.(false);
-      }
-    });
+    settle(mine, used, asking);
   }
 
-  async function settle(given, used, asking, assertion, native, assertionCalled) {
+  async function settle(mine, used, asking) {
     let credential;
     let failure;
     try {
@@ -494,38 +613,68 @@ function keepCeremony(page) {
     } catch (error) {
       failure = error;
     }
-    if (!current(given)) {
+    if (!mine.current()) {
+      if (attempt === mine) {
+        end();
+      }
       return;
     }
     if (credential == null) {
       const canceled = failure == null || failure.name === "NotAllowedError" || failure.name === "AbortError";
-      const providerFailed = [undefined, "Error", "UnknownError"].includes(failure?.name);
-      const offerDevice = assertionCalled && !native && (canceled || providerFailed);
-      if (offerDevice) {
-        tryAnotherDevice();
+      const message = failure?.name === "NotSupportedError" ? page.messages.noPasskeys
+        : !mine.popup || canceled ? page.messages.cancelled
+        : "Passkey verification didn’t complete. Try again.";
+      if (mine.popup) {
+        mine.failed = true;
+        offer();
+        showCheck("failed", message);
       } else {
-        restoreLabel();
+        end();
+        report(message);
       }
-      const message = offerDevice ? "Passkey verification didn’t complete."
-        : failure?.name === "NotSupportedError" ? page.messages.noPasskeys
-        : !assertion || canceled ? page.messages.cancelled
-        : "Couldn't start passkey verification. Try again.";
-      report(message);
       if (stale(used)) {
         return renew();
       }
-      page.button.disabled = false;
       return;
     }
 
-    restoreLabel();
     clearTimeout(renewal);
     ceremony = null;
-    return page.answer(used, credential);
+    mine.answering = true;
+    const proceed = (state) => {
+      if (!mine.current()) {
+        return false;
+      }
+      mine.sent = true;
+      if (mine.popup) {
+        showCheck(state, page.words[1]);
+      }
+      return true;
+    };
+    mine.send = () => proceed("sending");
+    mine.accept = () => proceed("accepted");
+    try {
+      await page.answer(used, credential, mine);
+    } finally {
+      if (attempt === mine) {
+        end();
+      }
+    }
   }
 
   page.button.addEventListener("click", press);
-  return { renew, press, reset };
+  return {
+    // A page that renews while it answers has shown why: the popup gives way to its message.
+    renew() {
+      if (attempt?.answering) {
+        refocus = attempt.popup;
+        end();
+      }
+      return renew();
+    },
+    press,
+    reset,
+  };
 }
 
 // Finish a sign-in assertion. A transport failure has no HTTP answer.
