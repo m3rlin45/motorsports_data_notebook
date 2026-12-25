@@ -84,6 +84,23 @@ internal static class ImportFunctions
                 return true;
             end
             """, Roles.Worker),
+        // What the operator is told of (#1119): the imports given up on in the last hour, and the files that wait
+        // though the hourly job has queued them. A file the parser refused is neither.
+        new(Roles.GuardSchema, "import_troubled", "maximum integer, OUT team_ids uuid[], OUT ids uuid[]", "record", "stable", Definer: true,
+            """
+            begin
+                select coalesce(array_agg(q.team_id order by q.team_id, q.id), array[]::uuid[]),
+                       coalesce(array_agg(q.id order by q.team_id, q.id), array[]::uuid[])
+                    into team_ids, ids
+                    from (select f.team_id, f.id from team.raw_file f
+                          join operator.team o on o.id = f.team_id and o.status = 'active'
+                          where f.state = 'stored' and f.deleted_at is null
+                              and (f.import_state = 'failed' and f.import_at > clock_timestamp() - interval '1 hour'
+                                  or f.import_state is null and f.stored_at < clock_timestamp() - interval '2 hours'
+                                  or f.import_state = 'parsed' and f.import_at < clock_timestamp() - interval '2 hours')
+                          order by f.team_id, f.id limit greatest(0, least(maximum, 1000))) q;
+            end
+            """, Roles.System),
         new(Roles.GuardSchema, "recording_leaving", "which_team uuid, maximum integer", "uuid[]", "stable", Definer: true,
             $"""
             begin

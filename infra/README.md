@@ -1021,7 +1021,9 @@ and then restore the threshold.
 
 The alerts mail once on opening. The absence alert needs a point after creation or
 modification of the alert and does not see a deleted job. `check` verifies the
-last finish separately. The owner's email channel is created outside OpenTofu state,
+last finish separately. The job also fails, and so mails, when it cannot queue imports, when an import was
+given up on in the last hour, and when a file has waited for over two hours (#1119). Its log names each file
+and team by id. A file the parser refused is not among them. The owner's email channel is created outside OpenTofu state,
 and alert definitions ignore channel membership.
 
 ```bash
