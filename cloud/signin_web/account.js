@@ -489,11 +489,12 @@ async function leave(fresh, attempt) {
 // The list is drawn from what the service answered last: the account read, or a change to its
 // passkeys. A name is text, never markup. Adding and removing ask for the passkey again, as a
 // deletion does: the service takes either only with a pass made in the last two minutes, and the
-// page checks that pass is this account's by reading the account with it. A passkey is added in
-// two presses: the first takes this account's passkey again and opens, with the fresh pass, the
-// ceremony for the new one; the second calls the browser's window that makes it, which needs a
-// press of its own. Removing one ends every pass of the account, the page's own with it, so the
-// answer carries the passkeys that remain and the page then asks to sign in again.
+// page checks that pass is this account's by reading the account with it. One press adds a passkey:
+// it takes this account's passkey again, opens the new one's ceremony with the fresh pass, and
+// calls the browser's prompt that makes it. A browser may refuse that prompt for want of a press of
+// its own, so a failed attempt offers two, under the same ceremony. Removing one ends every pass of
+// the account, the page's own with it, so the answer carries the passkeys that remain and the page
+// then asks to sign in again.
 
 const mostPasskeys = 10;
 const nameLength = 60;
@@ -510,10 +511,10 @@ Object.assign(messages, {
     "We couldn't confirm the new passkey. Reload and sign in to check your passkeys. If it's missing, remove it from where you saved it and try again.",
   tenPasskeys: "You have 10 passkeys. Remove one before adding another.",
   alreadyThere:
-    "This device already has a passkey for this account. Choose Try another device.",
-  notMade: "The passkey wasn’t created. Choose Try another device to use a phone or security key.",
-  noDevicePrompt: "This browser can’t open a prompt for another device. Try another browser.",
-  deviceUnsupported: "This device couldn’t create a passkey. Choose Try another device.",
+    "This device already has a passkey for this account. Use another device.",
+  notMade: "The passkey wasn’t created. Try again or use another device.",
+  noDevicePrompt: "This browser can’t open a prompt for another device. Try again or use another browser.",
+  deviceUnsupported: "This device couldn’t create a passkey. Use another device.",
   addAgain: "Passkey setup expired. Select Add additional passkey to start again.",
   removed:
     "Passkey removed. You’re signed out on all devices. Use a remaining passkey to sign in.",
@@ -826,10 +827,12 @@ const addName = document.getElementById("add-name");
 const addButton = document.getElementById("add");
 const addVerify = document.getElementById("add-verify");
 const addVerifiedName = document.getElementById("add-verified-name");
-const addMake = document.getElementById("add-make");
+const addStatus = document.getElementById("add-status");
+const addAgain = document.getElementById("add-again");
+const addOther = document.getElementById("add-other");
 const addKeep = document.getElementById("add-keep");
 let adding = null; // the open form
-let making = null; // the new passkey's ceremony and whether to use the browser's device chooser
+let making = null; // the new passkey's ceremony
 
 const adder = verifyChange({
   button: addVerify,
@@ -877,6 +880,7 @@ function closeAdd() {
   showAddRetry(null);
   addName.value = "";
   addVerifiedName.textContent = "";
+  show("add-choices", false);
   show("add-question", false);
   show("adding-wait", false);
   show("add", true);
@@ -885,6 +889,7 @@ function closeAdd() {
 function editAddName() {
   showAddRetry(null);
   making = null;
+  show("add-choices", false);
   show("add-creation", false);
   show("add-draft", true);
   addName.focus?.();
@@ -922,14 +927,14 @@ async function beginAdding(fresh, attempt) {
     return;
   }
   if (begun !== null && begun.status === 200) {
-    making = { ceremony: begun.body.ceremony, options: begun.body.options, pass: fresh.pass, teams: fresh.teams, name, view, at: Date.now(), anotherDevice: false };
+    making = { ceremony: begun.body.ceremony, options: begun.body.options, pass: fresh.pass, teams: fresh.teams, name, view, at: Date.now() };
     addVerifiedName.textContent = name || "Unnamed passkey";
     show("add-draft", false);
     show("add-creation", true);
-    addMake.textContent = "Add key";
-    addMake.disabled = false;
-    show("add-make", true);
-    addMake.focus?.();
+    // End the check here, not after this answer: that would free the form and move the focus while
+    // the prompt is open.
+    adder.reset();
+    createPasskey(false);
     return;
   }
   closeAdd();
@@ -941,8 +946,11 @@ async function beginAdding(fresh, attempt) {
 }
 
 function setPasskeyCreationBusy(busy) {
-  addMake.disabled = busy;
+  addAgain.disabled = busy;
+  addOther.disabled = busy;
   addKeep.disabled = busy;
+  show("add-status", busy);
+  show("add-choices", !busy);
 }
 
 function showAddRetry(message) {
@@ -950,10 +958,11 @@ function showAddRetry(message) {
   show("add-retry", message !== null);
 }
 
-// Each attempt opens its prompt within the click. A failed attempt leaves the ceremony available.
-addMake.addEventListener("click", () => {
+// Opens the prompt with nothing awaited first, so that a press still counts as the person's
+// gesture. A failed attempt leaves the ceremony available.
+function createPasskey(another) {
   const used = making;
-  if (used === null || addMake.disabled || !sameAccountView(used.view)) {
+  if (used === null || !sameAccountView(used.view)) {
     return;
   }
   if (Date.now() - used.at >= makingMs) {
@@ -961,18 +970,19 @@ addMake.addEventListener("click", () => {
     problem(messages.addAgain);
     return;
   }
-  const browserCreate = used.anotherDevice ? window.CredentialsContainer?.prototype?.create : undefined;
-  if (used.anotherDevice && typeof browserCreate !== "function") {
+  const browserCreate = another ? window.CredentialsContainer?.prototype?.create : undefined;
+  if (another && typeof browserCreate !== "function") {
     showAddRetry(messages.noDevicePrompt);
     return;
   }
   setPasskeyCreationBusy(true);
   problem(null);
   showAddRetry(null);
+  addStatus.focus?.();
   let creating;
   try {
     const publicKey = creationOptions(used.options);
-    if (used.anotherDevice) {
+    if (another) {
       // Use the browser's chooser even when a password manager supplies the instance method.
       publicKey.hints = ["security-key", "hybrid"];
       creating = browserCreate.call(navigator.credentials, { publicKey });
@@ -983,7 +993,15 @@ addMake.addEventListener("click", () => {
     creating = Promise.reject(error);
   }
   made(used, creating);
-});
+}
+
+for (const [choice, another] of [[addAgain, false], [addOther, true]]) {
+  choice.addEventListener("click", () => {
+    if (!choice.disabled) {
+      createPasskey(another);
+    }
+  });
+}
 
 async function made(used, creating) {
   let credential = null;
@@ -1007,12 +1025,12 @@ async function made(used, creating) {
     } else if (failure?.name === "NotSupportedError") {
       message = messages.deviceUnsupported;
     }
-    used.anotherDevice = true;
-    addMake.textContent = "Try another device";
     showAddRetry(message);
     setPasskeyCreationBusy(false);
+    addAgain.focus?.();
     return;
   }
+  show("add-status", false);
   show("adding-wait", true);
   if (used.view !== null) {
     const current = await viewAccount(used.view);

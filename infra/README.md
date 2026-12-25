@@ -527,11 +527,12 @@ nor repeated, and a cursor that is not the account's own returns an empty page.
 Account changes verify a passkey for the same account. **Change email** opens a form whose
 **Cancel** button discards an unsent address. The submission verifies the passkey and gives
 the same response for every accepted request. For a new passkey, enter an optional name and
-select **Add key**, which checks an existing key in the popup below. Select **Add key** again
-in the form to register the new key.
-**Cancel** in the form then returns to the editable name and discards the verification.
-If registration returns no credential, **Try another device** opens the browser chooser
-with device hints under the same server ceremony.
+select **Add key**, which checks an existing key in the popup below and then opens the prompt
+that registers the new key. If registration returns no credential, or the browser refuses the
+prompt without a new click, the form offers **Try again** with the same provider and
+**Use another device**, which opens the browser chooser with device hints. Both use the same
+verification and server ceremony. **Cancel** in the form then returns to the editable name and
+discards the verification.
 
 The customer app shares one verification flow for sign-in, joining with an existing account,
 email confirmation, Account changes including deletion, and Team changes. Buttons name the plain
