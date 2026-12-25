@@ -1,3 +1,5 @@
+import { Recordings } from "./recordings";
+import { RadioTower } from "lucide-react";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -21,6 +23,7 @@ const pages = [
   { title: "Schedule", Icon: CalendarDays, Page: Events },
   { title: "Cars", Icon: CarFront, Page: Cars },
   { title: "Sheets", Icon: SlidersHorizontal, Page: Templates },
+  { title: "Recordings", Icon: RadioTower, Page: Recordings },
   { title: "Team", Icon: Users, Page: Team },
   { title: "Outbox", Icon: ClipboardList, Page: Inbox },
 ];
@@ -67,19 +70,21 @@ function App() {
               </span>
             </div>
             <nav>
-              {pages.map(({ title, Icon }) => (
-                <button
-                  className={title === section ? "active" : ""}
-                  key={title}
-                  onClick={() => set(title)}
-                >
-                  <Icon />
-                  {title}
-                  {title === "Outbox" && !!queue.length && (
-                    <em>{queue.length}</em>
-                  )}
-                </button>
-              ))}
+              {pages
+                .filter((p) => p.title !== "Recordings" || desk.edit)
+                .map(({ title, Icon }) => (
+                  <button
+                    className={title === section ? "active" : ""}
+                    key={title}
+                    onClick={() => set(title)}
+                  >
+                    <Icon />
+                    {title}
+                    {title === "Outbox" && !!queue.length && (
+                      <em>{queue.length}</em>
+                    )}
+                  </button>
+                ))}
             </nav>
             {message && (
               <aside role="status">
