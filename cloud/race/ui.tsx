@@ -190,7 +190,7 @@ export function Notes({
             <textarea
               required
               value={body}
-              placeholder="Feedback or observations · no medical details"
+              placeholder="Feedback or observations"
               onChange={(e) => {
                 const body = e.target.value;
                 setBody(body);
