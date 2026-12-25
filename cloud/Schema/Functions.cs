@@ -823,6 +823,7 @@ public sealed record Function(
         ),
         .. DeviceFunctions.All,
         .. RawFunctions.All,
+        .. RaceFunctions.All,
         // Capture committed security mutations even when an older service revision is still
         // running during migration. Replay and test fixtures operate as the migrator; job sweeps
         // only age transient artifacts, and have no ledger write rights.

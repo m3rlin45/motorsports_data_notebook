@@ -22,21 +22,21 @@ public partial class RaceStore
 
     private async Task<string> ApplyAsync(RaceSnapshot state, RaceWrite w)
     {
-        var lifecycle = w.Kind is "delete" or "restore";
+        var lifecycle = w.Kind is "delete" or "restore" or "purge";
         var type = lifecycle ? Parse<Mark>(w.Data).Type : w.Kind;
         var id = w.Id;
         var expected = w.ExpectedVersion ?? 0;
         var version = expected + 1;
         if (type == "scope" && !lifecycle) return await ScopesAsync(state, w);
         if (type is not ("car" or "retire" or "reactivate" or "person" or "event" or "session" or "stint"))
-            return await ApplySetupAsync(state, w);
+            return w.Kind == "purge" && type != "note" ? "invalid" : await ApplySetupAsync(state, w);
 
         if ((lifecycle && type is "retire" or "reactivate") || !state.CanEdit || (state.Scoped && type != "stint") || ((lifecycle || type is "retire" or "reactivate") && !state.Admin))
             return "denied";
-        DateTime? mark = w.Kind == "delete" ? DateTime.UtcNow : null;
+        DateTime? mark = w.Kind switch { "delete" => DateTime.UtcNow, "purge" => DateTime.UtcNow.AddDays(-14), _ => null };
         bool Current(long? actual, DateTime? marked) =>
             expected == (actual ?? 0) && (!lifecycle || actual.HasValue) &&
-            (w.Kind == "restore" ? marked > DateTime.UtcNow.AddDays(-14) : marked == null);
+            (w.Kind is "restore" or "purge" ? marked > DateTime.UtcNow.AddDays(-14) : marked == null);
         switch (type)
         {
             case "car" or "retire" or "reactivate":

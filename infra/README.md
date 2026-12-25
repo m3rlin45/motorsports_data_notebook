@@ -1218,3 +1218,33 @@ position has one original reading. A correction links to the prior reading in th
 group, field and position. A unique predecessor and a partial unique index on roots prevent
 competing corrections and duplicate originals. The client can resolve environmental values
 per field from those observations without writing inferred values into the setup or group.
+
+### Race data deletion and recovery (#438, #443 K8)
+
+Owners and admins use Delete, Restore within 336 hours or Purge on a marked
+item to waive the remaining time. The hourly job rechecks up to 100 marks in
+oldest-first order under the same team lock as planning. It records the IDs of
+removed subjects before cascading, advances the team version and commits the
+receipt and removal together. Repeating the job is safe. A fresh operation ID
+cannot create a deleted subject again. An event owns its sessions, which own
+their stints, notes and measurement groups. Deleting a car removes its setup
+lineage and assignment while preserving stint times. Retirement keeps all links.
+
+Leaving preserves the person's history. Remove active membership on the
+sign-in site before individually deleting a person. Hand over ownership first
+for an owner. The purge clears driver assignments. Where the original upload
+still requires attribution, retain an anonymous anchor and replace its displayed
+file names. Originals can contain names. Delete those files separately.
+
+Before restoring service after backup recovery, isolate both teams and keep
+clients offline. Reconcile the independent access and deletion ledger after
+the backup cutoff. Reapply ended memberships, ended sessions and purged IDs
+before admitting traffic. Remove restored scope rules until verified against
+independent evidence. Keep narrow memberships scoped so empty rules deny all.
+Use fresh sessions and compare both teams' cars, setups, versions, stints,
+recordings, notes and measurements. Check that hidden relationships stay hidden,
+a restored parent retains its children's IDs, a repeated purge does nothing,
+and a queued stale write cannot replace a newer edit or recreate an erased row.
+Retain the measured duration, recovery point, missing records and costs with
+the recovery log. PostgreSQL receipts alone cannot recover later deletions
+from an earlier backup. Keep access closed if independent evidence is missing.

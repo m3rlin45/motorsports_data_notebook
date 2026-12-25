@@ -263,7 +263,7 @@ public sealed class SupportAgeTests(TestCluster cluster)
         await World.DeployAsync(cluster, Cancel);
         await using var look = cluster.AsSuperuser();
         Assert.Equal(
-            "device_cancel_done, device_reserve, import_parsed, operator_forget, raw_forget, raw_purge_due, support_forget",
+            "device_cancel_done, device_reserve, import_parsed, operator_forget, race_purge_due, raw_forget, raw_purge_due, support_forget",
             await look.ScalarAsync<string>(
                 $"""
                 select coalesce(string_agg(p.proname, ', ' order by p.proname), 'none')

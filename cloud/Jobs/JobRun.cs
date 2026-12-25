@@ -45,6 +45,7 @@ public static class JobRun
         var forgotten = await runner.DeleteAgedOperatorRecordsAsync(cancel);
         await output.WriteLineAsync($"operator: {forgotten}");
 
+        await runner.PurgeRaceDataAsync(cancel);
         var cleaned = rawStorage is null || await RawCleanup.RunAsync(runner, rawStorage, output, cancel);
         var cancelled = true;
         if (storage is not null)

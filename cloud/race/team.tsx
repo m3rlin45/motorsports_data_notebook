@@ -134,7 +134,7 @@ export function Team({ desk }: { desk: Desk }) {
         <div className="row" key={p.id}>
           <strong>{p.name}</strong>
           <small>{p.id.slice(-6)}</small>
-          {edit && (
+          {edit && !state.members.some((m) => m.personId === p.id) && (
             <button
               onClick={() => {
                 const name = prompt("Rename person", p.name)?.trim();
@@ -144,12 +144,23 @@ export function Team({ desk }: { desk: Desk }) {
               Rename
             </button>
           )}
-          <Remove desk={desk} kind="person" row={p} />
+          {admin && state.members.some((m) => m.personId === p.id) ? (
+            <small>
+              Remove membership on the sign-in site first. Transfer ownership
+              before removing the owner.
+            </small>
+          ) : (
+            <Remove desk={desk} kind="person" row={p} />
+          )}
         </div>
       ))}
       {admin && (
         <section>
           <h3>Recently deleted</h3>
+          <p>
+            Restore for 14 days. Permanent deletion removes linked data during
+            the hourly sweep. Original logger files may still contain names.
+          </p>
           {Object.entries({
             car: state.cars,
             event: state.events,
@@ -164,9 +175,32 @@ export function Team({ desk }: { desk: Desk }) {
                 <div className="row" key={r.id}>
                   {type} · {r.name ?? r.body ?? "S" + r.ord}
                   <small>{r.deletedAt}</small>
-                  <button onClick={() => save("restore", { type }, r)}>
-                    Restore
-                  </button>
+                  {Date.parse(r.deletedAt) <= Date.now() - 14 * 86400000 ? (
+                    <small>Awaiting purge</small>
+                  ) : (
+                    <>
+                      <button onClick={() => save("restore", { type }, r)}>
+                        Restore
+                      </button>
+                      <button
+                        className="danger"
+                        onClick={() => {
+                          const subject =
+                            r.name ?? r.body ?? type + " " + r.id.slice(-6);
+                          if (
+                            confirm(
+                              "Permanently delete " +
+                                subject +
+                                " and its dependent records? This ends the restore window immediately after sync.",
+                            )
+                          )
+                            save("purge", { type }, r);
+                        }}
+                      >
+                        Delete permanently
+                      </button>
+                    </>
+                  )}
                 </div>
               )),
           )}
