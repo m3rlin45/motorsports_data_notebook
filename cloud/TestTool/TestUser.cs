@@ -3,7 +3,7 @@ using InfernoCloud.TestTool;
 
 namespace InfernoCloud.TestTool
 {
-    /// <summary>A test team's owner with their passkey, kept in a file that only its user can read.</summary>
+    /// <summary>A test team's owner or second member with their passkey, kept in a file that only its user can read.</summary>
     public sealed record TestUser(string Address, Guid Team, byte[] CredentialId, byte[] UserHandle, byte[] PrivateKey)
     {
         /// <summary>The passkey's counter, which the sign-in service wants higher at each use.</summary>

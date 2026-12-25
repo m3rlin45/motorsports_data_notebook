@@ -742,6 +742,7 @@ public sealed partial class InviteMemberApiTests(TestCluster cluster)
             With(("scoped", "yes")).ToJsonString(),
             With(("team", alpha.Team.ToString())).ToJsonString(),
             With(("invitedBy", Guid.CreateVersion7().ToString())).ToJsonString(),
+            With(("tokenHash", new string('a', 64))).ToJsonString(),
         ];
         foreach (var body in bodies)
         {

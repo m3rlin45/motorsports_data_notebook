@@ -327,14 +327,14 @@ cloud-run-signin:
     INFERNO_ENVIRONMENT=local INFERNO_RAW_BUCKET=inferno-racing-staging-raw INFERNO_PAGES="$PWD/signin_web" PORT=8081 \
         dotnet run --project SignIn/InfernoCloud.SignIn.csproj
 
-# The test tool (infra/README.md), on staging or with --local first at a desk: new-team NAME, sign-in ADDRESS, acceptance.
+# The test tool (infra/README.md), on staging or with --local first at a desk: new-team NAME [--member], sign-in ADDRESS, acceptance.
 [positional-arguments]
 cloud-test-tool *ARGS:
     @dotnet run --project cloud/TestTool -- "$@"
 
 # Make a team in the database of a desk's cloud-run-signin (running in another terminal); the desk
 # prints the owner's invitation, whose link opens cloud-run's page (running in a third) in a browser
-# on this machine.
+# on this machine. TEST is --test TEAM-ID TOKEN-HASH [MEMBER-ADDRESS MEMBER-HASH].
 cloud-local-make-team TEAM OWNER ADDRESS *TEST:
     #!/usr/bin/env bash
     set -euo pipefail

@@ -44,6 +44,11 @@ public static class TestToolProgram
                 var owner = await services.NewTeamAsync(name);
                 return $"team {owner.Team}, owner {owner.Address}";
             }),
+            ["new-team", var name, "--member"] => await StepAsync(output, "new-team", async () =>
+            {
+                var (owner, member) = await services.NewTeamAsync(name, withMember: true);
+                return $"team {owner.Team}, owner {owner.Address}, member {member!.Address}";
+            }),
             ["sign-in", var address] => await StepAsync(output, "sign-in", async () =>
             {
                 var read = await services.PostAsync(site.Web, "/api/session/read", new { }, await services.SignInAsync(TestUser.Load(folder, address)));
@@ -51,7 +56,7 @@ public static class TestToolProgram
             }),
             ["acceptance"] => await new Acceptance(services, browse, output).RunAsync(),
             ["recovery-fixture"] => await StepAsync(output, "recovery-fixture", new RecoveryFixture(services).RunAsync, raw: true),
-            _ => await StepAsync(output, "usage", () => throw new Failure("[--local] new-team NAME | sign-in ADDRESS | acceptance | recovery-fixture")),
+            _ => await StepAsync(output, "usage", () => throw new Failure("[--local] new-team NAME [--member] | sign-in ADDRESS | acceptance | recovery-fixture")),
         }
             ? 0
             : 1;
