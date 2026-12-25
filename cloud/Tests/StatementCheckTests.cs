@@ -491,6 +491,7 @@ public sealed class StatementCheckTests(TestCluster cluster)
             await SentAsync((short)1),
             await SentAsync(1),
             await SentAsync(1L),
+            await SentAsync(1.25m),
             await SentAsync(DateTimeOffset.UtcNow),
             await SentAsync(DateTime.UtcNow),
             await SentAsync(DateOnly.FromDateTime(DateTime.UtcNow)),
@@ -713,7 +714,7 @@ public sealed class StatementCheckTests(TestCluster cluster)
 
 internal sealed record Planted(Guid Team, Guid Id, Guid Other, Guid TeamId, string Name, bool Flag, Guid[] Teams, string TeamText, DateTimeOffset Since);
 
-internal sealed record WithAnAmount(Guid Team, decimal Amount);
+internal sealed record WithAnAmount(Guid Team, double Amount);
 
 internal sealed record Twins(Guid Team, Guid team);
 

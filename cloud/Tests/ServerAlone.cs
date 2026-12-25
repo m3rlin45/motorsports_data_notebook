@@ -612,6 +612,7 @@ internal static class ServerAlone
     public static Sender? SenderOf(FoundStatement statement) =>
         statement.CrossesTeams ? Sender.SignIn
         : statement.File == Path.Combine("Data", "RaceSql.cs") ? Sender.Server
+        : statement.File == Path.Combine("Data", "SheetSql.cs") ? Sender.Server
         : statement.File == Path.Combine("Data", "TeamSql.cs") ? Sender.Server
         : statement.File == Path.Combine("Data", "SignInSql.cs") ? Sender.SignIn
         : statement.File == Path.Combine("Data", "SystemSql.cs") ? Sender.System
