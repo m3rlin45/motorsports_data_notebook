@@ -167,7 +167,10 @@ internal static class World
             """
             insert into team.raw_file (team_id, id, sha256, size, name, person_id, created_at, expires_at, state)
             values (@team, uuidv7(), repeat('a', 64), 512, 'session.xrk', @person, now(), now() + interval '24 hours', 'uploading');
-            insert into team.raw_purge (team_id, sha256) values (@team, repeat('d', 64))
+            insert into team.raw_purge (team_id, sha256) values (@team, repeat('d', 64));
+            insert into team.recording (team_id, fingerprint, clock_source, duration_ms, samples) values (@team, repeat('e', 64), 'gps', 1000, 10);
+            insert into team.recording_source (team_id, raw_file_id, ord, recording_id)
+                select r.team_id, f.id, 0, r.id from team.recording r join team.raw_file f using (team_id) where r.team_id = @team
             """,
             cancel,
             ("team", team.Team),

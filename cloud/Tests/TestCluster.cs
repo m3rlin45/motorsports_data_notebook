@@ -31,7 +31,8 @@ public sealed class TestCluster
         Server: "server@example.iam",
         SignIn: "signin@example.iam",
         Jobs: "jobrunner@example.iam",
-        Master: "master@example.iam"
+        Master: "master@example.iam",
+        Worker: "worker@example.iam"
     );
 
     private readonly NpgsqlConnectionStringBuilder superuser;
