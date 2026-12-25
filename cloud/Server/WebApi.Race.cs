@@ -8,7 +8,7 @@ namespace InfernoCloud.Server;
 
 public static partial class WebApi
 {
-    private static void MapRace(RouteGroupBuilder api, TeamDatabase teams, ILogger logger)
+    private static void MapRace(RouteGroupBuilder api, TeamDatabase teams, ILogger logger, EnteredCopy? copy)
     {
         api.MapPost("/race/push-key", async (HttpContext http, CancellationToken cancel) =>
         {
@@ -39,14 +39,33 @@ public static partial class WebApi
                 {
                     var body = await StrictJson.ReadAsync(http.Request, RaceJson.Strict.RaceWrite, cancel, 512 * 1024);
                     if (body == null) return Refused;
-                    var entry = await teams.InRequestAsync(hash, request => new RaceStore(request).WriteAsync(body with { AlertEndpoint = null }), cancel);
-                    if (entry is Entry<string>.Admitted answer)
+                    RaceStore? store = null;
+                    var entry = await teams.InRequestAsync(hash, request =>
                     {
-                        if (answer.Answer == "conflict" && body.AlertEndpoint != null && http.RequestServices.GetService<RacePush>() is RacePush push)
-                            await push.TryAlertAsync(answer.Answer, body.AlertEndpoint, cancel);
-                        return RaceResult(answer.Answer);
+                        store = new RaceStore(request);
+                        return store.WriteAsync(body with { AlertEndpoint = null });
+                    }, cancel);
+                    if (entry is not Entry<string>.Admitted answer)
+                        return SignedOut(http, logger, "race", "session ended", clear: true);
+
+                    // InRequestAsync has now committed. BigQuery is a second,
+                    // recoverable system. A failure cannot undo an accepted save.
+                    if (copy != null && store is { Entered: not "[]" })
+                    {
+                        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+                        timeout.CancelAfter(TimeSpan.FromSeconds(2));
+                        try
+                        {
+                            await copy.AppendAsync(body.TeamId, store.Entered, timeout.Token);
+                        }
+                        catch (Exception failed)
+                        {
+                            logger.LogWarning("Entered facts awaiting hourly repair ({Failure}).", failed.GetType().Name);
+                        }
                     }
-                    return SignedOut(http, logger, "race", "session ended", clear: true);
+                    if (answer.Answer == "conflict" && body.AlertEndpoint != null && http.RequestServices.GetService<RacePush>() is RacePush push)
+                        await push.TryAlertAsync(answer.Answer, body.AlertEndpoint, cancel);
+                    return RaceResult(answer.Answer);
                 }
                 if (await StrictJson.ReadAsync(http.Request, ApiJson.Strict.Nothing, cancel) == null) return Refused;
                 var result = await teams.InRequestAsync(hash, request => new RaceStore(request).ReadAsync(), cancel);

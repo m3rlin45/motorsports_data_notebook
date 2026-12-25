@@ -496,6 +496,18 @@ team.device_upload
   constraint device_upload_team_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
   CREATE UNIQUE INDEX device_upload_active_key ON team.device_upload USING btree (team_id, device_id, sha256) WHERE (state <> 'closed'::text)
 
+team.entered_stamp
+  column team_id uuid not null
+  column id uuid not null default uuidv7()
+  column kind text not null
+  column row_key text not null
+  column digest bytea
+  column data_version bigint not null
+  column changed_at timestamp with time zone not null default clock_timestamp()
+  constraint entered_stamp_pkey PRIMARY KEY (team_id, id)
+  constraint entered_stamp_team_id_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
+  constraint entered_stamp_team_id_kind_row_key_key UNIQUE (team_id, kind, row_key)
+
 team.event
   column team_id uuid not null
   column id uuid not null

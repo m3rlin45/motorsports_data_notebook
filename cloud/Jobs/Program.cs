@@ -17,5 +17,6 @@ using var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = fal
 var storage = Deployment.FromEnvironment() == Deployment.Staging
     ? new UploadStorage(http, "inferno-racing-staging-raw", Deployment.Staging.WebOrigin)
     : null;
+using var enteredHttp = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, ActivityHeadersPropagator = null }) { Timeout = TimeSpan.FromSeconds(30) };
 return await JobRun.RunAsync(args, () => MainDatabase.FromEnvironment(ConnectionBudget.Job), Console.Out, Console.Error, stop.Token, storage, storage,
-    ImportQueue.From(Environment.GetEnvironmentVariable(ImportQueue.Variable), http));
+    ImportQueue.From(Environment.GetEnvironmentVariable(ImportQueue.Variable), http), EnteredCopy.From(Environment.GetEnvironmentVariable(EnteredCopy.Variable), enteredHttp));

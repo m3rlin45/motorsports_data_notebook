@@ -6,7 +6,7 @@ namespace InfernoCloud.Data;
 // is one transaction as the web server's role, entered by the guard with the hash of the sign-in's token. The
 // guard resolves the team; the request is handed a `TeamRequest` that gives every statement that team, so no
 // feature can name one.
-public sealed class TeamDatabase(MainDatabase database)
+public sealed partial class TeamDatabase(MainDatabase database)
 {
     internal const string Role = "team_role";
 
@@ -69,6 +69,8 @@ public abstract record Entry<T>
 public sealed class TeamRequest
 {
     private readonly Transaction transaction;
+
+    internal Task<string> EnteredAsync(string operation) => TeamDatabase.EnteredAsync(transaction, operation);
 
     internal TeamRequest(Transaction transaction, Guid team, string teamName, Admission admission)
     {
