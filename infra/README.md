@@ -593,22 +593,37 @@ the fragment values in memory. An incomplete handoff asks the person to reopen t
 at `/recover` and the mailed link opens `/recovery`. The address confirmation link opens
 `/address`. Ordinary navigation, including **Back to app**, carries no tokens, code or pass.
 
-### No service worker
+### Worker scope and race day
 
-Firebase Hosting applies its headers to successful responses, including proxied responses,
-and does not set the headers on errors. CSP alone therefore cannot enforce absence of a
-site-wide worker. A worker script needs a successful response. Every Hosting rule on both
-sites sets `Service-Worker-Allowed: /no-service-worker/` so a script response cannot authorize
-a worker scope covering the application's pages. This path hosts no application pages.
-The full page policy applies to `/`, `/signed-in`, `/invited`, and script and style assets.
-It still includes `worker-src 'none'`. Preserve both defenses
-when changing `cloud/firebase.json`. A worker that was registered before the rule needs
-separate cleanup in the browser.
+Firebase Hosting applies its headers on successful responses, including proxied responses.
+The main server permits a worker only on the built race pages at `/race/desk` and
+`/race/worker.js`. The latter's `Service-Worker-Allowed: /race/` bounds its scope.
+Keep these exact rules last. Every other successful script response, including those on
+the sign-in site, limits the scope to the empty `/no-service-worker/` path. The other
+pages keep `worker-src 'none'`. Keep both protections in `cloud/firebase.json`, since a
+Hosting error may omit CSP. Check existing browser registrations separately.
+
+Both CI and Hosting build `cloud/race` with Node 22, `npm ci --ignore-scripts` and
+`npm run build`, writing the Vite bundle under `cloud/web/race`. Run those commands once
+before using the desk server with local pages. Run `npx playwright install chromium` and
+`npm test` there for the desktop and phone journeys against a loopback API fixture.
+Set `RACE_SCREENSHOTS` to a directory outside the checkout to capture both views.
+
+Open Race day from the signed-in home page online first. Install from the browser and
+reopen online on the installed app before going offline. The worker caches only the
+public shell and its assets. The API returns a complete authorized snapshot. A matching
+session mark is required to reopen it. The outbox and private setup drafts stay in
+origin storage, bound to team, person and membership. On reconnect the app reads before
+sending pending operations with their original identifiers. The outbox shows conflicts
+and rejected entries. Expired sign-in leaves work pending. Re-enter as the same member.
+Signing out clears the snapshot and private drafts. Unsent entries wait for the same membership.
+Browser eviction or clearing site data also removes local-only work. Backups cover only
+what reached the server. Revocation takes effect on the next successful access check.
 
 After a staging deploy, check the headers on the main and sign-in sites:
 
 ```sh
-for path in / /signed-in /invited /app.js /version /no-such-page; do
+for path in / /signed-in /invited /race/desk /race/worker.js /app.js /version /no-such-page; do
   curl -sS -o /dev/null -D - "https://staging.inferno.racing$path" |
     grep -iE '^(HTTP/|content-security-policy|service-worker-allowed|cache-control)'
 done

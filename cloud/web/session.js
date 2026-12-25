@@ -56,7 +56,15 @@ function keptMark() {
   }
 }
 
+// Changing authentication invalidates cached race-day access. Isolated pending
+// operations remain available only after a fresh membership check.
+function forgetRaceView() {
+  localStorage.removeItem("inferno.race.snapshot");
+  localStorage.setItem("inferno.race.access", String(Date.now()));
+}
+
 function keepMark(mark) {
+  forgetRaceView();
   localStorage.setItem(markKey, mark);
 }
 
@@ -65,6 +73,7 @@ function forgetMarkIf(mark) {
     return false;
   }
   try {
+    forgetRaceView();
     localStorage.removeItem(markKey);
   } catch {
   }

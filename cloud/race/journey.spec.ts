@@ -1,0 +1,298 @@
+import { test, expect, type Page } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import type { Snapshot, Operation } from "./sync";
+import { project } from "./projection";
+
+const mark = "a".repeat(43);
+async function start(page: Page) {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const teamId = randomUUID(),
+    membershipId = randomUUID(),
+    personId = randomUUID();
+  let state: Snapshot = {
+    teamName: "Apex Motorsport",
+    teamId,
+    personId,
+    membershipId,
+    admin: true,
+    canEdit: true,
+    scoped: false,
+    role: "owner",
+    people: [{ id: personId, name: "Kei", rowVersion: 1 }],
+    events: [],
+    cars: [],
+    sessions: [],
+    stints: [],
+    templates: [],
+    fields: [],
+    versions: [],
+    values: [],
+    notes: [],
+    groups: [],
+    measurements: [],
+    measurementTemplates: [],
+    measurementFields: [],
+    members: [],
+    scopes: [],
+  };
+  await page.addInitScript((m) => {
+    if (!localStorage.getItem("inferno.session.mark"))
+      localStorage.setItem("inferno.session.mark", m);
+  }, mark);
+  let accepted = mark;
+  const ops: Operation[] = [];
+  let online = true;
+  let expired = false;
+  let lose = false;
+  let conflict = false;
+  await page.route("**/api/race/*", async (route) => {
+    if (!online) return route.abort();
+    if (expired) return route.fulfill({ status: 401 });
+    const req = route.request();
+    expect(req.headers()["x-inferno-session"]).toBe(accepted);
+    if (req.url().endsWith("/read")) return route.fulfill({ json: state });
+    const op = req.postDataJSON();
+    ops.push(op);
+    if (conflict) return route.fulfill({ json: { status: "conflict" } });
+    if (ops.filter((o) => o.operationId === op.operationId).length === 1)
+      state = project(state, [{ op }]);
+    if (lose) {
+      lose = false;
+      return route.abort();
+    }
+    return route.fulfill({ json: { status: "stored" } });
+  });
+  await page.goto("/race/desk");
+  await expect(page.getByRole("button", { name: "Online" })).toBeVisible();
+  expect(errors).toEqual([]);
+  return {
+    ops,
+    expire: (on: boolean) => (expired = on),
+    errors,
+    signIn: (m: string) => (accepted = m),
+    network: (on: boolean) => {
+      online = on;
+    },
+    loseReply: () => (lose = true),
+    conflict: (on: boolean) => (conflict = on),
+    state: () => state,
+  };
+}
+test("Plan a day and reopen offline", async ({ page }, info) => {
+  const env = await start(page);
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).first().click();
+  const input = (name: string, value: string) =>
+    page.getByLabel(name, { exact: true }).first().fill(value);
+  const fit = async () =>
+    expect(
+      await page.evaluate(() => document.body.scrollWidth <= innerWidth),
+    ).toBe(true);
+  await click("Cars");
+  await click("Add car");
+  await input("Name", "Apex 86");
+  await click("Save");
+  await expect(
+    page.getByRole("heading", { name: "Apex 86", exact: true }),
+  ).toBeVisible();
+  await click("Schedule");
+  await click("New event");
+  await input("Name", "Tsukuba Club Race");
+  await input("Venue", "Tsukuba Circuit");
+  await input("Start date", "2026-12-26");
+  await input("Venue time zone", "Asia/Tokyo");
+  await click("Save event");
+  await page
+    .getByLabel("Event", { exact: true })
+    .selectOption({ label: "Tsukuba Club Race" });
+  await click("Add session");
+  await input("Name", "Morning practice");
+  await click("Save session");
+  await click("Add stint");
+  await page
+    .getByRole("combobox", { name: "Car", exact: true })
+    .selectOption({ label: "Apex 86" });
+  await page
+    .getByRole("combobox", { name: "Driver", exact: true })
+    .selectOption({ label: "Kei" });
+  await input("Planned start", "2026-12-26T09:00");
+  await input("Planned end", "2026-12-26T08:15");
+  await click("Save stint");
+  await expect(page.getByRole("alert")).toBeVisible();
+  await input("Planned end", "2026-12-26T09:15");
+  await click("Save stint");
+  await expect(page.getByText("09:00 – 09:15")).toBeVisible();
+  await expect.poll(() => env.ops.length).toBe(4);
+  expect(env.ops[3].data.plannedStart).toBe("2026-12-26T00:00:00Z");
+  await click("Add stint");
+  await page
+    .getByRole("combobox", { name: "Car", exact: true })
+    .selectOption({ index: 1 });
+  await page
+    .getByRole("combobox", { name: "Driver", exact: true })
+    .selectOption({ index: 1 });
+  await input("Planned start", "2026-12-26T09:25");
+  await input("Planned end", "2026-12-26T09:40");
+  await click("Save stint");
+  await expect.poll(() => env.state().stints.length).toBe(2);
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await click("Dismiss");
+  await page.evaluate(() => scrollTo(0, 0));
+  await fit();
+  if (process.env.RACE_SCREENSHOTS)
+    await page.screenshot({
+      path: join(process.env.RACE_SCREENSHOTS, info.project.name + ".png"),
+    });
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+  await expect
+    .poll(() => page.evaluate(async () => !!(await caches.match("/race/desk"))))
+    .toBe(true);
+  env.network(false);
+  await page.context().setOffline(true);
+  await page.reload();
+  await expect(page.getByText("09:00 – 09:15")).toBeVisible();
+  await page.locator(".run summary").first().click();
+  await inputMatching("Understeer at turn one");
+  async function inputMatching(text: string) {
+    await page.locator(".run textarea").first().fill(text);
+  }
+  await click("Save note");
+  await expect(
+    page.locator(".run").first().getByText("Understeer at turn one"),
+  ).toBeVisible();
+  await fit();
+  await page.reload();
+  await page.locator(".run summary").first().click();
+  await expect(
+    page.locator(".run").first().getByText("Understeer at turn one"),
+  ).toBeVisible();
+  env.network(true);
+  env.loseReply();
+  await page.context().setOffline(false);
+  await expect.poll(() => env.ops.length).toBeGreaterThan(5);
+  await page.reload();
+  await expect.poll(() => env.ops.length).toBeGreaterThan(6);
+  expect(env.ops[5]).toEqual(env.ops[6]);
+  expect(env.state().notes).toHaveLength(1);
+  await page.locator(".run summary").first().click();
+  await page
+    .locator(".run")
+    .first()
+    .getByRole("button", { name: "Edit note" })
+    .click();
+  await inputMatching("New feedback");
+  env.conflict(true);
+  await click("Save note");
+  await expect(page.getByText("Needs your input")).toBeVisible();
+  await page.getByRole("button", { name: /Outbox/ }).click();
+  await expect(page.getByText("Understeer at turn one")).toBeVisible();
+  env.conflict(false);
+  await page.getByRole("button", { name: /Save mine/ }).click();
+  await expect.poll(() => env.state().notes[0].body).toBe("New feedback");
+  await click("Schedule");
+  await page.locator(".run summary").first().click();
+  await click("New setup");
+  await click("Create sheet");
+  await click("Save sheet");
+  await input("Label", "Qualifying");
+  const pressure = page
+    .locator("section")
+    .filter({
+      has: page.getByText("Tyres / Target hot pressure", { exact: true }),
+    })
+    .last();
+  await pressure.locator("input[type=number]").first().fill("205");
+  page.once("dialog", (d) => d.accept());
+  await pressure.getByRole("button", { name: /Copy FL to All/ }).click();
+  await page.reload();
+  await page.locator(".run summary").first().click();
+  await click("Resume");
+  await expect(page.getByLabel("Label", { exact: true }).first()).toHaveValue(
+    "Qualifying",
+  );
+  page.once("dialog", (d) => d.accept());
+  await click("Save and assign to S1");
+  await expect.poll(() => env.state().versions.length).toBe(1);
+  expect(env.state().values).toHaveLength(4);
+  expect(env.state().stints.find((s) => s.ord === 1)?.setupVersionId).toBe(
+    env.state().versions[0].id,
+  );
+  expect(
+    env.state().stints.find((s) => s.ord === 2)?.setupVersionId,
+  ).toBeFalsy();
+  await click("Add check");
+  await click("Create sheet");
+  await click("Save sheet");
+  const check = page
+    .locator(".run form")
+    .filter({ has: page.getByRole("button", { name: "Save check" }) });
+  await check.locator("input[type=number]").first().fill("193");
+  await click("Save check");
+  await expect.poll(() => env.state().groups.length).toBe(1);
+  expect(env.state().measurements).toHaveLength(1);
+  await fit();
+  expect(env.errors).toEqual([]);
+});
+
+test("A new membership cannot replay an earlier outbox", async ({ page }) => {
+  const env = await start(page);
+  env.network(false);
+  await page.getByRole("button", { name: "Cars", exact: true }).click();
+  await page.getByRole("button", { name: "Add car", exact: true }).click();
+  await page
+    .getByLabel("Name", { exact: true })
+    .fill("Private pending vehicle");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Private pending vehicle", exact: true }),
+  ).toBeVisible();
+  env.state().membershipId = randomUUID();
+  env.signIn("b".repeat(43));
+  env.network(true);
+  await page.evaluate(() =>
+    localStorage.setItem("inferno.session.mark", "b".repeat(43)),
+  );
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Schedule" })).toBeVisible();
+  await expect(page.getByText("Private pending vehicle")).toHaveCount(0);
+  expect(env.ops).toHaveLength(0);
+});
+
+test("Expiry clears sibling views and preserves pending work until reauthentication", async ({
+  page,
+}) => {
+  const env = await start(page);
+  const second = await page.context().newPage();
+  await second.route("**/api/race/*", (r) => r.abort());
+  await second.goto("/race/desk");
+  await expect(second.getByRole("heading", { name: "Schedule" })).toBeVisible();
+  env.network(false);
+  await page.getByRole("button", { name: "Cars", exact: true }).click();
+  await page.getByRole("button", { name: "Add car", exact: true }).click();
+  await page.getByLabel("Name", { exact: true }).fill("Kept car");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Kept car", exact: true }),
+  ).toBeVisible();
+  env.network(true);
+  env.expire(true);
+  await page.reload();
+  await expect(page.getByText(/Sign in again to verify/)).toBeVisible();
+  await expect(second.getByText(/Sign in again to verify/)).toBeVisible();
+  expect(
+    await page.evaluate(() => localStorage.getItem("inferno.race.snapshot")),
+  ).toBeNull();
+  expect(env.ops).toHaveLength(0);
+  env.expire(false);
+  env.signIn("b".repeat(43));
+  await page.evaluate(() =>
+    localStorage.setItem("inferno.session.mark", "b".repeat(43)),
+  );
+  await page.reload();
+  await expect.poll(() => env.ops.length).toBe(1);
+  expect(env.state().cars[0].name).toBe("Kept car");
+});
