@@ -160,6 +160,17 @@ leaving, which keeps the team record. Purge and recovery are separate job
 steps. Plan fixtures in `cloud/Tests/RaceTests.cs` exercise the hierarchy
 `team → event → session → stint` with optional car and driver references.
 
+**Plans and goals** sits above the stints. When adding or editing a session,
+describe the runs, changes to try and what to measure in one optional field.
+The app bundles Lexical for offline editing and stores bold text, italics,
+bulleted lists and numbered lists as Markdown in `plans`. Use **Session notes and conditions**
+for observations from the session. Saving a note leaves the plan intact.
+
+The plan follows session visibility and edit permissions and shares the
+session's version check, offline queue and restore window. An edit from an
+older client that omits `plans` preserves it. An explicit blank or null clears
+it. The plan stays out of the BigQuery export.
+
 Writes carry the original team, person and membership IDs, a random operation
 UUID, kind, subject UUID, expected row version (zero for create) and data.
 Race writes allow up to 512 KiB for a complete operation. The guard selects

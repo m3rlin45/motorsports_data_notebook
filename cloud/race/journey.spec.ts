@@ -164,6 +164,63 @@ test("Home shares a single schedule, files and team", async ({ page }) => {
   expect(env.errors).toEqual([]);
 });
 
+test("Plan a session and keep the debrief separate", async ({ page }) => {
+  const { ops, network } = await start(page);
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await click("Schedule");
+  await click("New event");
+  await page.getByLabel("Name", { exact: true }).fill("Testing");
+  await page.getByLabel("Start date", { exact: true }).fill("2026-12-26");
+  await click("Save event");
+  await page
+    .getByLabel("Event", { exact: true })
+    .selectOption({ label: "Testing" });
+  await click("Add session");
+  await page.getByLabel("Name", { exact: true }).fill("Practice");
+  const plans = page.getByRole("textbox", { name: "Plans and goals" });
+  await plans.pressSequentially("Warm up");
+  await plans.press("Enter");
+  await click("Bold");
+  await page.keyboard.type("Five clean laps");
+  await click("Save session");
+  await expect
+    .poll(() => ops.find((op) => op.kind === "session")?.data.plans)
+    .toBe("Warm up\n\n**Five clean laps**");
+  expect(ops.at(-1)?.data).not.toHaveProperty("goals");
+  await page.reload();
+  const brief = page.locator(".session-brief");
+  await expect(brief.getByText("Warm up")).toBeVisible();
+  await expect(brief.locator("strong")).toHaveText("Five clean laps");
+  await page.getByText("Session notes and conditions").click();
+  const notes = page
+    .locator("details")
+    .filter({ hasText: "Session notes and conditions" });
+  await notes.getByLabel(/Add note/).fill("Rear grip faded");
+  await notes.getByRole("button", { name: "Save note" }).click();
+  await expect(page.getByText("Rear grip faded")).toBeVisible();
+  await expect(brief.locator("strong")).toHaveText("Five clean laps");
+  await expect(brief).not.toContainText("Rear grip faded");
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+  network(false);
+  await page.context().setOffline(true);
+  await page.reload();
+  await click("Edit plans and goals");
+  await expect(plans).toBeFocused();
+  await expect(plans.locator("strong")).toHaveText("Five clean laps");
+  await plans.press("ControlOrMeta+a");
+  await plans.press("Backspace");
+  await click("Save session");
+  await expect(
+    page.getByRole("button", { name: "Add plans and goals" }),
+  ).toBeVisible();
+  network(true);
+  await page.context().setOffline(false);
+  await expect.poll(() => ops.at(-1)?.data.plans).toBeNull();
+});
+
 test("Plan a day and reopen offline", async ({ page }, info) => {
   const env = await start(page);
   const click = (name: string) =>

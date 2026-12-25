@@ -133,7 +133,7 @@ public static class SecurityPolicy
         Ordinary(Team, "race_scope", "UPDATE", ["id", "member_id", "car_id", "event_id", "expires_at"]),
         Ordinary(Team, "race_scope", "DELETE", []),
         Ordinary(Team, "session", "INSERT", []),
-        Ordinary(Team, "session", "UPDATE", ["id", "event_id", "name", "kind", "ord", "venue_day", "track_condition", "planned_start", "planned_end", "actual_start", "actual_end", "deleted_at", "row_version", "source", "received_at"]),
+        Ordinary(Team, "session", "UPDATE", ["id", "event_id", "name", "kind", "ord", "venue_day", "track_condition", "planned_start", "planned_end", "actual_start", "actual_end", "deleted_at", "row_version", "source", "received_at", "plans"]),
         Ordinary(Team, "session", "DELETE", []),
         Ordinary(Team, "stint", "INSERT", []),
         Ordinary(Team, "stint", "UPDATE", ["id", "session_id", "ord", "state", "car_id", "driver_id", "planned_start", "planned_end", "pit_out_at", "pit_in_at", "track_condition", "deleted_at", "row_version", "source", "received_at", "setup_version_id"]),

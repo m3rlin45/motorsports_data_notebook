@@ -988,6 +988,7 @@ team.session
   column row_version bigint not null
   column source text not null default 'manual'::text
   column received_at timestamp with time zone not null default now()
+  column plans text
   constraint session_actual CHECK ((actual_start < actual_end))
   constraint session_event_fkey FOREIGN KEY (team_id, event_id) REFERENCES team.event(team_id, id) ON DELETE CASCADE
   constraint session_pkey PRIMARY KEY (team_id, id)

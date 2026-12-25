@@ -86,7 +86,15 @@ public partial class RaceStore
                     if (!state.Events.Any(e => e.Id == s.EventId && e.DeletedAt == null) || (old != null && old.EventId != s.EventId)) return "denied";
                     if (string.IsNullOrWhiteSpace(s.Name) || s.Kind is not ("practice" or "qualifying" or "race") ||
                         (s.VenueDay != null && !Date(s.VenueDay)) || !Window(s.PlannedStart, s.PlannedEnd) || !Window(s.ActualStart, s.ActualEnd)) return "invalid";
-                    return await ChangeAsync(RaceSql.InsertSession, RaceSql.UpdateSession, s with { Id = id, Name = s.Name.Trim(), DeletedAt = mark, RowVersion = version }, version);
+                    return await ChangeAsync(RaceSql.InsertSession, RaceSql.UpdateSession, s with
+                    {
+                        Id = id,
+                        Name = s.Name.Trim(),
+                        DeletedAt = mark,
+                        RowVersion = version,
+                        // Older clients omit plans. An explicit null or blank clears it.
+                        Plans = w.Data.TryGetProperty("plans", out _) ? Blank(s.Plans) : old?.Plans
+                    }, version);
                 }
             case "stint":
                 {

@@ -22,13 +22,13 @@ public static class RaceSql
         "update team.event set name = @Name, kind = @Kind, time_zone = @TimeZone, starts_on = @StartsOn::date, ends_on = @EndsOn::date, venue = @Venue, deleted_at = @DeletedAt, row_version = @RowVersion, received_at = now() where team_id = @team and id = @Id and row_version = @RowVersion - 1");
 
     public static readonly Statement<None, RaceSession> Sessions = Statement<None, RaceSession>.Of(
-        "select id, event_id, name, kind, ord, venue_day::text as venue_day, track_condition, planned_start, planned_end, actual_start, actual_end, deleted_at, row_version from team.session where team_id = @team order by id");
+        "select id, event_id, name, kind, ord, venue_day::text as venue_day, track_condition, planned_start, planned_end, actual_start, actual_end, plans, deleted_at, row_version from team.session where team_id = @team order by id");
 
     public static readonly Statement<RaceSession, None> InsertSession = Statement<RaceSession, None>.Of(
-        "insert into team.session (team_id, id, event_id, name, kind, ord, venue_day, track_condition, planned_start, planned_end, actual_start, actual_end, deleted_at, row_version) values (@team, @Id, @EventId, @Name, @Kind, @Ord, @VenueDay::date, @TrackCondition, @PlannedStart, @PlannedEnd, @ActualStart, @ActualEnd, @DeletedAt, @RowVersion)");
+        "insert into team.session (team_id, id, event_id, name, kind, ord, venue_day, track_condition, planned_start, planned_end, actual_start, actual_end, plans, deleted_at, row_version) values (@team, @Id, @EventId, @Name, @Kind, @Ord, @VenueDay::date, @TrackCondition, @PlannedStart, @PlannedEnd, @ActualStart, @ActualEnd, @Plans, @DeletedAt, @RowVersion)");
 
     public static readonly Statement<RaceSession, None> UpdateSession = Statement<RaceSession, None>.Of(
-        "update team.session set event_id = @EventId, name = @Name, kind = @Kind, ord = @Ord, venue_day = @VenueDay::date, track_condition = @TrackCondition, planned_start = @PlannedStart, planned_end = @PlannedEnd, actual_start = @ActualStart, actual_end = @ActualEnd, deleted_at = @DeletedAt, row_version = @RowVersion, received_at = now() where team_id = @team and id = @Id and row_version = @RowVersion - 1");
+        "update team.session set event_id = @EventId, name = @Name, kind = @Kind, ord = @Ord, venue_day = @VenueDay::date, track_condition = @TrackCondition, planned_start = @PlannedStart, planned_end = @PlannedEnd, actual_start = @ActualStart, actual_end = @ActualEnd, plans = @Plans, deleted_at = @DeletedAt, row_version = @RowVersion, received_at = now() where team_id = @team and id = @Id and row_version = @RowVersion - 1");
 
     public static readonly Statement<None, Stint> Stints = Statement<None, Stint>.Of(
         "select id, session_id, ord, state, car_id, driver_id, planned_start, planned_end, pit_out_at, pit_in_at, track_condition, deleted_at, row_version from team.stint where team_id = @team order by id");
@@ -97,7 +97,7 @@ public record Car(Guid Id, string Name, string? Manufacturer, string? Model, int
 
 public record RaceEvent(Guid Id, string Name, string Kind, string TimeZone, string StartsOn, string EndsOn, string? Venue, DateTime? DeletedAt, long RowVersion);
 
-public record RaceSession(Guid Id, Guid EventId, string Name, string Kind, int Ord, string? VenueDay, string? TrackCondition, DateTime? PlannedStart, DateTime? PlannedEnd, DateTime? ActualStart, DateTime? ActualEnd, DateTime? DeletedAt, long RowVersion);
+public record RaceSession(Guid Id, Guid EventId, string Name, string Kind, int Ord, string? VenueDay, string? TrackCondition, DateTime? PlannedStart, DateTime? PlannedEnd, DateTime? ActualStart, DateTime? ActualEnd, string? Plans, DateTime? DeletedAt, long RowVersion);
 
 public partial record Stint(Guid Id, Guid SessionId, int Ord, string State, Guid? CarId, Guid? DriverId, DateTime? PlannedStart, DateTime? PlannedEnd, DateTime? PitOutAt, DateTime? PitInAt, string? TrackCondition, DateTime? DeletedAt, long RowVersion);
 
