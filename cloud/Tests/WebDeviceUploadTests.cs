@@ -92,7 +92,7 @@ public sealed partial class WebApiTests
         Assert.Equal("stored", done.Json.GetProperty("status").GetString());
         Assert.Equal(done.Body, (await DevicePostAsync(web, secret, device, Commit, deviceCommit)).Body);
         Assert.Equal(2, storage.Commits.Count);
-        Assert.Equal([(owner.Team, browserId), (owner.Team, id)], imports.Added); // the worker finds the second gone
+        Assert.Equal([(owner.Team, browserId), (owner.Team, (Guid?)id)], imports.Added); // the worker finds the second gone
         var listed = await web.PostAsync(ListFiles, FirstPage, cookie: browser.Cookie, mark: browser.Mark);
         Assert.Single(listed.Json.GetProperty("files").EnumerateArray());
         Assert.Equal(HttpStatusCode.OK, (await web.PostAsync("/api/files/delete", commit, cookie: browser.Cookie, mark: browser.Mark)).Status);

@@ -42,7 +42,7 @@ public sealed class RecoveryReplayTests(TestCluster cluster)
 
             await using (var source = cluster.AsSuperuser())
                 await source.RunAsync("""
-                    insert into operator.schema_version(version, name, hash) values (21, 'later', 'later migration');
+                    insert into operator.schema_version(version, name, hash) values (22, 'later', 'later migration');
                     update operator.security_ledger set at = now() - interval '43 days'
                         where kind = 'credential-deleted' and target_id = @key;
                     """, Cancel, ("key", originalKey));

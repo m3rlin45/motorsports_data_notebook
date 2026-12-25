@@ -26,6 +26,7 @@ jobs:
         with:
           sparse-checkout: |
             cloud
+            infra
             uploader
             workspace_template/data
 

@@ -705,8 +705,8 @@ the raw store:
 - **The worker** is the services' image and signs in to the database as `worker_role`. It gives the parser a
   link that reads one original for ten minutes, which it signs as its own account, and stores what comes back
   as Parquet in `<project>-samples`, which BigQuery reads in place (`cloud/Worker/Warehouse.cs`). It
-  can read an original by name but not list them, and add to the samples but not replace or delete any. In
-  BigQuery it owns the datasets it makes, one a team.
+  can read an original by name but not list them, and add to the samples or remove from them but not replace
+  any. In BigQuery it owns the datasets it makes, one a team.
 - **The parser** is Python, with an image of its own
   (`src/motorsports_data_notebook/cloud_etl/Dockerfile`), built again only when `src` or the lock changes. It
   takes one file at a time and its account has no role: the link is all it is given.
@@ -715,8 +715,30 @@ Neither service answers a caller Cloud Run does not know. The pipeline's checks 
 for the service's own address, and require a request with none to be refused.
 
 The samples' bucket keeps nothing deleted, since the originals can be parsed again, and drops names that
-end in `.unchecked` after a day: files stored only for BigQuery to check them. Purging a file does not yet
-remove its recording from the samples (#436 D6).
+end in `.unchecked` after a day: files stored only for BigQuery to check them.
+
+**Deleting a file** (#1117). The server queues a deleted, restored or purged file like a new one. When none of
+a recording's files can be seen, the worker removes its Parquet and BigQuery no longer shows it, a few
+seconds later. A restored file is imported again from its original, and the recording keeps its id. When the
+last file is purged, by a person or after 14 days, the recording's row goes too. The worker holds the team's
+upload lock while it removes, so a file restored meanwhile is imported after it.
+
+**Leftovers.** Each hour the job queues every team that still has a recording to remove, and a twenty-fourth of
+the others. For each the worker compares the team's recordings with what is stored. It removes Parquet that no
+recording keeps, and has a recording that is not whole imported again. It logs how many of each.
+
+## Stored files
+
+Every kind of file kept for a team, by the folder in its name. A new kind needs a row here (a test checks)
+and, in the same work, its deletion, its purge, what finds its leftovers, and its part in the purge of a
+whole team (#734) and of a test team (#980).
+
+| Folder | When its file is deleted | When it is purged | What finds leftovers |
+| --- | --- | --- | --- |
+| `incoming` | Not shown to anyone | The bucket drops it after two days | The bucket's own rule |
+| `raw` | Kept for 14 days, to be restored | The hourly job removes it, and Cloud Storage forgets it 14 days later | The hourly job lists the bucket, a page an hour |
+| `parsed` | The worker removes it with the last file seen | Gone already, and the recording's row goes | The worker compares each team once a day |
+| `unchecked` | Not shown to anyone | The bucket drops it after a day | The bucket's own rule |
 
 ## The master tool
 

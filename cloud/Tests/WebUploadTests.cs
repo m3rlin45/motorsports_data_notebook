@@ -47,10 +47,10 @@ public sealed partial class WebApiTests
 
     private sealed class TestQueue : IImportQueue
     {
-        public List<(Guid Team, Guid File)> Added { get; } = [];
+        public List<(Guid Team, Guid? File)> Added { get; } = [];
         public bool Fails { get; set; }
 
-        public Task AddAsync(Guid team, Guid file, CancellationToken cancel)
+        public Task AddAsync(Guid team, Guid? file, CancellationToken cancel)
         {
             Added.Add((team, file));
             return Fails ? throw new AttemptFailed("The queue is unavailable.") : Task.CompletedTask;
@@ -223,7 +223,8 @@ public sealed partial class WebApiTests
         await World.DeployAsync(cluster, Cancel);
         await using var site = new SignInSite(cluster);
         var storage = new TestStorage();
-        await using var web = new WebSite(cluster, WebSite.Calling(site), services => services.AddSingleton<IUploadStorage>(storage));
+        var imports = new TestQueue();
+        await using var web = new WebSite(cluster, WebSite.Calling(site), services => services.AddSingleton<IUploadStorage>(storage).AddSingleton<IImportQueue>(imports));
         var owner = await EnrolAsync(site);
         var driver = await EnrolDriverAsync(site, owner);
         var ownerSession = await SignInAsync(web, site, owner);
@@ -270,6 +271,9 @@ public sealed partial class WebApiTests
         Assert.Equal(HttpStatusCode.OK, (await Send(ownerSession, Commit, JsonSerializer.Serialize(new { id = fresh }))).Status);
         Assert.Equal("stored", (await Send(ownerSession, Init, file)).Json.GetProperty("status").GetString());
         Assert.Equal(2, storage.Starts.Count);
+        // Stored, deleted, restored and purged, each once and none for a refusal. Then the new file.
+        Assert.Equal([id, id, id, id, fresh], imports.Added.Select(of => of.File!.Value));
+        Assert.All(imports.Added, of => Assert.Equal(owner.Team, of.Team));
     }
 
     [Fact]

@@ -147,9 +147,9 @@ public sealed class JobRunTests(TestCluster cluster)
 
     private sealed class Queue(int fits) : IImportQueue
     {
-        public List<Guid> Added { get; } = [];
+        public List<Guid?> Added { get; } = [];
 
-        public Task AddAsync(Guid team, Guid file, CancellationToken cancel)
+        public Task AddAsync(Guid team, Guid? file, CancellationToken cancel)
         {
             Added.Add(file);
             return Added.Count > fits ? throw new AttemptFailed("Google answered 429 to queueing an import.") : Task.CompletedTask;
@@ -158,7 +158,7 @@ public sealed class JobRunTests(TestCluster cluster)
 
     [Theory]
     [InlineData(2, 0, "imports: 2 queued.")]
-    [InlineData(1, 1, "imports: not all of 2 queued. Google answered 429 to queueing an import.")]
+    [InlineData(1, 1, "imports: not all of 2 and of 0 teams to check queued. Google answered 429 to queueing an import.")]
     public async Task TheFilesWhoseImportNeverStartedAreQueued(int fits, int expected, string line)
     {
         await World.DeployAsync(cluster, Cancel);
