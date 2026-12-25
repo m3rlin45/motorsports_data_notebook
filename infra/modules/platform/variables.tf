@@ -109,3 +109,12 @@ variable "hosting_off_switch_bytes_per_day" {
   type        = number
   default     = 10000000000
 }
+
+variable "originals_copy" {
+  description = <<-EOT
+    The vault's bucket the uploaded files are copied to every hour (#1121, raw_copy.tf). Empty, nothing is copied.
+    Set it once the vault has the bucket and lets this project's transfer agent write to it.
+  EOT
+  type        = string
+  default     = ""
+}

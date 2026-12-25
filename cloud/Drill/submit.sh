@@ -13,4 +13,5 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 sl archive -r "$revision" -I path:cloud -I path:uploader "$work/src"
 gcloud builds submit "$work/src" --project="$project" --region=global --config="$work/src/cloud/Drill/build.yaml" \
-  --service-account="projects/$project/serviceAccounts/pipeline@$project.iam.gserviceaccount.com" --async
+  --service-account="projects/$project/serviceAccounts/pipeline@$project.iam.gserviceaccount.com" \
+  --substitutions="_ORIGINALS_BUCKET=${1:-$project-raw}" --async

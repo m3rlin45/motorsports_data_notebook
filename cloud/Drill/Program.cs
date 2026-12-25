@@ -27,6 +27,16 @@ try
     await Evidence.CheckAsync(source, fixture, revoked: true, cancel);
     if (first.ReplayedEvents < 1 || second != new Replay.Result(0, 0))
         throw new InvalidOperationException("Unexpected replay counts.");
+    if (Environment.GetEnvironmentVariable("ORIGINALS") is { Length: > 0 } encoded)
+    {
+        var listing = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(encoded));
+        var files = await Originals.ReconcileAsync(target, new StringReader(listing), apply: true, cancel);
+        var again = await Originals.ReconcileAsync(target, new StringReader(listing), apply: true, cancel);
+        if (again is not { Gone: 0, Found: 0, Interrupted: 0 } || again.Kept != files.Kept + files.Found)
+            throw new InvalidOperationException("Reconciling the originals twice did not settle.");
+        Console.WriteLine($"Originals: {files}.");
+    }
+
     Console.WriteLine($"Verified the revoked passkey and uploader and both retained owners. First replay {first.ReplayedEvents} events. Second replay 0.");
     return 0;
 }

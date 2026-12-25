@@ -39,6 +39,11 @@ variable "lock_object_retention" {
   default = false
 }
 
+variable "transfer_agent" {
+  type    = string
+  default = ""
+}
+
 module "vault" {
   source = "../../modules/vault"
 
@@ -49,6 +54,7 @@ module "vault" {
   notification_channel  = var.notification_channel
   backup_lock_time      = var.backup_lock_time
   lock_object_retention = var.lock_object_retention
+  transfer_agent        = var.transfer_agent
 }
 
 output "backup_plan" {

@@ -86,7 +86,7 @@ public static class Replay
         return new Result(missing.Length, missing.Sum(operation => operation.Events.Length));
     }
 
-    private static async Task PrepareAsync(NpgsqlConnection connection, CancellationToken cancel)
+    internal static async Task PrepareAsync(NpgsqlConnection connection, CancellationToken cancel)
     {
         await using var check = new NpgsqlCommand("""
             select count(*) from pg_stat_activity where datname = current_database()

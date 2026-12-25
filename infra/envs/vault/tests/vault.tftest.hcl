@@ -122,6 +122,63 @@ run "production_vault" {
   }
 }
 
+run "the_originals_wait_for_a_transfer_agent" {
+  command = plan
+
+  module {
+    source = "../../modules/vault"
+  }
+
+  assert {
+    condition     = length(google_storage_bucket.originals) == 0 && length(google_storage_bucket_iam_member.transfer_writes_originals) == 0
+    error_message = "Without an agent the vault has no bucket for the uploaded files."
+  }
+}
+
+run "the_originals_can_be_brought_back_for_fourteen_days" {
+  command = plan
+
+  module {
+    source = "../../modules/vault"
+  }
+
+  variables {
+    transfer_agent = "project-123456789012@storage-transfer-service.iam.gserviceaccount.com"
+  }
+
+  assert {
+    condition = (
+      google_storage_bucket.originals[0].project == var.project_id
+      && google_storage_bucket.originals[0].name == "inferno-racing-vault-originals"
+      && google_storage_bucket.originals[0].location == "asia-northeast2"
+      && google_storage_bucket.originals[0].uniform_bucket_level_access
+      && google_storage_bucket.originals[0].public_access_prevention == "enforced"
+      && !google_storage_bucket.originals[0].force_destroy
+      && tonumber(one(google_storage_bucket.originals[0].soft_delete_policy).retention_duration_seconds) == 14 * 86400
+      && length(google_storage_bucket.originals[0].retention_policy) == 0
+      && toset(keys(google_storage_bucket_iam_member.transfer_writes_originals)) == toset(["roles/storage.legacyBucketWriter", "roles/storage.objectViewer"])
+      && alltrue([for grant in google_storage_bucket_iam_member.transfer_writes_originals : (
+        grant.bucket == "inferno-racing-vault-originals" && grant.member == "serviceAccount:${var.transfer_agent}"
+      )])
+    )
+    error_message = "The source's transfer agent alone writes to a private bucket in Osaka, and what it deletes stays for 14 days."
+  }
+}
+
+run "another_account_as_transfer_agent_refuses_plan" {
+  command = plan
+
+  module {
+    source = "../../modules/vault"
+  }
+
+  variables {
+    transfer_agent = "pipeline@inferno-racing-prod.iam.gserviceaccount.com"
+  }
+
+  expect_failures = [var.transfer_agent]
+}
+
 run "missing_channel_refuses_plan" {
   command = plan
 
