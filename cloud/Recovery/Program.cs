@@ -8,14 +8,26 @@ Console.CancelKeyPress += (_, pressed) =>
     stop.Cancel();
 };
 
-if (args is not ["replay"])
+if (args is not (["replay"] or ["originals"] or ["originals", "apply"]))
 {
-    Console.Error.WriteLine("usage: InfernoCloud.Recovery replay");
+    Console.Error.WriteLine("usage: InfernoCloud.Recovery replay | originals [apply] < LISTING");
     return 2;
 }
 
 try
 {
+    if (args[0] == "originals")
+    {
+        await using var restored = Database("INFERNO_RECOVERY_TARGET_DATABASE");
+        var files = await Originals.ReconcileAsync(restored, Console.In, args.Length == 2, stop.Token);
+        Console.WriteLine($"{files.Kept} files have their original. {files.Gone} have none and count as purged. {files.Found} originals had no file, and their team's owner has them now.");
+        Console.WriteLine($"{files.Interrupted} interrupted uploads closed. {files.Imports} files to import again.");
+        if (files.Unknown > 0)
+            Console.WriteLine($"{files.Unknown} originals belong to a team without an owner here. Copy them aside: the hourly job removes originals without a file.");
+        Console.WriteLine(args.Length == 2 ? "Applied." : "Nothing is changed. Run it with \"apply\" to do this.");
+        return 0;
+    }
+
     await using var source = Database("INFERNO_RECOVERY_SOURCE_DATABASE");
     await using var target = Database("INFERNO_RECOVERY_TARGET_DATABASE");
     var result = await Replay.RestoreAsync(source, target, stop.Token);
@@ -35,7 +47,7 @@ catch (Exception refused) when (refused is NpgsqlException or ArgumentException 
 {
     Console.Error.WriteLine($"Recovery failed ({refused.GetType().Name}).");
 }
-Console.Error.WriteLine("Replay is unverified. Keep the service closed.");
+Console.Error.WriteLine("Recovery is unverified. Keep the service closed.");
 return 1;
 
 static NpgsqlDataSource Database(string variable)
