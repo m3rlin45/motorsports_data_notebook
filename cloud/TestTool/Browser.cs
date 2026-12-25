@@ -31,8 +31,7 @@ public static class Browser
 
         await page.GotoAsync(site.Web);
         await page.ClickAsync("#sign-in");
-        await page.WaitForURLAsync($"{site.SignIn}/**");
-        await page.ClickAsync("#sign-in");
+        // The sign-in host's page asks for the passkey by itself.
         await page.Locator("#uploads").WaitForAsync();
         await page.SetInputFilesAsync("#upload-input", new FilePayload { Name = name, MimeType = "application/octet-stream", Buffer = content });
         await page.Locator("#upload-files [role=status]", new() { HasTextString = "Stored" }).WaitForAsync();

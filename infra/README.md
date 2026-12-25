@@ -581,6 +581,13 @@ and **Cancel**. **Cancel** or Escape leaves the action undone and ignores a late
 is available once the action is sent. A refusal by the service closes the popup and shows on the page.
 Leaving a draft closes the popup, discards its prepared verification and ignores its pending result.
 
+**Sign in** on Home needs no second click: the sign-in host's page opens the popup and asks for the
+passkey by itself when its first ceremony is ready. It does so once per page load, and only with a
+valid request from the app and while the page is visible and focused. After a cancel, a refusal, an
+error or a renewed ceremony, and when the browser's history brings the page back, the person
+selects **Try again** or **Sign in**. A browser that refuses a prompt without a click leaves the
+popup with the same choices.
+
 The popup is not modal and its shading takes no clicks, because password managers draw their own
 controls inside the page. Don't move it to the top layer (`showModal` or a popover), which covers
 those controls, and don't make it a `<dialog>`: LastPass moves its prompt inside any open one, so
