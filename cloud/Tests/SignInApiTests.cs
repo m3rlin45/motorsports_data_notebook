@@ -121,6 +121,7 @@ public sealed class SignInApiTests(TestCluster cluster)
                 SignInApi.TeamViewPath,
                 SignInApi.WebAppPath,
                 "/health",
+                SignInService.OperatorPath,
                 ApiRoutes.RevokePath,
                 ApiRoutes.TokenPath,
                 "/version",
@@ -297,7 +298,7 @@ public sealed class SignInApiTests(TestCluster cluster)
     }
 
     [Fact]
-    public async Task EveryRouteButThePipelinesTwoIsCheckedByExactlyOneMark()
+    public async Task EveryRouteButThePipelinesTwoAndTheOperatorsAddressIsCheckedByExactlyOneMark()
     {
         await World.DeployAsync(cluster, Cancel);
         await using var site = new SignInSite(cluster, uploadsEnabled: true);
@@ -306,7 +307,7 @@ public sealed class SignInApiTests(TestCluster cluster)
         static bool Page(RouteEndpoint route) => route.Metadata.GetMetadata<ApiRoutes.PageChecked>() is not null;
         static bool Server(RouteEndpoint route) => route.Metadata.GetMetadata<ApiRoutes.ServerChecked>() is not null;
         Assert.Equal(
-            ["/health", "/version"],
+            ["/health", SignInService.OperatorPath, "/version"],
             routes.Where(route => !Page(route) && !Server(route)).Select(route => route.RoutePattern.RawText).Order(StringComparer.Ordinal)
         );
         Assert.DoesNotContain(routes, route => Page(route) && Server(route));
@@ -327,6 +328,32 @@ public sealed class SignInApiTests(TestCluster cluster)
         }
 
         Assert.Equal(0L, await Ceremonies());
+    }
+
+    public static TheoryData<Deployment> Environments => [Deployment.Staging, Deployment.Production];
+
+    [Theory]
+    [MemberData(nameof(Environments))]
+    public async Task TheOperatorsAddressLeadsToItsEnvironmentsConsoleWhateverTheRequestSays(Deployment deployment)
+    {
+        await using var site = new SignInSite(cluster, deployment, database: cluster.Service(TestCluster.Logins.SignIn, signedIn: false));
+        using var client = new HttpClient(site.Handler()) { BaseAddress = new Uri(deployment.SignInOrigin) };
+
+        foreach (var path in new[] { "/operator", "/operator/", "/operator?next=https://example.com&url=//example.com" })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, path);
+            request.Headers.Host = "example.com";
+            request.Headers.Add("X-Forwarded-Host", "example.com");
+            request.Headers.Add("Referer", "https://example.com/");
+            using var response = await client.SendAsync(request, Cancel);
+
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            Assert.Equal($"{deployment.MasterOrigin}/", response.Headers.Location?.OriginalString);
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            Assert.False(response.Headers.Contains("Set-Cookie"));
+        }
+
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/operator/example.com", Cancel)).StatusCode);
     }
 
     [Fact]
