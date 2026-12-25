@@ -82,9 +82,13 @@
             </div>
             <div id="add-creation" hidden>
               <p id="add-verified-name"></p>
-              <button id="add-make" type="button" hidden>Add key</button>
+              <p id="add-status" tabindex="-1">Follow the prompt to create the new passkey…</p>
             </div>
             <p id="add-retry" class="problem" role="alert" hidden></p>
+            <div id="add-choices" hidden>
+              <button id="add-again" type="button">Try again</button>
+              <button id="add-other" type="button" class="begin">Use another device</button>
+            </div>
             <button id="add-keep" type="button" class="begin">Cancel</button>
           </div>
           <p id="adding-wait" hidden>Working…</p>
