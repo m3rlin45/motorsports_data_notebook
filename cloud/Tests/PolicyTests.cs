@@ -18,8 +18,8 @@ public sealed class PolicyTests(TestCluster cluster)
     private const string PoliciesChanged = "The policy script has changed since the last run: the migrate step applies it.";
     private const string PutBack = "The grants and policies were not as the last run left them, and the policy script has not changed: ";
     private const string DisableTeamRowSecurity = "alter table team.person disable row level security";
-    private const string CurrentVersionReached = "The database is at version 23.";
-    private const string CurrentVersionUnchanged = "The database is at version 23, as the files are.";
+    private const string CurrentVersionReached = "The database is at version 24.";
+    private const string CurrentVersionUnchanged = "The database is at version 24, as the files are.";
     private const string ApplyingSessionViews = "Applying 0013_session_views.";
     private const string ApplyingOperatorIap = "Applying 0014_operator_iap.";
     private const string ApplyingRawUploads = "Applying 0015_raw_uploads.";
@@ -32,26 +32,32 @@ public sealed class PolicyTests(TestCluster cluster)
     private const string ApplyingRace = "Applying 0021_race_day.";
     private static readonly string[] RecordingTables = ["logger", "channel_profile", "channel_profile_version", "channel_preference", "car_profile", "recording_mapping", "recording_channel_override", "recording_clock_correction", "stint_logger", "pit_period", "pit_fragment", "pit_review", "pit_approval"];
     private static readonly string[] SheetTables = ["setup_template", "setup_field", "measurement_template", "measurement_field", "setup_version", "setup_value", "note", "measurement_group", "measurement"];
+    private static readonly string[] EnteredTables = ["entered_stamp"];
+    private static readonly string[] EnteredSources = ["setup_field", "setup_value", "measurement_field", "measurement", "logger", "channel_profile", "channel_profile_version", "channel_preference", "recording_mapping", "recording_channel_override", "recording_clock_correction", "pit_period", "pit_fragment", "pit_review", "pit_approval"];
     private static readonly string[] RaceTables = ["car", "event", "race_receipt", "race_scope", "session", "stint"];
     private static readonly string[] UploadTables = ["device", "device_upload", "raw_file", "raw_purge", "recording", "recording_source"];
     private static readonly string[] RawPoliciesTaken =
     [
-        .. UploadTables.Concat(RaceTables).Concat(SheetTables).Concat(RecordingTables).Order().Select(table => $"row-level security is on on every team table: alter table team.{table} enable row level security"),
-        .. UploadTables.Concat(RaceTables).Concat(SheetTables).Concat(RecordingTables).Order().Select(table => $"row-level security is forced, the tables' owner included on every team table: alter table team.{table} force row level security"),
-        .. UploadTables.Concat(RaceTables).Concat(SheetTables).Concat(RecordingTables).Order().Select(table => $"every team table has the policy team_p, as written: create policy team_p on team.{table} for all to team_role "
+        .. UploadTables.Concat(RaceTables).Concat(SheetTables).Concat(RecordingTables).Concat(EnteredTables).Order().Select(table => $"row-level security is on on every team table: alter table team.{table} enable row level security"),
+        .. UploadTables.Concat(RaceTables).Concat(SheetTables).Concat(RecordingTables).Concat(EnteredTables).Order().Select(table => $"row-level security is forced, the tables' owner included on every team table: alter table team.{table} force row level security"),
+        .. EnteredSources.Select(table =>
+            $"team.{table} has the policy guard_p, as written: create policy guard_p on team.{table} for select to guard_owner using (true)"),
+        .. EnteredTables.Select(table =>
+            $"team.{table} has the policy guard_p, as written: create policy guard_p on team.{table} for all to guard_owner using (true) with check (true)"),
+        .. UploadTables.Concat(RaceTables).Concat(SheetTables).Concat(RecordingTables).Concat(EnteredTables).Order().Select(table => $"every team table has the policy team_p, as written: create policy team_p on team.{table} for all to team_role "
             + "using (team_id = (select guard.team_id())) with check (team_id = (select guard.team_id()))"),
-        .. UploadTables.Concat(RaceTables).Concat(SheetTables).Concat(RecordingTables).Order().Select(table => $"every team table has the policy migrator_p, as written: create policy migrator_p on team.{table} for all to migrator using (true) with check (true)"),
+        .. UploadTables.Concat(RaceTables).Concat(SheetTables).Concat(RecordingTables).Concat(EnteredTables).Order().Select(table => $"every team table has the policy migrator_p, as written: create policy migrator_p on team.{table} for all to migrator using (true) with check (true)"),
         "team.device has the policy signin_p, as written: create policy signin_p on team.device for all to signin_role using (true) with check (true)",
         .. new[] { "device", "device_upload", "raw_file", "raw_purge", "recording", "recording_source", "team" }.Concat(new[] { "car", "event", "session", "stint", "note", "race_receipt", "setup_version", "measurement_group", "stint_logger", "car_profile" }).Select(table =>
             $"team.{table} has the policy guard_p, as written: create policy guard_p on team.{table} for all to guard_owner using (true) with check (true)"),
         "team.person has the policy race_purge, as written: create policy race_purge on team.person for update to guard_owner using (true) with check (true)",
         "team.person has the policy race_remove, as written: create policy race_remove on team.person for delete to guard_owner using (true)",
-        .. UploadTables.Concat(RaceTables).Concat(SheetTables).Concat(RecordingTables).Order().Select(table => $"every team table has the policy support_p, as written: create policy support_p on team.{table} for select to support_role using (team_id = (select guard.support_team_id()))"),
+        .. UploadTables.Concat(RaceTables).Concat(SheetTables).Concat(RecordingTables).Concat(EnteredTables).Order().Select(table => $"every team table has the policy support_p, as written: create policy support_p on team.{table} for select to support_role using (team_id = (select guard.support_team_id()))"),
     ];
 
     private static readonly string[] RawPurgeReadTaken =
     [
-        .. new[] { "raw_purge", "recording", "recording_source" }.Concat(RaceTables).Concat(SheetTables).Concat(RecordingTables).Order().Select(table => $"team_role may select on every table of team with no column withheld: grant select on team.{table} to team_role"),
+        .. new[] { "raw_purge", "recording", "recording_source" }.Concat(RaceTables).Concat(SheetTables).Concat(RecordingTables).Concat(EnteredTables).Order().Select(table => $"team_role may select on every table of team with no column withheld: grant select on team.{table} to team_role"),
     ];
 
     private static readonly string[] RaceWrites =
@@ -92,6 +98,12 @@ public sealed class PolicyTests(TestCluster cluster)
         "signin_role may select on team.device: grant select on team.device to signin_role",
         "signin_role may insert on team.device: grant insert on team.device to signin_role",
         "signin_role may update the column revoked_at on team.device: grant update (revoked_at) on team.device to signin_role",
+    ];
+
+    private static readonly string[] EnteredGrants =
+    [
+        .. EnteredSources.Select(table => $"guard_owner may select on team.{table}: grant select on team.{table} to guard_owner"),
+        .. new[] { "select", "insert", "update" }.Select(verb => $"guard_owner may {verb} on team.entered_stamp: grant {verb} on team.entered_stamp to guard_owner"),
     ];
 
     private static readonly string[] DeviceGuardGrantsTaken =
@@ -148,6 +160,8 @@ public sealed class PolicyTests(TestCluster cluster)
             .Select(column => $"no statistics are gathered on a column of a team table: alter table team.device alter column {column} set statistics 0"),
         .. new[] { "team_id", "id", "device_id", "sha256", "size", "name", "modified_ms", "created_at", "expires_at", "state", "session_url" }
             .Select(column => $"no statistics are gathered on a column of a team table: alter table team.device_upload alter column {column} set statistics 0"),
+        .. new[] { "team_id", "id", "kind", "row_key", "digest", "data_version", "changed_at" }
+            .Select(column => $"no statistics are gathered on a column of a team table: alter table team.entered_stamp alter column {column} set statistics 0"),
     ];
 
     private const string RawSupportGrantTaken =
@@ -156,7 +170,7 @@ public sealed class PolicyTests(TestCluster cluster)
 
     private static readonly string[] RawPurgeSupportTaken =
     [
-        .. new[] { "raw_purge", "recording", "recording_source" }.Concat(RaceTables).Concat(SheetTables).Concat(RecordingTables).Order().Select(table => $"support_role may select on every table of team with no column withheld: grant select on team.{table} to support_role"),
+        .. new[] { "raw_purge", "recording", "recording_source" }.Concat(RaceTables).Concat(SheetTables).Concat(RecordingTables).Concat(EnteredTables).Order().Select(table => $"support_role may select on every table of team with no column withheld: grant select on team.{table} to support_role"),
     ];
 
     private static readonly string[] MeasurementStats =
@@ -1238,12 +1252,14 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingRace,
                 "Applying 0022_sheets.",
                 "Applying 0023_recording_review.",
+                "Applying 0024_entered.",
                 .. RawPoliciesTaken,
                 "team.invitation has the policy system_read, as written: create policy system_read on team.invitation for select to system_role "
                     + "using (accepted_at is null and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours')",
                 "team.invitation has the policy system_clear, as written: create policy system_clear on team.invitation for update to system_role "
                     + "using (accepted_at is null and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours' and email is not null) "
                     + "with check (email is null)",
+                .. EnteredGrants,
                 .. LedgerGrants,
                 .. RawPurgeReadTaken,
                 "team_role may select every column but token_hash on team.invitation: "
@@ -1295,7 +1311,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. RawStatsTaken,
                 .. LaterTriggersGiven,
                 .. LedgerTriggers,
-                "The policy script made 868 change(s).",
+                "The policy script made 916 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -1436,7 +1452,7 @@ public sealed class PolicyTests(TestCluster cluster)
         var lines = await Migrate(MigrationFile.Shipped());
 
         Assert.Equal([.. BirthDateAndCountryTakenBack, .. TheSupportListTaken], lines);
-        Assert.Equal(rows, OperatorAccountsAside(await EveryRowAsync(look, ["operator.support_person", "operator.raw_scan", .. UploadTables.Concat(RaceTables).Concat(SheetTables).Concat(RecordingTables).Select(table => $"team.{table}")])));
+        Assert.Equal(rows, OperatorAccountsAside(await EveryRowAsync(look, ["operator.support_person", "operator.raw_scan", .. UploadTables.Concat(RaceTables).Concat(SheetTables).Concat(RecordingTables).Concat(EnteredTables).Select(table => $"team.{table}")])));
         Assert.Equal(
             "0 on the list, 0 people of one",
             await look.ScalarAsync<string>(
@@ -1478,7 +1494,9 @@ public sealed class PolicyTests(TestCluster cluster)
         ApplyingRace,
         "Applying 0022_sheets.",
         "Applying 0023_recording_review.",
+        "Applying 0024_entered.",
         .. RawPoliciesTaken,
+        .. EnteredGrants,
         .. LedgerGrants,
         .. RawPurgeReadTaken,
         .. RawTeamGrantsTaken,
@@ -1515,7 +1533,7 @@ public sealed class PolicyTests(TestCluster cluster)
         .. RawStatsTaken,
         .. LaterTriggersGiven,
         .. LedgerTriggers,
-        "The policy script made 842 change(s).",
+        "The policy script made 890 change(s).",
         "The catalog test passed.",
         CurrentVersionReached,
     ];
@@ -2165,7 +2183,9 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingRace,
                 "Applying 0022_sheets.",
                 "Applying 0023_recording_review.",
+                "Applying 0024_entered.",
                 .. RawPoliciesTaken,
+                .. EnteredGrants,
                 .. LedgerGrants,
                 .. RawPurgeReadTaken,
                 .. RawTeamGrantsTaken,
@@ -2197,7 +2217,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. RawStatsTaken,
                 .. LaterTriggersGiven,
                 .. LedgerTriggers,
-                "The policy script made 846 change(s).",
+                "The policy script made 894 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -2260,7 +2280,7 @@ public sealed class PolicyTests(TestCluster cluster)
 
     /// <summary>The columns and their dependent constraints and index added by 0013.</summary>
     private const string RawUploadsTakenAway =
-        "drop table team.pit_approval, team.pit_review, team.pit_fragment, team.pit_period, team.stint_logger, team.recording_clock_correction, team.recording_channel_override, team.recording_mapping, team.car_profile, team.channel_preference, team.channel_profile_version, team.channel_profile, team.logger; drop table team.measurement, team.measurement_group, team.measurement_field, team.measurement_template, team.note, team.setup_value, team.setup_version, team.setup_field, team.setup_template, team.car,team.event,team.session,team.stint,team.race_scope,team.race_receipt; alter table team.person drop column row_version; alter table team.team drop column data_version; drop table team.recording_source, team.recording, team.device_upload, team.device, team.raw_file, team.raw_purge, operator.raw_scan; alter table team.team drop column raw_upload_lock; "
+        "drop table team.entered_stamp; drop table team.pit_approval, team.pit_review, team.pit_fragment, team.pit_period, team.stint_logger, team.recording_clock_correction, team.recording_channel_override, team.recording_mapping, team.car_profile, team.channel_preference, team.channel_profile_version, team.channel_profile, team.logger; drop table team.measurement, team.measurement_group, team.measurement_field, team.measurement_template, team.note, team.setup_value, team.setup_version, team.setup_field, team.setup_template, team.car,team.event,team.session,team.stint,team.race_scope,team.race_receipt; alter table team.person drop column row_version; alter table team.team drop column data_version; drop table team.recording_source, team.recording, team.device_upload, team.device, team.raw_file, team.raw_purge, operator.raw_scan; alter table team.team drop column raw_upload_lock; "
         + "drop policy race_purge on team.person; drop policy race_remove on team.person; revoke update (name), delete on team.person from guard_owner; drop policy guard_p on team.team; revoke select (team_id) on team.team from guard_owner;";
 
     private const string SessionViewsTakenAway =
@@ -2397,7 +2417,9 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingRace,
                 "Applying 0022_sheets.",
                 "Applying 0023_recording_review.",
+                "Applying 0024_entered.",
                 .. RawPoliciesTaken,
+                .. EnteredGrants,
                 .. LedgerGrants,
                 .. RawPurgeReadTaken,
                 .. RawTeamGrantsTaken,
@@ -2428,7 +2450,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. RawStatsTaken,
                 .. LaterTriggersGiven,
                 .. LedgerTriggers,
-                "The policy script made 845 change(s).",
+                "The policy script made 893 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -3285,7 +3307,7 @@ public sealed class PolicyTests(TestCluster cluster)
             [
                 $"the function guard.team_id is as written: {Function.All.Single(function => function.Name == "team_id").Create}",
                 "each role runs the functions of guard_owner's that name it: grant execute on function guard.team_id() to team_role",
-                .. new[] { "audit_outbox", "car", "device", "device_upload", "event", "invitation", "membership", "person", "race_receipt", "race_scope", "raw_file", "raw_purge", "recording", "recording_source", "session", "stint", "team" }.Concat(SheetTables).Concat(RecordingTables).Order().Select(table =>
+                .. new[] { "audit_outbox", "car", "device", "device_upload", "event", "invitation", "membership", "person", "race_receipt", "race_scope", "raw_file", "raw_purge", "recording", "recording_source", "session", "stint", "team" }.Concat(SheetTables).Concat(RecordingTables).Concat(EnteredTables).Order().Select(table =>
                     $"every team table has the policy team_p, as written: create policy team_p on team.{table} for all to team_role "
                     + "using (team_id = (select guard.team_id())) with check (team_id = (select guard.team_id()))"
                 ),
@@ -3375,7 +3397,7 @@ public sealed class PolicyTests(TestCluster cluster)
             [
                 $"the function guard.support_team_id is as written: {Function.All.Single(function => function.Name == "support_team_id").Create}",
                 "each role runs the functions of guard_owner's that name it: grant execute on function guard.support_team_id() to support_role",
-                .. new[] { "audit_outbox", "car", "device", "device_upload", "event", "invitation", "membership", "person", "race_receipt", "race_scope", "raw_file", "raw_purge", "recording", "recording_source", "session", "stint", "team" }.Concat(SheetTables).Concat(RecordingTables).Order().Select(table =>
+                .. new[] { "audit_outbox", "car", "device", "device_upload", "event", "invitation", "membership", "person", "race_receipt", "race_scope", "raw_file", "raw_purge", "recording", "recording_source", "session", "stint", "team" }.Concat(SheetTables).Concat(RecordingTables).Concat(EnteredTables).Order().Select(table =>
                     $"every team table has the policy support_p, as written: create policy support_p on team.{table} for select to support_role "
                     + "using (team_id = (select guard.support_team_id()))"
                 ),

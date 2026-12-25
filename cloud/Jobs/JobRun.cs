@@ -6,7 +6,7 @@ namespace InfernoCloud.Jobs;
 
 public static class JobRun
 {
-    public static async Task<int> RunAsync(string[] args, Func<MainDatabase?> open, TextWriter output, TextWriter error, CancellationToken cancel, IUploadStorage? storage = null, IRawCleanupStorage? rawStorage = null, IImportQueue? imports = null)
+    public static async Task<int> RunAsync(string[] args, Func<MainDatabase?> open, TextWriter output, TextWriter error, CancellationToken cancel, IUploadStorage? storage = null, IRawCleanupStorage? rawStorage = null, IImportQueue? imports = null, EnteredCopy? copy = null)
     {
         if (args is not ["run"])
         {
@@ -55,7 +55,8 @@ public static class JobRun
         }
 
         var queued = imports is null || await QueueImportsAsync(runner, imports, output, cancel);
-        if (!cleaned || !cancelled || !queued || swept.Append(cleared).Append(aged).Append(entries).Append(forgotten).Any(kind => kind.End == SweepEnd.Failed))
+        var entered = copy is null || await CheckEnteredAsync(runner, copy, output, cancel);
+        if (!entered || !cleaned || !cancelled || !queued || swept.Append(cleared).Append(aged).Append(entries).Append(forgotten).Any(kind => kind.End == SweepEnd.Failed))
         {
             await output.WriteLineAsync("run failed: a kind did not finish; the next run takes what is left.");
             return 1;
@@ -63,6 +64,33 @@ public static class JobRun
 
         await output.WriteLineAsync("run: done.");
         return 0;
+    }
+
+    private static async Task<bool> CheckEnteredAsync(SystemDatabase db, EnteredCopy copy, TextWriter output, CancellationToken cancel)
+    {
+        var completed = true;
+        var checkedRows = 0;
+        var gaps = 0;
+        foreach (var team in await db.EnteredTeamsAsync(cancel))
+        {
+            try
+            {
+                // No open SQL transaction during network I/O. A newer concurrent
+                // save is safe: repair and the live path carry the same version.
+                var facts = await db.EnteredRowsAsync(team, cancel);
+                var report = await copy.RepairAsync(team, facts, cancel);
+                checkedRows += report.Checked;
+                gaps += report.Missing;
+            }
+            catch (Exception failed) when (failed is AttemptFailed or HttpRequestException or System.Text.Json.JsonException or DatabaseException ||
+                (failed is OperationCanceledException && !cancel.IsCancellationRequested))
+            {
+                await output.WriteLineAsync($"entered: verification incomplete ({failed.GetType().Name}).");
+                completed = false;
+            }
+        }
+        await output.WriteLineAsync($"entered: {checkedRows} keys verified, {gaps} differences sent again.");
+        return completed;
     }
 
     // The files whose import never started or stopped before its end. Those the parser refused are not among them.

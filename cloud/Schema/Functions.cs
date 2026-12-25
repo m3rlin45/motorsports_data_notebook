@@ -837,6 +837,7 @@ public sealed record Function(
             SecurityCapture.Body
         ),
         .. ImportFunctions.All,
+        .. EnteredFunctions.All,
     ];
 }
 
