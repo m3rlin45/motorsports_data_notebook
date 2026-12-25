@@ -132,6 +132,7 @@ internal static class StatementCheck
         [typeof(short)] = "smallint",
         [typeof(int)] = "integer",
         [typeof(long)] = "bigint",
+        [typeof(decimal)] = "numeric",
         [typeof(DateTimeOffset)] = "timestamptz",
         [typeof(DateTime)] = "timestamptz",
         [typeof(DateOnly)] = "date",
