@@ -10,7 +10,7 @@ internal sealed class WebServerSamples : SampleFile
             world.When, world.When.AddHours(24), "uploading", null);
         RawFileSummary[] files =
         [
-            new(world.StoredUpload, "alpha-stored.xrk", 10, "stored", "Owner of alpha", world.When, world.When),
+            new(world.StoredUpload, "alpha-stored.xrk", 10, "stored", "Owner of alpha", world.When, world.When, null, "failed", "stopped", null, 1000),
             new(world.Upload, "alpha.xrk", 100, "uploading", "Owner of alpha", world.When, null),
         ];
         return
@@ -32,6 +32,7 @@ internal sealed class WebServerSamples : SampleFile
                 .Or(new RawHash(TwoTeams.OtherPurgedHash), new RawPurged(false)),
             Writes(TeamSql.ForgetPurge, new RawHash(TwoTeams.PurgedHash), 1),
             Reads(TeamSql.LifecycleFile, new RawFileAt(world.StoredUpload), new RawDigest(TwoTeams.StoredHash)),
+            Reads(TeamSql.FailedImport, new RawFileAt(world.StoredUpload), new RawDigest(TwoTeams.StoredHash)),
             Writes(TeamSql.DeleteRawFile, new RawFileAt(world.StoredUpload), 1),
             Writes(TeamSql.RestoreRawFile, new RawFileAt(world.DeletedUpload), 1),
             Writes(TeamSql.RememberPurge, new RawPurge(world.First, TwoTeams.StoredHash), 1),

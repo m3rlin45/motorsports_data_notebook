@@ -717,6 +717,10 @@ for the service's own address, and require a request with none to be refused.
 The samples' bucket keeps nothing deleted, since the originals can be parsed again, and drops names that
 end in `.unchecked` after a day: files stored only for BigQuery to check them.
 
+**A refused file** (#1118) keeps its row, with why. A day later its original is no longer counted and the
+hourly cleanup removes it when it comes by. The same bytes are then refused at once, to a browser with the
+reason, until someone purges the row. An import that failed can be tried again from the Team page, one file at a time.
+
 **Deleting a file** (#1117). The server queues a deleted, restored or purged file like a new one. When none of
 a recording's files can be seen, the worker removes its Parquet and BigQuery no longer shows it, a few
 seconds later. A restored file is imported again from its original, and the recording keeps its id. When the

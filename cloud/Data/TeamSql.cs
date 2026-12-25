@@ -24,8 +24,8 @@ public static class TeamSql
     public static readonly Statement<RawHashForPerson, RawUpload> RawUploadByHash = Statement<RawHashForPerson, RawUpload>.Of(
         """
         select id, sha256, size, name, modified_ms, person_id as person, created_at, expires_at,
-            case when deleted_at is null then state else 'deleted' end as state,
-            case when person_id = @Person and expires_at > clock_timestamp() then session_url end as session_url, stored_at
+            case when deleted_at is not null then 'deleted' when import_state = 'rejected' then 'refused' else state end as state,
+            case when person_id = @Person and expires_at > clock_timestamp() then session_url end as session_url, stored_at, import_reason as reason
         from team.raw_file where team_id = @team and sha256 = @Sha256
           and (state = 'stored' or (state = 'uploading' and person_id = @Person))
         """
@@ -37,7 +37,8 @@ public static class TeamSql
             select coalesce(sum(d.size), 0) from team.device_upload d
             where d.team_id = @team and d.state = 'uploading' and d.expires_at > clock_timestamp()
         ) <= @QuotaBytes as allowed
-        from team.raw_file where team_id = @team and (state = 'stored' or (state = 'uploading' and expires_at > clock_timestamp()))
+        from team.raw_file where team_id = @team and (state = 'uploading' and expires_at > clock_timestamp()
+            or state = 'stored' and (import_state = 'rejected' and clock_timestamp() - import_at >= interval '24 hours') is not true)
         """
     );
 
@@ -50,7 +51,7 @@ public static class TeamSql
 
     public static readonly Statement<RawAccess, RawUpload> ReadRawUpload = Statement<RawAccess, RawUpload>.Of(
         """
-        select id, sha256, size, name, modified_ms, person_id as person, created_at, expires_at, state, session_url, stored_at from team.raw_file where team_id = @team and id = @Id
+        select id, sha256, size, name, modified_ms, person_id as person, created_at, expires_at, state, session_url, stored_at, import_reason as reason from team.raw_file where team_id = @team and id = @Id
          and deleted_at is null and (state = 'stored' or (state = 'uploading' and person_id = @Person and expires_at > clock_timestamp()))
         """
     );
@@ -58,9 +59,12 @@ public static class TeamSql
     // Fetch one extra visible file to determine whether the next page exists.
     public static readonly Statement<RawPageAt, RawFileSummary> ListRawFiles = Statement<RawPageAt, RawFileSummary>.Of(
         """
-        select f.id, f.name, f.size, case when f.deleted_at is null then f.state else 'deleted' end as status, p.name as uploader, f.created_at, f.stored_at, f.deleted_at, f.import_state as import
+        select f.id, f.name, f.size, case when f.deleted_at is null then f.state else 'deleted' end as status, p.name as uploader, f.created_at, f.stored_at, f.deleted_at, f.import_state as import,
+            f.import_reason as reason, r.t0_utc as recorded_at, r.duration_ms, s.venue, s.vehicle
         from team.raw_file f
         join team.person p on p.team_id = @team and p.id = f.person_id
+        left join team.recording_source s on s.team_id = @team and s.raw_file_id = f.id and s.ord = 0
+        left join team.recording r on r.team_id = @team and r.id = s.recording_id
         where f.team_id = @team
           and ((not @Deleted and f.deleted_at is null and (f.state = 'stored' or (f.state = 'uploading' and f.person_id = @Person and f.expires_at > clock_timestamp())))
             or (@Deleted and f.state = 'stored' and clock_timestamp() - f.deleted_at < interval '336 hours'))
@@ -80,6 +84,10 @@ public static class TeamSql
 
     public static readonly Statement<RawFileAt, RawDigest> LifecycleFile = Statement<RawFileAt, RawDigest>.Of(
         "select sha256 from team.raw_file where team_id = @team and id = @Id and state = 'stored'"
+    );
+
+    public static readonly Statement<RawFileAt, RawDigest> FailedImport = Statement<RawFileAt, RawDigest>.Of(
+        "select sha256 from team.raw_file where team_id = @team and id = @Id and state = 'stored' and deleted_at is null and import_state = 'failed'"
     );
 
     public static readonly Statement<RawFileAt, None> DeleteRawFile = Statement<RawFileAt, None>.Of(

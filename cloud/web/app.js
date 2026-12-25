@@ -278,12 +278,33 @@ function fileListRow(file, session) {
   if (file.storedAt !== null) {
     item.append(fileTimestamp("Stored", file.storedAt));
   }
+  const say = (text) => {
+    const line = document.createElement("p");
+    line.textContent = text;
+    item.append(line);
+  };
+  if (file.status === "stored" && file.import === "rejected") {
+    say(`${refusal(file.reason)} The file itself is removed a day after it was refused.`);
+  }
+  if (file.status === "stored" && file.import === "failed") {
+    say("Something went wrong on our side. The file is safe and can be imported again.");
+  }
+  if (file.status === "stored" && file.import === "loaded" && Number.isFinite(file.durationMs)) {
+    const minutes = Math.max(1, Math.round(file.durationMs / 60000));
+    say([`${minutes} min`, file.venue, file.vehicle].filter(Boolean).join(" · "));
+    if (typeof file.recordedAt === "string") {
+      item.append(fileTimestamp("Recorded", file.recordedAt));
+    }
+  }
   if (file.status === "deleted") {
     item.append(fileTimestamp("Restore before", new Date(Date.parse(file.deletedAt) + 14 * 86400000).toISOString()));
   }
   if (opensMembers.includes(session.role) && file.status !== "uploading") {
     const actions = document.createElement("div");
     actions.className = "file-actions";
+    if (file.status === "stored" && file.import === "failed") {
+      actions.append(fileAction("retry", file, session));
+    }
     actions.append(fileAction(file.status === "deleted" ? "restore" : "delete", file, session));
     if (file.status === "deleted" && (session.role === "owner" || session.role === "admin")) {
       actions.append(fileAction("purge", file, session));
@@ -296,7 +317,7 @@ function fileListRow(file, session) {
 function fileAction(action, file, session) {
   const button = document.createElement("button");
   button.type = "button";
-  button.textContent = { delete: "Delete", restore: "Restore", purge: "Purge" }[action];
+  button.textContent = { delete: "Delete", restore: "Restore", purge: "Purge", retry: "Import again" }[action];
   button.setAttribute("aria-label", `${button.textContent} ${file.name}`);
   button.addEventListener("click", async () => {
     if (!teamFilesCurrent(session) || button.disabled) return;
@@ -314,7 +335,7 @@ function fileAction(action, file, session) {
         return;
       }
       status.textContent = answer.status === 200
-        ? { delete: "File deleted. Restore it within 14 days from the Team page.", restore: "File restored.", purge: "File purged. Storage quota released." }[action]
+        ? { delete: "File deleted. Restore it within 14 days from the Team page.", restore: "File restored.", purge: "File purged. Storage quota released.", retry: "The file is being imported again." }[action]
         : answer.status === 403 ? "You no longer have permission to change this file." : "Couldn't change this file. Refresh and try again.";
       refreshTeamFiles(session.mark);
     } catch {

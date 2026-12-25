@@ -14,14 +14,20 @@ public sealed record RawUpload(
     DateTime ExpiresAt,
     string State,
     string? SessionUrl,
-    DateTime? StoredAt = null
+    DateTime? StoredAt = null,
+    string? Reason = null
 );
 
 public sealed record UploadReservation(string Status, RawUpload? Upload = null);
 
 public sealed record RawFileSummary(Guid Id, string Name, long Size, string Status, string Uploader, DateTime CreatedAt, DateTime? StoredAt,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTime? DeletedAt = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Import = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Import = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTime? RecordedAt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? DurationMs = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Venue = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Vehicle = null);
 
 public sealed record RawFilePage(IReadOnlyList<RawFileSummary> Files, Guid? Next);
 
@@ -73,8 +79,8 @@ public static class UploadCatalog
                 return new("conflict");
             }
 
-            return found.State == "deleted"
-                ? new("deleted")
+            return found.State is "deleted" or "refused"
+                ? new(found.State, found)
                 : new(found.State == "stored" ? "exists" : "reserved", found);
         }
 
@@ -121,6 +127,8 @@ public static class UploadCatalog
             "delete" => await request.RunAsync(TeamSql.DeleteRawFile, at),
             "restore" => await request.RunAsync(TeamSql.RestoreRawFile, at),
             "purge" => await PurgeAsync(),
+            // The worker takes a failed import up again when it is queued. A refused file stays refused.
+            "retry" => await request.ReadOptionalAsync(TeamSql.FailedImport, at) is null ? 0 : 1,
             _ => 0,
         };
         return changed == 1 ? "ok" : "missing";
