@@ -261,20 +261,27 @@ const lists: Record<string, string> = {
   assign: "stints",
   note: "notes",
 };
-export function Inbox({ desk }: { desk: Desk }) {
+export function Inbox({ desk, selected }: { desk: Desk; selected?: string }) {
+  function matches(e: Entry) {
+    return selected === "push"
+      ? e.error === "conflict"
+      : e.op.operationId === selected;
+  }
   return (
     <>
       {!desk.queue.length && <p>All entries synced.</p>}
-      {desk.queue.map((e) => (
-        <Issue key={e.op.operationId} desk={desk} entry={e} />
-      ))}
+      {[...desk.queue]
+        .sort((a, b) => Number(matches(b)) - Number(matches(a)))
+        .map((e) => (
+          <Issue key={e.op.operationId} desk={desk} entry={e} />
+        ))}
     </>
   );
 }
-function Issue({ desk, entry }: { desk: Desk; entry: Entry }) {
+export function Issue({ desk, entry }: { desk: Desk; entry: Entry }) {
   const { op, error } = entry;
   const { kind, data, id } = op;
-  const [text, setText] = useState(data.body);
+  const [text, setText] = useState(data.body ?? "");
   const list = lists[kind] ?? lists[data.type];
   const current = list
     ? find((desk.state as any)[list], id)
@@ -282,29 +289,60 @@ function Issue({ desk, entry }: { desk: Desk; entry: Entry }) {
       ? find(desk.state.stints, data.stintId)
       : undefined;
   const visible = error !== "denied" && (!op.expectedVersion || current);
+  const stint =
+    visible &&
+    kind === "note" &&
+    current &&
+    find(desk.state.stints, current.stintId);
   return (
     <article>
       <h3>
-        {kind} · {error ?? "Pending"}
+        {stint && error === "conflict" ? (
+          <>
+            S{stint.ord} · {name(desk.state.cars, stint.carId)} ·{" "}
+            {name(desk.state.people, stint.driverId)}
+          </>
+        ) : (
+          <>
+            {operationName(kind)} · {error ?? "Pending"}
+          </>
+        )}
       </h3>
       <small>{new Date(op.clientAt).toLocaleString()}</small>
       {visible ? (
         <div className="grid">
           <section>
-            <h4>Your entry</h4>
+            {kind !== "note" && <h4>Your entry</h4>}
             {kind === "note" ? (
-              <textarea
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-              />
+              <label>
+                Your note
+                <textarea
+                  rows={3}
+                  readOnly={!error}
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                />
+              </label>
             ) : (
-              <pre>{JSON.stringify(data, null, 2)}</pre>
+              <Fields data={data} desk={desk} />
             )}
           </section>
           {current && (
             <section>
-              <h4>Team record</h4>
-              {current.body ?? <pre>{JSON.stringify(current, null, 2)}</pre>}
+              <h4>
+                {kind === "note"
+                  ? "Team note · " +
+                    (find(
+                      desk.state.people,
+                      current.enteredBy ?? current.authorId,
+                    )?.name ?? "Team")
+                  : "Team record"}
+              </h4>
+              {kind === "note" ? (
+                <p className="body">{current.body}</p>
+              ) : (
+                <Fields data={current} desk={desk} />
+              )}
             </section>
           )}
         </div>
@@ -315,6 +353,8 @@ function Issue({ desk, entry }: { desk: Desk; entry: Entry }) {
         <div className="actions">
           {visible && error === "conflict" && current && list && (
             <button
+              className="primary"
+              disabled={kind === "note" && !text.trim()}
               onClick={() =>
                 desk.save(
                   kind,
@@ -324,7 +364,9 @@ function Issue({ desk, entry }: { desk: Desk; entry: Entry }) {
                 )
               }
             >
-              Save mine against current version
+              {kind === "note"
+                ? "Replace team note with mine"
+                : "Save mine against current version"}
             </button>
           )}
           {visible && kind === "setup" && data.stintId && (
@@ -341,10 +383,83 @@ function Issue({ desk, entry }: { desk: Desk; entry: Entry }) {
               if (confirm("Discard this local entry?")) discard(entry);
             }}
           >
-            Discard entry
+            {kind === "note" && current && visible && error === "conflict"
+              ? "Keep team note and discard mine"
+              : "Discard entry"}
           </button>
         </div>
       )}
     </article>
   );
+}
+
+function Fields({ data, desk }: { data: Record<string, unknown>; desk: Desk }) {
+  const { state } = desk;
+  function display(value: unknown): ReactNode {
+    if (typeof value === "boolean") return value ? "Yes" : "No";
+    if (Array.isArray(value))
+      return value.map((v, i) => <div key={i}>{display(v)}</div>);
+    if (value && typeof value === "object")
+      return <Fields desk={desk} data={value as Record<string, unknown>} />;
+    if (typeof value === "string" && /^[\da-f]{8}-[\da-f-]{27}$/i.test(value)) {
+      const row = [
+        ...state.people,
+        ...state.cars,
+        ...state.events,
+        ...state.sessions,
+        ...state.stints,
+        ...state.fields,
+        ...state.versions,
+      ].find((r) => r.id === value);
+      return (
+        row?.name ?? row?.label ?? (row?.ord ? "S" + row.ord : "Linked record")
+      );
+    }
+    return String(value ?? "—");
+  }
+  return (
+    <dl>
+      {Object.entries(data)
+        .filter(
+          ([key]) =>
+            ![
+              "id",
+              "rowVersion",
+              "digest",
+              "snapshot",
+              "pending",
+              "clientAt",
+              "enteredBy",
+            ].includes(key) && !/digest|hash|token|signature/i.test(key),
+        )
+        .map(([key, value]) => (
+          <div key={key}>
+            <dt>
+              {key
+                .replace(/Id$/, "")
+                .replace(/[A-Z]/g, (c) => " " + c.toLowerCase())}
+            </dt>
+            <dd>{display(value)}</dd>
+          </div>
+        ))}
+    </dl>
+  );
+}
+
+export function operationName(kind: string) {
+  const labels: Record<string, string> = {
+    "review.observe": "Recording observation",
+    "review.decide": "Recording match",
+    "review.link": "Logger data",
+    "review.clock": "Clock adjustment",
+    "review.pin": "Profile selection",
+    "review.override": "Channel mapping",
+    "review.profile": "Channel profile",
+    "review.default": "Default profile",
+    "review.logger": "Logger pairing",
+    measurementTemplate: "Measurement template",
+    group: "Readings",
+    assign: "Setup assignment",
+  };
+  return labels[kind] ?? kind.charAt(0).toUpperCase() + kind.slice(1);
 }

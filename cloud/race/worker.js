@@ -40,3 +40,18 @@ self.addEventListener("fetch", (event) => {
     );
   }
 });
+
+// A wake-up carries no data. The session-checked outbox supplies all details.
+self.addEventListener("push", (event) => {
+  event.waitUntil(
+    self.registration.showNotification("Inferno Racing", {
+      body: "An unsaved change needs your attention.",
+      tag: "race-conflict",
+      icon: "/race/icon.png",
+    }),
+  );
+});
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(self.clients.openWindow("/race/desk#outbox"));
+});

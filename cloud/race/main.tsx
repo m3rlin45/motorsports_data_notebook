@@ -1,3 +1,4 @@
+import { Alerts, StorageWarning } from "./alerts";
 import { Recordings } from "./recordings";
 import { RadioTower } from "lucide-react";
 import { useState } from "react";
@@ -29,8 +30,23 @@ const pages = [
 function App() {
   const { state, status, message, queue } = useRace();
   const [section, set] = useState("Schedule");
-  const [reviewing, setReviewing] = useState(false);
-  if (reviewing && !queue.length) setReviewing(false);
+  // Notification links arrive before the first membership-specific queue read.
+  const [selected, select] = useState(
+    location.hash === "#outbox" ? "push" : "",
+  );
+  const reviewRequested = !!selected;
+  const setReviewing = (open: boolean) => select(open ? "all" : "");
+  const reviewing =
+    reviewRequested &&
+    queue.some(
+      (e) =>
+        selected === "all" ||
+        (selected === "push"
+          ? e.error === "conflict"
+          : selected === e.op.operationId),
+    );
+  if (reviewRequested && !reviewing && status !== "Connecting")
+    setReviewing(false);
   const { Page, title } = reviewing
     ? { Page: Inbox, title: "Unsaved changes" }
     : pages.find((p) => p.title === section)!;
@@ -61,6 +77,9 @@ function App() {
             >
               <ClipboardList /> Unsaved changes <em>{queue.length}</em>
             </button>
+          )}
+          {desk && (
+            <Alerts key={desk.state.membershipId} desk={desk} review={select} />
           )}
           <button onClick={() => refresh()}>
             {status === "Online" ? <RefreshCw /> : <CloudOff />}
@@ -104,7 +123,14 @@ function App() {
                 <button onClick={() => notify("")}>Dismiss</button>
               </aside>
             )}
-            <Page desk={desk} />
+            {queue.length > 0 && (
+              <StorageWarning offline={status === "Offline"} />
+            )}
+            {reviewing ? (
+              <Inbox desk={desk} selected={selected} />
+            ) : (
+              <Page desk={desk} />
+            )}
           </div>
         ) : (
           <article>
