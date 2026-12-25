@@ -138,7 +138,7 @@ public sealed class JobRunTests(TestCluster cluster)
                     + "teams: 0 finished, 0 at the most, 0 given up, 1 failed",
                 "support: support reader's entries past 180 days: 1 deleted, none left",
                 "operator: operator's records past their ages: 0 deleted, none left",
-                "run failed: a kind did not finish; the next run takes what is left.",
+                "run failed: a kind did not finish or an import is in trouble; the next run takes what is left.",
             ],
             said[^5..]
         );
@@ -178,6 +178,37 @@ public sealed class JobRunTests(TestCluster cluster)
         var code = await JobRun.RunAsync(["run"], () => cluster.Service(Logins.Jobs, pool: ConnectionBudget.Job), output, output, Cancel, imports: queue);
         Assert.Equal((expected, 2), (code, queue.Added.Count));
         Assert.Contains(line, output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("failed", "10 minutes", true)]
+    [InlineData("failed", "2 hours", false)] // told of an hour ago
+    [InlineData("parsing", "61 minutes", true)] // this run gives it up
+    [InlineData("parsed", "3 hours", true)]
+    [InlineData(null, "3 hours", true)]
+    [InlineData(null, "1 hour", false)]
+    [InlineData("rejected", "10 minutes", false)]
+    [InlineData("loaded", "10 minutes", false)]
+    public async Task ARunFailsForAnImportInTrouble(string? state, string age, bool told)
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var file = Guid.CreateVersion7();
+        await using (var hand = cluster.AsSuperuser())
+        {
+            await hand.RunAsync(
+                """
+                insert into team.raw_file (team_id, id, sha256, size, name, person_id, created_at, expires_at, state, stored_at, import_state, import_at)
+                values (@team, @id, repeat('a', 64), 10, 'secret name.xrk', @person, now(), now() + interval '24 hours', 'stored', now() - @age::interval,
+                    nullif(@state, ''), case when @state <> '' then now() - @age::interval end)
+                """, Cancel, ("team", alpha.Team), ("id", file), ("person", alpha.Person), ("state", state ?? ""), ("age", age));
+        }
+
+        using var output = new StringWriter();
+        var code = await JobRun.RunAsync(["run"], () => cluster.Service(Logins.Jobs, pool: ConnectionBudget.Job), output, output, Cancel, imports: new Queue(9));
+        Assert.Equal(told ? 1 : 0, code);
+        Assert.Equal(told, output.ToString().Contains($"imports: file {file} of team {alpha.Team} failed, or has waited", StringComparison.Ordinal));
+        Assert.DoesNotContain("secret name", output.ToString(), StringComparison.Ordinal);
     }
 
     [Theory]

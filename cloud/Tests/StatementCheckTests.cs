@@ -196,6 +196,7 @@ public sealed class StatementCheckTests(TestCluster cluster)
                 "way in | DeviceDatabase | select * from guard.device_reserve(@Hash, @Device, @Id, @Sha256, @Size, @Name, @ModifiedMs, @Quota)",
                 "way in | DeviceDatabase | select * from guard.device_store(@Hash, @Device, @Id)",
                 "way in | SystemDatabase | select * from guard.import_overdue(@Limit)",
+                "way in | SystemDatabase | select * from guard.import_troubled(@Limit)",
                 "way in | SystemDatabase | select * from guard.raw_stored_batch(@Limit)",
                 """
                 way in | SystemDatabase | select coalesce(array_agg(team_id order by team_id, id), array[]::uuid[]) as team_ids,

@@ -56,7 +56,7 @@ public static class JobRun
         var queued = imports is null || await QueueImportsAsync(runner, imports, output, cancel);
         if (!cleaned || !cancelled || !queued || swept.Append(cleared).Append(aged).Append(entries).Append(forgotten).Any(kind => kind.End == SweepEnd.Failed))
         {
-            await output.WriteLineAsync("run failed: a kind did not finish; the next run takes what is left.");
+            await output.WriteLineAsync("run failed: a kind did not finish or an import is in trouble; the next run takes what is left.");
             return 1;
         }
 
@@ -90,6 +90,14 @@ public static class JobRun
 
         await output.WriteLineAsync($"imports: {overdue.Count} queued.");
         await output.WriteLineAsync($"recordings: {teams.Length} teams to check.");
-        return true;
+
+        // Failing the run is what mails the operator, once for all of them (infra/modules/platform/runner_alert.tf).
+        var troubled = await database.TroubledImportsAsync(20, cancel);
+        foreach (var (team, file) in troubled)
+        {
+            await output.WriteLineAsync($"imports: file {file} of team {team} failed, or has waited for over two hours.");
+        }
+
+        return troubled.Count == 0;
     }
 }
