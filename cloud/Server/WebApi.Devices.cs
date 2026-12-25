@@ -33,7 +33,7 @@ public static partial class WebApi
     }
 
     private static async Task<IResult> DeviceCommitAsync(
-        DeviceDatabase devices, IUploadStorage storage, byte[] hash, Guid device, Guid id, CancellationToken cancel
+        DeviceDatabase devices, IUploadStorage storage, Func<Guid, Guid, Task> queue, byte[] hash, Guid device, Guid id, CancellationToken cancel
     )
     {
         var upload = await devices.ReadAsync(hash, device, id, cancel);
@@ -56,6 +56,11 @@ public static partial class WebApi
 
         // Membership or device approval can end during the storage call.
         var stored = await devices.StoreAsync(hash, device, id, cancel);
+        if (stored is { Status: "stored" })
+        {
+            await queue(upload.TeamId, id);
+        }
+
         return DeviceAnswer(stored);
     }
 

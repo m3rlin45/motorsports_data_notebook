@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using InfernoCloud.Data;
+using InfernoCloud.Service;
 
 namespace InfernoCloud.Worker;
 

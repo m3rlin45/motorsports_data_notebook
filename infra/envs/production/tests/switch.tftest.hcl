@@ -38,6 +38,11 @@ run "production_has_identity" {
   }
 
   assert {
+    condition     = output.private == ""
+    error_message = "Production must not run imports yet: it stores no uploads."
+  }
+
+  assert {
     condition     = output.sites == "server=inferno-racing-prod signin=inferno-racing-prod-auth"
     error_message = "Production must deploy the main and sign-in Hosting sites."
   }

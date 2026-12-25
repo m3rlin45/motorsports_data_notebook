@@ -17,6 +17,7 @@ public sealed class Acceptance(Services services, Func<Services, TestUser, strin
             await StepAsync("teams", MakeTeamsAsync)
             && await StepAsync("page-upload", UploadFromThePageAsync)
             && await StepAsync("uploader", UploadFromAnUploaderAsync)
+            && (services.Site != Site.Staging || await StepAsync("import", AwaitImportsAsync))
             && await StepAsync("other-team", TryFromTheOtherTeamAsync);
         return await CleanUpAsync() && passed;
     }
@@ -48,10 +49,46 @@ public sealed class Acceptance(Services services, Func<Services, TestUser, strin
             throw new Failure("the uploader is not admitted to the team that approved it");
         }
 
-        var (name, content) = ($"uploader-{Guid.NewGuid()}.xrk", RandomNumberGenerator.GetBytes(4096));
+        var (name, content) = ($"uploader-{Guid.NewGuid()}.xrz", await File.ReadAllBytesAsync(RealLog()));
         var (modified, hash) = (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Convert.ToHexStringLower(SHA256.HashData(content)));
         var sent = await new DeviceSender(uploader, grant, services.Handler).SendAsync(new MemoryStream(content), name, modified, hash, CancellationToken.None);
         return sent == SendResult.Stored ? await FoundAsync(session, name) : throw new Failure($"uploader {grant.Id} ended with {sent}");
+    }
+
+    // The real log is imported and the page's random bytes are refused, by services that may have to start.
+    private async Task<string> AwaitImportsAsync()
+    {
+        for (var asked = 0; ; asked++)
+        {
+            var listed = await services.PostAsync(services.Site.Web, "/api/files/list", new { before = (Guid?)null }, await services.SignInAsync(owners[0]));
+            var states = listed.GetProperty("files").EnumerateArray().ToDictionary(
+                file => file.GetProperty("id").GetGuid(), file => file.TryGetProperty("import", out var state) ? state.GetString() : "waiting");
+            if ((states[files[0]], states[files[1]]) is ("rejected", "loaded"))
+            {
+                return $"file {files[1]} is imported and file {files[0]} is refused";
+            }
+
+            if (asked == 30)
+            {
+                throw new Failure($"file {files[0]} is {states[files[0]]}, not rejected, or file {files[1]} is {states[files[1]]}, not loaded");
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(10));
+        }
+    }
+
+    // The one real log in the repository.
+    private static string RealLog()
+    {
+        for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder is not null; folder = folder.Parent)
+        {
+            if (Path.Combine(folder.FullName, "workspace_template", "data") is var data && Directory.Exists(data))
+            {
+                return Directory.GetFiles(data, "*.xrz").Single();
+            }
+        }
+
+        throw new Failure("there is no log to upload in workspace_template/data");
     }
 
     private async Task<string> TryFromTheOtherTeamAsync()

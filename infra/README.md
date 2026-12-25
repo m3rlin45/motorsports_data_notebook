@@ -681,6 +681,35 @@ that the server cannot list, overwrite or delete objects. Also resolve cancellat
 (#943) and account for retained incoming bytes (#944). Whole-team purge (#734) must remove
 the team’s storage objects as well as its database rows.
 
+## Imports
+
+`infra/modules/platform/imports.tf` runs the import of each stored file (#437 E1), in staging alone, with
+the raw store:
+
+    the server, when a file is stored --\
+    the hourly job, for one overdue  --> the queue "imports" --> the worker --> the parser
+
+- **The queue** (Cloud Tasks) hands the worker ten files at once at most, and tries each three times. Its
+  own configuration says where a task goes and as whom, so the server and the hourly job, which may only
+  add to it, can start an import and nothing else. A file may be queued twice: the worker takes it once.
+  When adding fails, the upload is stored all the same and the hourly job adds it. That job also
+  marks an import that stopped part way as failed. A file the parser refused is not tried again.
+- **The worker** is the services' image and signs in to the database as `worker_role`. It gives the parser a
+  link that reads one original for ten minutes, which it signs as its own account, and stores what comes back
+  as Parquet in `<project>-samples`, which BigQuery reads in place (`cloud/Worker/Warehouse.cs`). It
+  can read an original by name but not list them, and add to the samples but not replace or delete any. In
+  BigQuery it owns the datasets it makes, one a team.
+- **The parser** is Python, with an image of its own
+  (`src/motorsports_data_notebook/cloud_etl/Dockerfile`), built again only when `src` or the lock changes. It
+  takes one file at a time and its account has no role: the link is all it is given.
+
+Neither service answers a caller Cloud Run does not know. The pipeline's checks ask with an identity token
+for the service's own address, and require a request with none to be refused.
+
+The samples' bucket keeps nothing deleted, since the originals can be parsed again, and drops names that
+end in `.unchecked` after a day: files stored only for BigQuery to check them. Purging a file does not yet
+remove its recording from the samples (#436 D6).
+
 ## The master tool
 
 The `master` Cloud Run service uses IAP directly on the service's `run.app` address.
@@ -770,11 +799,11 @@ It excludes names, reasons and addresses.
 3. The pipeline runs the following steps.
    1. `fetch` retrieves the commit and `order` stops superseded runs before they change anything.
    2. `infra` applies OpenTofu and writes the environment outputs for the later steps.
-   3. Staging's `image` builds the commit's one image. Production's `resolve` takes the one
+   3. Staging's `image` builds the commit's one image, and the parser's when it has changed. Production's `resolve` takes the one
       previously marked by staging. There is no production rebuild.
    4. `guard` and `migrate` run if the database exists.
    5. `deploy` creates candidate revisions without traffic. `check` verifies each commit,
-      service identity and database health, through IAP when applicable. `traffic` moves
+      service identity and database health, through IAP or with an identity token when applicable. `traffic` moves
       traffic after every check passes.
    6. `commands` and `scheduled` set the jobs' image and command. They start no jobs.
       `hosting` publishes the sites and checks each page title at its extensionless route,
@@ -1059,8 +1088,9 @@ The Debug web server creates its bucket and forwards the page's resumable PUTs t
 loopback through `/local-storage`, with the validated session URL in a header outside URL logs.
 This run proves nothing of Google Cloud, such as IAM or storage's CORS answers.
 
-The acceptance run makes two teams, uploads a file from the page in a headless Chrome and one
-with the uploader's transport, and checks that the second team reaches neither. After a failure
+The acceptance run makes two teams, uploads random bytes from the page in a headless Chrome and a real log
+with the uploader's transport. On staging it waits until the log is imported and the bytes are refused
+([imports](#imports)). It checks that the second team reaches neither file. After a failure
 too, it purges the files and revokes the uploader. The empty teams stay with their owners until a
 route marks a team for deletion (#980, #731). It does not prove real mail, a real authenticator,
 the sign-up page in a browser, or the Windows uploader above its transport. With

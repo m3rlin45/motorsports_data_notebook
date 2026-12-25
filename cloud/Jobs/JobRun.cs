@@ -6,7 +6,7 @@ namespace InfernoCloud.Jobs;
 
 public static class JobRun
 {
-    public static async Task<int> RunAsync(string[] args, Func<MainDatabase?> open, TextWriter output, TextWriter error, CancellationToken cancel, IUploadStorage? storage = null, IRawCleanupStorage? rawStorage = null)
+    public static async Task<int> RunAsync(string[] args, Func<MainDatabase?> open, TextWriter output, TextWriter error, CancellationToken cancel, IUploadStorage? storage = null, IRawCleanupStorage? rawStorage = null, IImportQueue? imports = null)
     {
         if (args is not ["run"])
         {
@@ -53,7 +53,8 @@ public static class JobRun
             await output.WriteLineAsync(cancelled ? "upload cancellation: done." : "upload cancellation: retry pending.");
         }
 
-        if (!cleaned || !cancelled || swept.Append(cleared).Append(aged).Append(entries).Append(forgotten).Any(kind => kind.End == SweepEnd.Failed))
+        var queued = imports is null || await QueueImportsAsync(runner, imports, output, cancel);
+        if (!cleaned || !cancelled || !queued || swept.Append(cleared).Append(aged).Append(entries).Append(forgotten).Any(kind => kind.End == SweepEnd.Failed))
         {
             await output.WriteLineAsync("run failed: a kind did not finish; the next run takes what is left.");
             return 1;
@@ -61,5 +62,26 @@ public static class JobRun
 
         await output.WriteLineAsync("run: done.");
         return 0;
+    }
+
+    // The files whose import never started or stopped before its end. Those the parser refused are not among them.
+    private static async Task<bool> QueueImportsAsync(SystemDatabase database, IImportQueue imports, TextWriter output, CancellationToken cancel)
+    {
+        var overdue = await database.OverdueImportsAsync(200, cancel);
+        try
+        {
+            foreach (var (team, file) in overdue)
+            {
+                await imports.AddAsync(team, file, cancel);
+            }
+        }
+        catch (Exception failed) when (failed is AttemptFailed or HttpRequestException || (failed is OperationCanceledException && !cancel.IsCancellationRequested))
+        {
+            await output.WriteLineAsync($"imports: not all of {overdue.Count} queued. {(failed is AttemptFailed ? failed.Message : failed.GetType().Name)}");
+            return false;
+        }
+
+        await output.WriteLineAsync($"imports: {overdue.Count} queued.");
+        return true;
     }
 }
