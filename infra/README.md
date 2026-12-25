@@ -691,7 +691,8 @@ the raw store:
 
 - **The queue** (Cloud Tasks) hands the worker ten files at once at most, and tries each three times. Its
   own configuration says where a task goes and as whom, so the server and the hourly job, which may only
-  add to it, can start an import and nothing else. A file may be queued twice: the worker takes it once.
+  add to it, can start an import and nothing else. Adding also takes the right to act as the queue's
+  account, `importer`, which can do nothing but call the worker. A file may be queued twice: the worker takes it once.
   When adding fails, the upload is stored all the same and the hourly job adds it. That job also
   marks an import that stopped part way as failed. A file the parser refused is not tried again.
 - **The worker** is the services' image and signs in to the database as `worker_role`. It gives the parser a

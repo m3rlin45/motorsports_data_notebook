@@ -173,7 +173,8 @@ resource "google_cloud_run_v2_service_iam_member" "importer_calls_worker" {
 }
 
 # The queue says where its tasks go and as whom, over whatever a task says: who may add one can start
-# an import and nothing else.
+# an import and nothing else. Cloud Tasks also wants whoever adds one to have the right to act as the
+# queue's account (found in staging, 2026-12-25), which can itself only call the worker.
 resource "google_cloud_tasks_queue" "imports" {
   count = local.raw_store_enabled ? 1 : 0
 
@@ -227,6 +228,17 @@ resource "google_cloud_tasks_queue_iam_member" "adds_imports" {
   name     = google_cloud_tasks_queue.imports[0].name
   role     = "roles/cloudtasks.enqueuer"
   member   = "serviceAccount:${each.value}"
+}
+
+resource "google_service_account_iam_member" "acts_as_importer" {
+  for_each = local.raw_store_enabled ? {
+    server = google_service_account.server.email
+    jobs   = google_service_account.jobrunner[0].email
+  } : {}
+
+  service_account_id = "projects/${var.project_id}/serviceAccounts/${google_service_account.importer[0].email}"
+  role               = "roles/iam.serviceAccountUser"
+  member             = "serviceAccount:${each.value}"
 }
 
 # The recordings, as Parquet that BigQuery reads in place. Any of it can be made again from the originals, so
