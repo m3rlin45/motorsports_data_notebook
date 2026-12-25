@@ -193,6 +193,7 @@ internal static class World
             insert into team.pit_fragment (team_id, id, period_id, recording_id, revision, start_ms, end_ms, entered_by) values (@team, '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', 1, 0, 1, null);
             insert into team.pit_review (team_id, id, period_id, revision, decision, stint_id, car_id, logger_id, reviewed_set, explanation, entered_by) values (@team, '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', 1, 'held', null, null, null, 'x', 'x', null);
             insert into team.pit_approval (team_id, id, review_id, fragment_id, clock_revision, entered_by) values (@team, '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', '00000000-0000-7000-8000-0000000000fd', 1, null);
+            insert into team.entered_stamp (team_id, kind, row_key, data_version) values (@team, 'car', repeat('a',64), 1);
             insert into team.setup_template (team_id, id, template_key, version, name, description, client_at, client_clock_offset_ms, entered_by, row_version)
                 values (@team, '00000000-0000-7000-8000-0000000000fd', 'x', 1, 'x', 'x', null, null, null, 1);
             insert into team.setup_field (team_id, id, template_id, key, label_en, section, display_order, field_position, type, scope, canonical_unit, default_unit, custom_unit_label, minimum, maximum, step, codes, labels_en, client_at, client_clock_offset_ms, entered_by, row_version)

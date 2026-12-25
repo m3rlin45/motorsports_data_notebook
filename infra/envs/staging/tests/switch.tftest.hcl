@@ -139,13 +139,14 @@ run "the_job_runner_runs_hourly_as_itself" {
     condition = {
       for variable in google_cloud_run_v2_job.jobs[0].template[0].template[0].containers[0].env : variable.name => variable.value
       } == {
-      DATABASE_INSTANCE   = google_sql_database_instance.main[0].connection_name
-      DATABASE_NAME       = "inferno"
-      DATABASE_USER       = "jobrunner@example.iam"
-      INFERNO_ENVIRONMENT = "staging"
-      INFERNO_IMPORTS     = google_cloud_tasks_queue.imports[0].id
+      DATABASE_INSTANCE       = google_sql_database_instance.main[0].connection_name
+      DATABASE_NAME           = "inferno"
+      DATABASE_USER           = "jobrunner@example.iam"
+      INFERNO_ENTERED_PROJECT = "example"
+      INFERNO_ENVIRONMENT     = "staging"
+      INFERNO_IMPORTS         = google_cloud_tasks_queue.imports[0].id
     }
-    error_message = "The job runner is not told the database, its own login, the environment and the import queue, and nothing else."
+    error_message = "The job runner is not told the database, its own login, the environment, the entered project and the import queue, and nothing else."
   }
 
   assert {
@@ -612,7 +613,7 @@ run "the_database_is_as_declared" {
 
   assert {
     condition = output.settings == join(" ", [
-      "server=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging,INFERNO_IMPORTS=${google_cloud_tasks_queue.imports[0].id},INFERNO_RAW_BUCKET=example-raw",
+      "server=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENTERED_PROJECT=example,INFERNO_ENVIRONMENT=staging,INFERNO_IMPORTS=${google_cloud_tasks_queue.imports[0].id},INFERNO_RAW_BUCKET=example-raw",
       "signin=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging,INFERNO_RAW_BUCKET=example-raw,MAIL_KEY_SECRET=projects/example/secrets/resend-api-key",
       "master=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging,OPERATOR_ACTION_JOB=projects/example/locations/asia-northeast1/jobs/operator-action",
       "worker=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging,INFERNO_PARSER=${google_cloud_run_v2_service.parser[0].uri},INFERNO_PROJECT=example,INFERNO_RAW_BUCKET=example-raw,INFERNO_SAMPLES=example-samples",
@@ -941,6 +942,18 @@ run "an_import_gives_each_account_its_part_alone" {
       && google_service_account_iam_member.worker_signs_as_itself[0].member == "serviceAccount:worker@example.iam.gserviceaccount.com"
     )
     error_message = "The worker could list or change originals, replace samples, read datasets it did not make, or not sign its links."
+  }
+
+  assert {
+    condition = (
+      toset(google_project_iam_custom_role.entered_append[0].permissions) == toset(["bigquery.tables.get", "bigquery.tables.updateData"])
+      && toset(google_project_iam_custom_role.entered_dataset_lookup[0].permissions) == toset(["bigquery.datasets.get"])
+      && google_project_iam_member.server_streams[0].member == "serviceAccount:server@example.iam.gserviceaccount.com"
+      && google_project_iam_member.server_streams[0].condition[0].expression == "resource.type == 'bigquery.googleapis.com/Table' && resource.name.startsWith('projects/example/datasets/team_') && resource.name.endsWith('/tables/entered_rows')"
+      && toset(google_project_iam_custom_role.entered_window_input[0].permissions) == toset(["bigquery.tables.getData"])
+      && google_project_iam_member.jobs_read_window_inputs[0].member == "serviceAccount:jobrunner@example.iam.gserviceaccount.com"
+    )
+    error_message = "Check the server's metadata and append rights and the job's read access to the stint window inputs."
   }
 
   assert {
