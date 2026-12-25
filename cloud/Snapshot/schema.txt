@@ -540,6 +540,7 @@ team.recording
   column duration_ms bigint not null
   column samples bigint not null
   column created_at timestamp with time zone not null default now()
+  column removed_at timestamp with time zone
   constraint recording_counts CHECK (((duration_ms >= 0) AND (samples > 0)))
   constraint recording_fingerprint_key UNIQUE (team_id, fingerprint)
   constraint recording_fingerprint_shape CHECK ((fingerprint ~ '^[0-9a-f]{64}$'::text))

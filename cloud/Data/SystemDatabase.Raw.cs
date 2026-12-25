@@ -34,6 +34,10 @@ public sealed partial class SystemDatabase
             return batch.TeamIds.Zip(batch.Ids).ToArray();
         }, cancel);
 
+    /// <summary>The teams with a recording to remove, and those whose storage is compared in this hour of the day.</summary>
+    public Task<Guid[]> TeamsToCheckAsync(int hour, CancellationToken cancel) =>
+        database.InTransactionAsync(Role, tx => tx.WayInAsync<Guid[]>("select guard.recording_teams_due(@Hour)", new { Hour = hour }), cancel);
+
     private sealed class StoredBatch
     {
         public Guid[] TeamIds { get; init; } = [];

@@ -297,6 +297,8 @@ public static class Policies
         new(Roles.TeamSchema, "raw_file", Roles.GuardOwner, "update", "import_at", WithTable: "team.recording"),
         new(Roles.TeamSchema, "recording", Roles.GuardOwner, "select"),
         new(Roles.TeamSchema, "recording", Roles.GuardOwner, "insert"),
+        new(Roles.TeamSchema, "recording", Roles.GuardOwner, "delete"),
+        new(Roles.TeamSchema, "recording", Roles.GuardOwner, "update", "removed_at"),
         new(Roles.TeamSchema, "recording_source", Roles.GuardOwner, "select"),
         new(Roles.TeamSchema, "recording_source", Roles.GuardOwner, "insert"),
         new(Roles.TeamSchema, "recording_source", Roles.GuardOwner, "delete"),

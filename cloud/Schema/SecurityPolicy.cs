@@ -138,6 +138,8 @@ public static class SecurityPolicy
         Ordinary(Team, "raw_purge", "INSERT", []),
         Ordinary(Team, "raw_purge", "DELETE", []),
         Ordinary(Team, "recording", "INSERT", []),
+        Ordinary(Team, "recording", "UPDATE", ["removed_at"]),
+        Ordinary(Team, "recording", "DELETE", []),
         Ordinary(Team, "recording_source", "INSERT", []),
         Ordinary(Team, "recording_source", "DELETE", []),
         Ordinary(Team, "team", "INSERT", []),

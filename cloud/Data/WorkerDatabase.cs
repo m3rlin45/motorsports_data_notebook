@@ -34,4 +34,36 @@ public sealed class WorkerDatabase(MainDatabase database)
     public Task<bool> EndAsync(Guid team, Guid file, string outcome, string? reason, CancellationToken cancel) =>
         database.InTransactionAsync(Role, tx => tx.WayInAsync<bool>(
             "select guard.import_end(@Team, @File, @Outcome, @Reason)", new { Team = team, File = file, Outcome = outcome, Reason = reason }), cancel);
+
+    /// <summary>The recordings with no file left to see, which are to be removed.</summary>
+    public Task<Guid[]> LeavingAsync(Guid team, int limit, CancellationToken cancel) =>
+        database.InTransactionAsync(Role, tx => tx.WayInAsync<Guid[]>(
+            "select guard.recording_leaving(@Team, @Limit)", new { Team = team, Limit = limit }), cancel);
+
+    /// <summary>The recordings whose Parquet has to be in storage.</summary>
+    public Task<Guid[]> StoredAsync(Guid team, CancellationToken cancel) =>
+        database.InTransactionAsync(Role, tx => tx.WayInAsync<Guid[]>("select guard.recording_stored(@Team)", new { Team = team }), cancel);
+
+    public Task<bool> MissingAsync(Guid team, Guid recording, CancellationToken cancel) =>
+        database.InTransactionAsync(Role, tx => tx.WayInAsync<bool>(
+            "select guard.recording_missing(@Team, @Recording)", new { Team = team, Recording = recording }), cancel);
+
+    /// <summary>
+    /// Removes a recording none of whose files can be seen. The team lock is held until its Parquet is gone, so a
+    /// file restored meanwhile is imported after it.
+    /// </summary>
+    public Task<bool> RemoveAsync(Guid team, Guid recording, Func<CancellationToken, Task> delete, CancellationToken cancel) =>
+        database.InTransactionAsync(Role, async tx =>
+        {
+            var named = new { Team = team, Recording = recording };
+            if (!await tx.WayInAsync<bool>("select guard.recording_removable(@Team, @Recording)", named))
+            {
+                return false;
+            }
+
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            deadline.CancelAfter(TimeSpan.FromSeconds(5));
+            await delete(deadline.Token);
+            return await tx.WayInAsync<bool>("select guard.recording_removed(@Team, @Recording)", named);
+        }, cancel);
 }

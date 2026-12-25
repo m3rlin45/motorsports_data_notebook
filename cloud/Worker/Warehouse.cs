@@ -77,7 +77,12 @@ public sealed class Warehouse(GoogleApi api, string project, string location, st
 
     private readonly string datasets = $"{Host}bigquery/v2/projects/{project}/datasets";
 
+    private string Objects => $"https://storage.googleapis.com/storage/v1/b/{bucket}/o";
+
     public static string DatasetOf(Guid team) => $"team_{team:N}";
+
+    /// <summary>The files of a whole recording.</summary>
+    public const int FilesEach = 2;
 
     private static string FilesOf(Guid team) => $"t/{team:D}/parsed";
 
@@ -114,11 +119,52 @@ public sealed class Warehouse(GoogleApi api, string project, string location, st
             .Replace("{files}", $"gs://{bucket}/{under}", StringComparison.Ordinal);
     }
 
+    private static (string Samples, string Facts) NamesOf(string under, Guid id) =>
+        ($"{under}/samples/recording_id={id:D}/samples.parquet", $"{under}/recordings/recording_id={id:D}/recording.parquet");
+
+    /// <summary>Removes a recording, first the file that shows it. Nothing deleted is kept (infra/modules/platform/imports.tf).</summary>
+    public async Task RemoveAsync(Guid team, Guid recording, CancellationToken cancel)
+    {
+        var (samples, facts) = NamesOf(FilesOf(team), recording);
+        foreach (var name in (string[])[facts, samples])
+        {
+            using var gone = await api.SendAsync(HttpMethod.Delete, $"{Objects}/{Uri.EscapeDataString(name)}", null, cancel);
+            if (gone.StatusCode is not (HttpStatusCode.NoContent or HttpStatusCode.NotFound))
+            {
+                throw new AttemptFailed($"Google answered {(int)gone.StatusCode} to removing a recording.");
+            }
+        }
+    }
+
+    /// <summary>How many files are stored of each of a team's recordings.</summary>
+    public async Task<Dictionary<Guid, int>> ListAsync(Guid team, CancellationToken cancel)
+    {
+        var (found, page) = (new Dictionary<Guid, int>(), "");
+        do
+        {
+            var list = await api.JsonAsync(HttpMethod.Get, $"{Objects}?prefix={Uri.EscapeDataString(FilesOf(team) + "/")}&fields=items(name),nextPageToken&pageToken={Uri.EscapeDataString(page)}",
+                null, "listing recordings", cancel);
+            foreach (var item in list["items"]?.AsArray() ?? [])
+            {
+                var name = (string?)item?["name"] ?? "";
+                if (Guid.TryParseExact(name.Split("recording_id=")[^1].Split('/')[0], "D", out var id) && NamesOf(FilesOf(team), id) is var (samples, facts) && (name == samples || name == facts))
+                {
+                    found[id] = found.GetValueOrDefault(id) + 1;
+                }
+            }
+
+            page = (string?)list["nextPageToken"] ?? "";
+        } while (page.Length > 0);
+
+        return found;
+    }
+
     // The samples first: the other file is what shows them. The bucket drops a name by its ending after a day.
     private async Task StoreAsync(string under, Guid id, string ending, ParserReply.Parsed parsed, CancellationToken cancel)
     {
-        await StoreAsync($"{under}/samples/recording_id={id:D}/samples.parquet{ending}", parsed.Samples, cancel);
-        await StoreAsync($"{under}/recordings/recording_id={id:D}/recording.parquet{ending}", parsed.Facts, cancel);
+        var (samples, facts) = NamesOf(under, id);
+        await StoreAsync(samples + ending, parsed.Samples, cancel);
+        await StoreAsync(facts + ending, parsed.Facts, cancel);
     }
 
     private async Task StoreAsync(string name, ReadOnlyMemory<byte> content, CancellationToken cancel)

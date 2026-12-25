@@ -96,13 +96,19 @@ public static partial class WebApi
             var hash = SHA256.HashData(((Session.Held.Token)session).Bytes);
             try
             {
-                var entry = await teams.InRequestAsync(hash, request => UploadCatalog.ChangeFileAsync(request, body.Id, action), cancel);
-                if (entry is not Entry<string>.Admitted admitted)
+                var entry = await teams.InRequestAsync(hash, async request => (request.Team, await UploadCatalog.ChangeFileAsync(request, body.Id, action)), cancel);
+                if (entry is not Entry<(Guid, string)>.Admitted admitted)
                 {
                     return SignedOut(http, logger, route, "session ended", clear: true);
                 }
 
-                return admitted.Answer switch
+                var (team, answer) = admitted.Answer;
+                if (answer == "ok")
+                {
+                    await QueueAsync(team, body.Id); // the worker removes its recording, or brings it back
+                }
+
+                return answer switch
                 {
                     "ok" => Results.Json(Nothing.Value, ApiJson.Strict.Nothing),
                     "forbidden" => Error(403),

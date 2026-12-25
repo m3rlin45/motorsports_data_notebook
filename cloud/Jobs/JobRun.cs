@@ -65,23 +65,31 @@ public static class JobRun
     }
 
     // The files whose import never started or stopped before its end. Those the parser refused are not among them.
+    // Then the teams whose recordings the worker is to compare with what is stored (#1117).
     private static async Task<bool> QueueImportsAsync(SystemDatabase database, IImportQueue imports, TextWriter output, CancellationToken cancel)
     {
         var overdue = await database.OverdueImportsAsync(200, cancel);
+        var teams = await database.TeamsToCheckAsync(DateTime.UtcNow.Hour, cancel);
         try
         {
             foreach (var (team, file) in overdue)
             {
                 await imports.AddAsync(team, file, cancel);
             }
+
+            foreach (var team in teams)
+            {
+                await imports.AddAsync(team, null, cancel);
+            }
         }
         catch (Exception failed) when (failed is AttemptFailed or HttpRequestException || (failed is OperationCanceledException && !cancel.IsCancellationRequested))
         {
-            await output.WriteLineAsync($"imports: not all of {overdue.Count} queued. {(failed is AttemptFailed ? failed.Message : failed.GetType().Name)}");
+            await output.WriteLineAsync($"imports: not all of {overdue.Count} and of {teams.Length} teams to check queued. {(failed is AttemptFailed ? failed.Message : failed.GetType().Name)}");
             return false;
         }
 
         await output.WriteLineAsync($"imports: {overdue.Count} queued.");
+        await output.WriteLineAsync($"recordings: {teams.Length} teams to check.");
         return true;
     }
 }

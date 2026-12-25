@@ -5,7 +5,8 @@ namespace InfernoCloud.Service;
 
 public interface IImportQueue
 {
-    Task AddAsync(Guid team, Guid file, CancellationToken cancel);
+    /// <param name="file">The file to import or, once it was deleted, to remove. Null to compare all of the team's recordings with what is stored.</param>
+    Task AddAsync(Guid team, Guid? file, CancellationToken cancel);
 }
 
 /// <summary>
@@ -20,7 +21,7 @@ public sealed class ImportQueue(GoogleApi api, string queue) : IImportQueue
     public static IImportQueue? From(string? queue, HttpClient http) =>
         queue is { Length: > 0 } ? new ImportQueue(new GoogleApi(http, new MetadataIdentity(http)), queue) : null;
 
-    public Task AddAsync(Guid team, Guid file, CancellationToken cancel) =>
+    public Task AddAsync(Guid team, Guid? file, CancellationToken cancel) =>
         api.JsonAsync(HttpMethod.Post, $"https://cloudtasks.googleapis.com/v2/{queue}/tasks", new JsonObject
         {
             ["task"] = new JsonObject

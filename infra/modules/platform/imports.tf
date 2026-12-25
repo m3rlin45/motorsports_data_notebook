@@ -270,8 +270,8 @@ resource "google_storage_bucket" "samples" {
   }
 }
 
-# The worker's rights: to read an original by its name, which its links carry; to add to the samples and read
-# them, never to replace or delete; to run queries, and to own the datasets it makes; and to sign as itself.
+# The worker's rights: to read an original by its name, which its links carry; to add to the samples, read
+# them and remove those of a deleted file (#1117), never to replace one; to run queries, and to own the datasets it makes; and to sign as itself.
 resource "google_storage_bucket_iam_member" "worker_reads_raw" {
   count = local.raw_store_enabled ? 1 : 0
 
@@ -285,6 +285,14 @@ resource "google_storage_bucket_iam_member" "worker_keeps_samples" {
 
   bucket = google_storage_bucket.samples[0].name
   role   = each.value
+  member = "serviceAccount:${google_service_account.worker[0].email}"
+}
+
+resource "google_storage_bucket_iam_member" "worker_removes_samples" {
+  count = local.raw_store_enabled ? 1 : 0
+
+  bucket = google_storage_bucket.samples[0].name
+  role   = google_project_iam_custom_role.raw_cleanup[0].id
   member = "serviceAccount:${google_service_account.worker[0].email}"
 }
 

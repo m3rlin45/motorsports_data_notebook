@@ -128,11 +128,11 @@ public sealed class TestToolTests(TestCluster cluster) : HttpMessageHandler, IUp
     Task IUploadStorage.CommitAsync(Guid teamId, Guid id, long size, string sha256, CancellationToken cancel) => Task.CompletedTask;
 
     // An import that has ended by the time the upload is answered.
-    async Task IImportQueue.AddAsync(Guid team, Guid file, CancellationToken cancel)
+    async Task IImportQueue.AddAsync(Guid team, Guid? file, CancellationToken cancel)
     {
         await using var hand = cluster.AsSuperuser();
         await hand.RunAsync("update team.raw_file set import_at = now(), import_state = case when size > 4096 then 'loaded' else 'rejected' end where team_id = @team and id = @file",
-            cancel, ("team", team), ("file", file));
+            cancel, ("team", team), ("file", file!));
     }
 
     Task IUploadStorage.CancelAsync(string url, CancellationToken cancel) => Task.CompletedTask;

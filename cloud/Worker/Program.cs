@@ -56,8 +56,15 @@ public sealed class WorkerService
             deadline.CancelAfter(Longest);
             try
             {
-                var end = await import.RunAsync(task.Team, task.File, deadline.Token);
-                logger.LogInformation("Import of file {File} of team {Team}: {End}.", task.File, task.Team, end);
+                if (task.File is { } file)
+                {
+                    logger.LogInformation("Import of file {File} of team {Team}: {End}.", file, task.Team, await import.RunAsync(task.Team, file, deadline.Token));
+                    return Results.NoContent();
+                }
+
+                var (removed, missing) = await import.CheckAsync(task.Team, deadline.Token);
+                logger.Log(missing > 0 ? LogLevel.Warning : LogLevel.Information,
+                    "Recordings of team {Team}: {Removed} left over and removed, {Missing} missing and to be imported again.", task.Team, removed, missing);
                 return Results.NoContent();
             }
             catch (Exception failed) when (failed is AttemptFailed or DatabaseException or HttpRequestException or IOException or OperationCanceledException)
@@ -71,7 +78,7 @@ public sealed class WorkerService
     }
 }
 
-public sealed record ImportTask(Guid Team, Guid File);
+public sealed record ImportTask(Guid Team, Guid? File);
 
 [JsonSerializable(typeof(ImportTask))]
 internal sealed partial class WorkerJson : JsonSerializerContext

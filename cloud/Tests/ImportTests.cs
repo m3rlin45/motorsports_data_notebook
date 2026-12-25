@@ -49,6 +49,9 @@ public sealed class ImportTests(TestCluster cluster)
         public bool QueueFails { get; set; }
         public string? Signed { get; private set; }
         public Dictionary<string, byte[]> Stored { get; } = [];
+        public List<string> Removed { get; } = [];
+        public bool RemovalFails { get; set; }
+        public Func<Task>? WhileStoring { get; set; }
         public List<string> Tables { get; } = [];
         public JsonNode? Checked { get; private set; }
 
@@ -86,7 +89,40 @@ public sealed class ImportTests(TestCluster cluster)
 
             if (address.StartsWith("https://storage.googleapis.com/upload/storage/v1/b/example-samples/o?uploadType=media&ifGenerationMatch=0&name=", StringComparison.Ordinal))
             {
-                return Answer("{}", Stored.TryAdd(Uri.UnescapeDataString(address.Split("&name=")[1]), body) ? HttpStatusCode.OK : HttpStatusCode.PreconditionFailed);
+                var name = Uri.UnescapeDataString(address.Split("&name=")[1]);
+                if (name.EndsWith("/recording.parquet", StringComparison.Ordinal) && WhileStoring is { } meanwhile)
+                {
+                    await meanwhile();
+                }
+
+                return Answer("{}", Stored.TryAdd(name, body) ? HttpStatusCode.OK : HttpStatusCode.PreconditionFailed);
+            }
+
+            const string objects = "https://storage.googleapis.com/storage/v1/b/example-samples/o";
+            if (request.Method == HttpMethod.Delete && address.StartsWith(objects + "/", StringComparison.Ordinal))
+            {
+                var name = Uri.UnescapeDataString(address[(objects.Length + 1)..]);
+                Removed.Add(name);
+                return RemovalFails ? Answer("{}", HttpStatusCode.ServiceUnavailable) : new HttpResponseMessage(Stored.Remove(name) ? HttpStatusCode.NoContent : HttpStatusCode.NotFound);
+            }
+
+            if (address.StartsWith(objects + "?prefix=", StringComparison.Ordinal))
+            {
+                // One name a page.
+                var prefix = Uri.UnescapeDataString(address.Split("?prefix=")[1].Split('&')[0]);
+                var names = Stored.Keys.Where(name => name.StartsWith(prefix, StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToArray();
+                var at = int.TryParse(address.Split("&pageToken=")[1], out var page) ? page : 0;
+                var list = new JsonObject();
+                if (at < names.Length)
+                {
+                    list["items"] = new JsonArray(new JsonObject { ["name"] = names[at] });
+                    if (at + 1 < names.Length)
+                    {
+                        list["nextPageToken"] = $"{at + 1}";
+                    }
+                }
+
+                return Answer(list.ToJsonString());
             }
 
             if ((address.EndsWith("/tables/recording_unchecked", StringComparison.Ordinal) && Tables.Count < 1) || (address.EndsWith("/tables/sample", StringComparison.Ordinal) && !HasDataset && Tables.Count < 2))
@@ -237,6 +273,142 @@ public sealed class ImportTests(TestCluster cluster)
         outside.Parser.Enqueue((HttpStatusCode.OK, Encoding.UTF8.GetBytes("""{"status":"rejected","reason":"unreadable","recordings":[]}""" + "\n")));
         Assert.Equal("rejected", await import.RunAsync(team, bad, Cancel));
         Assert.Equal("rejected:unreadable", await StateAsync(bad));
+    }
+
+    private async Task HandAsync(string text, Guid file)
+    {
+        await using var hand = cluster.AsSuperuser();
+        await hand.RunAsync(text, Cancel, ("id", file));
+    }
+
+    private Task DeleteAsync(Guid file) => HandAsync("update team.raw_file set deleted_at = now() where id = @id", file);
+
+    private Task RestoreAsync(Guid file) => HandAsync("update team.raw_file set deleted_at = null where id = @id", file);
+
+    private Task PurgeAsync(Guid file) => HandAsync("delete from team.raw_file where id = @id", file);
+
+    private async Task<string> RecordingsAsync()
+    {
+        await using var look = cluster.AsSuperuser();
+        return await look.ScalarAsync<string>("select coalesce(string_agg(case when removed_at is null then 'stored' else 'removed' end, ','), 'none') from team.recording", Cancel);
+    }
+
+    private static string[] Shown(Outside outside) => [.. outside.Stored.Keys.Where(name => name.Contains("/parsed/", StringComparison.Ordinal))];
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARecordingGoesWithItsLastFileAndComesBackWithTheFirst(bool xrkFirst)
+    {
+        var (team, xrk) = await StoreAsync();
+        await using var look = cluster.AsSuperuser();
+        var xrz = await StoreAsync(team, await look.ScalarAsync<Guid>("select person_id from team.raw_file where id = @id", Cancel, ("id", xrk)), 'b');
+        await using var main = cluster.Service(TestCluster.Logins.Worker, pool: ConnectionBudget.WorkerPool);
+        using var outside = new Outside();
+        var import = Of(main, outside);
+        var (first, last) = xrkFirst ? (xrk, xrz) : (xrz, xrk);
+        foreach (var file in (Guid[])[xrk, xrz])
+        {
+            outside.Parser.Enqueue((HttpStatusCode.OK, Reply()));
+            Assert.Equal("loaded", await import.RunAsync(team, file, Cancel));
+        }
+
+        await DeleteAsync(first);
+        Assert.Equal("gone", await import.RunAsync(team, first, Cancel));
+        Assert.Equal((2, "stored"), (Shown(outside).Length, await RecordingsAsync()));
+
+        // What shows it goes first. A removal that stopped is done again.
+        await DeleteAsync(last);
+        outside.RemovalFails = true;
+        await Assert.ThrowsAsync<AttemptFailed>(() => import.RunAsync(team, last, Cancel));
+        Assert.EndsWith("/recording.parquet", Assert.Single(outside.Removed), StringComparison.Ordinal);
+        Assert.Equal("stored", await RecordingsAsync());
+        outside.RemovalFails = false;
+        Assert.Equal("gone", await import.RunAsync(team, last, Cancel));
+        Assert.Empty(Shown(outside));
+        Assert.Equal("removed", await RecordingsAsync());
+
+        // Restored, it is made again from the original, once.
+        var recording = await look.ScalarAsync<Guid>("select id from team.recording", Cancel);
+        await RestoreAsync(first);
+        await RestoreAsync(last);
+        await using var jobs = cluster.Service(TestCluster.Logins.Jobs, pool: ConnectionBudget.Job);
+        Assert.Equal(2, (await new SystemDatabase(jobs).OverdueImportsAsync(100, Cancel)).Count);
+        outside.Parser.Enqueue((HttpStatusCode.OK, Reply()));
+        Assert.Equal("loaded", await import.RunAsync(team, first, Cancel));
+        Assert.Equal("already loaded", await import.RunAsync(team, last, Cancel));
+        Assert.Equal((2, "stored"), (Shown(outside).Length, await RecordingsAsync()));
+        Assert.Equal(recording, await look.ScalarAsync<Guid>("select id from team.recording", Cancel));
+
+        await PurgeAsync(first);
+        Assert.Equal("gone", await import.RunAsync(team, first, Cancel));
+        Assert.Equal((2, "stored"), (Shown(outside).Length, await RecordingsAsync()));
+        await DeleteAsync(last);
+        Assert.Equal("gone", await import.RunAsync(team, last, Cancel));
+        Assert.Equal("removed", await RecordingsAsync());
+        await PurgeAsync(last);
+        Assert.Equal([team], await new SystemDatabase(jobs).TeamsToCheckAsync(-1, Cancel));
+        Assert.Equal("gone", await import.RunAsync(team, last, Cancel));
+        Assert.Empty(Shown(outside));
+        Assert.Equal("none", await RecordingsAsync());
+        Assert.Empty(await new SystemDatabase(jobs).TeamsToCheckAsync(-1, Cancel));
+    }
+
+    [Theory]
+    [InlineData(false, "removed")]
+    [InlineData(true, "none")]
+    public async Task AFileDeletedWhileItIsStoredLeavesNothing(bool purged, string left)
+    {
+        var (team, file) = await StoreAsync();
+        await using var main = cluster.Service(TestCluster.Logins.Worker, pool: ConnectionBudget.WorkerPool);
+        using var outside = new Outside { WhileStoring = () => purged ? PurgeAsync(file) : DeleteAsync(file) };
+        outside.Parser.Enqueue((HttpStatusCode.OK, Reply()));
+        Assert.Equal("gone", await Of(main, outside).RunAsync(team, file, Cancel));
+        Assert.Empty(Shown(outside));
+        Assert.Equal(left, await RecordingsAsync());
+    }
+
+    [Fact]
+    public async Task TheCheckRemovesWhatIsLeftOverAndHasWhatIsMissingImportedAgain()
+    {
+        var (team, file) = await StoreAsync();
+        var other = await World.MakeTeamAsync(cluster, "beta", Cancel);
+        var theirs = await StoreAsync(other.Team, other.Person, 'a');
+        await using var main = cluster.Service(TestCluster.Logins.Worker, pool: ConnectionBudget.WorkerPool);
+        using var outside = new Outside();
+        var import = Of(main, outside);
+        foreach (var (of, stored) in new[] { (team, file), (other.Team, theirs) })
+        {
+            outside.Parser.Enqueue((HttpStatusCode.OK, Reply()));
+            Assert.Equal("loaded", await import.RunAsync(of, stored, Cancel));
+        }
+
+        Assert.Equal((0, 0), await import.CheckAsync(team, Cancel));
+
+        var (whole, stray) = (outside.Stored.Count, Guid.NewGuid());
+        outside.Stored[$"t/{team:D}/parsed/samples/recording_id={stray:D}/samples.parquet"] = [];
+        outside.Stored[$"t/{other.Team:D}/parsed/samples/recording_id={stray:D}/samples.parquet"] = [];
+        Assert.Equal((1, 0), await import.CheckAsync(team, Cancel));
+        Assert.Equal(whole + 1, outside.Stored.Count); // the other team's is not this check's
+
+        // One file of the two is as good as none.
+        outside.Stored.Remove(Shown(outside).First(name => name.StartsWith($"t/{team:D}/parsed/recordings/", StringComparison.Ordinal)));
+        Assert.Equal((0, 1), await import.CheckAsync(team, Cancel));
+        Assert.Equal((0, 0), await import.CheckAsync(team, Cancel));
+        await using var jobs = cluster.Service(TestCluster.Logins.Jobs, pool: ConnectionBudget.Job);
+        Assert.Equal([(team, file)], await new SystemDatabase(jobs).OverdueImportsAsync(100, Cancel));
+        outside.Parser.Enqueue((HttpStatusCode.OK, Reply()));
+        Assert.Equal("loaded", await import.RunAsync(team, file, Cancel));
+        Assert.Equal(2, Shown(outside).Count(name => name.StartsWith($"t/{team:D}/", StringComparison.Ordinal)));
+
+        // Each team is compared in one hour of the day.
+        var checks = new List<Guid>();
+        for (var hour = 0; hour < 24; hour++)
+        {
+            checks.AddRange(await new SystemDatabase(jobs).TeamsToCheckAsync(hour, Cancel));
+        }
+
+        Assert.Equal(new[] { team, other.Team }.Order(), checks.Order());
     }
 
     [Fact]

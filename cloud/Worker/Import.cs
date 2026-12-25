@@ -4,7 +4,8 @@ namespace InfernoCloud.Worker;
 
 /// <summary>
 /// Takes one stored file into its team's dataset: parse, record, load, mark. Every step can be repeated,
-/// so the queue may deliver a file twice. An exception is a failed attempt.
+/// so the queue may deliver a file twice. An exception is a failed attempt. A recording none of whose files
+/// can be seen is removed (#1117): the queue is told of a deleted, restored or purged file as of a new one.
 /// </summary>
 public sealed class Import(WorkerDatabase database, RawLinks links, Parser parser, Warehouse warehouse)
 {
@@ -13,6 +14,7 @@ public sealed class Import(WorkerDatabase database, RawLinks links, Parser parse
         var start = await database.StartAsync(team, file, cancel);
         if (start is not { Status: "parsing" or "parsed", Sha256: { } sha256 })
         {
+            await RemoveLeavingAsync(team, cancel);
             return start.Status is null ? "gone" : "already " + start.Status;
         }
 
@@ -30,6 +32,49 @@ public sealed class Import(WorkerDatabase database, RawLinks links, Parser parse
         }
 
         await warehouse.LoadAsync(team, recording, parsed, cancel);
-        return await database.EndAsync(team, file, "loaded", null, cancel) ? "loaded" : "gone";
+        if (await database.EndAsync(team, file, "loaded", null, cancel))
+        {
+            return "loaded";
+        }
+
+        await RemoveAsync(team, recording, cancel);
+        return "gone";
     }
+
+    /// <summary>
+    /// Compares a team's recordings with what is stored. Removes what no recording keeps, and marks a recording
+    /// that is not whole to be imported again.
+    /// </summary>
+    public async Task<(int Removed, int Missing)> CheckAsync(Guid team, CancellationToken cancel)
+    {
+        var (removed, missing) = (await RemoveLeavingAsync(team, cancel), 0);
+        // In this order: whatever is expected was stored before the list is read.
+        var expected = await database.StoredAsync(team, cancel);
+        var stored = await warehouse.ListAsync(team, cancel);
+        foreach (var recording in stored.Keys.Except(expected))
+        {
+            removed += await RemoveAsync(team, recording, cancel) ? 1 : 0;
+        }
+
+        foreach (var recording in expected.Where(recording => stored.GetValueOrDefault(recording) != Warehouse.FilesEach))
+        {
+            missing += await database.MissingAsync(team, recording, cancel) ? 1 : 0;
+        }
+
+        return (removed, missing);
+    }
+
+    private async Task<int> RemoveLeavingAsync(Guid team, CancellationToken cancel)
+    {
+        var removed = 0;
+        foreach (var recording in await database.LeavingAsync(team, 1000, cancel))
+        {
+            removed += await RemoveAsync(team, recording, cancel) ? 1 : 0;
+        }
+
+        return removed;
+    }
+
+    private Task<bool> RemoveAsync(Guid team, Guid recording, CancellationToken cancel) =>
+        database.RemoveAsync(team, recording, token => warehouse.RemoveAsync(team, recording, token), cancel);
 }

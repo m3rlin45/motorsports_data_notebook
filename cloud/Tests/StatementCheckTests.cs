@@ -211,12 +211,18 @@ public sealed class StatementCheckTests(TestCluster cluster)
                 "way in | SystemDatabase | select guard.raw_save_page(@Page)",
                 "way in | SystemDatabase | select guard.raw_save_position(@TeamId, @Id)",
                 "way in | SystemDatabase | select guard.raw_still_stored(@TeamId, @Id, @Sha256)",
+                "way in | SystemDatabase | select guard.recording_teams_due(@Hour)",
                 "way in | SystemDatabase | select guard.support_forget() as deleted",
                 "way in | TeamDatabase | select guard.team_id() as team_id, guard.team_name() as team_name",
                 "way in | TeamDatabase | select person_id, role, scoped, fresh from guard.enter(@Hash)",
                 "way in | WorkerDatabase | select * from guard.import_start(@Team, @File)",
                 "way in | WorkerDatabase | select guard.import_end(@Team, @File, @Outcome, @Reason)",
                 "way in | WorkerDatabase | select guard.import_parsed(@Team, @File, @Parsed::jsonb)",
+                "way in | WorkerDatabase | select guard.recording_leaving(@Team, @Limit)",
+                "way in | WorkerDatabase | select guard.recording_missing(@Team, @Recording)",
+                "way in | WorkerDatabase | select guard.recording_removable(@Team, @Recording)",
+                "way in | WorkerDatabase | select guard.recording_removed(@Team, @Recording)",
+                "way in | WorkerDatabase | select guard.recording_stored(@Team)",
             ],
             doors.Select(door => door.ToString())
         );

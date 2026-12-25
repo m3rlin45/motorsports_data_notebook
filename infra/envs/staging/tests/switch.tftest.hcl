@@ -937,6 +937,8 @@ run "an_import_gives_each_account_its_part_alone" {
     condition = (
       google_storage_bucket_iam_member.worker_reads_raw[0].role == "roles/storage.legacyObjectReader"
       && toset(keys(google_storage_bucket_iam_member.worker_keeps_samples)) == toset(["roles/storage.objectCreator", "roles/storage.objectViewer"])
+      && google_storage_bucket_iam_member.worker_removes_samples[0].bucket == "example-samples"
+      && google_storage_bucket_iam_member.worker_removes_samples[0].role == google_project_iam_custom_role.raw_cleanup[0].id
       && google_project_iam_member.worker_queries[0].role == "roles/bigquery.user"
       && google_service_account_iam_member.worker_signs_as_itself[0].member == "serviceAccount:worker@example.iam.gserviceaccount.com"
     )

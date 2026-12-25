@@ -18,8 +18,8 @@ public sealed class PolicyTests(TestCluster cluster)
     private const string PoliciesChanged = "The policy script has changed since the last run: the migrate step applies it.";
     private const string PutBack = "The grants and policies were not as the last run left them, and the policy script has not changed: ";
     private const string DisableTeamRowSecurity = "alter table team.person disable row level security";
-    private const string CurrentVersionReached = "The database is at version 20.";
-    private const string CurrentVersionUnchanged = "The database is at version 20, as the files are.";
+    private const string CurrentVersionReached = "The database is at version 21.";
+    private const string CurrentVersionUnchanged = "The database is at version 21, as the files are.";
     private const string ApplyingSessionViews = "Applying 0013_session_views.";
     private const string ApplyingOperatorIap = "Applying 0014_operator_iap.";
     private const string ApplyingRawUploads = "Applying 0015_raw_uploads.";
@@ -28,6 +28,7 @@ public sealed class PolicyTests(TestCluster cluster)
     private const string ApplyingFileLifecycle = "Applying 0017_raw_file_lifecycle.";
     private const string ApplyingTestTeam = "Applying 0018_test_team.";
     private const string ApplyingImport = "Applying 0020_import.";
+    private const string ApplyingRecordingRemoved = "Applying 0021_recording_removed.";
 
     private static readonly string[] UploadTables = ["device", "device_upload", "raw_file", "raw_purge", "recording", "recording_source"];
     private static readonly string[] RawPoliciesTaken =
@@ -82,7 +83,8 @@ public sealed class PolicyTests(TestCluster cluster)
         .. new[] { "select", "insert", "delete" }.Select(verb => $"guard_owner may {verb} on team.raw_file: grant {verb} on team.raw_file to guard_owner"),
         "guard_owner may update the column state on team.raw_file: grant update (state) on team.raw_file to guard_owner",
         .. new[] { "import_state", "import_reason", "import_at" }.Select(column => $"guard_owner may update the column {column} on team.raw_file: grant update ({column}) on team.raw_file to guard_owner"),
-        .. new[] { "select", "insert" }.Select(verb => $"guard_owner may {verb} on team.recording: grant {verb} on team.recording to guard_owner"),
+        .. new[] { "select", "insert", "delete" }.Select(verb => $"guard_owner may {verb} on team.recording: grant {verb} on team.recording to guard_owner"),
+        "guard_owner may update the column removed_at on team.recording: grant update (removed_at) on team.recording to guard_owner",
         .. new[] { "select", "insert", "delete" }.Select(verb => $"guard_owner may {verb} on team.recording_source: grant {verb} on team.recording_source to guard_owner"),
         "guard_owner may select on team.raw_purge: grant select on team.raw_purge to guard_owner",
         "guard_owner may insert on team.raw_purge: grant insert on team.raw_purge to guard_owner",
@@ -112,7 +114,7 @@ public sealed class PolicyTests(TestCluster cluster)
             .Select(column => $"no statistics are gathered on a column of a team table: alter table team.raw_file alter column {column} set statistics 0"),
         .. new[] { "team_id", "id", "sha256" }
             .Select(column => $"no statistics are gathered on a column of a team table: alter table team.raw_purge alter column {column} set statistics 0"),
-        .. new[] { "team_id", "id", "fingerprint", "device_serial", "t0_utc", "clock_source", "duration_ms", "samples", "created_at" }
+        .. new[] { "team_id", "id", "fingerprint", "device_serial", "t0_utc", "clock_source", "duration_ms", "samples", "created_at", "removed_at" }
             .Select(column => $"no statistics are gathered on a column of a team table: alter table team.recording alter column {column} set statistics 0"),
         .. new[] { "team_id", "id", "raw_file_id", "ord", "recording_id", "driver", "vehicle", "venue", "series", "session", "comment" }
             .Select(column => $"no statistics are gathered on a column of a team table: alter table team.recording_source alter column {column} set statistics 0"),
@@ -1150,6 +1152,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingTestTeam,
                 ApplyingSecurityLedger,
                 ApplyingImport,
+                ApplyingRecordingRemoved,
                 .. RawPoliciesTaken,
                 "team.invitation has the policy system_read, as written: create policy system_read on team.invitation for select to system_role "
                     + "using (accepted_at is null and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours')",
@@ -1189,7 +1192,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. RawStatsTaken,
                 .. LaterTriggersGiven,
                 .. LedgerTriggers,
-                "The policy script made 264 change(s).",
+                "The policy script made 267 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -1369,6 +1372,7 @@ public sealed class PolicyTests(TestCluster cluster)
         ApplyingTestTeam,
         ApplyingSecurityLedger,
         ApplyingImport,
+        ApplyingRecordingRemoved,
         .. RawPoliciesTaken,
         .. LedgerGrants,
         .. RawPurgeReadTaken,
@@ -1390,7 +1394,7 @@ public sealed class PolicyTests(TestCluster cluster)
         .. RawStatsTaken,
         .. LaterTriggersGiven,
         .. LedgerTriggers,
-        "The policy script made 238 change(s).",
+        "The policy script made 241 change(s).",
         "The catalog test passed.",
         CurrentVersionReached,
     ];
@@ -2037,6 +2041,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingTestTeam,
                 ApplyingSecurityLedger,
                 ApplyingImport,
+                ApplyingRecordingRemoved,
                 .. RawPoliciesTaken,
                 .. LedgerGrants,
                 .. RawPurgeReadTaken,
@@ -2052,7 +2057,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. RawStatsTaken,
                 .. LaterTriggersGiven,
                 .. LedgerTriggers,
-                "The policy script made 241 change(s).",
+                "The policy script made 244 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -2249,6 +2254,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingTestTeam,
                 ApplyingSecurityLedger,
                 ApplyingImport,
+                ApplyingRecordingRemoved,
                 .. RawPoliciesTaken,
                 .. LedgerGrants,
                 .. RawPurgeReadTaken,
@@ -2263,7 +2269,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. RawStatsTaken,
                 .. LaterTriggersGiven,
                 .. LedgerTriggers,
-                "The policy script made 240 change(s).",
+                "The policy script made 243 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
