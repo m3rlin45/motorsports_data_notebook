@@ -15,6 +15,15 @@ class UploadFailure extends Error {
   }
 }
 
+// Why the parser refused a file (cloud_etl/parse.py).
+function refusal(reason) {
+  return {
+    unreadable: "It could not be read as an AiM log. It may be damaged or of another kind.",
+    no_samples: "The log holds no data.",
+    too_large: "The log is too large to import.",
+  }[reason] ?? "It could not be read.";
+}
+
 function clearUploadSession() {
   if (uploadSession !== null) {
     uploadSession.controller.abort();
@@ -256,6 +265,9 @@ async function uploadFile(row, session) {
     }
     if (answer?.status === "deleted") {
       throw new UploadFailure("This file was deleted. Restore it from the Team page or ask your team admin.", "never");
+    }
+    if (answer?.status === "refused") {
+      throw new UploadFailure(`This file was uploaded before and not imported. ${refusal(answer.reason)}`, "never");
     }
     if (!validUploadId(answer?.id)) {
       throw new UploadFailure("The upload service returned an invalid session. Retry in a moment.");
