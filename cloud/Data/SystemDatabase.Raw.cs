@@ -34,6 +34,14 @@ public sealed partial class SystemDatabase
             return batch.TeamIds.Zip(batch.Ids).ToArray();
         }, cancel);
 
+    /// <summary>The files whose import was given up on in the last hour or has waited for more than two.</summary>
+    public Task<IReadOnlyList<(Guid Team, Guid File)>> TroubledImportsAsync(int limit, CancellationToken cancel) =>
+        database.InTransactionAsync<IReadOnlyList<(Guid Team, Guid File)>>(Role, async tx =>
+        {
+            var batch = await tx.WayInAsync<StoredBatch>("select * from guard.import_troubled(@Limit)", new { Limit = limit });
+            return batch.TeamIds.Zip(batch.Ids).ToArray();
+        }, cancel);
+
     /// <summary>The teams with a recording to remove, and those whose storage is compared in this hour of the day.</summary>
     public Task<Guid[]> TeamsToCheckAsync(int hour, CancellationToken cancel) =>
         database.InTransactionAsync(Role, tx => tx.WayInAsync<Guid[]>("select guard.recording_teams_due(@Hour)", new { Hour = hour }), cancel);
