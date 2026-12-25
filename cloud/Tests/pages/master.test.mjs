@@ -173,6 +173,19 @@ for (const example of [
   });
 }
 
+test("ending all access is reviewed before it is approved", async () => {
+  const ui = consoleWith(...activeSession, [
+    "/api/actions/end-all-access", 200, { action: "a", sentence: "Sign out every member.", confirmation: "one" },
+  ]);
+  await ui.settle();
+  ui.click("end-all-access");
+  await ui.settle();
+  assert.deepEqual(ui.calls.at(-1), { path: "/api/actions/end-all-access", body: {} });
+  assert.equal(ui.get("confirm").open, true);
+  assert.equal(ui.get("sentence").textContent, "Sign out every member.");
+  ui.assertDone();
+});
+
 test("canceling a review discards its approval, including an Escape press", async () => {
   const ui = consoleWith(...activeSession, [
     "/api/actions/break-glass/end", 200, { action: "a", sentence: "End access.", confirmation: "one" },

@@ -196,8 +196,31 @@ public static class OperatorActionCommand
                 clock,
                 cancel
             ),
+            { Kind: OperatorActions.EndAllAccess } => EndAllAccessAsync(open, said, cancel),
             _ => Refuse(said, "the action lacks a column its kind carries"),
         };
+
+    private static async Task<int> EndAllAccessAsync(Func<MainDatabase?> open, TextWriter said, CancellationToken cancel)
+    {
+        const string name = "end-all-access";
+        try
+        {
+            await using var database = open();
+            if (database is null)
+            {
+                return await Refuse(said, "this environment has no database");
+            }
+
+            var ended = await new SignInDatabase(database).EndAllAccessAsync(cancel);
+            said.WriteLine($"{name}: done: ended {ended.SignIns} sign-ins, {ended.Passes} passes and {ended.Codes} codes, and revoked {ended.Uploaders} uploaders.");
+            return 0;
+        }
+        catch (DatabaseException failed)
+        {
+            said.WriteLine($"{name}: failed: {failed.Message}. Nothing is changed.");
+            return 1;
+        }
+    }
 
     private static Task<int> Refuse(TextWriter said, string why)
     {

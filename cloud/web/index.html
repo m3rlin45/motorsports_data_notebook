@@ -38,6 +38,15 @@
         </section>
         <section id="team-files" class="team-files" aria-labelledby="team-files-heading" hidden>
           <h2 id="team-files-heading">Team files</h2>
+          <details id="sent-files" class="sent-files" hidden>
+            <summary>Delete what one uploader sent</summary>
+            <p>If the computer was stolen, revoke its uploader on the Team page first.</p>
+            <label for="sent-uploader">Uploader</label>
+            <select id="sent-uploader"></select>
+            <label for="sent-since">Sent since</label>
+            <input id="sent-since" type="datetime-local">
+            <button id="sent-delete" type="button">Count files</button>
+          </details>
           <p id="file-action-status" role="status" hidden></p>
           <ul id="file-list" class="file-list"></ul>
           <p id="file-list-status" role="status" hidden></p>

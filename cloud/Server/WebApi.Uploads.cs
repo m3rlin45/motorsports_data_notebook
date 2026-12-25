@@ -19,6 +19,8 @@ public static partial class WebApi
         api.MapPost("/upload/commit", (HttpContext http, CancellationToken cancel) => HandleAsync(http, false, cancel))
             .WithMetadata(new ApiRoutes.DeviceUpload());
         api.MapPost("/files/list", ListFilesAsync);
+        api.MapPost("/files/uploaders", UploadersAsync);
+        api.MapPost("/files/sent", SentAsync);
         api.MapPost("/files/delete", (HttpContext http, CancellationToken cancel) => ChangeFileAsync(http, "delete", cancel));
         api.MapPost("/files/restore", (HttpContext http, CancellationToken cancel) => ChangeFileAsync(http, "restore", cancel));
         api.MapPost("/files/purge", (HttpContext http, CancellationToken cancel) => ChangeFileAsync(http, "purge", cancel));
@@ -72,6 +74,54 @@ public static partial class WebApi
                 }
 
                 return admitted.Answer is { } page ? Results.Json(page, WebJson.Strict.RawFilePage) : Error(403);
+            }
+            catch (DatabaseException failed)
+            {
+                return Unavailable(logger, failed);
+            }
+        }
+
+        async Task<IResult> UploadersAsync(HttpContext http, CancellationToken cancel) =>
+            await StrictJson.ReadAsync(http.Request, ApiJson.Strict.Nothing, cancel) is null
+                ? Refused
+                : await SentFilesAsync(http, "files/uploaders", async request => await UploadCatalog.UploadersAsync(request) is { } uploaders
+                    ? Results.Json(new UploadersAnswer(uploaders), WebJson.Strict.UploadersAnswer) : Error(403), cancel);
+
+        async Task<IResult> SentAsync(HttpContext http, CancellationToken cancel)
+        {
+            if (await StrictJson.ReadAsync(http.Request, WebJson.Strict.SentRequest, cancel) is not { } body || body.Uploader == Guid.Empty)
+            {
+                return Refused;
+            }
+
+            Guid? changed = null;
+            var answer = await SentFilesAsync(http, "files/sent", async request =>
+            {
+                var sent = await UploadCatalog.SentAsync(request, new SentSince(body.Uploader, body.Since.UtcDateTime), body.Delete);
+                changed = body.Delete && sent is { Files: > 0 } ? request.Team : null;
+                return sent is null ? Error(403) : Results.Json(sent, WebJson.Strict.SentCount);
+            }, cancel);
+            if (changed is { } team)
+            {
+                await QueueAsync(team, null); // the worker compares the whole team, and removes their recordings
+            }
+
+            return answer;
+        }
+
+        async Task<IResult> SentFilesAsync(HttpContext http, string route, Func<TeamRequest, Task<IResult>> work, CancellationToken cancel)
+        {
+            var session = Session.Read(http.Request);
+            if (session is Session.Held.None none)
+            {
+                return HoldsNone(http, logger, route, none);
+            }
+
+            try
+            {
+                return await teams.InRequestAsync(SHA256.HashData(((Session.Held.Token)session).Bytes), work, cancel) is Entry<IResult>.Admitted admitted
+                    ? admitted.Answer
+                    : SignedOut(http, logger, route, "session ended", clear: true);
             }
             catch (DatabaseException failed)
             {
@@ -174,7 +224,7 @@ public static partial class WebApi
 
                 return device == Guid.Empty
                     ? await CommitAsync(commit.Id)
-                    : await DeviceCommitAsync(devices, storage, QueueAsync, hash, device, commit.Id, cancel);
+                    : await DeviceCommitAsync(devices, storage, (team, file) => QueueAsync(team, file), hash, device, commit.Id, cancel);
             }
             catch (DatabaseException failed)
             {
@@ -289,7 +339,7 @@ public static partial class WebApi
 
         // The file is stored whatever happens here, and whether or not its uploader waits for the answer.
         // The hourly job queues what this did not.
-        async Task<bool> QueueAsync(Guid team, Guid file)
+        async Task<bool> QueueAsync(Guid team, Guid? file)
         {
             if (imports is null)
             {
@@ -327,6 +377,8 @@ public static partial class WebApi
 
 internal sealed record UploadFile(string Name, long Size, string Sha256, long ModifiedMs, bool Reimport = false);
 internal sealed record UploadCommit(Guid Id);
+internal sealed record UploadersAnswer(IReadOnlyList<SendingUploader> Uploaders);
+internal sealed record SentRequest(Guid Uploader, DateTimeOffset Since, bool Delete = false);
 internal sealed record UploadAnswer(Guid Id, string Status, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Url);
 internal sealed record UploadCondition(string Status, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason = null);
 internal sealed record FileListRequest(Guid? Before, bool Deleted = false);
@@ -338,4 +390,7 @@ internal sealed record FileListRequest(Guid? Before, bool Deleted = false);
 [JsonSerializable(typeof(UploadCondition))]
 [JsonSerializable(typeof(FileListRequest))]
 [JsonSerializable(typeof(RawFilePage))]
+[JsonSerializable(typeof(UploadersAnswer))]
+[JsonSerializable(typeof(SentRequest))]
+[JsonSerializable(typeof(SentCount))]
 internal sealed partial class WebJson { }

@@ -664,6 +664,39 @@ public sealed class OperatorActionTests(TestCluster cluster)
     }
 
     [Fact]
+    public async Task EndingAllAccessEndsEveryTeamsSignInsAndUploadersAndTellsEachTeam()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var bravo = await World.MakeTeamAsync(cluster, "bravo", Cancel);
+        var job = new InProcessActionJob(cluster);
+        await using var site = new MasterSite(cluster, job);
+        var ada = await OperatorAsync(site);
+        foreach (var (team, user) in new[] { (alpha.Team, alpha.User), (bravo.Team, bravo.User) })
+        {
+            await PlantAsync(team, user, signIn: true);
+            await using var hand = cluster.AsSuperuser();
+            await hand.RunAsync(
+                "insert into team.device (team_id, id, membership_id, token_hash, name) select team_id, uuidv7(), id, @hash, 'Laptop' from team.membership where team_id = @team and user_id = @user",
+                Cancel, ("team", team), ("user", user), ("hash", World.MadeUp()));
+        }
+
+        Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(await site.PostAsync(MasterApi.EndAllAccessRoute, """{"team":"x"}""", ada.Session)));
+        var asked = await site.PostAsync(MasterApi.EndAllAccessRoute, "{}", ada.Session);
+        Assert.StartsWith("Sign out every member of every team, and revoke every uploader.", SentenceOf(asked), StringComparison.Ordinal);
+        Assert.Equal(2L, await ScalarAsync<long>("select count(*) from team.device where revoked_at is null"));
+        Assert.Equal(HttpStatusCode.OK, (await ApproveAsync(site, ada, asked)).Status);
+        Assert.True(job.Runs[0].Exit == 0, job.Runs[0].Said);
+        Assert.Contains("and revoked 2 uploaders.", job.Runs[0].Said, StringComparison.Ordinal);
+        Assert.Equal("passes 0, codes 0, sign-ins 0", await LiveAsync(alpha.Team, alpha.User));
+        Assert.Equal("passes 0, codes 0, sign-ins 0", await LiveAsync(bravo.Team, bravo.User));
+        Assert.Equal(0L, await ScalarAsync<long>("select count(*) from account.sign_in where revoked_at is null"));
+        Assert.Equal(0L, await ScalarAsync<long>("select count(*) from team.device where revoked_at is null"));
+        Assert.Equal(2L, await ScalarAsync<long>("select count(distinct team_id) from team.audit_outbox where action = 'uploader revoked' and actor_kind = 'operator'"));
+        Assert.Equal(1L, await ScalarAsync<long>("select count(*) from operator.operator_session where ended_at is null")); // the operator's own stays
+    }
+
+    [Fact]
     public async Task EachActionHasAnEntryOfIdsAndTimesAlone()
     {
         var (alpha, _, sam) = await BreakGlassTests.SetUpAsync(cluster, Cancel);
