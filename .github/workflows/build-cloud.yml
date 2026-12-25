@@ -269,6 +269,13 @@ jobs:
           npm run build
           RACE_BROWSER="$(command -v google-chrome)" npm test
 
+      - name: Check venue time zone data in the running server image
+        run: |
+          for zone in Asia/Tokyo America/New_York; do
+            docker cp -L "server:/usr/share/zoneinfo/$zone" "$RUNNER_TEMP/venue-zone"
+            test "$(head -c 4 "$RUNNER_TEMP/venue-zone")" = TZif
+          done
+
       - name: Start the image with no command, which is the web server
         run: |
           docker run --detach --name default --publish 8080:8080 --env PORT=8080 inferno-cloud

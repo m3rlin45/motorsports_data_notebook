@@ -20,6 +20,10 @@ One image holds every service and job. Production takes the image staging ran fo
 `command_of` in `cloud/deploy/steps/lib.sh` selects the program. Each service has its own Cloud Run
 identity and database login.
 
+The chiseled runtime gets the IANA time zone database from the SDK image so race planning
+can validate venue time zones. The image check reads the Tokyo and New York zone files
+from the running server container and verifies their TZif headers.
+
 | Program | Cloud Run | Pages |
 |---|---|---|
 | `cloud/Server/` | `server` | `cloud/web/`, on the project's default Firebase Hosting site |
