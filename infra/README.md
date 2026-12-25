@@ -132,7 +132,43 @@ order documented in `cloud/Data/SignInDatabase.cs`.
   `statements.txt`. Read and commit the diff alongside the migration or statement change.
   Policies, grants, functions and triggers are outside the snapshot and need review.
 
-### Raw upload catalog
+### Cars and race planning (#438)
+
+The web server mounts `POST /api/race/read` and `POST /api/race/write` with the
+session, origin, page mark and no-store checks. Read takes `{}` and returns
+the current team and person, membership ID, role and the authorized snapshot.
+The sign-in host manages membership, role and the scoped flag. Only owners
+and admins get the membership list and may replace a scoped member's rules.
+Empty rules grant nothing. A stint must match one live row on all its populated
+columns. The server projects the session and event through matching stints,
+including just the referenced cars and drivers. It checks the old assignment
+and the proposed assignment on a move. An expired rule ceases to grant access
+even when no race edit has happened.
+
+An unscoped engineer, admin or owner can register cars and plan an event.
+Car names and identifying details can repeat. Retirement and reactivation
+require an admin or owner. Retirement preserves the car ID on historic and
+planned stints. A marked event hides its sessions and stints. A marked session
+hides its stints. An admin or owner may restore the marked parent for 14 days,
+preserving each child's own mark. Remove an active driver's membership on the
+sign-in host first. Individual removal marks the team person, distinct from
+leaving, which keeps the team record. Purge and recovery are separate job
+steps. Plan fixtures in `cloud/Tests/RaceTests.cs` exercise the hierarchy
+`team → event → session → stint` with optional car and driver references.
+
+Writes carry the original team, person and membership IDs, a random operation
+UUID, kind, subject UUID, expected row version (zero for create) and data.
+Race writes allow up to 512 KiB for a complete operation. The guard selects
+the team and the server checks all three original IDs before accepting an edit.
+The anchor lock serializes reads, receipt lookup, version comparison and writes
+inside a single request transaction. A successful write advances
+`team.team.data_version` and records client time, optional clock offset, server
+time, author and subject in `team.race_receipt`. The receipt keeps this metadata
+off the editable car form. Replays need the same membership, payload and access.
+A stale version records a conflict receipt without advancing the data version.
+Resolving it requires a new operation ID and the version the member reviewed.
+
+## Raw upload catalog
 
 `team.raw_file` records an original by its team's SHA-256 and retains the name, original
 modification time, size, uploader and reservation and storage times. Two people can reserve the
@@ -557,22 +593,37 @@ the fragment values in memory. An incomplete handoff asks the person to reopen t
 at `/recover` and the mailed link opens `/recovery`. The address confirmation link opens
 `/address`. Ordinary navigation, including **Back to app**, carries no tokens, code or pass.
 
-### No service worker
+### Worker scope and race day
 
-Firebase Hosting applies its headers to successful responses, including proxied responses,
-and does not set the headers on errors. CSP alone therefore cannot enforce absence of a
-site-wide worker. A worker script needs a successful response. Every Hosting rule on both
-sites sets `Service-Worker-Allowed: /no-service-worker/` so a script response cannot authorize
-a worker scope covering the application's pages. This path hosts no application pages.
-The full page policy applies to `/`, `/signed-in`, `/invited`, and script and style assets.
-It still includes `worker-src 'none'`. Preserve both defenses
-when changing `cloud/firebase.json`. A worker that was registered before the rule needs
-separate cleanup in the browser.
+Firebase Hosting applies its headers on successful responses, including proxied responses.
+The main server permits a worker only on the built race pages at `/race/desk` and
+`/race/worker.js`. The latter's `Service-Worker-Allowed: /race/` bounds its scope.
+Keep these exact rules last. Every other successful script response, including those on
+the sign-in site, limits the scope to the empty `/no-service-worker/` path. The other
+pages keep `worker-src 'none'`. Keep both protections in `cloud/firebase.json`, since a
+Hosting error may omit CSP. Check existing browser registrations separately.
+
+Both CI and Hosting build `cloud/race` with Node 22, `npm ci --ignore-scripts` and
+`npm run build`, writing the Vite bundle under `cloud/web/race`. Run those commands once
+before using the desk server with local pages. Run `npx playwright install chromium` and
+`npm test` there for the desktop and phone journeys against a loopback API fixture.
+Set `RACE_SCREENSHOTS` to a directory outside the checkout to capture both views.
+
+Open Race day from the signed-in home page online first. Install from the browser and
+reopen online on the installed app before going offline. The worker caches only the
+public shell and its assets. The API returns a complete authorized snapshot. A matching
+session mark is required to reopen it. The outbox and private setup drafts stay in
+origin storage, bound to team, person and membership. On reconnect the app reads before
+sending pending operations with their original identifiers. The outbox shows conflicts
+and rejected entries. Expired sign-in leaves work pending. Re-enter as the same member.
+Signing out clears the snapshot and private drafts. Unsent entries wait for the same membership.
+Browser eviction or clearing site data also removes local-only work. Backups cover only
+what reached the server. Revocation takes effect on the next successful access check.
 
 After a staging deploy, check the headers on the main and sign-in sites:
 
 ```sh
-for path in / /signed-in /invited /app.js /version /no-such-page; do
+for path in / /signed-in /invited /race/desk /race/worker.js /app.js /version /no-such-page; do
   curl -sS -o /dev/null -D - "https://staging.inferno.racing$path" |
     grep -iE '^(HTTP/|content-security-policy|service-worker-allowed|cache-control)'
 done
@@ -1141,3 +1192,26 @@ existing deployment checks. These roots are inactive. The staging pipeline
 continues to apply only the existing platform root until #917 activates the
 staging vault after its project, state, role and channel setup. Production
 vault setup is the dormant account's responsibility.
+
+### Setup versions and observations
+
+Migration 0022 adds the engineering records behind the race API. The server copies the
+application starter into a team template on first explicit save. Revisions keep their own
+ordered fields, canonical units, optional ranges and choice codes with matching English
+labels. The server role can insert and read definitions, versions and readings. Only a
+note's text, deletion mark and edit metadata can change through the note update statement.
+Every subject, cell and history edge includes the team in its foreign key.
+
+A setup version belongs to one car and pins one template revision. A fork starts from an
+authorized parent on that revision, applies explicit clears and replacements, and stores
+the complete result. Its optional reason is a note. A stint stores one assignment. The
+car/version foreign key is checked at commit so the car and assignment can change in the
+same transaction. Saving and assigning uses the expected stint version and the same
+operation receipt as the rest of the day's plan. A scoped reader sees versions through
+visible stints, including their fields and notes. A parent outside that view is omitted.
+
+The measurement group records the observation time and one session or stint. Each populated
+position has one original reading. A correction links to the prior reading in that same
+group, field and position. A unique predecessor and a partial unique index on roots prevent
+competing corrections and duplicate originals. The client can resolve environmental values
+per field from those observations without writing inferred values into the setup or group.

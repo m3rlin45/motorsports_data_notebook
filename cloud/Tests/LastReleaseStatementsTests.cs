@@ -67,7 +67,7 @@ public sealed class LastReleaseStatementsTests(TestCluster cluster)
     [InlineData(
         "a column dropped",
         "alter table team.person drop column name",
-        "SignInSql.AuditLog|SignInSql.AuditNames|SignInSql.InvitablePeople|SignInSql.InvitablePerson|SignInSql.InvitationToAccept|SignInSql.MakePerson|SignInSql.MakeSupportTeamPerson|SignInSql.MembersOfTeam|SignInSql.NamesOf|SignInSql.PendingInvitations|SignInSql.PendingInvitationsBy|TeamSql.ListRawFiles|TeamSql.PersonName",
+        "RaceSql.InsertPerson|RaceSql.People|RaceSql.UpdatePerson|SignInSql.AuditLog|SignInSql.AuditNames|SignInSql.InvitablePeople|SignInSql.InvitablePerson|SignInSql.InvitationToAccept|SignInSql.MakePerson|SignInSql.MakeSupportTeamPerson|SignInSql.MembersOfTeam|SignInSql.NamesOf|SignInSql.PendingInvitations|SignInSql.PendingInvitationsBy|TeamSql.ListRawFiles|TeamSql.PersonName",
         "42703"
     )]
     [InlineData(
@@ -91,13 +91,13 @@ public sealed class LastReleaseStatementsTests(TestCluster cluster)
     [InlineData(
         "a right on a table taken back from the web server's role",
         "revoke select on team.person from team_role",
-        "TeamSql.ListRawFiles|TeamSql.PersonName",
+        "RaceSql.People|RaceSql.UpdatePerson|TeamSql.ListRawFiles|TeamSql.PersonName",
         "(42501 permission denied for table person)"
     )]
     [InlineData(
         "a type narrowed on a column a row answers, and missed where it is only written (SignInSql.MakePerson)",
         "alter table team.person alter column name type character varying(80)",
-        "SignInSql.AuditLog|SignInSql.AuditNames|SignInSql.InvitablePeople|SignInSql.InvitablePerson|SignInSql.InvitationToAccept|SignInSql.MembersOfTeam|SignInSql.NamesOf|SignInSql.PendingInvitations|SignInSql.PendingInvitationsBy|TeamSql.ListRawFiles|TeamSql.PersonName",
+        "RaceSql.People|SignInSql.AuditLog|SignInSql.AuditNames|SignInSql.InvitablePeople|SignInSql.InvitablePerson|SignInSql.InvitationToAccept|SignInSql.MembersOfTeam|SignInSql.NamesOf|SignInSql.PendingInvitations|SignInSql.PendingInvitationsBy|TeamSql.ListRawFiles|TeamSql.PersonName",
         "TeamSql.PersonName (Data/TeamSql.cs): its row was (name text) and is (name character varying(80))"
     )]
     public async Task AChangeTheReleaseBeforeCannotRunOnIsFound(string what, string change, string broken, string said)
@@ -188,6 +188,8 @@ internal static class Released
     {
         ["Data/SignInSql.cs"] = SignInDatabase.Role,
         ["Data/SignInAcrossTeamsSql.cs"] = SignInDatabase.Role,
+        ["Data/SheetSql.cs"] = TeamDatabase.Role,
+        ["Data/RaceSql.cs"] = TeamDatabase.Role,
         ["Data/TeamSql.cs"] = TeamDatabase.Role,
         ["Data/SystemSql.cs"] = SystemDatabase.Role,
         ["Data/MasterSql.cs"] = MasterDatabase.Role,

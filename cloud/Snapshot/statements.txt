@@ -225,6 +225,804 @@ MasterSql.Teams
   text
     | select id, name, status from operator.team order by name, id
 
+RaceSql.AddScope
+  file Data/RaceSql.cs
+  arguments NewScope
+    @CarId uuid
+    @EventId uuid
+    @ExpiresAt timestamptz
+    @Id uuid
+    @MemberId uuid
+    @team uuid
+  row None
+  text
+    | insert into team.race_scope (team_id,id,member_id,car_id,event_id,expires_at) values (@team,@Id,@MemberId,@CarId,@EventId,@ExpiresAt)
+
+RaceSql.Advance
+  file Data/RaceSql.cs
+  arguments None
+    @team uuid
+  row None
+  text
+    | update team.team set data_version = data_version + 1 where team_id = @team
+
+RaceSql.Cars
+  file Data/RaceSql.cs
+  arguments None
+    @team uuid
+  row Car
+    id uuid
+    name text
+    manufacturer text
+    model text
+    model_year integer
+    chassis_number text
+    retired_at timestamp with time zone
+    deleted_at timestamp with time zone
+    row_version bigint
+  text
+    | select id, name, manufacturer, model, model_year, chassis_number, retired_at, deleted_at, row_version from team.car where team_id = @team order by id
+
+RaceSql.ClearScopes
+  file Data/RaceSql.cs
+  arguments RaceId
+    @Id uuid
+    @team uuid
+  row None
+  text
+    | delete from team.race_scope where team_id = @team and member_id = @Id
+
+RaceSql.Events
+  file Data/RaceSql.cs
+  arguments None
+    @team uuid
+  row RaceEvent
+    id uuid
+    name text
+    kind text
+    time_zone text
+    starts_on text
+    ends_on text
+    venue text
+    deleted_at timestamp with time zone
+    row_version bigint
+  text
+    | select id, name, kind, time_zone, starts_on::text as starts_on, ends_on::text as ends_on, venue, deleted_at, row_version from team.event where team_id = @team order by id
+
+RaceSql.InsertCar
+  file Data/RaceSql.cs
+  arguments Car
+    @ChassisNumber text
+    @DeletedAt timestamptz
+    @Id uuid
+    @Manufacturer text
+    @Model text
+    @ModelYear integer
+    @Name text
+    @RetiredAt timestamptz
+    @RowVersion bigint
+    @team uuid
+  row None
+  text
+    | insert into team.car (team_id, id, name, manufacturer, model, model_year, chassis_number, retired_at, deleted_at, row_version) values (@team, @Id, @Name, @Manufacturer, @Model, @ModelYear, @ChassisNumber, @RetiredAt, @DeletedAt, @RowVersion)
+
+RaceSql.InsertEvent
+  file Data/RaceSql.cs
+  arguments RaceEvent
+    @DeletedAt timestamptz
+    @EndsOn text
+    @Id uuid
+    @Kind text
+    @Name text
+    @RowVersion bigint
+    @StartsOn text
+    @team uuid
+    @TimeZone text
+    @Venue text
+  row None
+  text
+    | insert into team.event (team_id, id, name, kind, time_zone, starts_on, ends_on, venue, deleted_at, row_version) values (@team, @Id, @Name, @Kind, @TimeZone, @StartsOn::date, @EndsOn::date, @Venue, @DeletedAt, @RowVersion)
+
+RaceSql.InsertPerson
+  file Data/RaceSql.cs
+  arguments RacePerson
+    @DeletedAt timestamptz
+    @Id uuid
+    @Name text
+    @RowVersion bigint
+    @team uuid
+  row None
+  text
+    | insert into team.person (team_id, id, name, removed_at, row_version) values (@team, @Id, @Name, @DeletedAt, @RowVersion)
+
+RaceSql.InsertSession
+  file Data/RaceSql.cs
+  arguments RaceSession
+    @ActualEnd timestamptz
+    @ActualStart timestamptz
+    @DeletedAt timestamptz
+    @EventId uuid
+    @Id uuid
+    @Kind text
+    @Name text
+    @Ord integer
+    @PlannedEnd timestamptz
+    @PlannedStart timestamptz
+    @RowVersion bigint
+    @team uuid
+    @TrackCondition text
+    @VenueDay text
+  row None
+  text
+    | insert into team.session (team_id, id, event_id, name, kind, ord, venue_day, track_condition, planned_start, planned_end, actual_start, actual_end, deleted_at, row_version) values (@team, @Id, @EventId, @Name, @Kind, @Ord, @VenueDay::date, @TrackCondition, @PlannedStart, @PlannedEnd, @ActualStart, @ActualEnd, @DeletedAt, @RowVersion)
+
+RaceSql.InsertStint
+  file Data/RaceSql.cs
+  arguments Stint
+    @CarId uuid
+    @DeletedAt timestamptz
+    @DriverId uuid
+    @Id uuid
+    @Ord integer
+    @PitInAt timestamptz
+    @PitOutAt timestamptz
+    @PlannedEnd timestamptz
+    @PlannedStart timestamptz
+    @RowVersion bigint
+    @SessionId uuid
+    @SetupVersionId uuid
+    @State text
+    @team uuid
+    @TrackCondition text
+  row None
+  text
+    | insert into team.stint (team_id, id, session_id, ord, state, car_id, driver_id, planned_start, planned_end, pit_out_at, pit_in_at, track_condition, deleted_at, row_version) values (@team, @Id, @SessionId, @Ord, @State, @CarId, @DriverId, @PlannedStart, @PlannedEnd, @PitOutAt, @PitInAt, @TrackCondition, @DeletedAt, @RowVersion)
+
+RaceSql.Members
+  file Data/RaceSql.cs
+  arguments None
+    @team uuid
+  row RaceMember
+    id uuid
+    person_id uuid
+    role text
+    scoped boolean
+  text
+    | select id, person_id, role, scoped from team.membership where team_id = @team and (ends_at is null or ends_at > now()) order by id
+
+RaceSql.People
+  file Data/RaceSql.cs
+  arguments None
+    @team uuid
+  row RacePerson
+    id uuid
+    name text
+    deleted_at timestamp with time zone
+    row_version bigint
+  text
+    | select id, name, removed_at as deleted_at, row_version from team.person where team_id = @team order by id
+
+RaceSql.Receipt
+  file Data/RaceSql.cs
+  arguments RaceId
+    @Id uuid
+    @team uuid
+  row RaceDigest
+    membership_id uuid
+    digest text
+    status text
+  text
+    | select membership_id,digest,status from team.race_receipt where team_id = @team and id = @Id
+
+RaceSql.Record
+  file Data/RaceSql.cs
+  arguments RaceReceipt
+    @Author uuid
+    @ClientAt timestamptz
+    @ClientClockOffsetMs bigint
+    @DataVersion bigint
+    @Digest text
+    @Id uuid
+    @Kind text
+    @MembershipId uuid
+    @Status text
+    @Subject uuid
+    @team uuid
+  row None
+  text
+    | insert into team.race_receipt (team_id,id,membership_id,author,subject,kind,digest,status,client_at,client_clock_offset_ms,data_version)
+    | values (@team,@Id,@MembershipId,@Author,@Subject,@Kind,@Digest,@Status,@ClientAt,@ClientClockOffsetMs,@DataVersion)
+
+RaceSql.Scopes
+  file Data/RaceSql.cs
+  arguments None
+    @team uuid
+  row RaceScope
+    member_id uuid
+    car_id uuid
+    event_id uuid
+    expires_at timestamp with time zone
+  text
+    | select member_id, car_id, event_id, expires_at from team.race_scope where team_id = @team
+
+RaceSql.Sessions
+  file Data/RaceSql.cs
+  arguments None
+    @team uuid
+  row RaceSession
+    id uuid
+    event_id uuid
+    name text
+    kind text
+    ord integer
+    venue_day text
+    track_condition text
+    planned_start timestamp with time zone
+    planned_end timestamp with time zone
+    actual_start timestamp with time zone
+    actual_end timestamp with time zone
+    deleted_at timestamp with time zone
+    row_version bigint
+  text
+    | select id, event_id, name, kind, ord, venue_day::text as venue_day, track_condition, planned_start, planned_end, actual_start, actual_end, deleted_at, row_version from team.session where team_id = @team order by id
+
+RaceSql.Stints
+  file Data/RaceSql.cs
+  arguments None
+    @team uuid
+  row Stint
+    id uuid
+    session_id uuid
+    ord integer
+    state text
+    car_id uuid
+    driver_id uuid
+    planned_start timestamp with time zone
+    planned_end timestamp with time zone
+    pit_out_at timestamp with time zone
+    pit_in_at timestamp with time zone
+    track_condition text
+    deleted_at timestamp with time zone
+    row_version bigint
+  text
+    | select id, session_id, ord, state, car_id, driver_id, planned_start, planned_end, pit_out_at, pit_in_at, track_condition, deleted_at, row_version from team.stint where team_id = @team order by id
+
+RaceSql.UpdateCar
+  file Data/RaceSql.cs
+  arguments Car
+    @ChassisNumber text
+    @DeletedAt timestamptz
+    @Id uuid
+    @Manufacturer text
+    @Model text
+    @ModelYear integer
+    @Name text
+    @RetiredAt timestamptz
+    @RowVersion bigint
+    @team uuid
+  row None
+  text
+    | update team.car set name = @Name, manufacturer = @Manufacturer, model = @Model, model_year = @ModelYear, chassis_number = @ChassisNumber, retired_at = @RetiredAt, deleted_at = @DeletedAt, row_version = @RowVersion, received_at = now() where team_id = @team and id = @Id and row_version = @RowVersion - 1
+
+RaceSql.UpdateEvent
+  file Data/RaceSql.cs
+  arguments RaceEvent
+    @DeletedAt timestamptz
+    @EndsOn text
+    @Id uuid
+    @Kind text
+    @Name text
+    @RowVersion bigint
+    @StartsOn text
+    @team uuid
+    @TimeZone text
+    @Venue text
+  row None
+  text
+    | update team.event set name = @Name, kind = @Kind, time_zone = @TimeZone, starts_on = @StartsOn::date, ends_on = @EndsOn::date, venue = @Venue, deleted_at = @DeletedAt, row_version = @RowVersion, received_at = now() where team_id = @team and id = @Id and row_version = @RowVersion - 1
+
+RaceSql.UpdatePerson
+  file Data/RaceSql.cs
+  arguments RacePerson
+    @DeletedAt timestamptz
+    @Id uuid
+    @Name text
+    @RowVersion bigint
+    @team uuid
+  row None
+  text
+    | update team.person set name = @Name, removed_at = @DeletedAt, row_version = @RowVersion where team_id = @team and id = @Id and row_version = @RowVersion - 1
+
+RaceSql.UpdateSession
+  file Data/RaceSql.cs
+  arguments RaceSession
+    @ActualEnd timestamptz
+    @ActualStart timestamptz
+    @DeletedAt timestamptz
+    @EventId uuid
+    @Id uuid
+    @Kind text
+    @Name text
+    @Ord integer
+    @PlannedEnd timestamptz
+    @PlannedStart timestamptz
+    @RowVersion bigint
+    @team uuid
+    @TrackCondition text
+    @VenueDay text
+  row None
+  text
+    | update team.session set event_id = @EventId, name = @Name, kind = @Kind, ord = @Ord, venue_day = @VenueDay::date, track_condition = @TrackCondition, planned_start = @PlannedStart, planned_end = @PlannedEnd, actual_start = @ActualStart, actual_end = @ActualEnd, deleted_at = @DeletedAt, row_version = @RowVersion, received_at = now() where team_id = @team and id = @Id and row_version = @RowVersion - 1
+
+RaceSql.UpdateStint
+  file Data/RaceSql.cs
+  arguments Stint
+    @CarId uuid
+    @DeletedAt timestamptz
+    @DriverId uuid
+    @Id uuid
+    @Ord integer
+    @PitInAt timestamptz
+    @PitOutAt timestamptz
+    @PlannedEnd timestamptz
+    @PlannedStart timestamptz
+    @RowVersion bigint
+    @SessionId uuid
+    @SetupVersionId uuid
+    @State text
+    @team uuid
+    @TrackCondition text
+  row None
+  text
+    | update team.stint set session_id = @SessionId, ord = @Ord, state = @State, car_id = @CarId, driver_id = @DriverId, planned_start = @PlannedStart, planned_end = @PlannedEnd, pit_out_at = @PitOutAt, pit_in_at = @PitInAt, track_condition = @TrackCondition, deleted_at = @DeletedAt, row_version = @RowVersion, received_at = now() where team_id = @team and id = @Id and row_version = @RowVersion - 1
+
+RaceSql.Version
+  file Data/RaceSql.cs
+  arguments None
+    @team uuid
+  row RaceVersion
+    team_id uuid
+    data_version bigint
+  text
+    | select team_id,data_version from team.team where team_id = @team
+
+SheetSql.AddMeasurementField
+  file Data/SheetSql.cs
+  arguments NewSheetField
+    @CanonicalUnit text
+    @ClientAt timestamptz
+    @ClientClockOffsetMs bigint
+    @Codes text[]
+    @CustomUnitLabel text
+    @DefaultUnit text
+    @DisplayOrder integer
+    @EnteredBy uuid
+    @Id uuid
+    @Key text
+    @LabelEn text
+    @LabelsEn text[]
+    @Maximum numeric
+    @Minimum numeric
+    @Position text
+    @RowVersion bigint
+    @Scope text
+    @Section text
+    @Step numeric
+    @team uuid
+    @TemplateId uuid
+    @Type text
+  row None
+  text
+    | insert into team.measurement_field (team_id, id, template_id, key, label_en, section, display_order, field_position, type, scope, canonical_unit, default_unit, custom_unit_label, minimum, maximum, step, codes, labels_en, client_at, client_clock_offset_ms, entered_by, row_version)
+    | values (@team, @Id, @TemplateId, @Key, @LabelEn, @Section, @DisplayOrder, @Position, @Type, @Scope, @CanonicalUnit, @DefaultUnit, @CustomUnitLabel, @Minimum, @Maximum, @Step, @Codes, @LabelsEn, @ClientAt, @ClientClockOffsetMs, @EnteredBy, @RowVersion)
+
+SheetSql.AddMeasurementGroup
+  file Data/SheetSql.cs
+  arguments MeasurementGroup
+    @AuthorId uuid
+    @ClientAt timestamptz
+    @ClientClockOffsetMs bigint
+    @EnteredBy uuid
+    @Id uuid
+    @MeasuredAt timestamptz
+    @Phase text
+    @RowVersion bigint
+    @SessionId uuid
+    @StintId uuid
+    @team uuid
+    @TemplateId uuid
+  row None
+  text
+    | insert into team.measurement_group (team_id, id, template_id, stint_id, session_id, measured_at, phase, author_id, client_at, client_clock_offset_ms, entered_by, row_version)
+    | values (@team, @Id, @TemplateId, @StintId, @SessionId, @MeasuredAt, @Phase, @AuthorId, @ClientAt, @ClientClockOffsetMs, @EnteredBy, @RowVersion)
+
+SheetSql.AddMeasurementTemplate
+  file Data/SheetSql.cs
+  arguments MeasurementTemplate
+    @ClientAt timestamptz
+    @ClientClockOffsetMs bigint
+    @Description text
+    @EnteredBy uuid
+    @Id uuid
+    @Name text
+    @RowVersion bigint
+    @team uuid
+    @TemplateKey text
+    @Version integer
+  row None
+  text
+    | insert into team.measurement_template (team_id, id, template_key, version, name, description, client_at, client_clock_offset_ms, entered_by, row_version)
+    | values (@team, @Id, @TemplateKey, @Version, @Name, @Description, @ClientAt, @ClientClockOffsetMs, @EnteredBy, @RowVersion)
+
+SheetSql.AddReading
+  file Data/SheetSql.cs
+  arguments Reading
+    @ClientAt timestamptz
+    @ClientClockOffsetMs bigint
+    @EnteredBy uuid
+    @FieldId uuid
+    @GroupId uuid
+    @Id uuid
+    @Position text
+    @RowVersion bigint
+    @SupersedesId uuid
+    @team uuid
+    @TemplateId uuid
+    @Unit text
+    @Value numeric
+  row None
+  text
+    | insert into team.measurement (team_id, id, group_id, template_id, field_id, field_position, value, unit, supersedes_id, client_at, client_clock_offset_ms, entered_by, row_version)
+    | values (@team, @Id, @GroupId, @TemplateId, @FieldId, @Position, @Value, @Unit, @SupersedesId, @ClientAt, @ClientClockOffsetMs, @EnteredBy, @RowVersion)
+
+SheetSql.AddRunNote
+  file Data/SheetSql.cs
+  arguments RunNote
+    @AuthorId uuid
+    @Body text
+    @CarId uuid
+    @ClientAt timestamptz
+    @ClientClockOffsetMs bigint
+    @DeletedAt timestamptz
+    @EnteredBy uuid
+    @EventId uuid
+    @Id uuid
+    @RecordedAt timestamptz
+    @RowVersion bigint
+    @SessionId uuid
+    @SetupVersionId uuid
+    @StintId uuid
+    @team uuid
+  row None
+  text
+    | insert into team.note (team_id, id, event_id, session_id, stint_id, car_id, setup_version_id, body, author_id, recorded_at, deleted_at, client_at, client_clock_offset_ms, entered_by, row_version)
+    | values (@team, @Id, @EventId, @SessionId, @StintId, @CarId, @SetupVersionId, @Body, @AuthorId, @RecordedAt, @DeletedAt, @ClientAt, @ClientClockOffsetMs, @EnteredBy, @RowVersion)
+
+SheetSql.AddSetupField
+  file Data/SheetSql.cs
+  arguments NewSheetField
+    @CanonicalUnit text
+    @ClientAt timestamptz
+    @ClientClockOffsetMs bigint
+    @Codes text[]
+    @CustomUnitLabel text
+    @DefaultUnit text
+    @DisplayOrder integer
+    @EnteredBy uuid
+    @Id uuid
+    @Key text
+    @LabelEn text
+    @LabelsEn text[]
+    @Maximum numeric
+    @Minimum numeric
+    @Position text
+    @RowVersion bigint
+    @Scope text
+    @Section text
+    @Step numeric
+    @team uuid
+    @TemplateId uuid
+    @Type text
+  row None
+  text
+    | insert into team.setup_field (team_id, id, template_id, key, label_en, section, display_order, field_position, type, scope, canonical_unit, default_unit, custom_unit_label, minimum, maximum, step, codes, labels_en, client_at, client_clock_offset_ms, entered_by, row_version)
+    | values (@team, @Id, @TemplateId, @Key, @LabelEn, @Section, @DisplayOrder, @Position, @Type, @Scope, @CanonicalUnit, @DefaultUnit, @CustomUnitLabel, @Minimum, @Maximum, @Step, @Codes, @LabelsEn, @ClientAt, @ClientClockOffsetMs, @EnteredBy, @RowVersion)
+
+SheetSql.AddSetupTemplate
+  file Data/SheetSql.cs
+  arguments SetupTemplate
+    @ClientAt timestamptz
+    @ClientClockOffsetMs bigint
+    @Description text
+    @EnteredBy uuid
+    @Id uuid
+    @Name text
+    @RowVersion bigint
+    @team uuid
+    @TemplateKey text
+    @Version integer
+  row None
+  text
+    | insert into team.setup_template (team_id, id, template_key, version, name, description, client_at, client_clock_offset_ms, entered_by, row_version)
+    | values (@team, @Id, @TemplateKey, @Version, @Name, @Description, @ClientAt, @ClientClockOffsetMs, @EnteredBy, @RowVersion)
+
+SheetSql.AddSetupValue
+  file Data/SheetSql.cs
+  arguments SetupValue
+    @ClientAt timestamptz
+    @ClientClockOffsetMs bigint
+    @EnteredBy uuid
+    @FieldId uuid
+    @Id uuid
+    @NumberValue numeric
+    @Position text
+    @RowVersion bigint
+    @SetupVersionId uuid
+    @team uuid
+    @TemplateId uuid
+    @TextValue text
+  row None
+  text
+    | insert into team.setup_value (team_id, id, template_id, setup_version_id, field_id, field_position, number_value, text_value, client_at, client_clock_offset_ms, entered_by, row_version)
+    | values (@team, @Id, @TemplateId, @SetupVersionId, @FieldId, @Position, @NumberValue, @TextValue, @ClientAt, @ClientClockOffsetMs, @EnteredBy, @RowVersion)
+
+SheetSql.AddSetupVersion
+  file Data/SheetSql.cs
+  arguments SetupVersion
+    @AuthorId uuid
+    @CarId uuid
+    @ClientAt timestamptz
+    @ClientClockOffsetMs bigint
+    @EnteredBy uuid
+    @ForkedFromId uuid
+    @Id uuid
+    @Label text
+    @RecordedAt timestamptz
+    @RowVersion bigint
+    @team uuid
+    @TemplateId uuid
+  row None
+  text
+    | insert into team.setup_version (team_id, id, car_id, template_id, recorded_at, author_id, label, forked_from_id, client_at, client_clock_offset_ms, entered_by, row_version)
+    | values (@team, @Id, @CarId, @TemplateId, @RecordedAt, @AuthorId, @Label, @ForkedFromId, @ClientAt, @ClientClockOffsetMs, @EnteredBy, @RowVersion)
+
+SheetSql.EditNote
+  file Data/SheetSql.cs
+  arguments NoteEdit
+    @Body text
+    @ClientAt timestamptz
+    @ClientClockOffsetMs bigint
+    @DeletedAt timestamptz
+    @EnteredBy uuid
+    @Expected bigint
+    @Id uuid
+    @team uuid
+  row None
+  text
+    | update team.note set body = @Body, deleted_at = @DeletedAt, row_version = row_version + 1,
+    |     entered_by = @EnteredBy, received_at = now(), client_at = @ClientAt, client_clock_offset_ms = @ClientClockOffsetMs
+    | where team_id = @team and id = @Id and row_version = @Expected
+
+SheetSql.ReadMeasurementField
+  file Data/SheetSql.cs
+  arguments None
+    @team uuid
+  row MeasurementField
+    id uuid
+    template_id uuid
+    key text
+    label_en text
+    section text
+    display_order integer
+    position text
+    type text
+    scope text
+    canonical_unit text
+    default_unit text
+    custom_unit_label text
+    minimum numeric
+    maximum numeric
+    step numeric
+    codes text[]
+    labels_en text[]
+    client_at timestamp with time zone
+    client_clock_offset_ms bigint
+    entered_by uuid
+    row_version bigint
+  text
+    | select id, template_id, key, label_en, section, display_order, field_position as position, type, scope, canonical_unit, default_unit, custom_unit_label, minimum, maximum, step, codes, labels_en, client_at, client_clock_offset_ms, entered_by, row_version
+    | from team.measurement_field where team_id = @team
+
+SheetSql.ReadMeasurementGroup
+  file Data/SheetSql.cs
+  arguments None
+    @team uuid
+  row MeasurementGroup
+    id uuid
+    template_id uuid
+    stint_id uuid
+    session_id uuid
+    measured_at timestamp with time zone
+    phase text
+    author_id uuid
+    client_at timestamp with time zone
+    client_clock_offset_ms bigint
+    entered_by uuid
+    row_version bigint
+  text
+    | select id, template_id, stint_id, session_id, measured_at, phase, author_id, client_at, client_clock_offset_ms, entered_by, row_version
+    | from team.measurement_group where team_id = @team
+
+SheetSql.ReadMeasurementTemplate
+  file Data/SheetSql.cs
+  arguments None
+    @team uuid
+  row MeasurementTemplate
+    id uuid
+    template_key text
+    version integer
+    name text
+    description text
+    client_at timestamp with time zone
+    client_clock_offset_ms bigint
+    entered_by uuid
+    row_version bigint
+  text
+    | select id, template_key, version, name, description, client_at, client_clock_offset_ms, entered_by, row_version
+    | from team.measurement_template where team_id = @team
+
+SheetSql.ReadReading
+  file Data/SheetSql.cs
+  arguments None
+    @team uuid
+  row Reading
+    id uuid
+    group_id uuid
+    template_id uuid
+    field_id uuid
+    position text
+    value numeric
+    unit text
+    supersedes_id uuid
+    client_at timestamp with time zone
+    client_clock_offset_ms bigint
+    entered_by uuid
+    row_version bigint
+  text
+    | select id, group_id, template_id, field_id, field_position as position, value, unit, supersedes_id, client_at, client_clock_offset_ms, entered_by, row_version
+    | from team.measurement where team_id = @team
+
+SheetSql.ReadRunNote
+  file Data/SheetSql.cs
+  arguments None
+    @team uuid
+  row RunNote
+    id uuid
+    event_id uuid
+    session_id uuid
+    stint_id uuid
+    car_id uuid
+    setup_version_id uuid
+    body text
+    author_id uuid
+    recorded_at timestamp with time zone
+    deleted_at timestamp with time zone
+    client_at timestamp with time zone
+    client_clock_offset_ms bigint
+    entered_by uuid
+    row_version bigint
+  text
+    | select id, event_id, session_id, stint_id, car_id, setup_version_id, body, author_id, recorded_at, deleted_at, client_at, client_clock_offset_ms, entered_by, row_version
+    | from team.note where team_id = @team
+
+SheetSql.ReadSetupAssignment
+  file Data/SheetSql.cs
+  arguments None
+    @team uuid
+  row SetupAssignment
+    id uuid
+    setup_version_id uuid
+  text
+    | select id, setup_version_id from team.stint where team_id = @team and setup_version_id is not null
+
+SheetSql.ReadSetupField
+  file Data/SheetSql.cs
+  arguments None
+    @team uuid
+  row SetupField
+    id uuid
+    template_id uuid
+    key text
+    label_en text
+    section text
+    display_order integer
+    position text
+    type text
+    scope text
+    canonical_unit text
+    default_unit text
+    custom_unit_label text
+    minimum numeric
+    maximum numeric
+    step numeric
+    codes text[]
+    labels_en text[]
+    client_at timestamp with time zone
+    client_clock_offset_ms bigint
+    entered_by uuid
+    row_version bigint
+  text
+    | select id, template_id, key, label_en, section, display_order, field_position as position, type, scope, canonical_unit, default_unit, custom_unit_label, minimum, maximum, step, codes, labels_en, client_at, client_clock_offset_ms, entered_by, row_version
+    | from team.setup_field where team_id = @team
+
+SheetSql.ReadSetupTemplate
+  file Data/SheetSql.cs
+  arguments None
+    @team uuid
+  row SetupTemplate
+    id uuid
+    template_key text
+    version integer
+    name text
+    description text
+    client_at timestamp with time zone
+    client_clock_offset_ms bigint
+    entered_by uuid
+    row_version bigint
+  text
+    | select id, template_key, version, name, description, client_at, client_clock_offset_ms, entered_by, row_version
+    | from team.setup_template where team_id = @team
+
+SheetSql.ReadSetupValue
+  file Data/SheetSql.cs
+  arguments None
+    @team uuid
+  row SetupValue
+    id uuid
+    template_id uuid
+    setup_version_id uuid
+    field_id uuid
+    position text
+    number_value numeric
+    text_value text
+    client_at timestamp with time zone
+    client_clock_offset_ms bigint
+    entered_by uuid
+    row_version bigint
+  text
+    | select id, template_id, setup_version_id, field_id, field_position as position, number_value, text_value, client_at, client_clock_offset_ms, entered_by, row_version
+    | from team.setup_value where team_id = @team
+
+SheetSql.ReadSetupVersion
+  file Data/SheetSql.cs
+  arguments None
+    @team uuid
+  row SetupVersion
+    id uuid
+    car_id uuid
+    template_id uuid
+    recorded_at timestamp with time zone
+    author_id uuid
+    label text
+    forked_from_id uuid
+    client_at timestamp with time zone
+    client_clock_offset_ms bigint
+    entered_by uuid
+    row_version bigint
+  text
+    | select id, car_id, template_id, recorded_at, author_id, label, forked_from_id, client_at, client_clock_offset_ms, entered_by, row_version
+    | from team.setup_version where team_id = @team
+
+SheetSql.SetAssignment
+  file Data/SheetSql.cs
+  arguments SetupAssignment
+    @Id uuid
+    @SetupVersionId uuid
+    @team uuid
+  row None
+  text
+    | update team.stint set setup_version_id = @SetupVersionId where team_id = @team and id = @Id
+
 SignInAcrossTeamsSql.DeleteMembershipsOfAccount
   file Data/SignInAcrossTeamsSql.cs
   arguments AccountId

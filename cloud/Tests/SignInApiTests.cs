@@ -599,13 +599,13 @@ public sealed class SignInPagesTests
     /// gives a content policy of <c>worker-src 'none'</c> and the most a service worker's scope may
     /// cover, and nothing else; then the five headers on the web app's three pages (the app, the
     /// page a sign-in returns to, and the page an invitation's link opens) and on every script and
-    /// stylesheet, by four rules and no other: each page's policy keeps <c>frame-ancestors
+    /// stylesheet, and finally the race desk and its worker: each page's policy keeps <c>frame-ancestors
     /// 'none'</c>, and none is kept by a browser.
     /// </summary>
     /// <remarks>
     /// Every path of the site that is not one of its files goes to the web server, so the first rule
     /// lands on the server's answers too. Hosting gives a rule's headers to a file and to a service's
-    /// answer with 200 and gives an error none (staging, infra/README.md "No service worker"), so a
+    /// answer with 200 and gives an error none (staging, infra/README.md "Worker scope and race day"), so a
     /// web server that was taken over could answer an error with a page that registers a worker,
     /// and no policy of ours reaches that page. The worker's script must come with a 2xx, and
     /// <c>Service-Worker-Allowed</c> on it bounds the scope: that is what refuses it. Where two of
@@ -622,13 +622,21 @@ public sealed class SignInPagesTests
         Assert.Equal("**", rules[0].GetProperty("source").GetString());
         Assert.Equal([("Content-Security-Policy", "worker-src 'none'"), ("Service-Worker-Allowed", NoWorker)], HeadersOf(rules[0]));
         Assert.Equal(
-            ["**/*.@(js|css)", "/", "/invited", "/signed-in"],
+            ["**/*.@(js|css)", "/", "/invited", "/race/desk", "/race/worker.js", "/signed-in"],
             rules.Skip(1).Select(rule => rule.GetProperty("source").GetString()).Order(StringComparer.Ordinal)
         );
         // Only the home page transfers files directly to Cloud Storage.
         var uploadHeaders = PageHeaders.ToArray();
         uploadHeaders[0] = ("Content-Security-Policy", Policy.Replace("connect-src 'self'", "connect-src 'self' https://storage.googleapis.com", StringComparison.Ordinal));
-        Assert.All(rules.Skip(1), rule => Assert.Equal(rule.GetProperty("source").GetString() == "/" ? uploadHeaders : PageHeaders, HeadersOf(rule)));
+        var raceHeaders = PageHeaders.ToArray();
+        raceHeaders[0] = ("Content-Security-Policy", Policy.Replace("worker-src 'none'", "worker-src 'self'; manifest-src 'self'", StringComparison.Ordinal));
+        raceHeaders[^1] = ("Service-Worker-Allowed", "/race/");
+        Assert.All(rules.Skip(1), rule => Assert.Equal(rule.GetProperty("source").GetString() switch
+        {
+            "/" => uploadHeaders,
+            "/race/desk" or "/race/worker.js" => raceHeaders,
+            _ => PageHeaders,
+        }, HeadersOf(rule)));
         Assert.Contains("; worker-src 'none';", Policy, StringComparison.Ordinal);
         Assert.Equal(
             ["/", "/invited", "/signed-in"],
@@ -641,7 +649,7 @@ public sealed class SignInPagesTests
     }
 
     [Fact]
-    public void EveryRuleOfBothSitesBoundsAWorkersScopeToAPathNoPageIsUnder()
+    public void OnlyRaceDayCanRegisterAWorkerAndOnlyWithinItsOwnPath()
     {
         Assert.Matches("^/[a-z-]+/$", NoWorker);
         foreach (var target in new[] { "server", "signin" })
@@ -649,7 +657,9 @@ public sealed class SignInPagesTests
             var site = Site(target);
             Assert.All(
                 site.GetProperty("headers").EnumerateArray(),
-                rule => Assert.Equal(NoWorker, Assert.Single(HeadersOf(rule), header => header.Item1 == "Service-Worker-Allowed").Item2)
+                rule => Assert.Equal(
+                    target == "server" && (rule.GetProperty("source").GetString() is "/race/desk" or "/race/worker.js") ? "/race/" : NoWorker,
+                    Assert.Single(HeadersOf(rule), header => header.Item1 == "Service-Worker-Allowed").Item2)
             );
             var folder = Path.Combine(Cloud, site.GetProperty("public").GetString()!);
             Assert.False(Directory.Exists(Path.Combine(folder, NoWorker.Trim('/'))));
