@@ -1196,7 +1196,7 @@ public sealed class WebPagesTests : IDisposable
     private static readonly string[] Files =
     [
         "index.html",
-        "logo.png",
+        "logo.svg",
         "app.js",
         "upload.js",
         "app.css",
@@ -1305,10 +1305,10 @@ public sealed class WebPagesTests : IDisposable
         await using var factory = Desk(Deployment.Local);
         using var client = factory.CreateClient();
 
-        using var response = await client.GetAsync("/logo.png", Cancel);
+        using var response = await client.GetAsync("/logo.svg", Cancel);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal("stand-in logo.png", await response.Content.ReadAsStringAsync(Cancel));
+        Assert.Equal("stand-in logo.svg", await response.Content.ReadAsStringAsync(Cancel));
         Assert.Equal(
             ("worker-src 'none'", NoWorker, null, null, null),
             (

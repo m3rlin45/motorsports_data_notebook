@@ -45,7 +45,7 @@ expect_not() {
 mkdir -p "$work/src/cloud/deploy" "$work/src/infra/envs/staging" "$work/bin"
 cp -R "$ROOT/cloud/deploy/steps" "$work/src/cloud/deploy/steps"
 cp "$ROOT/cloud/deploy/staging.yaml" "$ROOT/cloud/deploy/production.yaml" "$work/src/cloud/deploy/"
-cp -R "$ROOT/cloud/firebase.json" "$ROOT/cloud/web" "$ROOT/cloud/signin_web" "$work/src/cloud/"
+cp -R "$ROOT/cloud/firebase.json" "$ROOT/cloud/web" "$ROOT/cloud/signin_web" "$ROOT/cloud/staging" "$work/src/cloud/"
 sed --in-place "s#/workspace#$work/workspace#g" "$work/src/cloud/deploy/steps/lib.sh"
 
 cat > "$work/bin/gcloud" <<'STUB'
@@ -244,6 +244,7 @@ readonly SETTINGS_SIGNIN="DATABASE_INSTANCE=inferno-racing-staging:asia-northeas
 fresh() {
   rm -rf "$work/workspace" "$CALLS" "$CLOCK" "$work/src/cloud/.firebaserc"
   mkdir -p "$work/workspace/run"
+  cp -R "$ROOT/cloud/web" "$ROOT/cloud/signin_web" "$work/src/cloud/" # hosting puts staging's art in them
   export ENVIRONMENT="$1"
   unset STALE_AT STALE DISABLED WRONG_AT JOB_FAILS SIGNED_IN PASSED_ON DELETE_REFUSALS UNASKED UNASKED_TO UNASKED_IAP SIGN_FAILS ACCOUNT LIST_FAILS_FROM BUILD_ID OPEN
   echo inferno > "$DATABASES"
@@ -755,9 +756,14 @@ expect "  and the sign-in host's" said "https://inferno-racing-staging-auth.web.
 expect "  and its invitation page, at its address without .html" said "https://inferno-racing-staging-auth.web.app/invitation shows the page (<title>Your invitation: Inferno Racing</title>)"
 expect "  and its Team page" said "https://inferno-racing-staging-auth.web.app/team shows the page (<title>Team: Inferno Racing</title>)"
 expect "  each site reaching its own service" said "https://inferno-racing-staging-auth.web.app reaches signin"
+for art in web/logo.svg web/favicon.ico signin_web/favicon.ico; do
+  expect "  with staging's own $art" cmp --silent "$work/src/cloud/$art" "$ROOT/cloud/staging/$art"
+  expect_not "  which is not production's" cmp --silent "$ROOT/cloud/$art" "$ROOT/cloud/staging/$art"
+done
 
 fresh production
 expect "hosting runs in production, which is held back" step hosting
+expect "  with the logo as it is" cmp --silent "$work/src/cloud/web/logo.svg" "$ROOT/cloud/web/logo.svg"
 expect "  releasing the main site alone" called "deploy --only hosting:server --project inferno-racing-prod --non-interactive"
 expect "  the one target meaning production's site" called 'firebaserc {"targets":{"inferno-racing-prod":{"hosting":{"server":["inferno-racing-prod"]}}}}'
 expect_not "  and asks nothing of a sign-in host" called "auth"

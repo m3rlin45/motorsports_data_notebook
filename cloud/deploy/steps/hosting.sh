@@ -41,6 +41,11 @@ for entry in $sites; do
   only="${only:+$only,}hosting:${entry%%=*}"
 done
 
+# Staging's logo and icons, in green, take the place of the sites' own.
+if [[ "$ENVIRONMENT" == staging ]]; then
+  cp -R cloud/staging/. cloud/
+fi
+
 (cd cloud && npx --yes firebase-tools@15.38.1 deploy --only "$only" \
   --project "$PROJECT_ID" --non-interactive)
 
