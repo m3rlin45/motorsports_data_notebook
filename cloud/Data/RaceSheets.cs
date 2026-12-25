@@ -76,7 +76,7 @@ public partial class RaceStore
             "template" or "measurementTemplate" => await TemplateAsync(state, write, Parse<Sheet>(write.Data)),
             "setup" => await SaveAsync(state, write, Parse<Snapshot>(write.Data)),
             "assign" => await ChangeAsync(state, write, write.Id, Parse<Binding>(write.Data).SetupVersionId),
-            "note" or "delete" or "restore" => await NoteAsync(state, write),
+            "note" or "delete" or "restore" or "purge" => await NoteAsync(state, write),
             "group" => await ObserveAsync(state, write, Parse<Observation>(write.Data)),
             "correction" => await CorrectAsync(state, write, Parse<Correction>(write.Data)),
             _ => "invalid"
@@ -255,10 +255,11 @@ public partial class RaceStore
             return "stored";
         }
         if (note == null || (!state.CanEdit && (note.AuthorId != state.PersonId || !state.Stints.Any(s => s.Id == note.StintId && s.DriverId == state.PersonId)))) return "denied";
-        if (note.RowVersion != w.ExpectedVersion || (note.DeletedAt != null) != (w.Kind == "restore") || note.DeletedAt <= DateTime.UtcNow.AddDays(-14)) return "conflict";
+        if (w.Kind == "purge" && !state.Admin) return "denied";
+        if (note.RowVersion != w.ExpectedVersion || (note.DeletedAt != null) != (w.Kind is "restore" or "purge") || note.DeletedAt <= DateTime.UtcNow.AddDays(-14)) return "conflict";
         var body = w.Kind == "note" ? Parse<NoteBody>(w.Data).Body : note.Body;
         if (string.IsNullOrWhiteSpace(body)) return "invalid";
-        return await db.RunAsync(SheetSql.EditNote, new NoteEdit(w.Id, note.RowVersion, body, w.Kind == "delete" ? DateTime.UtcNow : null, state.PersonId, w.ClientAt, w.ClientClockOffsetMs)) == 1 ? "stored" : "conflict";
+        return await db.RunAsync(SheetSql.EditNote, new NoteEdit(w.Id, note.RowVersion, body, w.Kind == "delete" ? DateTime.UtcNow : w.Kind == "purge" ? DateTime.UtcNow.AddDays(-14) : null, state.PersonId, w.ClientAt, w.ClientClockOffsetMs)) == 1 ? "stored" : "conflict";
     }
 
     private sealed record Observation(Guid TemplateId, Guid? StintId, Guid? SessionId, DateTime MeasuredAt, string? Phase, ReadingData[] Measurements);

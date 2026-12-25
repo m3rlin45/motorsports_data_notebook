@@ -269,6 +269,8 @@ internal sealed record TwoTeams(
                 insert into team.measurement (team_id, id, group_id, template_id, field_id, field_position, value, unit, supersedes_id, client_at, client_clock_offset_ms, entered_by, row_version)
                     values (@team, @upload, @upload, @upload, @upload, 'x', 1, 'x', null, null, null, null, 1);
 
+                insert into team.race_receipt(team_id,id,membership_id,subject,kind,digest,status,data_version)
+                    values (@team,@purgedUpload,@ownerMembership,@expiredUpload,'car','','purged',1);
                 insert into team.race_scope (team_id,id,member_id,car_id) values (@team,@upload,@firstMembership,@upload);
                 insert into team.race_receipt (team_id,id,membership_id,author,subject,kind,digest,data_version)
                     values (@team,@upload,@ownerMembership,@ownerPerson,@upload,'car',@name,1);

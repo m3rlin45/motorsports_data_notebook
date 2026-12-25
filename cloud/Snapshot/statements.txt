@@ -402,6 +402,15 @@ RaceSql.People
   text
     | select id, name, removed_at as deleted_at, row_version from team.person where team_id = @team order by id
 
+RaceSql.Purged
+  file Data/RaceSql.cs
+  arguments None
+    @team uuid
+  row RaceId
+    id uuid
+  text
+    | select distinct subject as id from team.race_receipt where team_id = @team and status = 'purged' order by subject
+
 RaceSql.Receipt
   file Data/RaceSql.cs
   arguments RaceId

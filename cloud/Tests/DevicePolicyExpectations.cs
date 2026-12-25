@@ -25,6 +25,7 @@ internal static class DevicePolicyExpectations
         Execute + "raw_save_position(which_team uuid, which_file uuid) to system_role",
         Execute + "raw_stored_batch(maximum integer, OUT team_ids uuid[], OUT ids uuid[], OUT hashes text[]) to system_role",
         Execute + "raw_still_stored(which_team uuid, which_file uuid, digest text) to system_role",
+        Execute + "race_purge_due() to system_role",
         Execute + "import_start(which_team uuid, which_file uuid, OUT status text, OUT sha256 text, OUT size bigint) to worker_role",
         Execute + "import_parsed(which_team uuid, which_file uuid, parsed jsonb) to worker_role",
         Execute + "import_end(which_team uuid, which_file uuid, outcome text, why text) to worker_role",

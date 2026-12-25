@@ -78,5 +78,33 @@ public sealed class RaceTests(TestCluster cluster)
         Assert.Empty((await Read(actor)).Cars);
         Assert.Equal("denied", await Send(grant with { MembershipId = reader.Membership, PersonId = member.PersonId }, actor));
         Assert.Equal("denied", await Send(car with { MembershipId = Guid.NewGuid() }));
+        await using var jobs = cluster.Service(TestCluster.Logins.Jobs, pool: 1);
+        var runner = new SystemDatabase(jobs);
+        Assert.Equal("stored", await Send(Change(driver, "delete", 1, new { type = "person" })));
+        Assert.Equal("stored", await Send(Change(session, "delete", 3, new { type = "session" })));
+        Assert.Equal(0, await runner.PurgeRaceDataAsync(cancel));
+        Assert.Empty((await Read(team)).Stints);
+        Assert.Equal("stored", await Send(Change(session, "restore", 4, new { type = "session" })));
+        Assert.Equal(stint.Id, Assert.Single((await Read(team)).Stints).Id);
+        Assert.Equal("stored", await Send(Change(session, "delete", 5, new { type = "session" })));
+        var waive = Change(session, "purge", 6, new { type = "session" });
+        Assert.Equal("stored", await Send(waive));
+        Assert.Equal("stored", await Send(waive));
+        Assert.Equal("conflict", await Send(Change(session, "restore", 7, new { type = "session" })));
+        Assert.Equal("stored", await Send(Change(driver, "purge", 2, new { type = "person" })));
+        Assert.Equal("stored", await Send(Change(car, "delete", 2, new { type = "car" })));
+        Assert.Equal("stored", await Send(Change(car, "purge", 3, new { type = "car" })));
+        Assert.Equal(3, await runner.PurgeRaceDataAsync(cancel));
+        Assert.Equal(0, await runner.PurgeRaceDataAsync(cancel));
+        var cleaned = await Read(team);
+        Assert.Empty(cleaned.Sessions);
+        Assert.Empty(cleaned.Stints);
+        Assert.Equal(hidden.Id, Assert.Single(cleaned.Cars).Id);
+        Assert.Single(cleaned.Events);
+        Assert.DoesNotContain(cleaned.People, row => row.Id == driver.Id);
+        Assert.Empty((await Read(other)).Events);
+        Assert.Equal("denied", await Send(session with { OperationId = Guid.NewGuid() }));
+        Assert.Equal("denied", await Send(stint with { OperationId = Guid.NewGuid() }));
+        Assert.Equal("denied", await Send(driver with { OperationId = Guid.NewGuid() }));
     }
 }

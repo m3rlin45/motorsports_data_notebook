@@ -55,7 +55,8 @@ public partial class RaceStore(TeamRequest db)
         if (member == null || member.Role != db.Role || member.Scoped != db.Scoped) return null;
 
         var version = (await db.ReadOneAsync(RaceSql.Version, None.Value)).DataVersion;
-        var people = await db.ReadAsync(RaceSql.People, None.Value);
+        var purged = (await db.ReadAsync(RaceSql.Purged, None.Value)).Select(row => row.Id).ToHashSet();
+        var people = (await db.ReadAsync(RaceSql.People, None.Value)).Where(p => !purged.Contains(p.Id)).ToArray();
         var names = people.ToDictionary(p => p.Id, p => p.Name);
         var identity = new RaceSnapshot
         {
@@ -132,6 +133,9 @@ public partial class RaceStore(TeamRequest db)
         }
 
         if (state.Scoped && write.Kind == "stint" && !state.Stints.Any(s => s.Id == write.Id)) return "denied";
+        // A new operation id must not revive a purged subject or its children.
+        if ((await db.ReadAsync(RaceSql.Purged, None.Value)).Any(row => row.Id == write.Id)) return "denied";
+
         var result = await ApplyAsync(state, write);
         if (result is not ("stored" or "conflict")) return result;
         if (result == "stored") await db.RunAsync(RaceSql.Advance, None.Value);
