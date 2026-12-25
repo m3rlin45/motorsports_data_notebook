@@ -25,13 +25,13 @@ internal sealed class WebSite : IAsyncDisposable
     private readonly WebApplicationFactory<WebServer> factory;
     private readonly MainDatabase database;
 
-    public WebSite(TestCluster cluster, ISignInService signIn, Action<IServiceCollection>? more = null, MainDatabase? database = null)
+    public WebSite(TestCluster cluster, ISignInService signIn, Action<IServiceCollection>? more = null, MainDatabase? database = null, Deployment? here = null)
     {
         this.database = database ?? cluster.Service(TestCluster.Logins.Server);
         factory = new WebApplicationFactory<WebServer>().WithWebHostBuilder(host =>
             host.ConfigureTestServices(services =>
             {
-                services.AddSingleton(Deployment.Staging);
+                services.AddSingleton(here ?? Deployment.Staging);
                 services.AddSingleton(this.database);
                 services.AddSingleton(signIn);
                 Log.Add(services);

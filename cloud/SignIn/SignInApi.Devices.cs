@@ -55,7 +55,7 @@ public static partial class SignInApi
             (HttpContext http, CancellationToken cancel) =>
                 ReadViewAsync(
                     http, SignInJson.Strict.ViewRequest, "view uploaders", logger,
-                    (_, view, binding) => signIn.ReadUploadDevicesAsync(view, binding, cancel),
+                    (_, view, binding) => signIn.ReadUploadDevicesAsync(view, binding, cancel, ApiRoutes.ClientHash(http.Request)),
                     devices => Results.Json(new DeviceViewAnswer([.. devices]), SignInJson.Strict.DeviceViewAnswer),
                     cancel)
         ).HasCommand(Accepts.Session);
