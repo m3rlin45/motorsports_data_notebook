@@ -110,7 +110,7 @@ A sign-in is a browser's or a linked client's (`kind` of `account.sign_in`, #971
 admits a browser's alone and `guard.enter_client` a client's alone, and `guard.team_id()` holds the
 kind the entry kept to the row's at every statement. A client linked read-only has its last use
 recorded and then its transaction made read-only, and the guard answers no team for it in any other
-transaction. The choice is fixed when the client is linked. No route links or admits one yet.
+transaction. The choice is fixed when the client is [linked](#linked-clients). No route admits one yet.
 The database does not enforce a member's role, and it holds the read-only choice only on an honest
 web server: that stops a client's own token from writing, but a taken-over web server that holds
 the token's hash can still write with it (#1158).
@@ -391,6 +391,31 @@ share Resend's 100-per-day and 3,000-per-month allowance. A refused send is not 
   current address and the confirmation word. An account owning any team is refused.
   Deletion removes memberships, revokes pending invitations sent by the account, and
   removes credentials and dependent records. Team data, people and existing audit rows remain.
+
+### Linked clients
+
+The sign-in service links the CLI to an account's membership of one team (#971), and lists and ends
+what is linked. Until #972 a client's token is refused everywhere but at its own revocation.
+
+| Route | Request | Answer |
+|---|---|---|
+| `POST /api/client/link`, a page's | `pass`, `challenge` (base64url SHA-256 of the client's verifier), `name` (1–60 characters), `readOnly` | `{"paste":"CODE.VIEW"}`, the one text to paste into the client |
+| `POST /server/token`, no `Origin` | `code`, `verifier`, `"client":true` | `{"token":"…"}`, for 90 days |
+| `POST /api/client/end`, a page's | `pass`, `id` | `{"done":true}` |
+
+Linking takes a team pass less than two minutes old, of any role but a support or break-glass
+membership. `Deployment.LinksClients` switches it on, in staging and local runs alone. The code lasts
+five minutes and works once. Without `client` the token route redeems a browser's code alone,
+and with it a client's alone; the wrong kind is refused and leaves the code unspent. Ending takes an
+account or team pass for the person's own clients, and an owner's or admin's team pass for any in that
+team. A browser's sign-in id is refused. Every refusal is `400`.
+
+`clients` in `/api/view/account` holds the person's own in every team, and in `/api/view/team` the whole
+team's for an owner or admin and an engineer's own; drivers and viewers use the account view. Each has
+`id`, `team`, `name`, `readOnly`, `person` (their name in the view's team), `linkedAt` and `lastUsedAt`.
+Redeeming writes the security event and audit entry `client linked`; ending by id writes the audit entry
+`client unlinked`, and revoking by token writes neither. What ends a browser's sign-ins ends clients
+too, but a client counts in no sign-in or sign-out event, ended sign-ins or last activity.
 
 ### The limit on anonymous begin
 

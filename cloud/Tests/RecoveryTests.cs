@@ -209,6 +209,8 @@ public sealed class RecoveryTests(TestCluster cluster)
         var bravoSignIn = await World.SignInAsync(cluster, bravo.Team, alpha.User, Cancel);
         var (pass, teamPass, code, challenge) = await PartWayAsync(cluster, alpha, 2);
         await World.SignInAsync(cluster, bravo.Team, bravo.User, Cancel);
+        // Ended with the rest below, and left out of the count.
+        await World.SignInAsync(cluster, alpha.Team, alpha.User, Cancel, kind: "client");
 
         var credential = RandomNumberGenerator.GetBytes(16);
         var recovered = await World.RecoverAsync(cluster, World.OwnerAddress("alpha"), credential, Cancel);

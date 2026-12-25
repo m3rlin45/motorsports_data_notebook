@@ -1743,6 +1743,21 @@ SignInSql.AuditAddressChange
     | insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail)
     | values (@team, @Id, @User, 'user', 'address changed', @Membership, 'membership', @Detail)
 
+SignInSql.AuditByPerson
+  file Data/SignInSql.cs
+  arguments PersonAudit
+    @Action text
+    @Detail text
+    @Id uuid
+    @Person uuid
+    @Target uuid
+    @TargetKind text
+    @Team uuid
+  row None
+  text
+    | insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail)
+    | values (@team, @Id, @Person, 'person', @Action, @Target, @TargetKind, @Detail)
+
 SignInSql.AuditInvitation
   file Data/SignInSql.cs
   arguments InvitationAudit
@@ -1901,20 +1916,6 @@ SignInSql.AuditRevocationByAccount
   text
     | insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail)
     | values (@team, @Id, @User, 'user', 'invitation revoked', @Invitation, 'invitation', @Detail)
-
-SignInSql.AuditUploadDevice
-  file Data/SignInSql.cs
-  arguments UploadDeviceAudit
-    @Action text
-    @Detail text
-    @Device uuid
-    @Id uuid
-    @Person uuid
-    @Team uuid
-  row None
-  text
-    | insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail)
-    | values (@team, @Id, @Person, 'person', @Action, @Device, 'device', @Detail)
 
 SignInSql.BeginAssertion
   file Data/SignInSql.cs
@@ -2131,6 +2132,22 @@ SignInSql.EndAddressChanges
   text
     | update account.address_change set ended_at = now() where user_id = @Id and used_at is null and ended_at is null
 
+SignInSql.EndClient
+  file Data/SignInSql.cs
+  arguments ClientToEnd
+    @Id uuid
+    @InTeam uuid
+    @team uuid
+    @User uuid
+  row EndedClient
+    user_id uuid
+    team_id uuid
+    device_name text
+  text
+    | update account.sign_in set revoked_at = now()
+    | where id = @Id and kind = 'client' and revoked_at is null and (user_id = @User or team_id = @InTeam)
+    | returning user_id, team_id, device_name
+
 SignInSql.EndCodes
   file Data/SignInSql.cs
   arguments AccountId
@@ -2170,20 +2187,22 @@ SignInSql.EndSignIn
     id uuid
     user_id uuid
     team_id uuid
+    kind text
   text
     | update account.sign_in set revoked_at = now()
     | where credential_hash = @CredentialHash and revoked_at is null
-    | returning id, user_id, team_id
+    | returning id, user_id, team_id, kind
 
 SignInSql.EndSignIns
   file Data/SignInSql.cs
   arguments AccountId
     @Id uuid
     @team uuid
-  row RowId
+  row SignInEnded
     id uuid
+    kind text
   text
-    | update account.sign_in set revoked_at = now() where user_id = @Id and revoked_at is null returning id
+    | update account.sign_in set revoked_at = now() where user_id = @Id and revoked_at is null returning id, kind
 
 SignInSql.EndSupportMembership
   file Data/SignInSql.cs
@@ -2211,10 +2230,11 @@ SignInSql.EndTeamSignIns
   arguments AccountInTeam
     @Team uuid
     @User uuid
-  row RowId
+  row SignInEnded
     id uuid
+    kind text
   text
-    | update account.sign_in set revoked_at = now() where team_id = @team and user_id = @User and revoked_at is null returning id
+    | update account.sign_in set revoked_at = now() where team_id = @team and user_id = @User and revoked_at is null returning id, kind
 
 SignInSql.EventsOfAccount
   file Data/SignInSql.cs
@@ -2508,6 +2528,31 @@ SignInSql.InviteOwner
     | insert into team.invitation (team_id, id, email, role, person_id, token_hash, expires_at)
     | values (@team, @Id, @Email, 'owner', @Person, @TokenHash, @ExpiresAt)
 
+SignInSql.LinkedClients
+  file Data/SignInSql.cs
+  arguments ClientsOf
+    @InTeam uuid
+    @Team uuid
+    @User uuid
+  row ClientRow
+    id uuid
+    team_id uuid
+    device_name text
+    read_only boolean
+    person text
+    created_at timestamp with time zone
+    last_seen_at timestamp with time zone
+  text
+    | select s.id, s.team_id, s.device_name, s.read_only, p.name as person, s.created_at, u.last_seen_at
+    | from account.sign_in s
+    | join account.sign_in_use u on u.sign_in_id = s.id
+    | join operator.team t on t.id = s.team_id and t.status = 'active'
+    | left join team.membership m on m.team_id = @team and m.user_id = s.user_id
+    | left join team.person p on p.team_id = @team and p.id = m.person_id
+    | where s.kind = 'client' and s.revoked_at is null and s.expires_at > now()
+    |   and now() - u.last_seen_at < interval '30 days' and (s.user_id = @User or s.team_id = @InTeam)
+    | order by s.created_at, s.id
+
 SignInSql.ListUploadDevices
   file Data/SignInSql.cs
   arguments TeamAt
@@ -2574,6 +2619,41 @@ SignInSql.MakeAnchor
   row None
   text
     | insert into team.team (team_id) values (@team)
+
+SignInSql.MakeClientCode
+  file Data/SignInSql.cs
+  arguments NewClientCode
+    @Challenge bytea
+    @CodeHash bytea
+    @ExpiresAt timestamptz
+    @Id uuid
+    @Name text
+    @ReadOnly boolean
+    @Team uuid
+    @User uuid
+    @ViewHash bytea
+  row None
+  text
+    | insert into account.auth_code (id, user_id, team_id, client, code_hash, pkce_challenge, expires_at, view_hash, device_name, read_only)
+    | select @Id, m.user_id, m.team_id, 'client', @CodeHash, @Challenge, @ExpiresAt, @ViewHash, @Name, @ReadOnly
+    | from team.membership m where m.team_id = @team and m.user_id = @User and m.support_reason is null
+
+SignInSql.MakeClientSignIn
+  file Data/SignInSql.cs
+  arguments NewClientSignIn
+    @CredentialHash bytea
+    @ExpiresAt timestamptz
+    @Id uuid
+    @Name text
+    @ReadOnly boolean
+    @Team uuid
+    @User uuid
+    @ViewBindingHash bytea
+    @ViewHash bytea
+  row None
+  text
+    | insert into account.sign_in (id, user_id, team_id, kind, credential_hash, expires_at, view_hash, view_binding_hash, device_name, read_only)
+    | values (@Id, @User, @Team, 'client', @CredentialHash, @ExpiresAt, @ViewHash, @ViewBindingHash, @Name, @ReadOnly)
 
 SignInSql.MakeCode
   file Data/SignInSql.cs
@@ -2741,7 +2821,7 @@ SignInSql.MembersOfTeam
     |         select max(s_use.last_seen_at)
     |         from account.sign_in s
     |         join account.sign_in_use s_use on s_use.sign_in_id = s.id
-    |         where s.team_id = @team and s.user_id = m.user_id
+    |         where s.team_id = @team and s.user_id = m.user_id and s.kind = 'browser'
     |     ) as last_seen_at,
     |     (
     |         select max(e.at) from account.user_security_event e where e.user_id = m.user_id and e.kind = 'recovered'
@@ -3045,6 +3125,17 @@ SignInSql.RecordBreakGlassTold
   row None
   text
     | insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'told of a break-glass', @Detail)
+
+SignInSql.RecordClientLinked
+  file Data/SignInSql.cs
+  arguments SecurityEvent
+    @Detail text
+    @Id uuid
+    @team uuid
+    @User uuid
+  row None
+  text
+    | insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'client linked', @Detail)
 
 SignInSql.RecordEnrolment
   file Data/SignInSql.cs
@@ -3430,6 +3521,23 @@ SignInSql.SpendAssertion
     |     and used_at is null and expires_at > now()
     | returning state
 
+SignInSql.SpendClientCode
+  file Data/SignInSql.cs
+  arguments CodeAt
+    @CodeHash bytea
+    @team uuid
+  row SpentCode
+    user_id uuid
+    team_id uuid
+    pkce_challenge bytea
+    view_hash bytea
+    device_name text
+    read_only boolean
+  text
+    | update account.auth_code set used_at = now()
+    | where code_hash = @CodeHash and client = 'client' and used_at is null and expires_at > now()
+    | returning user_id, team_id, pkce_challenge, view_hash, device_name, read_only
+
 SignInSql.SpendCode
   file Data/SignInSql.cs
   arguments CodeAt
@@ -3440,10 +3548,12 @@ SignInSql.SpendCode
     team_id uuid
     pkce_challenge bytea
     view_hash bytea
+    device_name text
+    read_only boolean
   text
     | update account.auth_code set used_at = now()
     | where code_hash = @CodeHash and client = 'web' and used_at is null and expires_at > now()
-    | returning user_id, team_id, pkce_challenge, view_hash
+    | returning user_id, team_id, pkce_challenge, view_hash, device_name, read_only
 
 SignInSql.SpendInvitationCeremony
   file Data/SignInSql.cs

@@ -22,7 +22,7 @@ internal sealed class RecoverySamples : SampleFile
             Reads(SignInSql.RemovePasskeys, new AccountId(a.Owner), new RowId(a.Credential)),
             Reads(SignInSql.RemovePasses, new AccountId(a.Owner), new RowId(a.AccountPass), new RowId(a.TeamPass)),
             Reads(SignInSql.EndCodes, new AccountId(a.Owner), new RowId(a.Code)),
-            Reads(SignInSql.EndSignIns, new AccountId(a.Owner), new RowId(a.SignIn)),
+            Reads(SignInSql.EndSignIns, new AccountId(a.Owner), new SignInEnded(a.SignIn, "browser")),
             Writes(SignInSql.RecordRecovery, new SecurityEvent(Guid.CreateVersion7(), a.Owner, "{}"), 1),
             Writes(SignInSql.AuditRecovery, new RecoveryAudit(a.Team, Guid.CreateVersion7(), a.Owner, world.OwnerMembership), 1),
         ];

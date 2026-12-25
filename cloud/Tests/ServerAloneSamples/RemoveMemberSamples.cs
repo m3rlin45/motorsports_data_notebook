@@ -17,7 +17,7 @@ internal sealed class RemoveMemberSamples : SampleFile
             Writes(SignInSql.RemoveMembership, new MembershipGone(a.Team, world.FirstMembership, world.First, "driver"), Actor.Person(world.OwnerPerson), 1),
             Reads(SignInSql.RemoveTeamPasses, owner, new RowId(a.TeamPass)),
             Reads(SignInSql.EndTeamCodes, owner, new RowId(a.Code)),
-            Reads(SignInSql.EndTeamSignIns, owner, new RowId(a.SignIn)),
+            Reads(SignInSql.EndTeamSignIns, owner, new SignInEnded(a.SignIn, "browser")),
             Reads(SignInSql.RevokeInvitationsOfMember, new MemberInvitations(a.Team, world.InvitedPerson, a.Owner), new RevokedInvitation(world.Invitation, "driver")),
             Writes(SignInSql.RecordRemoval, new SecurityEvent(Guid.CreateVersion7(), a.Owner, "{}"), 1),
         ];
