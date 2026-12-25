@@ -72,9 +72,11 @@ for attempt in {1..60}; do
 done
 clone "$target" --point-in-time="$point"
 clone "$source"
+# The files' originals, from staging's own bucket or from a copy of it. Listed after the restore point, as after a loss.
+originals="$(bash "$(dirname "$0")/../Recovery/list.sh" "${ORIGINALS_BUCKET:-$project-raw}")" || exit 1
 jobs create "$job" --image="$image" --tasks=1 --max-retries=0 --task-timeout=360s \
   --service-account="migrator@$project.iam.gserviceaccount.com" \
   --set-cloudsql-instances="$project:$region:$source,$project:$region:$target" \
-  --set-env-vars="DRILL_ID=$BUILD_ID,FIXTURE=$(base64 -w0 fixture.json)"
+  --set-env-vars="DRILL_ID=$BUILD_ID,FIXTURE=$(base64 -w0 fixture.json),ORIGINALS=$(printf %s "$originals" | base64 -w0)"
 created=true
 jobs execute "$job" --wait

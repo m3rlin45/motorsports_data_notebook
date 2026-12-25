@@ -362,7 +362,7 @@ cloud-infra-check:
     if [ "$shellcheck_version" != 0.12.0 ]; then
         echo "cloud-infra-check: ShellCheck here is $shellcheck_version; CI runs 0.12.0 (build-cloud.yml), which may warn otherwise" >&2
     fi
-    shellcheck -x infra/bootstrap/*.sh cloud/deploy/steps/*.sh cloud/deploy/github/*.sh cloud/deploy/tests/*.sh cloud/Tests/*.sh cloud/Drill/*.sh
+    shellcheck -x infra/bootstrap/*.sh cloud/deploy/steps/*.sh cloud/deploy/github/*.sh cloud/deploy/tests/*.sh cloud/Tests/*.sh cloud/Drill/*.sh cloud/Recovery/*.sh
     bash cloud/Drill/test.sh
     infra/bootstrap/frame_test.sh
     infra/bootstrap/support_reader_test.sh

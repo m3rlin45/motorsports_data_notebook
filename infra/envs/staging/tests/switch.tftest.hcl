@@ -735,6 +735,61 @@ run "the_operators_log_keeps_each_entry_180_days" {
   }
 }
 
+run "the_originals_are_copied_only_where_a_vault_is_named" {
+  command = plan
+
+  module {
+    source = "../../modules/platform"
+  }
+
+  variables {
+    project_id  = "example"
+    environment = "staging"
+    identity    = true
+  }
+
+  assert {
+    condition     = length(google_storage_transfer_job.originals) == 0 && length(google_monitoring_alert_policy.originals_not_copied) == 0
+    error_message = "Nothing is copied until a vault's bucket is named."
+  }
+}
+
+run "the_originals_are_copied_to_the_vault_every_hour" {
+  command = plan
+
+  module {
+    source = "../../modules/platform"
+  }
+
+  variables {
+    project_id     = "example"
+    environment    = "staging"
+    identity       = true
+    originals_copy = "vault-originals"
+  }
+
+  assert {
+    condition = (
+      one(one(google_storage_transfer_job.originals[0].transfer_spec).gcs_data_source).bucket_name == "example-raw"
+      && one(one(google_storage_transfer_job.originals[0].transfer_spec).gcs_data_sink).bucket_name == "vault-originals"
+      && one(one(google_storage_transfer_job.originals[0].transfer_spec).object_conditions).include_prefixes == tolist(["t/"])
+      && one(one(google_storage_transfer_job.originals[0].transfer_spec).transfer_options).delete_objects_unique_in_sink
+      && one(google_storage_transfer_job.originals[0].schedule).repeat_interval == "3600s"
+      && length(one(google_storage_transfer_job.originals[0].schedule).schedule_end_date) == 0
+    )
+    error_message = "Every hour the vault's bucket is made to hold the originals, and no longer what was purged."
+  }
+
+  assert {
+    condition = (
+      toset(keys(google_storage_bucket_iam_member.transfer_reads_raw)) == toset(["roles/storage.objectViewer", "roles/storage.legacyBucketReader"])
+      && alltrue([for grant in google_storage_bucket_iam_member.transfer_reads_raw : grant.bucket == "example-raw"])
+      && google_monitoring_alert_policy.originals_not_copied[0].user_labels.mails == "owner"
+    )
+    error_message = "The copy only reads the raw bucket, and the owner is mailed when it stops."
+  }
+}
+
 run "the_raw_store_is_private_and_write_once" {
   command = plan
 

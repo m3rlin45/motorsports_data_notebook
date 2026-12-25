@@ -127,6 +127,93 @@ public sealed class RecoveryReplayTests(TestCluster cluster)
     }
 
     [Fact]
+    public async Task TheRestoredFilesAreMadeToAgreeWithTheOriginalsAndImportAsTheSameRecordings()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var bravo = await World.MakeTeamAsync(cluster, "bravo", Cancel);
+        static string Digest(char digest) => new(digest, 64);
+        static string Line(Guid team, char digest, long size = 10) => $"{size}\tt/{team:D}/raw/{Digest(digest)}";
+        static ParsedRecording Recording(char print) => new(Digest(print), "77", null, "gps", 1000, 5, new DeclaredDetails(null, null, null, null, null, null));
+        async Task<Guid> Store(TeamOf team, char digest, string state = "stored")
+        {
+            var id = Guid.CreateVersion7();
+            await using var hand = cluster.AsSuperuser();
+            await hand.RunAsync("""
+                insert into team.raw_file (team_id, id, sha256, size, name, person_id, created_at, expires_at, state, stored_at)
+                values (@team, @id, @digest, 10, 'day.xrk', @person, now(), now() + interval '24 hours', @state, case @state when 'stored' then now() end)
+                """, Cancel, ("team", team.Team), ("id", id), ("digest", Digest(digest)), ("person", team.Person), ("state", state));
+            return id;
+        }
+
+        var kept = new List<(Guid Team, Guid File, char Print, Guid Recording)>();
+        await using (var main = cluster.Service(TestCluster.Logins.Worker, pool: ConnectionBudget.WorkerPool))
+        {
+            var worker = new WorkerDatabase(main);
+            foreach (var (team, digest) in new[] { (alpha, 'a'), (bravo, 'a'), (alpha, 'b') })
+            {
+                var file = await Store(team, digest);
+                await worker.StartAsync(team.Team, file, Cancel);
+                var recording = Assert.Single((await worker.ParsedAsync(team.Team, file, [Recording(digest)], Cancel))!);
+                Assert.True(await worker.EndAsync(team.Team, file, "loaded", null, Cancel));
+                kept.Add((team.Team, file, digest, recording));
+            }
+
+            var refused = await Store(alpha, 'c');
+            await worker.StartAsync(alpha.Team, refused, Cancel);
+            Assert.True(await worker.EndAsync(alpha.Team, refused, "rejected", "unreadable", Cancel));
+        }
+
+        await using (var hand = cluster.AsSuperuser())
+            await hand.RunAsync("update team.raw_file set import_at = now() - interval '2 days' where import_state = 'rejected'", Cancel);
+        await Store(alpha, 'd'); // purged after the backup
+        await Store(bravo, 'e', "uploading");
+        await SnapshotAsync();
+        try
+        {
+            // What is in the vault: the three, one that alpha uploaded after the backup, and one of a team made after it.
+            var stranger = Guid.CreateVersion7();
+            var listing = string.Join('\n', [Line(alpha.Team, 'a'), Line(bravo.Team, 'a'), Line(alpha.Team, 'b'), Line(alpha.Team, 'f'), Line(stranger, 'a')]);
+            async Task<Originals.Result> Run(string lines, bool apply)
+            {
+                await using var target = cluster.As(TestCluster.Logins.Migrator, database: Restored);
+                return await Originals.ReconcileAsync(target, new StringReader(lines), apply, Cancel);
+            }
+
+            await Assert.ThrowsAsync<RecoveryRefused>(() => Run("", true));
+            await Assert.ThrowsAsync<RecoveryRefused>(() => Run(listing + "\n10\tincoming/x", true));
+            await Assert.ThrowsAsync<RecoveryRefused>(() => Run(Line(stranger, 'a'), true)); // another database's
+            var expected = new Originals.Result(3, 1, 1, 1, 1, 4);
+            Assert.Equal(expected, await Run(listing, false));
+            Assert.Equal(5, await TargetValue<long>("select count(*) from team.raw_file where state = 'stored'"));
+            Assert.Equal(expected, await Run(listing, true));
+            Assert.Equal(new Originals.Result(4, 0, 0, 1, 0, 4), await Run(listing, true));
+
+            Assert.Equal("a b c f", await TargetValue<string>("select string_agg(left(sha256, 1), ' ' order by sha256) from team.raw_file where team_id = @team and state = 'stored'", ("team", alpha.Team)));
+            Assert.Equal("a", await TargetValue<string>("select string_agg(left(sha256, 1), ' ') from team.raw_file where team_id = @team and state = 'stored'", ("team", bravo.Team)));
+            Assert.Equal(alpha.Person, await TargetValue<Guid>("select person_id from team.raw_file where name = 'recovered-ffffffffffff.xrk'"));
+            Assert.Equal(1, await TargetValue<long>("select count(*) from team.raw_purge where team_id = @team and sha256 = @digest", ("team", alpha.Team), ("digest", Digest('d'))));
+
+            await using (var main = MainDatabase.Over(cluster.As(TestCluster.Logins.Worker, database: Restored)))
+            {
+                var worker = new WorkerDatabase(main);
+                foreach (var (team, file, print, recording) in kept)
+                {
+                    Assert.Equal("parsing", (await worker.StartAsync(team, file, Cancel)).Status);
+                    Assert.Equal([recording], (await worker.ParsedAsync(team, file, [Recording(print)], Cancel))!);
+                    Assert.True(await worker.EndAsync(team, file, "loaded", null, Cancel));
+                }
+            }
+
+            Assert.Equal(3, await TargetValue<long>("select count(*) from team.recording"));
+        }
+        finally
+        {
+            await cluster.DropDatabaseAsync(Restored, Cancel);
+        }
+    }
+
+    [Fact]
     public void EveryCriticalEventHasARecoveryAction() =>
         Assert.Equal(SecurityPolicy.CriticalEventKinds.Order(), Replay.SupportedEventKinds.Order());
 
