@@ -125,7 +125,7 @@ tire-predict-holdout *ARGS:
 
 # Lap simulation gates (#202): `just tire-lapsim check-geometry` (B1),
 # `check-driven-line` (B2), `check-track-holdout` (B3), `check-frame` (C0),
-# `check-envelope-samples` (C1), `check-car-fit` (C2), `check-car-holdout` (C3), `check-heat-chain` and
+# `check-envelope-samples` (C1), `maneuver-windows` (C1's rules as one table, 2.5 minutes), `check-car-fit` (C2), `check-car-holdout` (C3), `check-heat-chain` and
 # `check-pace-table` (D1), `check-wet` (D2); each under two minutes, C3 about seven;
 # `survey-fuji` (#251: Fuji GP from the prefecture's LiDAR; the first run fetches 2.1 GB);
 # `survey-okayama` (#558: Okayama and its pit lane from the Okayama iBox photo and GSI's heights;
