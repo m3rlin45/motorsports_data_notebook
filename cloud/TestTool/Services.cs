@@ -34,13 +34,25 @@ public sealed class Services(Site site, HttpMessageHandler handler, Func<Task<st
 
     public HttpMessageHandler Handler => handler;
 
-    public async Task<TestUser> NewTeamAsync(string name)
+    public async Task<TestUser> NewTeamAsync(string name) => (await NewTeamAsync(name, withMember: false)).Owner;
+
+    /// <summary>A test team's owner and, if asked for, its second member, an engineer.</summary>
+    public async Task<(TestUser Owner, TestUser? Member)> NewTeamAsync(string name, bool withMember)
     {
-        var (team, secret) = (Guid.CreateVersion7(), RandomNumberGenerator.GetBytes(32));
-        var (address, token) = ($"owner-{team:N}@inferno.invalid", Base64Url.EncodeToString(secret));
-        string[] test = [name, "Test owner", address, "--test", $"{team}", Convert.ToHexStringLower(SHA256.HashData(secret))];
+        var (team, secret, memberSecret) = (Guid.CreateVersion7(), RandomNumberGenerator.GetBytes(32), RandomNumberGenerator.GetBytes(32));
+        var (owner, member) = ($"owner-{team:N}@inferno.invalid", $"member-{team:N}@inferno.invalid");
+        string[] test = [name, "Test owner", owner, "--test", $"{team}", HashOf(secret), .. withMember ? [member, HashOf(memberSecret)] : Array.Empty<string>()];
         await (site == Site.Local ? makeLocally(test) : RunMakeTeamAsync(test));
 
+        // The owner first: a team with members needs one owner.
+        return (await EnrolAsync(owner, team, secret), withMember ? await EnrolAsync(member, team, memberSecret) : null);
+    }
+
+    private static string HashOf(byte[] secret) => Convert.ToHexStringLower(SHA256.HashData(secret));
+
+    private async Task<TestUser> EnrolAsync(string address, Guid team, byte[] secret)
+    {
+        var token = Base64Url.EncodeToString(secret);
         var opened = await PostAsync(site.SignIn, "/api/invitation/open", new { team, token });
         var (ceremony, passkey) = (opened.GetProperty("ceremony"), new SoftAuthenticator());
         var credential = JsonElement.Parse(passkey.Register(opened.GetProperty("options"), site.SignIn));

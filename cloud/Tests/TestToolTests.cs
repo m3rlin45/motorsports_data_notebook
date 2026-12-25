@@ -165,6 +165,22 @@ public sealed class TestToolTests(TestCluster cluster) : HttpMessageHandler, IUp
         }
     }
 
+    [Fact]
+    public async Task ANewTeamsMemberEnrolsAfterTheOwnerAsAnEngineerAndATestUser()
+    {
+        var (exit, said) = await RunAsync("new-team", "Alpha", "--member");
+        Assert.True(exit == 0, said);
+        var made = Regex.Match(said, "^passed new-team: team (\\S+), owner (\\S+), member (\\S+)\\s*$");
+        foreach (var (user, role) in new[] { (2, "owner"), (3, "engineer") })
+        {
+            Assert.Equal((0, $"passed sign-in: team {made.Groups[1]} as {role}{Environment.NewLine}"), await RunAsync("sign-in", made.Groups[user].Value));
+        }
+
+        await using var look = cluster.AsSuperuser();
+        Assert.Equal("engineer t, owner t", await look.ScalarAsync<string>(
+            "select string_agg(format('%s %s', m.role, a.is_test), ', ' order by m.role) from team.membership m join account.user_account a on a.id = m.user_id", Cancel));
+    }
+
     [Theory]
     [InlineData("staging")]
 #if DEBUG
