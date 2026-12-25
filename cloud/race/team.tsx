@@ -1,6 +1,8 @@
 import { useState } from "react";
 import type { Desk, Row } from "./sync";
-import { live, options, Remove } from "./ui";
+import { live, name, options, Remove } from "./ui";
+const members = document.getElementById("members")!;
+const parking = members.parentElement!;
 function Scope({ member, desk }: { member: Row; desk: Desk }) {
   const { state } = desk;
   const [rules, set] = useState(() =>
@@ -97,27 +99,26 @@ function Scope({ member, desk }: { member: Row; desk: Desk }) {
 }
 export function Team({ desk }: { desk: Desk }) {
   const { state, edit, admin, save } = desk;
+  const people = live(state.people);
+  const deleted = Object.entries({
+    car: state.cars,
+    event: state.events,
+    session: state.sessions,
+    stint: state.stints,
+    note: state.notes,
+    person: state.people,
+  }).flatMap(([type, rows]) =>
+    rows.filter((row) => row.deletedAt).map((row) => ({ type, row })),
+  );
   return (
     <>
-      {desk.write && <a href="/#open=team">Manage team membership ↗</a>}
-      {admin && (
-        <section>
-          <h3>Members</h3>
-          {state.members.map((m) => (
-            <article key={m.id}>
-              <b>{m.name}</b> · {m.role} · {m.scoped ? "Scoped" : "All"}
-              {m.scoped && (
-                <details>
-                  <summary>Edit scopes</summary>
-                  <Scope member={m} desk={desk} />
-                </details>
-              )}
-            </article>
-          ))}
-        </section>
-      )}
       <div className="bar">
         <h3>People</h3>
+        <div
+          ref={(node) => {
+            (node ?? parking).append(members);
+          }}
+        />
         {edit && (
           <button
             className="primary"
@@ -130,80 +131,85 @@ export function Team({ desk }: { desk: Desk }) {
           </button>
         )}
       </div>
-      {live(state.people).map((p) => (
-        <div className="row" key={p.id}>
-          <strong>{p.name}</strong>
-          <small>{p.id.slice(-6)}</small>
-          {edit && !state.members.some((m) => m.personId === p.id) && (
-            <button
-              onClick={() => {
-                const name = prompt("Rename person", p.name)?.trim();
-                if (name) save("person", { name }, p);
-              }}
-            >
-              Rename
-            </button>
-          )}
-          {admin && state.members.some((m) => m.personId === p.id) ? (
-            <small>
-              Remove membership on the sign-in site first. Transfer ownership
-              before removing the owner.
-            </small>
-          ) : (
-            <Remove desk={desk} kind="person" row={p} />
-          )}
-        </div>
-      ))}
-      {admin && (
+      {people.map((person) => {
+        const member =
+          admin && state.members.find((m) => m.personId === person.id);
+        return (
+          <article key={person.id}>
+            <div className="bar">
+              <strong>{name(people, person.id)}</strong>
+              {member ? (
+                <span>
+                  {member.role} ·{" "}
+                  {member.scoped ? "Limited access" : "All cars and events"}
+                </span>
+              ) : (
+                edit && (
+                  <>
+                    <button
+                      onClick={() => {
+                        const next = prompt(
+                          "Rename person",
+                          person.name,
+                        )?.trim();
+                        if (next) save("person", { name: next }, person);
+                      }}
+                    >
+                      Rename
+                    </button>
+                    <Remove desk={desk} kind="person" row={person} />
+                  </>
+                )
+              )}
+            </div>
+            {member && member.scoped && (
+              <details>
+                <summary>Edit car and event access</summary>
+                <Scope key={member.id} member={member} desk={desk} />
+              </details>
+            )}
+          </article>
+        );
+      })}
+      {admin && deleted.length > 0 && (
         <section>
           <h3>Recently deleted</h3>
           <p>
             Restore for 14 days. Permanent deletion removes linked data during
             the hourly sweep. Original logger files may still contain names.
           </p>
-          {Object.entries({
-            car: state.cars,
-            event: state.events,
-            session: state.sessions,
-            stint: state.stints,
-            note: state.notes,
-            person: state.people,
-          }).map(([type, rows]) =>
-            rows
-              .filter((r) => r.deletedAt)
-              .map((r) => (
-                <div className="row" key={r.id}>
-                  {type} · {r.name ?? r.body ?? "S" + r.ord}
-                  <small>{r.deletedAt}</small>
-                  {Date.parse(r.deletedAt) <= Date.now() - 14 * 86400000 ? (
-                    <small>Awaiting purge</small>
-                  ) : (
-                    <>
-                      <button onClick={() => save("restore", { type }, r)}>
-                        Restore
-                      </button>
-                      <button
-                        className="danger"
-                        onClick={() => {
-                          const subject =
-                            r.name ?? r.body ?? type + " " + r.id.slice(-6);
-                          if (
-                            confirm(
-                              "Permanently delete " +
-                                subject +
-                                " and its dependent records? This ends the restore window immediately after sync.",
-                            )
-                          )
-                            save("purge", { type }, r);
-                        }}
-                      >
-                        Delete permanently
-                      </button>
-                    </>
-                  )}
-                </div>
-              )),
-          )}
+          {deleted.map(({ type, row: r }) => (
+            <div className="row" key={r.id}>
+              {type} · {r.name ?? r.body ?? "S" + r.ord}
+              <small>{r.deletedAt}</small>
+              {Date.parse(r.deletedAt) <= Date.now() - 14 * 86400000 ? (
+                <small>Awaiting purge</small>
+              ) : (
+                <>
+                  <button onClick={() => save("restore", { type }, r)}>
+                    Restore
+                  </button>
+                  <button
+                    className="danger"
+                    onClick={() => {
+                      const subject =
+                        r.name ?? r.body ?? type + " " + r.id.slice(-6);
+                      if (
+                        confirm(
+                          "Permanently delete " +
+                            subject +
+                            " and its dependent records? This ends the restore window immediately after sync.",
+                        )
+                      )
+                        save("purge", { type }, r);
+                    }}
+                  >
+                    Delete permanently
+                  </button>
+                </>
+              )}
+            </div>
+          ))}
         </section>
       )}
     </>

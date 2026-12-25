@@ -9,8 +9,9 @@ header .bell {
   position: absolute;
   right: -6px;
   top: -6px;
-  background: #c03711;
-  border: 2px solid var(--ink);
+  background: var(--accent);
+  color: white;
+  border: 2px solid white;
   border-radius: 30px;
   font: 700 12px/19px Arial;
   min-width: 23px;
@@ -52,7 +53,7 @@ header .bell {
 }
 .notifications .bar button:hover,
 .filters button:hover {
-  background: #eff2f4;
+  background: #eee;
 }
 .filters {
   border-bottom: 1px solid var(--line);
@@ -80,14 +81,14 @@ header .bell {
   font-weight: 400;
 }
 .notifications .notice:hover {
-  background: #f6f8f9;
+  background: #fafafa;
 }
 .notice strong,
 .notice b span {
   color: var(--accent);
 }
 .notifications blockquote {
-  background: #f4f6f7;
+  background: #f7f7f7;
   margin: 16px 0;
   padding: 14px;
   border-radius: 10px;
@@ -154,16 +155,16 @@ dt {
   place-items: center;
   grid-row: 1/4;
   border-radius: 100%;
-  background: #edf2f5;
+  background: #eee;
   width: 38px;
   height: 38px;
 }
 .notice[data-unread="true"] {
-  background: #fff6ef;
-  border-color: #f1c8af;
+  background: #fff5f5;
+  border-color: #efc7c9;
 }
 .notice[data-unread="true"] i {
-  background: #ffe4d4;
+  background: #ffe5e5;
   color: var(--accent);
 }
 .notice > span,

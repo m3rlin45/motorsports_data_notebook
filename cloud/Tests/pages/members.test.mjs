@@ -333,6 +333,7 @@ test("an engineer's page has no members part, and the invitations are called the
 
   assert.equal(page.shown("team"), true);
   assert.equal(page.text("role"), "an engineer");
+  assert.equal(page.found.get("back-to-app").href, "https://staging.inferno.racing/#team");
   assert.equal(page.shown("members-part"), false);
   assert.equal(page.found.get("members").children.length, 0);
   assert.equal(page.text("invitations-title"), "Your pending invitations");

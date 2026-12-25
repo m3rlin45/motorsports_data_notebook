@@ -609,9 +609,16 @@ export function StintData(props: Context) {
                 <small>Save pit out and pit in without a recording</small>
               </button>
             )}
-            <button className="path" onClick={() => show("Upload logger data")}>
+            <button
+              className="path"
+              onClick={() => {
+                done();
+                window.navigateHome("#uploads");
+              }}
+            >
               <Upload />
-              Upload logger data<small>Open team uploads in a new tab</small>
+              Upload logger data
+              <small>Open Files to upload an XRK or XRZ file</small>
             </button>
             <button
               className="path"
@@ -626,17 +633,6 @@ export function StintData(props: Context) {
           </>
         )}
         {page === "Manual entry" && !busy && <Manual {...props} done={done} />}
-        {page === "Upload logger data" && (
-          <>
-            <p>
-              Upload an XRK or XRZ file. Return here and refresh after
-              processing, then choose Link an existing upload.
-            </p>
-            <a href="/#uploads" target="_blank" rel="noopener">
-              Open team uploads ↗
-            </a>
-          </>
-        )}
         {page === "Link an existing upload" && (
           <>
             {!current &&
