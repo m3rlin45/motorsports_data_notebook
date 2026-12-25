@@ -355,6 +355,52 @@ public sealed class MakeTeamTests(TestCluster cluster)
         Assert.Equal(Nothing, await Rows());
     }
 
+    // Each constraint refuses one of the second member's writes alone, after the owner's have all been taken.
+    [Theory]
+    [InlineData("team.person", "name <> 'Test member'")]
+    [InlineData("team.invitation", "role <> 'engineer'")]
+    [InlineData("team.audit_outbox", "action <> 'invitation made'")]
+    public async Task ATestTeamsMemberIsInvitedInTheTeamsTransactionOrNothingIsLeft(string table, string planted)
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var (team, hash) = (Guid.CreateVersion7(), new string('b', 64));
+        string[] test = ["Tango", "Tess Owner", "tess@inferno.invalid", "--test", $"{team}", new string('a', 64), "Max@Inferno.Invalid", hash];
+        var mail = new RecordingMail();
+        await using var hand = cluster.AsSuperuser();
+        await hand.RunAsync($"alter table {table} add constraint planted check ({planted})", Cancel);
+        var (code, said) = await Run(mail, Deployment.Staging, test, Cancel);
+        Assert.Equal(1, code);
+        Assert.StartsWith("make-team: failed: the database refused (23514 ", said, StringComparison.Ordinal);
+        Assert.Equal(Nothing, await Rows());
+
+        await hand.RunAsync($"alter table {table} drop constraint planted", Cancel);
+        (code, var made) = await Run(mail, Deployment.Staging, test, Cancel);
+        Assert.Equal(0, code);
+        Assert.EndsWith("make-team: it is a test team, so nothing is mailed.\n", made, StringComparison.Ordinal);
+        Assert.DoesNotContain("inferno.invalid", said + made, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(hash, said + made, StringComparison.Ordinal);
+        Assert.Empty(mail.Sent);
+        Assert.Equal("registry 1, anchors 1, people 2, invitations 2, audit rows 2", await Rows());
+        Assert.Equal(
+            "max@inferno.invalid engineer Test member, invited by Tess Owner, f; operator -: role engineer, person as invited",
+            await hand.ScalarAsync<string>(
+                """
+                select format('%s %s %s, invited by %s, %s; %s %s: %s', i.email, i.role, p.name, b.name, i.scoped, a.actor_kind, coalesce(a.actor_id::text, '-'),
+                    replace(a.detail, p.id::text, 'as invited'))
+                from team.invitation i
+                join team.person p on p.id = i.person_id
+                join team.person b on b.id = i.invited_by
+                join team.invitation o on o.role = 'owner' and o.person_id = b.id
+                join team.audit_outbox a on a.target_id = i.id and a.target_kind = 'invitation' and a.action = 'invitation made'
+                where i.team_id = @team and i.token_hash = @hash
+                """,
+                Cancel,
+                ("team", team),
+                ("hash", Convert.FromHexString(hash))
+            )
+        );
+    }
+
     [Fact]
     public async Task TheInvitationIsMailedBeforeTheTeamIsCommitted()
     {
@@ -690,7 +736,33 @@ public sealed class MakeTeamValidationTests
         Assert.StartsWith($"make-team: refused: {why}", said, StringComparison.Ordinal);
     }
 
-    public static readonly TheoryData<string[]> NotThree = new([], ["Alpha", "Ada Owner"], ["Alpha", "Ada Owner", Address, "more"]);
+    private const string MembersHash = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
+
+    [Theory]
+    [InlineData(null, "max@inferno.invalid", MembersHash, "a test team is never made in production")]
+    [InlineData("production", "max@inferno.invalid", MembersHash, "a test team is never made in production")]
+    [InlineData("staging", Address, MembersHash, "a test team's member has an address under inferno.invalid")]
+    [InlineData("staging", "Tess@Inferno.Invalid", MembersHash, "a test team's member has an address under inferno.invalid that is not the owner's")]
+    [InlineData("staging", "max@inferno.invalid", "ABCD", "the hash of the member's token is 64 lower-case hex digits")]
+    [InlineData("staging", "max@inferno.invalid", Hash, "the hash of the member's token is 64 lower-case hex digits, and not the owner's")]
+    public async Task ATestTeamsMemberIsRefusedBeforeTheDatabase(string? environment, string address, string hash, string why)
+    {
+        var deployment = Deployment.From(name => name == Deployment.Variable ? environment : null);
+
+        var (code, said) = await RunAsync(["Alpha", "Ada Owner", "tess@inferno.invalid", "--test", $"{Guid.CreateVersion7()}", Hash, address, hash], deployment);
+
+        Assert.Equal(1, code);
+        Assert.StartsWith($"make-team: refused: {why}", said, StringComparison.Ordinal);
+        Assert.DoesNotContain(address, said, StringComparison.Ordinal);
+    }
+
+    public static readonly TheoryData<string[]> NotThree = new(
+        [],
+        ["Alpha", "Ada Owner"],
+        ["Alpha", "Ada Owner", Address, "more"],
+        ["Alpha", "Ada Owner", "tess@inferno.invalid", "max@inferno.invalid", MembersHash],
+        ["Alpha", "Ada Owner", "tess@inferno.invalid", "--test", "a-team", Hash, "max@inferno.invalid"]
+    );
 
     [Theory]
     [MemberData(nameof(NotThree))]
@@ -698,6 +770,6 @@ public sealed class MakeTeamValidationTests
     {
         var (code, said) = await RunAsync(arguments, Deployment.Staging);
 
-        Assert.Equal((2, "usage: make-team TEAM OWNER-NAME ADDRESS [--test TEAM-ID TOKEN-HASH]\n"), (code, said));
+        Assert.Equal((2, "usage: make-team TEAM OWNER-NAME ADDRESS [--test TEAM-ID TOKEN-HASH [MEMBER-ADDRESS MEMBER-HASH]]\n"), (code, said));
     }
 }

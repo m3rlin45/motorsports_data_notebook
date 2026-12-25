@@ -312,6 +312,12 @@ team whose invitation makes it, and neither changes. Triggers keep test users an
 other, support access and break-glass included. A test user's address is under `inferno.invalid`,
 nobody else's is, and no mail goes there. Test teams' invitations are outside the day's count.
 
+With `MEMBER-ADDRESS MEMBER-HASH` after the token's hash, the same transaction writes a second person
+and their invitation, with an operator's audit row and no mail. The role is always engineer and the
+owner's person is the inviter. The address and hash follow the owner's rules and differ from the
+owner's. The owner accepts first: the database refuses a team that has members and no owner.
+Nothing else makes an invitation whose link the caller builds: `members/invite` takes no hash.
+
 ### Mail
 
 Resend is send-only, in Tokyo. Send from `noreply@` on the environment's web origin host.
@@ -911,7 +917,8 @@ reason, until someone purges the row. An import that failed can be tried again f
 a recording's files can be seen, the worker removes its Parquet and BigQuery no longer shows it, a few
 seconds later. A restored file is imported again from its original, and the recording keeps its id. When the
 last file is purged, by a person or after 14 days, the recording's row goes too. The worker holds the team's
-upload lock while it removes, so a file restored meanwhile is imported after it.
+upload lock while it removes, so a file restored meanwhile is imported after it. It also leaves a Parquet file of no
+rows, `recording_id=none`, because BigQuery fails a query over a folder with no file (#1143).
 
 **Leftovers.** Each hour the job queues every team that still has a recording to remove, and a twenty-fourth of
 the others. For each the worker compares the team's recordings with what is stored. It removes Parquet that no
@@ -1305,9 +1312,10 @@ although a storage URL can still accept incoming bytes until cancellation or pro
 
 ## The test tool
 
-`cloud/TestTool` acts as test users on staging: `just cloud-test-tool new-team NAME`,
+`cloud/TestTool` acts as test users on staging: `just cloud-test-tool new-team NAME [--member]`,
 `sign-in ADDRESS` or `acceptance`. It starts the `make-team` job with `--test`, as gcloud's account
-or the build's, then uses the product's own routes with a software passkey. Each user is kept in
+or the build's, then uses the product's own routes with a software passkey. With `--member` the team also gets an
+engineer, enrolled after its owner. Each user is kept in
 their own file under `~/.local/share/inferno/`. With `--local` first, each does the same against
 `just cloud-run-signin` and `just cloud-run`, both running, without gcloud; files go in `local/` there.
 For browser uploads at a desk and `--local acceptance`, also run `uploader/Testbench/start.sh`.
