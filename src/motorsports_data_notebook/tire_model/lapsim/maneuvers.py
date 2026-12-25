@@ -24,8 +24,8 @@ from .car import GEAR_TOL, SHIFT_GAP_S, complete_sets, gear_sets_by_day, with_ge
 from .cli import default_tracks
 from .gates import GateItem, GateReport, md_table
 
-WINDOWS_VERSION = 2
-KINDS = ("coast", "pull", "shift", "braking")
+WINDOWS_VERSION = 3
+KINDS = ("coast", "pull", "shift", "braking", "turn")
 #: The shortest eligible window of any kind.
 WINDOW_MIN_S = smp.ZONE_MIN_S
 GEAR_MAX = 9
@@ -39,6 +39,7 @@ SCHEMA = pa.schema(
         ("layout_id", pa.string()),
         ("lap_num", pa.int32()),  # of the first fix
         ("kind", pa.string()),
+        ("turn_type", pa.string()),
         ("source", pa.string()),  # the channel it was found in
         ("start_ms", pa.float64()),  # first and last fix, on the session clock
         ("end_ms", pa.float64()),
@@ -224,9 +225,13 @@ def session_windows(
     else:
         found.append(("shift", "inferred", _inferred_shifts, (sig.rpm,)))
     found.append(("braking", brake or "speed_ms", _brakings, (sig.brake if brake else sig.long_g,)))
+    if "mu" in sig.info:
+        from .turns import windows
+
+        found.append(("turn", "steer_deg", windows, ()))
     rows = []
     for kind, source, read, needs in found:
-        for block in _blocks(sig, *needs):
+        for block in ([sig] if kind == "turn" else _blocks(sig, *needs)):
             if ratios is not None and kind in ("pull", "shift"):
                 block = replace(block, gear=infer_gears(block, ratios))
             t_ms = np.round(block.geom.t * 1000.0, 3)
@@ -240,9 +245,10 @@ def session_windows(
                         "lap_num": int(block.geom.lap_num[first]),
                         "kind": kind,
                         "source": source,
+                        "turn_type": reason if kind == "turn" else None,
                         "start_ms": float(t_ms[first]),
                         "end_ms": float(t_ms[last]),
-                        "reason": whole or reason,
+                        "reason": whole or (None if kind == "turn" else reason),
                     }
                 )
     rows.sort(key=lambda r: (r["start_ms"], KINDS.index(r["kind"])))
@@ -274,6 +280,10 @@ def maneuver_windows(root: Path, *, cache_dir: Path | None = None) -> pa.Table:
     for row in sessions.sort_values("session_id").itertuples(index=False):
         sig = smp.session_signals(root, str(row.session_id), str(row.layout_id))
         if sig is not None:
+            from . import turns
+
+            if row.car in turns.MU:
+                turns.read(root, row.session_id, sig, {"car": row.car})
             ratios = gears.get(str(row.date), {}) if row.car == "KK-SII" else None
             parts.append(
                 session_windows(sig, str(row.session_id), str(row.car), str(row.layout_id), ratios)
@@ -312,7 +322,9 @@ def report_windows(root: Path, *, cache_dir: Path | None = None) -> GateReport:
             "Windows by maneuver, layout and car",
             None,
             "; ".join(f"{k['kind']} {k['eligible']} eligible, {k['excluded']} not" for k in kinds),
-            detail=md_table(window_counts(table, "kind", "layout_id", "car").to_pandas()),
+            detail=md_table(
+                window_counts(table, "kind", "turn_type", "layout_id", "car").to_pandas()
+            ),
         )
     )
     why = table.filter(pc.is_valid(table["reason"]))
