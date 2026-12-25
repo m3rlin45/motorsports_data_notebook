@@ -160,6 +160,16 @@ leaving, which keeps the team record. Purge and recovery are separate job
 steps. Plan fixtures in `cloud/Tests/RaceTests.cs` exercise the hierarchy
 `team → event → session → stint` with optional car and driver references.
 
+**Plans and goals** sits above the stints. When adding or editing a session,
+use **Plans** for the runs and changes to try and **Goals** for what to
+measure or achieve. Either can be empty. Use **Session notes and conditions**
+for observations from the session. Saving a note leaves the plan intact.
+
+Both fields follow session visibility and edit permissions. They share the
+session's version check, offline queue and restore window. An edit from an
+older client that omits a field preserves it. An explicit blank or null clears
+it. Both fields stay out of the BigQuery export.
+
 Writes carry the original team, person and membership IDs, a random operation
 UUID, kind, subject UUID, expected row version (zero for create) and data.
 Race writes allow up to 512 KiB for a complete operation. The guard selects
