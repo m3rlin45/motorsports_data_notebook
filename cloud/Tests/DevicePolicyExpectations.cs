@@ -37,5 +37,8 @@ internal static class DevicePolicyExpectations
         Execute + "recording_missing(which_team uuid, which_recording uuid) to worker_role",
         Execute + "recording_teams_due(part integer) to system_role",
         Execute + "import_overdue(maximum integer, OUT team_ids uuid[], OUT ids uuid[]) to system_role",
+        Execute + "entered_commit(operation text) to team_role",
+        Execute + "entered_teams() to system_role",
+        Execute + "entered_verify(tenant uuid) to system_role",
     ];
 }

@@ -118,6 +118,8 @@ public static class SecurityPolicy
 
         Ordinary(Team, "audit_outbox", "INSERT", []),
         Ordinary(Team, "audit_outbox", "DELETE", []),
+        Ordinary(Team, "entered_stamp", "INSERT", []),
+        Ordinary(Team, "entered_stamp", "UPDATE", ["team_id", "id", "kind", "row_key", "digest", "data_version", "changed_at"]),
         Ordinary(Team, "car", "INSERT", []),
         Ordinary(Team, "car", "DELETE", []),
         Ordinary(Team, "car", "UPDATE", ["name", "manufacturer", "model", "model_year", "chassis_number", "retired_at", "deleted_at", "row_version", "received_at"]),

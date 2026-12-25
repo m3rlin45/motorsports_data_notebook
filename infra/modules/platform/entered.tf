@@ -1,0 +1,159 @@
+# #438 F9. Never put a team UUID in infrastructure or state. The hourly runner
+# creates the log, typed views and team dataset if the first recording hasn't.
+resource "google_project_iam_custom_role" "entered_append" {
+  count = local.raw_store_enabled ? 1 : 0
+
+  project     = var.project_id
+  role_id     = "enteredAppend"
+  title       = "Stream engineering rows"
+  permissions = ["bigquery.tables.get", "bigquery.tables.updateData"]
+  depends_on  = [google_project_service.imports]
+}
+
+resource "google_project_iam_member" "server_streams" {
+  count = local.raw_store_enabled ? 1 : 0
+
+  project = var.project_id
+  role    = google_project_iam_custom_role.entered_append[0].name
+  member  = "serviceAccount:${google_service_account.server.email}"
+  condition {
+    title      = "entered_log_only"
+    expression = "resource.type == 'bigquery.googleapis.com/Table' && resource.name.startsWith('projects/${var.project_id}/datasets/team_') && resource.name.endsWith('/tables/entered_rows')"
+  }
+}
+
+# Streaming needs dataset and destination metadata as well as append.
+# Keep the dataset lookup separate so no table inherits the write permission.
+resource "google_project_iam_custom_role" "entered_dataset_lookup" {
+  count = local.raw_store_enabled ? 1 : 0
+
+  project     = var.project_id
+  role_id     = "enteredDatasetLookup"
+  title       = "Look up engineering datasets"
+  permissions = ["bigquery.datasets.get"]
+  depends_on  = [google_project_service.imports]
+}
+
+resource "google_project_iam_member" "server_checks_dataset" {
+  count = local.raw_store_enabled ? 1 : 0
+
+  project = var.project_id
+  role    = google_project_iam_custom_role.entered_dataset_lookup[0].name
+  member  = "serviceAccount:${google_service_account.server.email}"
+  condition {
+    title      = "team_dataset_metadata_only"
+    expression = "resource.type == 'bigquery.googleapis.com/Dataset' && resource.name.startsWith('projects/${var.project_id}/datasets/team_')"
+  }
+}
+
+resource "google_project_iam_member" "jobs_query" {
+  count = local.raw_store_enabled ? 1 : 0
+
+  project    = var.project_id
+  role       = "roles/bigquery.user"
+  member     = "serviceAccount:${google_service_account.jobrunner[0].email}"
+  depends_on = [google_project_service.imports]
+}
+
+# The first dataset may be made by either writer. The job never needs to
+# download samples. The worker needs to keep making its file views as before.
+resource "google_project_iam_custom_role" "entered_repair" {
+  count = local.raw_store_enabled ? 1 : 0
+
+  project     = var.project_id
+  role_id     = "enteredRepair"
+  title       = "Check and provision entered data"
+  permissions = ["bigquery.datasets.get", "bigquery.tables.create", "bigquery.tables.get", "bigquery.tables.update"]
+  depends_on  = [google_project_service.imports]
+}
+
+resource "google_project_iam_member" "jobs_repair" {
+  count = local.raw_store_enabled ? 1 : 0
+
+  project = var.project_id
+  role    = google_project_iam_custom_role.entered_repair[0].name
+  member  = "serviceAccount:${google_service_account.jobrunner[0].email}"
+  condition {
+    title      = "team_datasets_only"
+    expression = "resource.name.startsWith('projects/${var.project_id}/datasets/team_')"
+  }
+}
+
+resource "google_project_iam_custom_role" "entered_compare" {
+  count = local.raw_store_enabled ? 1 : 0
+
+  project     = var.project_id
+  role_id     = "enteredCompare"
+  title       = "Read and repair entered log versions"
+  permissions = ["bigquery.tables.getData", "bigquery.tables.updateData"]
+  depends_on  = [google_project_service.imports]
+}
+
+resource "google_project_iam_member" "jobs_see_log" {
+  count = local.raw_store_enabled ? 1 : 0
+
+  project = var.project_id
+  role    = google_project_iam_custom_role.entered_compare[0].name
+  member  = "serviceAccount:${google_service_account.jobrunner[0].email}"
+  condition {
+    title      = "entered_log_only"
+    expression = "resource.type == 'bigquery.googleapis.com/Table' && resource.name.startsWith('projects/${var.project_id}/datasets/team_') && resource.name.endsWith('/tables/entered_rows')"
+  }
+}
+
+resource "google_project_iam_member" "worker_uses_team_dataset" {
+  count = local.raw_store_enabled ? 1 : 0
+
+  project = var.project_id
+  role    = google_project_iam_custom_role.entered_repair[0].name
+  member  = "serviceAccount:${google_service_account.worker[0].email}"
+  condition {
+    title      = "team_datasets_only"
+    expression = "resource.name.startsWith('projects/${var.project_id}/datasets/team_')"
+  }
+}
+
+resource "google_project_iam_member" "worker_checks_imports" {
+  count = local.raw_store_enabled ? 1 : 0
+
+  project = var.project_id
+  role    = "roles/bigquery.dataViewer"
+  member  = "serviceAccount:${google_service_account.worker[0].email}"
+  condition {
+    title      = "sample_tables_only"
+    expression = "resource.type == 'bigquery.googleapis.com/Table' && resource.name.startsWith('projects/${var.project_id}/datasets/team_') && resource.name.extract('/tables/{table}') in ['sample_file', 'sample_unchecked', 'recording_file', 'recording_unchecked']"
+  }
+}
+
+# BigQuery validates the job's read access to each view used in the window
+# definition. Keep this list in sync with EnteredCopy.StintWindows. Use exact
+# table names: recording_* also includes imported recording metadata.
+locals {
+  entered_window_inputs = [
+    "car", "channel_profile_version", "event", "logger", "pit_approval", "pit_fragment",
+    "pit_period", "pit_review", "recording_clock_correction", "recording_mapping",
+    "session", "setup_version", "stint", "stint_logger",
+  ]
+}
+
+resource "google_project_iam_custom_role" "entered_window_input" {
+  count = local.raw_store_enabled ? 1 : 0
+
+  project     = var.project_id
+  role_id     = "enteredWindowInput"
+  title       = "Resolve accepted stint windows"
+  permissions = ["bigquery.tables.getData"]
+  depends_on  = [google_project_service.imports]
+}
+
+resource "google_project_iam_member" "jobs_read_window_inputs" {
+  count = local.raw_store_enabled ? 1 : 0
+
+  project = var.project_id
+  role    = google_project_iam_custom_role.entered_window_input[0].name
+  member  = "serviceAccount:${google_service_account.jobrunner[0].email}"
+  condition {
+    title      = "entered_window_dependencies_only"
+    expression = "resource.type == 'bigquery.googleapis.com/Table' && resource.name.startsWith('projects/${var.project_id}/datasets/team_') && resource.name.extract('/tables/{table}') in ${jsonencode(local.entered_window_inputs)}"
+  }
+}

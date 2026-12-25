@@ -285,6 +285,7 @@ internal sealed record TwoTeams(
                 insert into team.pit_review (team_id, id, period_id, revision, decision, stint_id, car_id, logger_id, reviewed_set, explanation, entered_by) values (@team, @upload, @upload, 1, 'held', null, null, null, 'x', 'x', null);
                 insert into team.pit_review (team_id, id, period_id, revision, decision, stint_id, car_id, logger_id, reviewed_set, explanation, entered_by) values (@team, @storedUpload, @upload, 2, 'held', null, null, null, 'x', 'x', null);
                 insert into team.pit_approval (team_id, id, review_id, fragment_id, clock_revision, entered_by) values (@team, @upload, @upload, @upload, 1, null);
+                insert into team.entered_stamp (team_id, id, kind, row_key, data_version) values (@team, @upload, 'car', repeat('a',64), 1);
                 insert into team.race_scope (team_id,id,member_id,car_id) values (@team,@upload,@firstMembership,@upload);
                 insert into team.race_receipt (team_id,id,membership_id,author,subject,kind,digest,data_version)
                     values (@team,@upload,@ownerMembership,@ownerPerson,@upload,'car',@name,1);
