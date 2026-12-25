@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -16,7 +17,7 @@ namespace InfernoCloud.Tests;
 // The test tool against the real services, with this class in the place of Cloud Run, of Cloud Storage and, unless
 // INFERNO_TEST_CHROME names a Chrome, of the browser.
 [Collection(DatabaseCollection.Name)]
-public sealed class TestToolTests(TestCluster cluster) : HttpMessageHandler, IUploadStorage, IAsyncLifetime
+public sealed class TestToolTests(TestCluster cluster) : HttpMessageHandler, IUploadStorage, IImportQueue, IAsyncLifetime
 {
     private readonly DirectoryInfo folder = Directory.CreateTempSubdirectory("test-tool-");
     private SignInSite signIn = null!;
@@ -37,7 +38,7 @@ public sealed class TestToolTests(TestCluster cluster) : HttpMessageHandler, IUp
     private async Task<(int Exit, string Said)> RunAsync(params string[] args)
     {
         await using var signInSite = signIn = new SignInSite(cluster, here, uploadsEnabled: true);
-        await using var webSite = web = new WebSite(cluster, WebSite.Calling(signIn, here), services => services.AddSingleton(here).AddSingleton<IUploadStorage>(this));
+        await using var webSite = web = new WebSite(cluster, WebSite.Calling(signIn, here), services => services.AddSingleton(here).AddSingleton<IUploadStorage>(this).AddSingleton<IImportQueue>(this));
         await using var said = new StringWriter();
         var exit = await TestToolProgram.RunAsync(args, this, () => Task.FromResult("a-token"), MakeAsync, folder.FullName, BrowseAsync, said);
         Assert.All(folder.GetFiles("*", SearchOption.AllDirectories), file => Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, file.UnixFileMode));
@@ -77,10 +78,27 @@ public sealed class TestToolTests(TestCluster cluster) : HttpMessageHandler, IUp
         var url = request.RequestUri!;
         return refuseUploader && url.AbsolutePath == "/api/upload/init" && request.Headers.Authorization is not null ? new(HttpStatusCode.Forbidden)
             : url.Host is "storage.googleapis.com" or "127.0.0.1" || url.IsLoopback && url.AbsolutePath == "/local-storage"
-                ? new(request.Content?.Headers.ContentRange is { HasRange: false } ? HttpStatusCode.PermanentRedirect : HttpStatusCode.OK)
+                ? Kept(request.Content?.Headers.ContentRange)
             : url.GetLeftPart(UriPartial.Authority) == here.SignInOrigin ? await new HttpMessageInvoker(signIn.Handler()).SendAsync(request, cancel)
             : url.GetLeftPart(UriPartial.Authority) == here.WebOrigin ? await new HttpMessageInvoker(web.Handler()).SendAsync(request, cancel)
             : new(HttpStatusCode.OK) { Content = JsonContent.Create(await RunJobAsync(request)) };
+    }
+
+    // Storage's answer to a chunk: done, or how far it has got.
+    private static HttpResponseMessage Kept(ContentRangeHeaderValue? sent)
+    {
+        if (sent is null or { HasRange: true } && sent?.To + 1 == sent?.Length)
+        {
+            return new(HttpStatusCode.OK);
+        }
+
+        var more = new HttpResponseMessage(HttpStatusCode.PermanentRedirect);
+        if (sent!.HasRange)
+        {
+            more.Headers.TryAddWithoutValidation("Range", $"bytes=0-{sent.To}");
+        }
+
+        return more;
     }
 
     private async Task<object> RunJobAsync(HttpRequestMessage request)
@@ -108,6 +126,14 @@ public sealed class TestToolTests(TestCluster cluster) : HttpMessageHandler, IUp
         Task.FromResult($"https://storage.googleapis.com/upload/storage/v1/b/inferno-racing-staging-raw/o?uploadType=resumable&upload_id={id}");
 
     Task IUploadStorage.CommitAsync(Guid teamId, Guid id, long size, string sha256, CancellationToken cancel) => Task.CompletedTask;
+
+    // An import that has ended by the time the upload is answered.
+    async Task IImportQueue.AddAsync(Guid team, Guid file, CancellationToken cancel)
+    {
+        await using var hand = cluster.AsSuperuser();
+        await hand.RunAsync("update team.raw_file set import_at = now(), import_state = case when size > 4096 then 'loaded' else 'rejected' end where team_id = @team and id = @file",
+            cancel, ("team", team), ("file", file));
+    }
 
     Task IUploadStorage.CancelAsync(string url, CancellationToken cancel) => Task.CompletedTask;
 
@@ -149,7 +175,7 @@ public sealed class TestToolTests(TestCluster cluster) : HttpMessageHandler, IUp
         {
             var (exit, said) = await RunAsync([.. option, "acceptance"]);
             Assert.True(exit == 0, said);
-            Assert.Equal("teams page-upload uploader other-team revoke clean-up purge purge clean-up", string.Join(' ', Regex.Matches(said, "(?m)^passed ([a-z-]+): ").Select(line => line.Groups[1])));
+            Assert.Equal($"teams page-upload uploader {(environment == "staging" ? "import " : "")}other-team revoke clean-up purge purge clean-up", string.Join(' ', Regex.Matches(said, "(?m)^passed ([a-z-]+): ").Select(line => line.Groups[1])));
             await CheckCleanAsync(said);
         }
     }
