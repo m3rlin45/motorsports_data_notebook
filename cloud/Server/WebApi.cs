@@ -90,7 +90,7 @@ public static partial class WebApi
                 await StrictJson.ReadAsync(http.Request, ApiJson.Strict.Nothing, cancel) is null
                     ? RefusedFor(logger, "sign-in-host", NotTheRoutes)
                     : Results.Json(new SignInHostAnswer(deployment.SignInOrigin), WebJson.Strict.SignInHostAnswer)
-        );
+        ).IsBrowserOnly(BrowserOnly.SignIn, Accepts.None);
 
         // The code and the verifier the sign-in page sent back, redeemed for the sign-in's token,
         // which the cookie keeps; the page keeps the mark. No cookie the request holds is read.
@@ -126,7 +126,7 @@ public static partial class WebApi
                         throw new InvalidOperationException($"A call to the sign-in service ended as {other.GetType().Name}.");
                 }
             }
-        );
+        ).IsBrowserOnly(BrowserOnly.SignIn, Accepts.None);
 
         api.MapPost(
             ReadRoute,
@@ -160,7 +160,7 @@ public static partial class WebApi
                     return Unavailable(logger, failed);
                 }
             }
-        );
+        ).HasCommand(Accepts.Session);
 
         // Signing out: the sign-in ended at the sign-in service, then the cookie cleared. The
         // server writes nothing itself; the guard is not asked.
@@ -192,7 +192,7 @@ public static partial class WebApi
                         throw new InvalidOperationException($"A call to the sign-in service ended as {other.GetType().Name}.");
                 }
             }
-        );
+        ).IsBrowserOnly(BrowserOnly.SignIn, Accepts.Session);
     }
 
     private static async Task<SessionAnswer?> ReadSessionAsync(TeamRequest request, bool uploads) =>

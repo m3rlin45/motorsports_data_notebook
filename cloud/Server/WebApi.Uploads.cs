@@ -13,16 +13,16 @@ public static partial class WebApi
 
     private static void MapUploads(RouteGroupBuilder api, TeamDatabase teams, DeviceDatabase devices, IUploadStorage storage, IImportQueue? imports, ILogger logger)
     {
-        api.MapPost("/upload/device", ContactAsync).WithMetadata(new ApiRoutes.DeviceUpload());
+        api.MapPost("/upload/device", ContactAsync).WithMetadata(new ApiRoutes.DeviceUpload()).IsTheUploaders();
         api.MapPost("/upload/init", (HttpContext http, CancellationToken cancel) => HandleAsync(http, true, cancel))
-            .WithMetadata(new ApiRoutes.DeviceUpload());
+            .WithMetadata(new ApiRoutes.DeviceUpload()).HasCommand(Accepts.Session | Accepts.Uploader);
         api.MapPost("/upload/commit", (HttpContext http, CancellationToken cancel) => HandleAsync(http, false, cancel))
-            .WithMetadata(new ApiRoutes.DeviceUpload());
-        api.MapPost("/files/list", ListFilesAsync);
-        api.MapPost("/files/delete", (HttpContext http, CancellationToken cancel) => ChangeFileAsync(http, "delete", cancel));
-        api.MapPost("/files/restore", (HttpContext http, CancellationToken cancel) => ChangeFileAsync(http, "restore", cancel));
-        api.MapPost("/files/purge", (HttpContext http, CancellationToken cancel) => ChangeFileAsync(http, "purge", cancel));
-        api.MapPost("/files/retry", (HttpContext http, CancellationToken cancel) => ChangeFileAsync(http, "retry", cancel));
+            .WithMetadata(new ApiRoutes.DeviceUpload()).HasCommand(Accepts.Session | Accepts.Uploader);
+        api.MapPost("/files/list", ListFilesAsync).HasCommand(Accepts.Session);
+        api.MapPost("/files/delete", (HttpContext http, CancellationToken cancel) => ChangeFileAsync(http, "delete", cancel)).HasCommand(Accepts.Session);
+        api.MapPost("/files/restore", (HttpContext http, CancellationToken cancel) => ChangeFileAsync(http, "restore", cancel)).HasCommand(Accepts.Session);
+        api.MapPost("/files/purge", (HttpContext http, CancellationToken cancel) => ChangeFileAsync(http, "purge", cancel)).IsBrowserOnly(BrowserOnly.PermanentDeletion, Accepts.Session);
+        api.MapPost("/files/retry", (HttpContext http, CancellationToken cancel) => ChangeFileAsync(http, "retry", cancel)).HasCommand(Accepts.Session);
 
         async Task<IResult> ContactAsync(HttpContext http, CancellationToken cancel)
         {

@@ -10,6 +10,7 @@ public static partial class WebApi
 {
     private static void MapRace(RouteGroupBuilder api, TeamDatabase teams, ILogger logger, EnteredCopy? copy)
     {
+        // Waits for a ruling on a fifth browser-only reason, browser notifications (#969): give it none of the four until then.
         api.MapPost("/race/push-key", async (HttpContext http, CancellationToken cancel) =>
         {
             var hold = Session.Read(http.Request);
@@ -24,9 +25,9 @@ public static partial class WebApi
                 return Results.Json(new RacePushKey(key), RaceJson.Strict.RacePushKey);
             }
             catch (DatabaseException failed) { return Unavailable(logger, failed); }
-        });
-        api.MapPost("/race/read", (HttpContext http, CancellationToken cancel) => RaceAsync(http, false, cancel));
-        api.MapPost("/race/write", (HttpContext http, CancellationToken cancel) => RaceAsync(http, true, cancel));
+        }).HasNoCommandYet(969, Accepts.Session);
+        api.MapPost("/race/read", (HttpContext http, CancellationToken cancel) => RaceAsync(http, false, cancel)).HasNoCommandYet(974, Accepts.Session);
+        api.MapPost("/race/write", (HttpContext http, CancellationToken cancel) => RaceAsync(http, true, cancel)).HasNoCommandYet(974, Accepts.Session);
 
         async Task<IResult> RaceAsync(HttpContext http, bool writing, CancellationToken cancel)
         {

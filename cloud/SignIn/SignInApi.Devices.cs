@@ -42,7 +42,7 @@ public static partial class SignInApi
                     return Unavailable(logger, failed);
                 }
             }
-        );
+        ).HasNoCommandYet(973, Accepts.Pass);
 
         api.MapPost(
             RevokeDeviceRoute,
@@ -66,7 +66,7 @@ public static partial class SignInApi
                     return Unavailable(logger, failed);
                 }
             }
-        );
+        ).HasNoCommandYet(973, Accepts.Pass);
 
         api.MapPost(
             DeviceViewRoute,
@@ -76,7 +76,7 @@ public static partial class SignInApi
                     (_, view, binding) => signIn.ReadUploadDevicesAsync(view, binding, cancel),
                     devices => Results.Json(new DeviceViewAnswer([.. devices]), SignInJson.Strict.DeviceViewAnswer),
                     cancel)
-        );
+        ).HasCommand(Accepts.Session);
     }
 }
 
