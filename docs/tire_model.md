@@ -520,6 +520,124 @@ had heat scores on all four tires.
 The blind row uses the median group time error and the mean over paired
 tire readings. See the blind day-best table below for inputs and coverage.
 
+#### Straight-line speed on unseen dates (#812)
+
+Run `just tire-lapsim check-replay` to replace the tables below. For each
+`hash_fold(date, k=10, seed=0)`, rebuild the lines and cars without that
+fold. Use the session air and surveyed grade. The KK-SII’s inferred gears
+identify the closest gear set in the training fit. Use the engine curve
+through those gears, with no shift loss. Estimate closed-throttle loss
+from all eligible training coasts per car and engine. Fit brake gain per
+engine and logger profile, separating the KK-F’s early pressure readings
+from the SW4. KK-F includes the KK-F-V2 engine.
+
+Start with measured speed. Stay below 0.15 g lateral through the scoring
+point. The pull guess continues the previous half-second’s acceleration,
+the coast guess uses drag and grade, and the brake guess uses the median
+of the car’s per-stop median decelerations while braking in a straight
+line on training dates. Compare one-gear upshifts at the end of a run
+from one second before leaving the old gear to one second after entering
+the next, full throttle at both ends. The guess keeps full power throughout.
+
+Speed errors are in m/s. MAE averages absolute errors across windows and
+bias averages predicted minus measured speed. A win needs the mean of
+the daily paired MAE improvements to exceed twice its standard error.
+Give no verdict below three dates or 20 windows, or for the KK-F’s
+upshifts without a lift. The measured opening near full throttle can
+differ slightly from 100%, so both errors are shown. The second table
+pools circuits for 2 s pulls at 90% and 110% power and 0.5 s stops at
+80% and 120% brake gain.
+The last table counts windows unsupported at a scoring point or lacking
+a training fit. See the [survey credits](../data/lapsim/README.md).
+
+The replay beat the guess in **33 of 37 rated rows**. On KK-SII
+upshifts at Tsukuba the guess was closer (0.340 versus 0.533 m/s).
+Of the 13 KK-SII dates there, 12 scored. On 2026-04-17 one session
+failed the receiver check and the other three lacked usable throttle,
+leaving 23 straight braking windows unsupported. A brake gain 20%
+higher than fitted reduced the half-second error for the Inferno 86
+and KK-F. All six power changes increased the two-second pull error.
+
+<!-- replay -->
+
+| car | circuit | kind | s | windows | dates | MAE | bias | guess | verdict |
+|---|---|---|---|---|---|---|---|---|---|
+| Inferno 86 | fuji_gp | braking | 0.5 | 598 | 11 | 0.329 | 0.195 | 1.172 | beats |
+| Inferno 86 | fuji_gp | braking | 2 | 97 | 10 | 1.118 | 0.239 | 4.325 | beats |
+| Inferno 86 | fuji_gp | coast | 0.5 | 136 | 11 | 0.114 | -0.057 | 0.274 | beats |
+| Inferno 86 | fuji_gp | coast | 2 | 25 | 9 | 0.331 | -0.191 | 1.122 | beats |
+| Inferno 86 | fuji_gp | pull | 0.5 | 815 | 11 | 0.057 | 0.001 | 0.067 | beats |
+| Inferno 86 | fuji_gp | pull | 2 | 678 | 11 | 0.155 | -0.014 | 0.207 | beats |
+| Inferno 86 | fuji_gp | shift | end | 496 | 11 | 0.398 | -0.361 | 0.651 | beats |
+| Inferno 86 | sodegaura | braking | 0.5 | 1243 | 20 | 0.414 | 0.253 | 1.054 | beats |
+| Inferno 86 | sodegaura | braking | 2 | 38 | 14 | 0.591 | -0.178 | 6.420 | beats |
+| Inferno 86 | sodegaura | coast | 0.5 | 453 | 20 | 0.098 | 0.017 | 0.347 | beats |
+| Inferno 86 | sodegaura | coast | 2 | 115 | 20 | 0.316 | 0.096 | 1.401 | beats |
+| Inferno 86 | sodegaura | pull | 0.5 | 2064 | 20 | 0.064 | -0.000 | 0.088 | beats |
+| Inferno 86 | sodegaura | pull | 2 | 1221 | 20 | 0.150 | -0.047 | 0.290 | beats |
+| Inferno 86 | sodegaura | shift | end | 751 | 20 | 0.417 | -0.401 | 0.705 | beats |
+| Inferno 86 | tsukuba_2000 | braking | 0.5 | 386 | 7 | 0.376 | 0.218 | 0.897 | beats |
+| Inferno 86 | tsukuba_2000 | braking | 2 | 19 | 5 | 0.758 | 0.376 | 4.825 | — |
+| Inferno 86 | tsukuba_2000 | coast | 0.5 | 140 | 7 | 0.103 | 0.029 | 0.358 | beats |
+| Inferno 86 | tsukuba_2000 | coast | 2 | 20 | 6 | 0.274 | 0.067 | 1.361 | beats |
+| Inferno 86 | tsukuba_2000 | pull | 0.5 | 727 | 7 | 0.071 | 0.015 | 0.103 | beats |
+| Inferno 86 | tsukuba_2000 | pull | 2 | 488 | 7 | 0.143 | 0.037 | 0.277 | beats |
+| Inferno 86 | tsukuba_2000 | shift | end | 296 | 7 | 0.335 | -0.311 | 0.835 | beats |
+| KK-F | fuji_gp | braking | 0.5 | 432 | 5 | 1.206 | 1.170 | 1.590 | beats |
+| KK-F | fuji_gp | braking | 2 | 232 | 5 | 1.275 | 0.544 | 5.169 | beats |
+| KK-F | fuji_gp | coast | 0.5 | 25 | 5 | 0.146 | 0.011 | 0.524 | beats |
+| KK-F | fuji_gp | coast | 2 | 3 | 3 | 0.488 | -0.225 | 1.874 | — |
+| KK-F | fuji_gp | pull | 0.5 | 748 | 5 | 0.084 | 0.006 | 0.102 | does not beat |
+| KK-F | fuji_gp | pull | 2 | 541 | 5 | 0.241 | 0.026 | 0.436 | beats |
+| KK-F | fuji_gp | shift | end | 529 | 5 | 0.245 | 0.083 | 0.245 | no lift |
+| KK-F | tsukuba_2000 | braking | 0.5 | 218 | 12 | 1.174 | 1.133 | 1.247 | does not beat |
+| KK-F | tsukuba_2000 | braking | 2 | 29 | 7 | 1.216 | 1.122 | 5.236 | beats |
+| KK-F | tsukuba_2000 | coast | 0.5 | 23 | 6 | 0.181 | -0.091 | 0.414 | beats |
+| KK-F | tsukuba_2000 | coast | 2 | 4 | 3 | 0.913 | -0.752 | 1.285 | — |
+| KK-F | tsukuba_2000 | pull | 0.5 | 1366 | 12 | 0.071 | -0.045 | 0.098 | beats |
+| KK-F | tsukuba_2000 | pull | 2 | 629 | 12 | 0.182 | -0.103 | 0.495 | beats |
+| KK-F | tsukuba_2000 | shift | end | 782 | 12 | 0.163 | -0.053 | 0.162 | no lift |
+| KK-SII | fuji_gp | braking | 0.5 | 185 | 2 | 0.281 | -0.002 | 1.256 | — |
+| KK-SII | fuji_gp | braking | 2 | 45 | 2 | 1.379 | 0.611 | 4.216 | — |
+| KK-SII | fuji_gp | coast | 0.5 | 13 | 2 | 0.179 | 0.127 | 0.422 | — |
+| KK-SII | fuji_gp | coast | 2 | 1 | 1 | 0.660 | -0.660 | 0.244 | — |
+| KK-SII | fuji_gp | pull | 0.5 | 342 | 2 | 0.097 | 0.054 | 0.109 | — |
+| KK-SII | fuji_gp | pull | 2 | 264 | 2 | 0.276 | 0.215 | 0.585 | — |
+| KK-SII | fuji_gp | shift | end | 193 | 2 | 0.203 | 0.124 | 0.738 | — |
+| KK-SII | tsukuba_2000 | braking | 0.5 | 272 | 12 | 0.248 | -0.006 | 1.278 | beats |
+| KK-SII | tsukuba_2000 | braking | 2 | 24 | 7 | 0.764 | 0.509 | 5.650 | beats |
+| KK-SII | tsukuba_2000 | coast | 0.5 | 127 | 12 | 0.187 | 0.041 | 0.373 | beats |
+| KK-SII | tsukuba_2000 | coast | 2 | 27 | 8 | 0.713 | -0.306 | 0.967 | does not beat |
+| KK-SII | tsukuba_2000 | pull | 0.5 | 1131 | 12 | 0.116 | -0.036 | 0.155 | beats |
+| KK-SII | tsukuba_2000 | pull | 2 | 352 | 12 | 0.335 | -0.093 | 0.861 | beats |
+| KK-SII | tsukuba_2000 | shift | end | 670 | 12 | 0.533 | -0.413 | 0.340 | does not beat |
+
+| car | kind | mae | low | high | low worse | high worse |
+|---|---|---|---|---|---|---|
+| Inferno 86 | braking | 0.385 | 0.650 | 0.317 | yes | no |
+| Inferno 86 | pull | 0.150 | 0.417 | 0.374 | yes | yes |
+| KK-F | braking | 1.195 | 1.693 | 0.860 | yes | no |
+| KK-F | pull | 0.210 | 0.586 | 0.495 | yes | yes |
+| KK-SII | braking | 0.262 | 0.502 | 0.433 | yes | yes |
+| KK-SII | pull | 0.310 | 0.590 | 0.552 | yes | yes |
+
+| car | kind | unsupported | no fit |
+|---|---|---|---|
+| Inferno 86 | braking | 565 | 0 |
+| Inferno 86 | coast | 52 | 0 |
+| Inferno 86 | pull | 1 | 0 |
+| Inferno 86 | shift | 7 | 0 |
+| KK-F | braking | 73 | 0 |
+| KK-F | coast | 85 | 0 |
+| KK-F | pull | 10 | 0 |
+| KK-F | shift | 12 | 0 |
+| KK-SII | braking | 295 | 0 |
+| KK-SII | coast | 85 | 0 |
+| KK-SII | pull | 0 | 0 |
+| KK-SII | shift | 2 | 0 |
+
+<!-- replay -->
+
 #### Heat on the lap and stint clocks (#851)
 
 Both paths average each tire's heat rate with the duration of each
