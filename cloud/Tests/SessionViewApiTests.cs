@@ -388,6 +388,76 @@ public sealed class SessionViewApiTests(TestCluster cluster)
     }
 
     [Fact]
+    public async Task AClientReadsTheTeamsViewsAsItsMembersBrowserAndOnlyWithItsOwnToken()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await using var site = new SignInSite(cluster, uploadsEnabled: true);
+        await using var look = cluster.AsSuperuser();
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var bravo = await World.MakeTeamAsync(cluster, "bravo", Cancel);
+        var (membership, admin) = await World.AddMemberAsync(cluster, alpha, "Admin", "admin", Cancel);
+        async Task<(string View, string Token)> Linked(Guid team, Guid user, bool readOnly)
+        {
+            var verifier = Secret.New().Text;
+            var challenge = Base64Url.EncodeToString(Pkce.ChallengeOf(verifier)!);
+            var pass = await TeamPassAsync(team, user);
+            var paste = (await site.PostAsync(SignInApi.LinkClientPath, JsonSerializer.Serialize(new { pass, challenge, name = "Laptop", readOnly }))).Json.GetProperty("paste").GetString()!.Split('.');
+            var made = await site.PostAsync(ApiRoutes.TokenPath, JsonSerializer.Serialize(new { code = paste[0], verifier, client = true }), origin: null, header: null);
+            return (paste[1], made.Json.GetProperty("token").GetString()!);
+        }
+
+        Task<Answer> Client(string path, string view, string binding, string bearer) =>
+            site.PostAsync(
+                path,
+                path == SignInApi.AuditViewPath ? JsonSerializer.Serialize(new { view, binding, before = (Guid?)null }) : JsonSerializer.Serialize(new { view, binding }),
+                origin: null, header: null, dress: request => request.Headers.Add("Authorization", "Bearer " + bearer));
+
+        var (code, view, verifier) = await IssueAsync(site, await TeamPassAsync(alpha.Team, admin));
+        var token = await RedeemAsync(site, code, verifier);
+        var (client, reader) = (await Linked(alpha.Team, admin, false), await Linked(alpha.Team, admin, true));
+        var foreign = await Linked(bravo.Team, bravo.User, false);
+        string[] paths = [SignInApi.TeamViewPath, SignInApi.AuditViewPath, SignInApi.DeviceViewPath];
+        async Task<HttpStatusCode[]> Alike()
+        {
+            var answers = new List<HttpStatusCode>();
+            foreach (var path in paths)
+            {
+                var browser = await ReadAsync(site, path, view, BindingOf(token), path == SignInApi.AuditViewPath ? new { before = (Guid?)null } : null);
+                foreach (var own in new[] { client, reader })
+                {
+                    Assert.Equal(browser, await Client(path, own.View, BindingOf(own.Token), own.Token));
+                }
+
+                answers.Add(browser.Status);
+            }
+
+            return [.. answers];
+        }
+
+        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.OK], await Alike());
+        foreach (var path in paths)
+        {
+            foreach (var refused in new[]
+            {
+                await Client(path, client.View, client.View, client.Token), // the pasted text and no proof
+                await Client(path, client.View, BindingOf(reader.Token), reader.Token), // another client's proof and token
+                await Client(path, client.View, BindingOf(client.Token), foreign.Token),
+                await Client(path, client.View, BindingOf(client.Token), "no-token"),
+                await Client(path, view, BindingOf(token), token), // a browser in a client's form
+                await ReadAsync(site, path, client.View, BindingOf(client.Token), path == SignInApi.AuditViewPath ? new { before = (Guid?)null } : null), // and the reverse
+            })
+            {
+                Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), (refused.Status, refused.Body));
+            }
+        }
+
+        Assert.Equal(bravo.Team, (await Client(SignInApi.TeamViewPath, foreign.View, BindingOf(foreign.Token), foreign.Token)).Json.GetProperty("team").GetProperty("id").GetGuid());
+        await look.RunAsync("update team.membership set role = 'engineer' where id = @id", Cancel, ("id", membership));
+        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.Forbidden, HttpStatusCode.OK], await Alike());
+        Assert.DoesNotContain(site.Log.Lines, line => new[] { client.Token, client.View, reader.Token }.Any(line.Contains));
+    }
+
+    [Fact]
     public async Task ClientsAreListedAndEndedByTheirPersonAndTheTeamsOwnerOrAdmin()
     {
         await World.DeployAsync(cluster, Cancel);

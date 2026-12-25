@@ -35,6 +35,7 @@ internal sealed class WebServerSamples : SampleFile
             Reads(TeamSql.FailedImport, new RawFileAt(world.StoredUpload), new RawDigest(TwoTeams.StoredHash)),
             Writes(TeamSql.DeleteRawFile, new RawFileAt(world.StoredUpload), 1),
             Writes(TeamSql.RestoreRawFile, new RawFileAt(world.DeletedUpload), 1),
+            Writes(TeamSql.AuditFile, new FileAudit(world.First, world.OwnerPerson, "file deleted", world.StoredUpload, "by client Laptop: file "), 1),
             Writes(TeamSql.RememberPurge, new RawPurge(world.First, TwoTeams.StoredHash), 1),
             Writes(TeamSql.PurgeRawFile, new RawFileAt(world.DeletedUpload), 1),
             Writes(TeamSql.AttachRawSession, new RawSession(world.Upload, world.OwnerPerson, "https://example.test/session"), 1),
