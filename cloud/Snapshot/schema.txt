@@ -488,6 +488,7 @@ team.device_upload
   column state text not null
   column session_url text
   column retain_until timestamp with time zone
+  column cancel_tried_at timestamp with time zone
   constraint device_upload_expiry CHECK ((expires_at = (created_at + '24:00:00'::interval)))
   constraint device_upload_hash_shape CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text))
   constraint device_upload_name_shape CHECK (((length(name) >= 1) AND (length(name) <= 255)))
@@ -863,6 +864,7 @@ team.raw_file
   column import_reason text
   column import_at timestamp with time zone
   column retain_until timestamp with time zone
+  column cancel_tried_at timestamp with time zone
   constraint raw_file_expiry CHECK ((expires_at = (created_at + '24:00:00'::interval)))
   constraint raw_file_hash_shape CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text))
   constraint raw_file_import_shape CHECK (((import_state IS NULL) OR ((state = 'stored'::text) AND (import_at IS NOT NULL) AND (import_state = ANY (ARRAY['parsing'::text, 'parsed'::text, 'loaded'::text, 'rejected'::text, 'failed'::text])))))
