@@ -33,6 +33,7 @@ class Tire:
     rear_stiffness: float
     front_grip: float
     front_stiffness: float
+    fourth_power: bool = False
 
 
 # Assumed wheelbase (m), static front share, CG height / wheelbase, brake bias.
@@ -41,23 +42,36 @@ GEOMETRY = {"Inferno 86": (2.57, 0.53, 0.18, 0.65), "KK-SII": (2.20, 0.45, 0.14,
 
 
 @njit(cache=True)
-def _axle(demand, slip, load, grip, stiffness):
+def _axle(demand, slip, load, grip, stiffness, fourth_power=False):
     limit = load * grip
     along = max(-limit, min(limit, demand))
     free = math.sqrt(max(0.0, limit**2 - along**2))
-    across = free * math.tanh(load * stiffness * slip / free) if free else 0.0
+    if not free:
+        return along, 0.0
+    z = load * stiffness * slip / free
+    across = free * z / math.sqrt(math.sqrt(1.0 + z**4)) if fourth_power else free * math.tanh(z)
     return along, across
 
 
 @njit(cache=True)
 def forces(u, v, yaw, angle, gx, gy, front, rear, geometry, tire):
     """Body-frame resultant and yaw moment, then front and rear components for inspection."""
+    return _forces(u, v, yaw, angle, gx, front, rear, geometry, tire, False)
+
+
+@njit(cache=True)
+def _curve_forces(u, v, yaw, angle, gx, gy, front, rear, geometry, tire):
+    return _forces(u, v, yaw, angle, gx, front, rear, geometry, tire, True)
+
+
+@njit(cache=True)
+def _forces(u, v, yaw, angle, gx, front, rear, geometry, tire, fourth_power):
     length, share, height, bias = geometry
     mu_f, cf, mu_r, cr = tire
     load = G * min(1.0, max(0.0, share - height * gx))
     a, b = length * (1 - share), length * share
-    fx, fy = _axle(front, angle - math.atan2(v + a * yaw, u), load, mu_f, cf)
-    rx, ry = _axle(rear, math.atan2(b * yaw - v, u), G - load, mu_r, cr)
+    fx, fy = _axle(front, angle - math.atan2(v + a * yaw, u), load, mu_f, cf, fourth_power)
+    rx, ry = _axle(rear, math.atan2(b * yaw - v, u), G - load, mu_r, cr, fourth_power)
     c, s = math.cos(angle), math.sin(angle)
     x, y = c * fx - s * fy, s * fx + c * fy
     return x + rx, y + ry, a * y - b * ry, x, y, rx, ry
@@ -162,6 +176,8 @@ def simulate(turn, tire, car_name, pedals=None, *, step=0.005, force=forces):
     controls[:, 1] = np.deg2rad(np.interp(grid - tire.delay, turn.t, turn.steer)) / tire.ratio
     params = tire.front_grip, tire.front_stiffness, tire.rear_grip, tire.rear_stiffness
     run = _integrate if force is forces else getattr(_integrate, "py_func", _integrate)
+    if force is forces and tire.fourth_power:
+        force = _curve_forces
     out = run(
         grid,
         controls,
@@ -187,7 +203,7 @@ def _starts(rng, count, car_name, experiment):
     if experiment:
         from .turns import MU
 
-        if car_name != "Inferno 86" or experiment != "stable":
+        if car_name != "Inferno 86" or experiment not in ("stable", "curve"):
             raise ValueError(f"Unsupported steering experiment {experiment} for {car_name}")
         for ratio, rear, stiffness in product([12.0, 16.0], [1.6, 1.9], [25.0, 40.0]):
             yield np.array(
@@ -206,6 +222,8 @@ def fit(turns, car_name, experiment=None):
     from scipy.optimize import least_squares
     from threadpoolctl import threadpool_limits  # type: ignore[import-untyped]
 
+    fourth_power = experiment == "curve"
+    force = _curve_forces if fourth_power else forces
     periods = sorted({turn.period for turn in turns})
     rng = np.random.default_rng(814)
     cases = []
@@ -232,7 +250,7 @@ def fit(turns, car_name, experiment=None):
                 params,
                 np.deg2rad(turn.yaw[0]),
                 False,
-                forces,
+                force,
             )
             errors.append(np.interp(turn.t, grid, np.rad2deg(out[:, 2])) - turn.yaw)
         return np.concatenate(errors)
@@ -270,5 +288,8 @@ def fit(turns, car_name, experiment=None):
             )
     fits.sort(key=lambda f: f.cost)
     x = fits[0].x
-    tires = {p: Tire(*x[:4], *x[4 + 2 * i : 6 + 2 * i]) for i, p in enumerate(periods)}
+    tires = {
+        p: Tire(x[0], x[1], x[2], x[3], x[4 + 2 * i], x[5 + 2 * i], fourth_power)
+        for i, p in enumerate(periods)
+    }
     return tires, np.array([np.sqrt(np.mean(f.fun**2)) for f in fits])
