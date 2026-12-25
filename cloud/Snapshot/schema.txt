@@ -386,6 +386,24 @@ team.audit_outbox
   constraint audit_outbox_pkey PRIMARY KEY (team_id, id)
   constraint audit_outbox_team_id_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
 
+team.car
+  column team_id uuid not null
+  column id uuid not null
+  column name text not null
+  column manufacturer text
+  column model text
+  column model_year integer
+  column chassis_number text
+  column retired_at timestamp with time zone
+  column deleted_at timestamp with time zone
+  column row_version bigint not null
+  column received_at timestamp with time zone not null default now()
+  constraint car_name CHECK (((name = btrim(name)) AND (name ~ '[^[:space:]]'::text)))
+  constraint car_pkey PRIMARY KEY (team_id, id)
+  constraint car_team_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
+  constraint car_version CHECK ((row_version > 0))
+  CREATE INDEX car_team_name ON team.car USING btree (team_id, lower(name), id)
+
 team.device
   column team_id uuid not null
   column id uuid not null
@@ -425,6 +443,25 @@ team.device_upload
   constraint device_upload_team_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
   CREATE UNIQUE INDEX device_upload_active_key ON team.device_upload USING btree (team_id, device_id, sha256) WHERE (state <> 'closed'::text)
 
+team.event
+  column team_id uuid not null
+  column id uuid not null
+  column name text not null
+  column kind text not null
+  column time_zone text not null
+  column venue text
+  column starts_on date not null
+  column ends_on date not null
+  column deleted_at timestamp with time zone
+  column row_version bigint not null
+  column source text not null default 'manual'::text
+  column received_at timestamp with time zone not null default now()
+  constraint event_dates CHECK ((starts_on <= ends_on))
+  constraint event_pkey PRIMARY KEY (team_id, id)
+  constraint event_team_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
+  constraint event_version CHECK ((row_version > 0))
+  CREATE INDEX event_dates_by_team ON team.event USING btree (team_id, starts_on)
+
 team.invitation
   column team_id uuid not null
   column id uuid not null default uuidv7()
@@ -454,6 +491,109 @@ team.invitation
   CREATE INDEX invitation_email_created_at_idx ON team.invitation USING btree (email, created_at)
   CREATE INDEX invitation_team_id_created_at_idx ON team.invitation USING btree (team_id, created_at)
 
+team.measurement
+  column team_id uuid not null
+  column id uuid not null
+  column group_id uuid not null
+  column template_id uuid not null
+  column field_id uuid not null
+  column field_position text not null
+  column value numeric not null
+  column unit text not null
+  column supersedes_id uuid
+  column client_at timestamp with time zone
+  column client_clock_offset_ms bigint
+  column entered_by uuid
+  column row_version bigint not null
+  column received_at timestamp with time zone not null default now()
+  constraint measurement_pkey PRIMARY KEY (team_id, id)
+  constraint measurement_row_version_check CHECK ((row_version > 0))
+  constraint measurement_team_id_entered_by_fkey FOREIGN KEY (team_id, entered_by) REFERENCES team.person(team_id, id) ON DELETE SET NULL (entered_by)
+  constraint measurement_team_id_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
+  constraint measurement_team_id_group_id_field_id_field_position_id_key UNIQUE (team_id, group_id, field_id, field_position, id)
+  constraint measurement_team_id_group_id_field_id_field_position_super_fkey FOREIGN KEY (team_id, group_id, field_id, field_position, supersedes_id) REFERENCES team.measurement(team_id, group_id, field_id, field_position, id) ON DELETE CASCADE
+  constraint measurement_team_id_supersedes_id_key UNIQUE (team_id, supersedes_id)
+  constraint measurement_team_id_template_id_field_id_fkey FOREIGN KEY (team_id, template_id, field_id) REFERENCES team.measurement_field(team_id, template_id, id) ON DELETE RESTRICT
+  constraint measurement_team_id_template_id_group_id_fkey FOREIGN KEY (team_id, template_id, group_id) REFERENCES team.measurement_group(team_id, template_id, id) ON DELETE CASCADE
+  CREATE UNIQUE INDEX measurement_root ON team.measurement USING btree (team_id, group_id, field_id, field_position) WHERE (supersedes_id IS NULL)
+
+team.measurement_field
+  column team_id uuid not null
+  column id uuid not null
+  column template_id uuid not null
+  column key text not null
+  column label_en text not null
+  column section text not null
+  column display_order integer not null
+  column field_position text not null
+  column type text not null
+  column scope text not null
+  column canonical_unit text
+  column default_unit text
+  column custom_unit_label text
+  column minimum numeric
+  column maximum numeric
+  column step numeric
+  column codes text[] not null
+  column labels_en text[] not null
+  column client_at timestamp with time zone
+  column client_clock_offset_ms bigint
+  column entered_by uuid
+  column row_version bigint not null
+  column received_at timestamp with time zone not null default now()
+  constraint measurement_field_pkey PRIMARY KEY (team_id, id)
+  constraint measurement_field_row_version_check CHECK ((row_version > 0))
+  constraint measurement_field_team_id_entered_by_fkey FOREIGN KEY (team_id, entered_by) REFERENCES team.person(team_id, id) ON DELETE SET NULL (entered_by)
+  constraint measurement_field_team_id_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
+  constraint measurement_field_team_id_template_id_fkey FOREIGN KEY (team_id, template_id) REFERENCES team.measurement_template(team_id, id) ON DELETE CASCADE
+  constraint measurement_field_team_id_template_id_id_key UNIQUE (team_id, template_id, id)
+  constraint measurement_field_team_id_template_id_key_key UNIQUE (team_id, template_id, key)
+
+team.measurement_group
+  column team_id uuid not null
+  column id uuid not null
+  column template_id uuid not null
+  column stint_id uuid
+  column session_id uuid
+  column measured_at timestamp with time zone not null
+  column phase text
+  column author_id uuid
+  column client_at timestamp with time zone
+  column client_clock_offset_ms bigint
+  column entered_by uuid
+  column row_version bigint not null
+  column received_at timestamp with time zone not null default now()
+  constraint measurement_group_check CHECK ((num_nonnulls(stint_id, session_id) = 1))
+  constraint measurement_group_pkey PRIMARY KEY (team_id, id)
+  constraint measurement_group_row_version_check CHECK ((row_version > 0))
+  constraint measurement_group_team_id_author_id_fkey FOREIGN KEY (team_id, author_id) REFERENCES team.person(team_id, id) ON DELETE SET NULL (author_id)
+  constraint measurement_group_team_id_entered_by_fkey FOREIGN KEY (team_id, entered_by) REFERENCES team.person(team_id, id) ON DELETE SET NULL (entered_by)
+  constraint measurement_group_team_id_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
+  constraint measurement_group_team_id_session_id_fkey FOREIGN KEY (team_id, session_id) REFERENCES team.session(team_id, id) ON DELETE CASCADE
+  constraint measurement_group_team_id_stint_id_fkey FOREIGN KEY (team_id, stint_id) REFERENCES team.stint(team_id, id) ON DELETE CASCADE
+  constraint measurement_group_team_id_template_id_fkey FOREIGN KEY (team_id, template_id) REFERENCES team.measurement_template(team_id, id) ON DELETE RESTRICT
+  constraint measurement_group_team_id_template_id_id_key UNIQUE (team_id, template_id, id)
+  CREATE INDEX session_observation ON team.measurement_group USING btree (team_id, session_id, measured_at)
+  CREATE INDEX stint_observation ON team.measurement_group USING btree (team_id, stint_id, measured_at)
+
+team.measurement_template
+  column team_id uuid not null
+  column id uuid not null
+  column template_key text not null
+  column version integer not null
+  column name text not null
+  column description text
+  column client_at timestamp with time zone
+  column client_clock_offset_ms bigint
+  column entered_by uuid
+  column row_version bigint not null
+  column received_at timestamp with time zone not null default now()
+  constraint measurement_template_pkey PRIMARY KEY (team_id, id)
+  constraint measurement_template_row_version_check CHECK ((row_version > 0))
+  constraint measurement_template_team_id_entered_by_fkey FOREIGN KEY (team_id, entered_by) REFERENCES team.person(team_id, id) ON DELETE SET NULL (entered_by)
+  constraint measurement_template_team_id_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
+  constraint measurement_template_team_id_template_key_version_key UNIQUE (team_id, template_key, version)
+
 team.membership
   column team_id uuid not null
   column id uuid not null default uuidv7()
@@ -480,6 +620,40 @@ team.membership
   constraint membership_user_key UNIQUE (team_id, user_id)
   CREATE UNIQUE INDEX membership_one_owner ON team.membership USING btree (team_id) WHERE (role = 'owner'::text)
 
+team.note
+  column team_id uuid not null
+  column id uuid not null
+  column event_id uuid
+  column session_id uuid
+  column stint_id uuid
+  column car_id uuid
+  column setup_version_id uuid
+  column body text not null
+  column author_id uuid
+  column recorded_at timestamp with time zone
+  column deleted_at timestamp with time zone
+  column client_at timestamp with time zone
+  column client_clock_offset_ms bigint
+  column entered_by uuid
+  column row_version bigint not null
+  column received_at timestamp with time zone not null default now()
+  constraint note_check CHECK ((num_nonnulls(event_id, session_id, stint_id, car_id, setup_version_id) = 1))
+  constraint note_pkey PRIMARY KEY (team_id, id)
+  constraint note_row_version_check CHECK ((row_version > 0))
+  constraint note_team_id_author_id_fkey FOREIGN KEY (team_id, author_id) REFERENCES team.person(team_id, id) ON DELETE SET NULL (author_id)
+  constraint note_team_id_car_id_fkey FOREIGN KEY (team_id, car_id) REFERENCES team.car(team_id, id) ON DELETE CASCADE
+  constraint note_team_id_entered_by_fkey FOREIGN KEY (team_id, entered_by) REFERENCES team.person(team_id, id) ON DELETE SET NULL (entered_by)
+  constraint note_team_id_event_id_fkey FOREIGN KEY (team_id, event_id) REFERENCES team.event(team_id, id) ON DELETE CASCADE
+  constraint note_team_id_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
+  constraint note_team_id_session_id_fkey FOREIGN KEY (team_id, session_id) REFERENCES team.session(team_id, id) ON DELETE CASCADE
+  constraint note_team_id_setup_version_id_fkey FOREIGN KEY (team_id, setup_version_id) REFERENCES team.setup_version(team_id, id) ON DELETE CASCADE
+  constraint note_team_id_stint_id_fkey FOREIGN KEY (team_id, stint_id) REFERENCES team.stint(team_id, id) ON DELETE CASCADE
+  CREATE INDEX note_car ON team.note USING btree (team_id, car_id) WHERE (deleted_at IS NULL)
+  CREATE INDEX note_event ON team.note USING btree (team_id, event_id) WHERE (deleted_at IS NULL)
+  CREATE INDEX note_session ON team.note USING btree (team_id, session_id) WHERE (deleted_at IS NULL)
+  CREATE INDEX note_setup_version ON team.note USING btree (team_id, setup_version_id) WHERE (deleted_at IS NULL)
+  CREATE INDEX note_stint ON team.note USING btree (team_id, stint_id) WHERE (deleted_at IS NULL)
+
 team.person
   column team_id uuid not null
   column id uuid not null default uuidv7()
@@ -487,8 +661,42 @@ team.person
   column removed_at timestamp with time zone
   column created_at timestamp with time zone not null default now()
   column support_person_id uuid
+  column row_version bigint not null default 1
   constraint person_pkey PRIMARY KEY (team_id, id)
   constraint person_team_id_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
+
+team.race_receipt
+  column team_id uuid not null
+  column id uuid not null
+  column membership_id uuid not null
+  column author uuid
+  column subject uuid not null
+  column kind text not null
+  column digest text not null
+  column status text not null default 'stored'::text
+  column client_at timestamp with time zone
+  column client_clock_offset_ms bigint
+  column received_at timestamp with time zone not null default now()
+  column data_version bigint not null
+  constraint race_receipt_author_fkey FOREIGN KEY (team_id, author) REFERENCES team.person(team_id, id) ON DELETE SET NULL (author)
+  constraint race_receipt_pkey PRIMARY KEY (team_id, id)
+  constraint race_receipt_team_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
+  CREATE INDEX receipt_by_subject ON team.race_receipt USING btree (team_id, subject, data_version)
+
+team.race_scope
+  column team_id uuid not null
+  column id uuid not null default uuidv7()
+  column member_id uuid not null
+  column car_id uuid
+  column event_id uuid
+  column expires_at timestamp with time zone
+  constraint race_scope_car_fkey FOREIGN KEY (team_id, car_id) REFERENCES team.car(team_id, id) ON DELETE CASCADE
+  constraint race_scope_event_fkey FOREIGN KEY (team_id, event_id) REFERENCES team.event(team_id, id) ON DELETE CASCADE
+  constraint race_scope_limit CHECK (((car_id IS NOT NULL) OR (event_id IS NOT NULL)))
+  constraint race_scope_member_fkey FOREIGN KEY (team_id, member_id) REFERENCES team.membership(team_id, id) ON DELETE CASCADE
+  constraint race_scope_pkey PRIMARY KEY (team_id, id)
+  constraint race_scope_team_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
+  CREATE INDEX scope_by_member ON team.race_scope USING btree (team_id, member_id)
 
 team.raw_file
   column team_id uuid not null
@@ -566,7 +774,168 @@ team.recording_source
   constraint recording_source_team_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
   CREATE INDEX recording_source_recording ON team.recording_source USING btree (team_id, recording_id)
 
+team.session
+  column team_id uuid not null
+  column id uuid not null
+  column event_id uuid not null
+  column name text not null
+  column kind text not null
+  column ord integer not null
+  column venue_day date
+  column track_condition text
+  column planned_start timestamp with time zone
+  column planned_end timestamp with time zone
+  column actual_start timestamp with time zone
+  column actual_end timestamp with time zone
+  column deleted_at timestamp with time zone
+  column row_version bigint not null
+  column source text not null default 'manual'::text
+  column received_at timestamp with time zone not null default now()
+  constraint session_actual CHECK ((actual_start < actual_end))
+  constraint session_event_fkey FOREIGN KEY (team_id, event_id) REFERENCES team.event(team_id, id) ON DELETE CASCADE
+  constraint session_pkey PRIMARY KEY (team_id, id)
+  constraint session_plan CHECK ((planned_start < planned_end))
+  constraint session_team_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
+  constraint session_version CHECK ((row_version > 0))
+  CREATE INDEX session_by_event ON team.session USING btree (team_id, event_id, ord, id)
+
+team.setup_field
+  column team_id uuid not null
+  column id uuid not null
+  column template_id uuid not null
+  column key text not null
+  column label_en text not null
+  column section text not null
+  column display_order integer not null
+  column field_position text not null
+  column type text not null
+  column scope text not null
+  column canonical_unit text
+  column default_unit text
+  column custom_unit_label text
+  column minimum numeric
+  column maximum numeric
+  column step numeric
+  column codes text[] not null
+  column labels_en text[] not null
+  column client_at timestamp with time zone
+  column client_clock_offset_ms bigint
+  column entered_by uuid
+  column row_version bigint not null
+  column received_at timestamp with time zone not null default now()
+  constraint setup_field_pkey PRIMARY KEY (team_id, id)
+  constraint setup_field_row_version_check CHECK ((row_version > 0))
+  constraint setup_field_team_id_entered_by_fkey FOREIGN KEY (team_id, entered_by) REFERENCES team.person(team_id, id) ON DELETE SET NULL (entered_by)
+  constraint setup_field_team_id_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
+  constraint setup_field_team_id_template_id_fkey FOREIGN KEY (team_id, template_id) REFERENCES team.setup_template(team_id, id) ON DELETE CASCADE
+  constraint setup_field_team_id_template_id_id_key UNIQUE (team_id, template_id, id)
+  constraint setup_field_team_id_template_id_key_key UNIQUE (team_id, template_id, key)
+
+team.setup_template
+  column team_id uuid not null
+  column id uuid not null
+  column template_key text not null
+  column version integer not null
+  column name text not null
+  column description text
+  column client_at timestamp with time zone
+  column client_clock_offset_ms bigint
+  column entered_by uuid
+  column row_version bigint not null
+  column received_at timestamp with time zone not null default now()
+  constraint setup_template_pkey PRIMARY KEY (team_id, id)
+  constraint setup_template_row_version_check CHECK ((row_version > 0))
+  constraint setup_template_team_id_entered_by_fkey FOREIGN KEY (team_id, entered_by) REFERENCES team.person(team_id, id) ON DELETE SET NULL (entered_by)
+  constraint setup_template_team_id_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
+  constraint setup_template_team_id_template_key_version_key UNIQUE (team_id, template_key, version)
+
+team.setup_value
+  column team_id uuid not null
+  column id uuid not null
+  column template_id uuid not null
+  column setup_version_id uuid not null
+  column field_id uuid not null
+  column field_position text not null
+  column number_value numeric
+  column text_value text
+  column client_at timestamp with time zone
+  column client_clock_offset_ms bigint
+  column entered_by uuid
+  column row_version bigint not null
+  column received_at timestamp with time zone not null default now()
+  constraint setup_value_check CHECK ((num_nonnulls(number_value, text_value) = 1))
+  constraint setup_value_pkey PRIMARY KEY (team_id, id)
+  constraint setup_value_row_version_check CHECK ((row_version > 0))
+  constraint setup_value_team_id_entered_by_fkey FOREIGN KEY (team_id, entered_by) REFERENCES team.person(team_id, id) ON DELETE SET NULL (entered_by)
+  constraint setup_value_team_id_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
+  constraint setup_value_team_id_setup_version_id_field_id_field_positio_key UNIQUE (team_id, setup_version_id, field_id, field_position)
+  constraint setup_value_team_id_template_id_field_id_fkey FOREIGN KEY (team_id, template_id, field_id) REFERENCES team.setup_field(team_id, template_id, id) ON DELETE RESTRICT
+  constraint setup_value_team_id_template_id_setup_version_id_fkey FOREIGN KEY (team_id, template_id, setup_version_id) REFERENCES team.setup_version(team_id, template_id, id) ON DELETE CASCADE
+
+team.setup_version
+  column team_id uuid not null
+  column id uuid not null
+  column car_id uuid not null
+  column template_id uuid not null
+  column recorded_at timestamp with time zone not null
+  column author_id uuid
+  column label text
+  column forked_from_id uuid
+  column client_at timestamp with time zone
+  column client_clock_offset_ms bigint
+  column entered_by uuid
+  column row_version bigint not null
+  column received_at timestamp with time zone not null default now()
+  constraint setup_version_check CHECK ((id <> forked_from_id))
+  constraint setup_version_pkey PRIMARY KEY (team_id, id)
+  constraint setup_version_row_version_check CHECK ((row_version > 0))
+  constraint setup_version_team_id_author_id_fkey FOREIGN KEY (team_id, author_id) REFERENCES team.person(team_id, id) ON DELETE SET NULL (author_id)
+  constraint setup_version_team_id_car_id_fkey FOREIGN KEY (team_id, car_id) REFERENCES team.car(team_id, id) ON DELETE CASCADE
+  constraint setup_version_team_id_car_id_id_key UNIQUE (team_id, car_id, id)
+  constraint setup_version_team_id_entered_by_fkey FOREIGN KEY (team_id, entered_by) REFERENCES team.person(team_id, id) ON DELETE SET NULL (entered_by)
+  constraint setup_version_team_id_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
+  constraint setup_version_team_id_template_id_fkey FOREIGN KEY (team_id, template_id) REFERENCES team.setup_template(team_id, id) ON DELETE RESTRICT
+  constraint setup_version_team_id_template_id_forked_from_id_fkey FOREIGN KEY (team_id, template_id, forked_from_id) REFERENCES team.setup_version(team_id, template_id, id) ON DELETE SET NULL (forked_from_id)
+  constraint setup_version_team_id_template_id_id_key UNIQUE (team_id, template_id, id)
+  CREATE INDEX setup_history ON team.setup_version USING btree (team_id, car_id, recorded_at)
+  CREATE INDEX setup_parent ON team.setup_version USING btree (team_id, template_id, forked_from_id)
+
+team.stint
+  column team_id uuid not null
+  column id uuid not null
+  column session_id uuid not null
+  column ord integer not null
+  column state text not null
+  column car_id uuid
+  column driver_id uuid
+  column planned_start timestamp with time zone
+  column planned_end timestamp with time zone
+  column pit_out_at timestamp with time zone
+  column pit_in_at timestamp with time zone
+  column track_condition text
+  column deleted_at timestamp with time zone
+  column row_version bigint not null
+  column source text not null default 'manual'::text
+  column received_at timestamp with time zone not null default now()
+  column setup_version_id uuid
+  constraint stint_actual CHECK ((pit_out_at < pit_in_at))
+  constraint stint_car_fkey FOREIGN KEY (team_id, car_id) REFERENCES team.car(team_id, id) ON DELETE SET NULL (car_id)
+  constraint stint_person_fkey FOREIGN KEY (team_id, driver_id) REFERENCES team.person(team_id, id) ON DELETE SET NULL (driver_id)
+  constraint stint_pkey PRIMARY KEY (team_id, id)
+  constraint stint_plan CHECK ((planned_start < planned_end))
+  constraint stint_session_fkey FOREIGN KEY (team_id, session_id) REFERENCES team.session(team_id, id) ON DELETE CASCADE
+  constraint stint_setup_car FOREIGN KEY (team_id, car_id, setup_version_id) REFERENCES team.setup_version(team_id, car_id, id) DEFERRABLE INITIALLY DEFERRED
+  constraint stint_setup_requires_car CHECK (((setup_version_id IS NULL) OR (car_id IS NOT NULL)))
+  constraint stint_setup_version FOREIGN KEY (team_id, setup_version_id) REFERENCES team.setup_version(team_id, id) ON DELETE SET NULL (setup_version_id)
+  constraint stint_state CHECK ((state = ANY (ARRAY['planned'::text, 'driven'::text, 'cancelled'::text])))
+  constraint stint_team_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
+  constraint stint_version CHECK ((row_version > 0))
+  CREATE INDEX setup_assigned ON team.stint USING btree (team_id, car_id, setup_version_id)
+  CREATE INDEX stint_by_car ON team.stint USING btree (team_id, car_id, pit_out_at)
+  CREATE INDEX stint_by_session ON team.stint USING btree (team_id, session_id, ord, id)
+
 team.team
   column team_id uuid not null
   column raw_upload_lock boolean not null default false
+  column data_version bigint not null default 0
   constraint team_pkey PRIMARY KEY (team_id)
