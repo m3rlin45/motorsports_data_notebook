@@ -83,7 +83,7 @@ resource "google_cloud_run_v2_job" "jobs" {
         }
 
         dynamic "env" {
-          for_each = local.program_settings["jobs"]
+          for_each = local.service_settings["jobs"]
 
           content {
             name  = env.key

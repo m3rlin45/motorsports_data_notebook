@@ -20,6 +20,7 @@ case "$ENVIRONMENT" in
 esac
 
 IMAGE="asia-northeast1-docker.pkg.dev/inferno-racing-staging/images/server"
+PARSER_IMAGE="asia-northeast1-docker.pkg.dev/inferno-racing-staging/images/parser"
 
 RUN_DIR="/workspace/run"
 
@@ -69,11 +70,38 @@ iap() {
   cat "$RUN_DIR/iap"
 }
 
-# Return a header file for IAP, or no header for other services. The managed client takes a
-# self-signed JWT for URL/*, with a 15-minute lifetime. Keep it off the command line and out of logs.
+private() {
+  if [ ! -e "$RUN_DIR/private" ]; then
+    echo "the infra step left no word of the private services in $RUN_DIR" >&2
+    return 1
+  fi
+  cat "$RUN_DIR/private"
+}
+
+# The parser is an image of its own, and knows no database.
+image_of() {
+  case "$1" in
+    parser) cat "$RUN_DIR/image.parser" ;;
+    *) cat "$RUN_DIR/image" ;;
+  esac
+}
+
+database_of() {
+  case "$1" in
+    parser) ;;
+    *) database ;;
+  esac
+}
+
+#   authorization SERVICE URL SERVICE_URL
+# Return a header file for a service behind IAP or a private one, or no header for other services.
+# IAP's managed client takes a self-signed JWT for URL/*, with a 15-minute lifetime. Cloud Run takes
+# an identity token for the service's own address, whichever revision is asked. Keep either off the
+# command line and out of logs.
 authorization() {
   behind="$(iap)"
-  case " $behind " in
+  hidden="$(private)"
+  case " $behind $hidden " in
     *" $1 "*) ;;
     *) return 0 ;;
   esac
@@ -83,6 +111,18 @@ authorization() {
     *)
       echo "$1: the run is signed in as no service account, so it cannot sign its way through IAP" >&2
       return 1
+      ;;
+  esac
+  case " $hidden " in
+    *" $1 "*)
+      if ! token="$(gcloud auth print-identity-token --impersonate-service-account="$account" \
+        --audiences="$3" --include-email --quiet 2>/dev/null)"; then
+        echo "$1: the pipeline's account could not get a token for Cloud Run" >&2
+        return 1
+      fi
+      printf 'Authorization: Bearer %s\n' "$token" > "$RUN_DIR/authorization.$1"
+      echo "$RUN_DIR/authorization.$1"
+      return 0
       ;;
   esac
   now="$(date +%s)"
@@ -123,6 +163,8 @@ command_of() {
     jobs) echo "jobs/InfernoCloud.Jobs.dll,run" ;;
     break-glass) echo "signin/InfernoCloud.SignIn.dll,break-glass" ;;
     master) echo "master/InfernoCloud.Master.dll" ;;
+    parser) echo "motorsports_data_notebook.cloud_etl.serve" ;;
+    worker) echo "worker/InfernoCloud.Worker.dll" ;;
     # Temporary staging proof of the mail key restrictions.
     prove-mail) echo "signin/InfernoCloud.SignIn.dll,prove-mail" ;;
     *)
@@ -134,7 +176,7 @@ command_of() {
 
 serves() {
   signed_in=""
-  if [ -s "$RUN_DIR/database" ]; then
+  if [ -n "$(database_of "$2")" ]; then
     signed_in=',"database":"ok"'
   fi
   test "$(curl --silent --fail --max-time 30 ${3:+--header "@$3"} "$1/health")" = "{\"status\":\"ok\",\"service\":\"$2\"$signed_in}"

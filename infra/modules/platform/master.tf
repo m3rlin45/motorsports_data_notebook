@@ -153,6 +153,7 @@ locals {
     for program, settings in local.program_settings : program => merge(
       settings,
       contains(["server", "signin"], program) ? local.raw_upload_settings : {},
+      lookup(local.import_settings, program, {}),
       program == "master" ? { OPERATOR_ACTION_JOB = "projects/${var.project_id}/locations/${var.region}/jobs/operator-action" } : {},
     )
   }

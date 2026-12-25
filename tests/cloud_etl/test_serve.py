@@ -40,10 +40,13 @@ def ask(monkeypatch):
 
     idle = []
 
-    def post(link: str) -> tuple[int, bytes]:
+    def post(link: str, get: bool = False) -> tuple[int, bytes]:
         connection = http.client.HTTPConnection("127.0.0.1", parser, timeout=120)
         url = link if "://" in link else serve.STORAGE + link
-        connection.request("POST", "/", json.dumps({"url": url}))
+        if get:
+            connection.request("GET", link)
+        else:
+            connection.request("POST", "/", json.dumps({"url": url}))
         reply = connection.getresponse()
         idle.append(connection)  # a caller that keeps its connection holds up nobody
         return reply.status, reply.read()
@@ -67,6 +70,13 @@ def test_a_link_answers_the_result_and_then_the_files(ask):
     status, body = ask("junk")
     assert (status, json.loads(body)["reason"]) == (200, "no_samples")
     assert body.endswith(b"}\n")
+
+
+def test_a_release_asks_which_it_is(ask, monkeypatch):
+    monkeypatch.setenv("COMMIT", "abc")
+    assert ask("/health", get=True) == (200, b'{"status":"ok","service":"parser"}')
+    assert ask("/version", get=True) == (200, b'{"commit":"abc"}')
+    assert ask("/else", get=True)[0] == 404
 
 
 def test_a_failed_attempt_is_no_answer_and_does_not_tell_the_link(ask, monkeypatch, capfd):

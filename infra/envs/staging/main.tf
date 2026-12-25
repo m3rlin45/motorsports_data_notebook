@@ -100,3 +100,7 @@ output "scheduled" {
 output "iap" {
   value = module.platform.iap
 }
+
+output "private" {
+  value = module.platform.private
+}

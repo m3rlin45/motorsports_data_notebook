@@ -29,8 +29,13 @@ run "staging_has_the_sign_in_host" {
   command = plan
 
   assert {
-    condition     = output.services == "server signin master"
-    error_message = "Staging's run would not deploy the web server, the sign-in service and the master tool."
+    condition     = output.services == "server signin master parser worker"
+    error_message = "Staging's run would not deploy the web server, the sign-in service, the master tool, the parser and the import worker, the parser before the worker that calls it."
+  }
+
+  assert {
+    condition     = output.private == "parser worker"
+    error_message = "Staging's run would not prove that the parser and the import worker refuse a stranger."
   }
 
   assert {
@@ -45,7 +50,8 @@ run "staging_has_the_sign_in_host" {
 
   assert {
     condition = (
-      length(split(" ", output.settings)) == 3
+      length(split(" ", output.settings)) == 4
+      && startswith(split(" ", output.settings)[3], "worker=DATABASE_INSTANCE=")
       && startswith(split(" ", output.settings)[2], "master=DATABASE_INSTANCE=")
       && !strcontains(split(" ", output.settings)[2], "MAIL_KEY_SECRET=")
       && alltrue([for entry in split(" ", output.settings) : strcontains("${entry},", "INFERNO_ENVIRONMENT=staging,")])
@@ -137,8 +143,9 @@ run "the_job_runner_runs_hourly_as_itself" {
       DATABASE_NAME       = "inferno"
       DATABASE_USER       = "jobrunner@example.iam"
       INFERNO_ENVIRONMENT = "staging"
+      INFERNO_IMPORTS     = google_cloud_tasks_queue.imports[0].id
     }
-    error_message = "The job runner is not told the database, its own login and the environment, and nothing else."
+    error_message = "The job runner is not told the database, its own login, the environment and the import queue, and nothing else."
   }
 
   assert {
@@ -605,9 +612,10 @@ run "the_database_is_as_declared" {
 
   assert {
     condition = output.settings == join(" ", [
-      "server=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging,INFERNO_RAW_BUCKET=example-raw",
+      "server=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging,INFERNO_IMPORTS=${google_cloud_tasks_queue.imports[0].id},INFERNO_RAW_BUCKET=example-raw",
       "signin=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging,INFERNO_RAW_BUCKET=example-raw,MAIL_KEY_SECRET=projects/example/secrets/resend-api-key",
       "master=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging,OPERATOR_ACTION_JOB=projects/example/locations/asia-northeast1/jobs/operator-action",
+      "worker=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging,INFERNO_PARSER=${google_cloud_run_v2_service.parser[0].uri},INFERNO_PROJECT=example,INFERNO_RAW_BUCKET=example-raw,INFERNO_SAMPLES=example-samples",
     ])
     error_message = "The services' settings are not the database's instance, its name, each one's login and the environment's name, the shared raw bucket and the sign-in service's mail key reference."
   }
@@ -835,6 +843,112 @@ run "the_raw_store_is_private_and_write_once" {
   assert {
     condition     = length(google_storage_bucket.raw[0].logging) == 0
     error_message = "The raw store must not require an external access log writer before the organization policy is resolved."
+  }
+}
+
+run "an_import_gives_each_account_its_part_alone" {
+  command = plan
+
+  module {
+    source = "../../modules/platform"
+  }
+
+  variables {
+    project_id  = "example"
+    environment = "staging"
+    identity    = true
+  }
+
+  override_resource {
+    target = google_service_account.parser[0]
+    values = { email = "parser@example.iam.gserviceaccount.com" }
+  }
+
+  override_resource {
+    target = google_service_account.worker[0]
+    values = { email = "worker@example.iam.gserviceaccount.com" }
+  }
+
+  override_resource {
+    target = google_service_account.importer[0]
+    values = { email = "importer@example.iam.gserviceaccount.com" }
+  }
+
+  override_resource {
+    target = google_service_account.jobrunner[0]
+    values = { email = "jobrunner@example.iam.gserviceaccount.com" }
+  }
+
+  override_resource {
+    target = google_service_account.server
+    values = { email = "server@example.iam.gserviceaccount.com" }
+  }
+
+  override_resource {
+    target = google_cloud_run_v2_service.worker[0]
+    values = { uri = "https://worker.example" }
+  }
+
+  assert {
+    condition = alltrue([
+      for service in [google_cloud_run_v2_service.parser[0], google_cloud_run_v2_service.worker[0]] : !service.invoker_iam_disabled
+    ])
+    error_message = "The parser or the worker would answer anyone."
+  }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_service.parser[0].template[0].service_account == "parser@example.iam.gserviceaccount.com"
+      && google_cloud_run_v2_service.parser[0].template[0].max_instance_request_concurrency == 1
+      && google_cloud_run_v2_service.worker[0].template[0].service_account == "worker@example.iam.gserviceaccount.com"
+      && google_cloud_run_v2_service.worker[0].template[0].scaling[0].max_instance_count == 1
+    )
+    error_message = "The parser does not take one file at a time as itself, or the worker is not one instance as itself."
+  }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_service_iam_member.worker_calls_parser[0].member == "serviceAccount:worker@example.iam.gserviceaccount.com"
+      && google_cloud_run_v2_service_iam_member.worker_calls_parser[0].name == "parser"
+      && google_cloud_run_v2_service_iam_member.importer_calls_worker[0].member == "serviceAccount:importer@example.iam.gserviceaccount.com"
+      && google_cloud_run_v2_service_iam_member.importer_calls_worker[0].name == "worker"
+    )
+    error_message = "Another than the worker calls the parser, or another than the queue calls the worker."
+  }
+
+  assert {
+    condition = (
+      { for of, rule in google_cloud_tasks_queue_iam_member.adds_imports : of => "${rule.role} ${rule.member}" } == {
+        jobs   = "roles/cloudtasks.enqueuer serviceAccount:jobrunner@example.iam.gserviceaccount.com"
+        server = "roles/cloudtasks.enqueuer serviceAccount:server@example.iam.gserviceaccount.com"
+      }
+      && google_cloud_tasks_queue.imports[0].http_target[0].uri_override[0].uri_override_enforce_mode == "ALWAYS"
+      && google_cloud_tasks_queue.imports[0].http_target[0].uri_override[0].host == "worker.example"
+      && google_cloud_tasks_queue.imports[0].http_target[0].oidc_token[0].service_account_email == "importer@example.iam.gserviceaccount.com"
+    )
+    error_message = "Another than the server and the hourly job adds imports, or a task says for itself where it goes or as whom."
+  }
+
+  assert {
+    condition = (
+      google_storage_bucket_iam_member.worker_reads_raw[0].role == "roles/storage.legacyObjectReader"
+      && toset(keys(google_storage_bucket_iam_member.worker_keeps_samples)) == toset(["roles/storage.objectCreator", "roles/storage.objectViewer"])
+      && google_project_iam_member.worker_queries[0].role == "roles/bigquery.user"
+      && google_service_account_iam_member.worker_signs_as_itself[0].member == "serviceAccount:worker@example.iam.gserviceaccount.com"
+    )
+    error_message = "The worker could list or change originals, replace samples, read datasets it did not make, or not sign its links."
+  }
+
+  assert {
+    condition = (
+      google_storage_bucket.samples[0].name == "example-samples"
+      && google_storage_bucket.samples[0].uniform_bucket_level_access
+      && google_storage_bucket.samples[0].public_access_prevention == "enforced"
+      && length(google_storage_bucket.samples[0].lifecycle_rule) == 1
+      && one(google_storage_bucket.samples[0].lifecycle_rule[0].condition).age == 1
+      && one(google_storage_bucket.samples[0].lifecycle_rule[0].condition).matches_suffix == tolist([".unchecked"])
+    )
+    error_message = "The samples' bucket is not private, or it drops more than what was stored to be checked."
   }
 }
 

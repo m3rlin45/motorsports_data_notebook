@@ -20,6 +20,16 @@ output "services" {
     ["server"],
     [for service in google_cloud_run_v2_service.sign_in : service.name],
     [for service in google_cloud_run_v2_service.master : service.name],
+    [for service in google_cloud_run_v2_service.parser : service.name],
+    [for service in google_cloud_run_v2_service.worker : service.name],
+  ))
+}
+
+output "private" {
+  description = "The services that answer only an account Cloud Run knows (imports.tf), whose check a run makes with an identity token; empty where imports are off."
+  value = join(" ", concat(
+    [for service in google_cloud_run_v2_service.parser : service.name],
+    [for service in google_cloud_run_v2_service.worker : service.name],
   ))
 }
 
@@ -46,7 +56,7 @@ output "database" {
 output "settings" {
   description = "What each service's revisions are told of the database, environment, upload activation and (the sign-in service's) mail key, as <service>=<NAME=value,NAME=value>, which the deploy step sets with the image; empty where the switch is off."
   value = join(" ", [
-    for service in ["server", "signin", "master"] :
+    for service in concat(["server", "signin", "master"], local.raw_store_enabled ? ["worker"] : []) :
     "${service}=${join(",", [for name, value in local.service_settings[service] : "${name}=${value}"])}"
     if contains(keys(local.service_settings), service)
   ])
