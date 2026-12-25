@@ -1,15 +1,9 @@
 :root {
-  font:
-    16px/1.5 "Inter",
-    "Helvetica Neue",
-    Arial,
-    sans-serif;
-  color: #182635;
-  background: #f4f6f7;
-  --ink: #14202b;
-  --line: #d8dee3;
-  --accent: #b9320f;
+  --ink: #111;
+  --line: #ddd;
+  --accent: #b3121b;
   font-variant-numeric: tabular-nums;
+  accent-color: var(--accent);
 }
 * {
   box-sizing: border-box;
@@ -22,14 +16,78 @@ body {
   width: min(1120px, 92%);
   margin: auto;
 }
-main {
-  padding: 32px 0 120px;
+main.wrap {
+  padding: 0 0 4rem;
+}
+#root:has(+ #files:not([hidden])) main.wrap {
+  padding-bottom: 0;
 }
 header {
-  background: var(--ink);
-  border-top: 4px solid #ff5723;
-  padding: 11px 0;
-  color: white;
+  border-bottom: 1px solid var(--line);
+  padding: 12px 0;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  font-size: 1.15rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+#team {
+  flex: 1;
+  padding-left: 1rem;
+  margin-left: 0.5rem;
+  border-left: 1px solid var(--line);
+  color: #555;
+  overflow-wrap: anywhere;
+}
+.profile {
+  margin: 0;
+  position: relative;
+  border: 0;
+}
+.profile summary {
+  padding: 0.5rem;
+  list-style: none;
+  min-height: 44px;
+  border-radius: 8px;
+  flex-wrap: nowrap;
+}
+#person {
+  max-width: 16ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.profile summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+.profile[open] summary::after {
+  transform: translateY(2px) rotate(225deg);
+}
+header .profile[open] > div {
+  position: absolute;
+  z-index: 2;
+  right: 0;
+  margin: 6px 0;
+  width: min(290px, 92vw);
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px #0002;
+  padding: 1rem;
+  display: grid;
+  gap: 0.6rem;
+}
+.profile p {
+  margin: 0;
+  font-size: 0.875rem;
 }
 header .unsaved {
   margin-left: auto;
@@ -42,21 +100,8 @@ header .unsaved {
   background: #903015;
   color: white;
 }
-header a {
-  color: white;
-  text-decoration: none;
-  font-weight: 750;
-  display: flex;
-  align-items: center;
-  gap: 0.6em;
-}
-header button {
-  background: #253544;
-  color: white;
-  border-color: #51616e;
-}
 a {
-  color: #934227;
+  color: var(--accent);
 }
 svg {
   height: 19px;
@@ -72,12 +117,13 @@ h3 {
   overflow-wrap: anywhere;
 }
 h1 {
-  font-size: clamp(2rem, 6vw, 3rem);
-  letter-spacing: -0.055em;
+  font-size: clamp(1.5rem, 4vw, 2.25rem);
+  letter-spacing: 0.04em;
+  font-weight: 600;
 }
 h2 {
   font-size: 1.4rem;
-  letter-spacing: -0.025em;
+  font-weight: 600;
 }
 h2 svg,
 h3 svg {
@@ -88,7 +134,7 @@ h3 {
   margin: 1em 0;
 }
 p {
-  color: #4d5d6b;
+  color: #555;
   margin: 0.45em 0 1em;
 }
 p.body {
@@ -98,7 +144,7 @@ p.body {
 small {
   display: block;
   font-size: 0.82rem;
-  color: #536473;
+  color: #555;
   letter-spacing: 0.01em;
 }
 main > .bar small,
@@ -128,21 +174,18 @@ summary,
 }
 nav {
   border-bottom: 1px solid var(--line);
-  margin: 16px 0 26px;
+  margin-bottom: 1.5rem;
 }
 nav button {
   border: 0;
   background: none;
   border-radius: 0;
-  color: #526273;
+  color: #555;
   padding: 0.9rem 1.1rem;
   border-bottom: 3px solid transparent;
 }
 nav button.active {
-  border-color: #ea4c16;
-  color: var(--ink);
-}
-nav button.active svg {
+  border-color: var(--accent);
   color: var(--accent);
 }
 button,
@@ -154,7 +197,7 @@ textarea {
   padding: 0.55rem 0.8rem;
   min-height: 44px;
   background: white;
-  border: 1px solid #cbd3da;
+  border: 1px solid #bbb;
   border-radius: 8px;
 }
 button,
@@ -172,8 +215,8 @@ button {
 }
 button:hover,
 summary:hover {
-  background: #e6edf0;
-  color: #182635;
+  background: #eee;
+  color: var(--ink);
 }
 button:disabled {
   opacity: 0.5;
@@ -185,11 +228,11 @@ button:disabled {
   border-color: var(--accent);
 }
 .primary:hover {
-  background: #952b0e;
+  background: #8a0b12;
   color: white;
 }
 .danger {
-  color: #9d3017;
+  color: #8a0b12;
 }
 article,
 .panel,
@@ -197,43 +240,25 @@ article,
 details {
   background: white;
   border: 1px solid var(--line);
-  border-radius: 13px;
+  border-radius: 8px;
   margin: 16px 0;
   padding: clamp(14px, 2vw, 24px);
   overflow-wrap: anywhere;
 }
-article,
 .panel {
-  box-shadow: 0 2px 4px #13283906;
-}
-.panel {
-  border-top: 4px solid #ed5429;
-  background: #fbfcfd;
+  border-top: 3px solid var(--accent);
+  background: #fafafa;
 }
 .event {
-  background: var(--ink);
-  color: white;
-  padding: clamp(20px, 4vw, 38px);
+  border-left: 4px solid var(--accent);
   margin-top: 24px;
 }
 .event h2 {
-  font-size: clamp(1.8rem, 5vw, 2.7rem);
-}
-.event p,
-.event small {
-  color: #ccd6de;
-}
-.event button {
-  color: white;
-  background: #293c4d;
-  border-color: #526679;
+  font-size: clamp(1.5rem, 4vw, 2rem);
 }
 .event button:first-child {
-  color: var(--ink);
-  background: white;
-}
-.event button:hover {
-  border-color: #ff7044;
+  color: var(--accent);
+  border-color: currentColor;
 }
 .row {
   background: white;
@@ -301,8 +326,8 @@ details[open] > :not(summary) {
 .run summary span {
   border-radius: 5px;
   padding: 0.2em 0.5em;
-  background: #e5edf6;
-  color: #2c506f;
+  background: #eee;
+  color: #444;
   text-transform: capitalize;
 }
 .run summary .driven {
@@ -389,17 +414,38 @@ pre {
 .actions button {
   max-width: 100%;
 }
-@media (max-width: 700px) {
-  main {
-    padding-top: 16px;
+@media (max-width: 850px) {
+  .brand {
+    margin-right: auto;
+  }
+  #team {
+    flex-basis: 100%;
+    order: 1;
+    margin: 0;
+    border: 0;
+    padding: 0;
+    font-size: 0.875rem;
+  }
+  #person {
+    max-width: min(8ch, 15vw);
+  }
+  header .bar {
+    gap: 6px;
+  }
+  header .bar > div:last-child {
+    margin-left: auto;
+  }
+  header button {
+    padding: 0.5rem;
   }
   nav {
     gap: 0;
+    flex-wrap: nowrap;
     justify-content: space-between;
   }
   nav button {
     flex-direction: column;
-    font-size: 0.76rem;
+    font-size: clamp(0.68rem, 2.85vw, 0.8rem);
     padding: 0.7em 0.18em;
     gap: 4px;
   }
@@ -457,8 +503,19 @@ pre {
     min-width: 26px;
   }
 }
-
-pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+@media (max-width: 580px) {
+  .brand {
+    gap: 0;
+    font-size: 0;
+  }
+  .brand img {
+    width: min(64px, 16vw);
+    height: auto;
+  }
+}
+@media (max-width: 360px) {
+  nav {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+  }
 }

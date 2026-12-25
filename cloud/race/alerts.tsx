@@ -77,7 +77,7 @@ function Settings() {
       ) : !online && !on ? (
         <p>Reconnect to turn on notifications.</p>
       ) : (
-        <small>On iPhone, open Race day from the Home Screen.</small>
+        <small>On iPhone, open Inferno Racing from the Home Screen.</small>
       )}
       {(on || (!blocked && online)) && (
         <button className="primary" disabled={busy} onClick={change}>

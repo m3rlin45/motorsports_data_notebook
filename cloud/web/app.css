@@ -2,28 +2,25 @@ html { background: #fff; color: #111; }
 body {
   margin: 0;
   min-height: 100vh;
+  font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans JP", sans-serif;
+  line-height: 1.5;
+}
+body:not(#home), .public-home {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans JP", sans-serif;
-  line-height: 1.5;
 }
-main { text-align: center; padding: 1.5rem; max-width: 32rem; box-sizing: border-box; width: 100%; }
+main:not(.wrap) { text-align: center; padding: 1.5rem; max-width: 32rem; box-sizing: border-box; width: 100%; }
 .logo { display: block; width: min(13rem, 50vw); height: auto; margin: 0 auto; }
-h1 { margin: 1rem 0 0; font-size: clamp(1.5rem, 4vw, 2.25rem); font-weight: 600; letter-spacing: 0.04em; }
+main:where(:not(.wrap)) h1 { margin: 1rem 0 0; font-size: clamp(1.5rem, 4vw, 2.25rem); font-weight: 600; letter-spacing: 0.04em; }
 .public-home { line-height: normal; }
 .public-home main { max-width: none; }
 .public-home .logo { width: min(28rem, 80vw); }
 .public-home h1 { font-size: clamp(1.75rem, 5vw, 2.75rem); }
-p { margin: 1rem 0 0; }
+main:not(.wrap) p { margin: 1rem 0 0; }
 [hidden] { display: none !important; }
-.signed-in { margin: 1.5rem 0 0; text-align: left; }
-.signed-in strong { overflow-wrap: anywhere; }
-.signed-in dl { margin: 1rem 0 0; display: grid; grid-template-columns: auto 1fr; gap: 0.25rem 1rem; }
-.signed-in dt { color: #555; }
-.signed-in dd { margin: 0; overflow-wrap: anywhere; font-weight: 600; }
-button, .action {
+#landing button, body:not(#home) button, .action {
   display: block;
   width: 100%;
   margin: 1.5rem 0 0;
@@ -39,20 +36,31 @@ button, .action {
   box-sizing: border-box;
   cursor: pointer;
 }
-button:disabled { background: #999; cursor: default; }
 .problem { color: #8a0b12; font-weight: 600; }
-.uploads { border-top: 1px solid #ddd; border-bottom: 1px solid #ddd; margin-top: 1.5rem; padding: 1rem 0; }
+.uploads { border: 1px solid #ddd; border-radius: 0.5rem; padding: 1rem; }
 .uploads h2 { margin: 0; font-size: 1.25rem; }
-.upload-drop { border: 2px dashed #aaa; border-radius: 0.5rem; margin-top: 1rem; padding: 1rem; }
-.upload-drop input { display: block; margin-top: 0.75rem; max-width: 100%; font: inherit; }
+.upload-drop { border: 2px dashed #aaa; background: #fafafa; border-radius: 0.5rem; margin-top: 1rem; padding: 1rem; }
+.upload-drop input { display: block; margin-top: 0.75rem; max-width: 100%; padding: 0; border: 0; background: transparent; font: inherit; }
+.upload-drop input::file-selector-button {
+  border: none;
+  border-radius: 0.5rem;
+  min-height: 44px;
+  padding: 0.55rem 0.8rem;
+  margin-right: 0.6rem;
+  background: #b3121b;
+  color: white;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
 .upload-files { padding: 0; margin: 0; list-style: none; }
 .upload-files li { margin-top: 1rem; overflow-wrap: anywhere; }
 .upload-files p { margin: 0.25rem 0; }
 .upload-files progress { display: block; width: 100%; accent-color: #b3121b; }
 .upload-files button { margin-top: 0.5rem; width: auto; padding: 0.4rem 1rem; }
-.team-files { border-top: 1px solid #ddd; margin-top: 1.5rem; padding-top: 1rem; }
+.team-files { margin-top: 1.5rem; padding-top: 1rem; }
 .team-files h2 { margin: 0; font-size: 1.25rem; }
-.uploads:not([hidden]) + .team-files { border-top: 0; margin-top: 0; }
+#files { padding-bottom: 3rem; }
 .file-list { padding: 0; margin: 0; list-style: none; }
 .file-list li { border-bottom: 1px solid #ddd; padding: 0.75rem 0; overflow-wrap: anywhere; }
 .file-list-title { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.25rem 0.75rem; }
@@ -61,18 +69,5 @@ button:disabled { background: #999; cursor: default; }
 .file-status.stored { background: #e5f1e9; color: #23633a; }
 .file-list p { margin: 0.25rem 0 0; color: #555; font-size: 0.875rem; }
 .team-files button { margin-top: 1rem; }
-.team-files:not([hidden]) + .signed-in-actions {
-  position: sticky;
-  bottom: 0;
-  background: #fff;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-top: 1.5rem;
-  padding: 0.75rem 0;
-  border-top: 1px solid #ddd;
-}
-.team-files:not([hidden]) + .signed-in-actions button { flex: 1 1 auto; width: auto; margin: 0; padding: 0.65rem 0.75rem; }
-
 .file-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
 .file-actions button { width: auto; padding: 0.4rem 0.85rem; margin-top: 0.5rem; }

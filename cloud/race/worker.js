@@ -1,5 +1,5 @@
 // The build prepends the complete list of public assets. One cache per revision.
-const cacheName = "race-shell-" + files.join(",");
+const cacheName = "race-shell-" + revision;
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches

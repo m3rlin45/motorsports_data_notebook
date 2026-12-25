@@ -1,10 +1,10 @@
 {
-  "name": "Inferno Racing · Race day",
-  "short_name": "Race day",
+  "name": "Inferno Racing",
+  "short_name": "Inferno Racing",
   "start_url": "/race/desk",
   "scope": "/race/",
   "display": "standalone",
-  "theme_color": "#14202b",
-  "background_color": "#f4f5f6",
+  "theme_color": "#ffffff",
+  "background_color": "#ffffff",
   "icons": [{ "src": "icon.png", "sizes": "512x512", "type": "image/png" }]
 }

@@ -76,7 +76,7 @@ async function returnHome() {
   show("reading", false);
   const link = document.getElementById("back-to-app");
   if (!link.hidden || await showAppLink("back-to-app")) {
-    window.location.replace(link.href);
+    window.location.replace(new URL(link.href).origin);
   } else {
     problem(messages.unavailable);
     show("retry", true);
@@ -1163,6 +1163,10 @@ document.getElementById("device-form").addEventListener("submit", (event) => {
 // no session binding, upload approval or team identifier across origins.
 function showRestoreFiles() {
   const app = document.getElementById("back-to-app");
+  if (opened && !app.hidden) {
+    app.href = new URL("/#team", app.href).href;
+    app.textContent = "Back to Team";
+  }
   const link = document.getElementById("restore-files-link");
   link.hidden = opened?.mayRestoreFiles !== true || app.hidden;
   link.href = link.hidden ? "" : new URL("/#team/restore-files", app.href).href;

@@ -4,15 +4,19 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light">
+    <meta name="theme-color" content="#ffffff">
     <title>Inferno Racing</title>
     <link rel="icon" href="/favicon.ico">
     <link rel="stylesheet" href="/app.css">
-    <script src="/session.js" defer></script>
+    <link rel="manifest" href="/race/app.webmanifest">
+    <link rel="stylesheet" href="/race/assets/home.css">
+    <script type="module" src="/race/assets/home.js"></script>
+    <script src="/session.js"></script>
     <script src="/upload.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
   <body id="home" class="public-home">
-    <main>
+    <main id="landing">
       <img class="logo" src="/logo.svg" alt="Inferno Racing logo" width="708" height="367">
       <h1>Inferno Racing</h1>
 
@@ -20,14 +24,11 @@
         <button id="sign-in" type="button">Sign in</button>
         <p><a id="recover">Recover account</a></p>
       </section>
-
-      <section id="signed-in" class="signed-in" hidden>
-        <p><a href="/race/desk">Race day</a> · Sign-out clears private drafts. Pending entries resume when you sign back in to this team.</p>
-        <p>Signed in to <strong id="team"></strong> as <strong id="role"></strong>.</p>
-        <dl>
-          <dt>Team member name</dt>
-          <dd id="person"></dd>
-        </dl>
+    </main>
+    <p id="problem" class="problem" role="alert" hidden></p>
+    <div id="signed-in" hidden>
+      <div id="root"></div>
+      <div id="files" class="wrap" hidden>
         <section id="uploads" class="uploads" hidden>
           <h2>Upload files</h2>
           <p>Destination team: <strong id="upload-team"></strong></p>
@@ -38,22 +39,30 @@
           <ul id="upload-files" class="upload-files"></ul>
         </section>
         <section id="team-files" class="team-files" aria-labelledby="team-files-heading" hidden>
-          <h2 id="team-files-heading">Team files</h2>
+          <div class="bar">
+            <h2 id="team-files-heading">Team files</h2>
+            <a id="restore-files" href="#team/restore-files" hidden>Restore deleted files</a>
+          </div>
           <p id="file-action-status" role="status" hidden></p>
           <ul id="file-list" class="file-list"></ul>
           <p id="file-list-status" role="status" hidden></p>
           <button id="file-list-more" type="button" hidden>Load more files</button>
           <button id="file-list-retry" type="button" hidden>Retry</button>
         </section>
-        <div class="signed-in-actions">
-          <button id="account" type="button">Your account</button>
-          <button id="members" type="button" hidden>Team</button>
-          <button id="sign-out" type="button">Sign out</button>
-        </div>
-      </section>
-
-      <p id="problem" class="problem" role="alert" hidden></p>
-      <button id="retry" type="button" hidden>Try again</button>
-    </main>
+      </div>
+      <div hidden>
+        <button id="members" type="button" hidden>Manage membership</button>
+        <details class="profile" id="profile">
+          <summary><span id="person"></span></summary>
+          <div>
+            <span>Signed in as <strong id="role"></strong></span>
+            <button id="account" type="button">Your account</button>
+            <button id="sign-out" type="button">Sign out</button>
+            <p>Signing out clears private drafts. Pending entries resume when you sign back in to this team.</p>
+          </div>
+        </details>
+      </div>
+    </div>
+    <button id="retry" type="button" hidden>Try again</button>
   </body>
 </html>

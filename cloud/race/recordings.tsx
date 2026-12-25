@@ -815,7 +815,7 @@ export function Recordings({ desk }: { desk: Desk }) {
   return (
     <>
       <div className="actions">
-        {["Periods", "Files", "Loggers", "Profiles"].map((t) => (
+        {["Periods", "Logger files", "Loggers", "Profiles"].map((t) => (
           <button
             className={t === view ? "primary" : ""}
             onClick={() => set(t)}
@@ -841,7 +841,12 @@ export function Recordings({ desk }: { desk: Desk }) {
           {!d.recordings.length && (
             <article>
               <h2>No recording evidence yet</h2>
-              <a href="/">Open uploads ↗</a>
+              <button
+                className="primary"
+                onClick={() => window.navigateHome("#uploads")}
+              >
+                Upload logger data
+              </button>
             </article>
           )}
           {d.proposals.map((p) => (
@@ -849,7 +854,7 @@ export function Recordings({ desk }: { desk: Desk }) {
           ))}
         </>
       )}
-      {view === "Files" && (
+      {view === "Logger files" && (
         <>
           <label>
             <input

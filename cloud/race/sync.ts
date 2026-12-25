@@ -74,7 +74,7 @@ function readLocal(key: string) {
 }
 const accessKey = prefix + "access";
 const generation = () => localStorage.getItem(accessKey);
-const opening = generation();
+const opening = mark && generation();
 const active = () => mark && mark === keptMark() && opening === generation();
 const keyFor = (op: Operation) => prefix + "op." + op.operationId;
 const readKey = (op: Operation) =>
@@ -143,7 +143,7 @@ function reviewQueue() {
 window.addEventListener("storage", (e) => {
   if (e.key?.startsWith(prefix + "op.") || e.key?.startsWith(prefix + "read."))
     reviewQueue();
-  if (e.key === accessKey && opening !== generation()) clearRead(false);
+  if (mark && e.key === accessKey && opening !== generation()) clearRead(false);
 });
 function clearRead(revoke = true) {
   baseline = null;
@@ -151,6 +151,7 @@ function clearRead(revoke = true) {
     localStorage.removeItem(cache);
     localStorage.setItem(accessKey, crypto.randomUUID());
   }
+  window.dispatchEvent(new Event("access-ended"));
   publish({
     state: null,
     queue: [],
@@ -351,7 +352,7 @@ async function read() {
 }
 async function sync() {
   if (!mark) {
-    publish({ status: "Sign in to open race day." });
+    publish({ status: "Sign in to open Inferno Racing." });
     return;
   }
   try {

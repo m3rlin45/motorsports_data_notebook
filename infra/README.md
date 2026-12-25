@@ -406,7 +406,7 @@ that the team is still active. See `0010_team_deletion.sql` and `SignInDatabase.
 
 ### The Team page
 
-The web app offers **Team** to owners, admins and engineers. The sign-in host's `/team` reads
+In **Team**, owners, admins and engineers can open **Manage membership**. The sign-in host's `/team` reads
 the active team through the current browser sign-in. Each read checks current access.
 Returning to the page preserves drafts only if the account, team, role and scope match.
 **Show older activity** fetches up to 50 more audit entries for owners and admins.
@@ -612,11 +612,18 @@ the fragment values in memory. An incomplete handoff asks the person to reopen t
 at `/recover` and the mailed link opens `/recovery`. The address confirmation link opens
 `/address`. Ordinary navigation, including **Back to app**, carries no tokens, code or pass.
 
-### Worker scope and race day
+### Signed-in Home and offline access
+
+After sign-in, Home opens **Schedule**. Use the same navigation for **Cars**,
+**Sheets**, **Recordings**, **Files** and **Team**. The member menu opens
+**Your account** or signs out. **Manage membership** in Team opens the sign-in
+site for protected actions. **Back to Team** returns to that section. In
+**Files**, eligible members can open **Restore deleted files**. The app serves the same page at `/` and
+`/race/desk` so existing bookmarks and installed apps still work.
 
 Firebase Hosting applies its headers on successful responses, including proxied responses.
-The main server permits a worker only on the built race pages at `/race/desk` and
-`/race/worker.js`. The latter's `Service-Worker-Allowed: /race/` bounds its scope.
+Both addresses of Home can register `/race/worker.js` and transfer files to
+Cloud Storage. The worker's `Service-Worker-Allowed: /race/` bounds its scope.
 Keep these exact rules last. Every other successful script response, including those on
 the sign-in site, limits the scope to the empty `/no-service-worker/` path. The other
 pages keep `worker-src 'none'`. Keep both protections in `cloud/firebase.json`, since a
@@ -628,8 +635,9 @@ before using the desk server with local pages. Run `npx playwright install chrom
 `npm test` there for the desktop and phone journeys against a loopback API fixture.
 Set `RACE_SCREENSHOTS` to a directory outside the checkout to capture both views.
 
-Open Race day from the signed-in home page online first. Install from the browser and
-reopen online on the installed app before going offline. The worker caches only the
+Sign in online first. Install Inferno Racing from the browser and open the
+installed app online once. For offline restarts, use the installed app or
+`/race/desk`. Reloading `/` requires a network connection. The worker caches only the
 public shell and its assets. The API returns a complete authorized snapshot. A matching
 session mark is required to reopen it. The outbox and private setup drafts stay in
 origin storage, bound to team, person and membership. On reconnect the app reads before
@@ -651,7 +659,7 @@ and warns when pending edits may be lost. Reconnect to share them with the team.
 
 Use the gear in **Notifications** to turn device alerts on or off. The list
 works even when the browser blocks notifications or storage protection.
-On an iPhone, add Race day to the Home Screen and open it there before
+On an iPhone, add Inferno Racing to the Home Screen and open it there before
 asking for notification permission. Before a weekend, open the app online
 and verify access with the account you intend to use. The session guard
 reports whether the session is fresh but does not give the app its end time.
@@ -706,8 +714,8 @@ The pinned record holds the browser and Hosting measurements.
 
 On **Schedule**, an engineer can add data to a stint. Choose **Manual entry**
 to record actual pit times in the venue time zone without linking a logger.
-**Upload logger data** opens the team uploader. After processing, return to
-the stint and choose **Link an existing upload**. Select one or more files
+**Upload logger data** opens **Files** in the same tab. Uploads continue
+when you switch sections. After processing, return to the stint on **Schedule** and choose **Link an existing upload**. Select one or more files
 from the same logger and check the car, times and coverage before confirming.
 Another stint can use a different part of the same recording. Missing coverage
 stays visible. A later file can extend a partial link.
@@ -901,7 +909,7 @@ end in `.unchecked` after a day: files stored only for BigQuery to check them.
 
 **A refused file** (#1118) keeps its row, with why. A day later its original is no longer counted and the
 hourly cleanup removes it when it comes by. The same bytes are then refused at once, to a browser with the
-reason, until someone purges the row. An import that failed can be tried again from the Team page, one file at a time.
+reason, until someone purges the row. An import that failed can be tried again from **Files**, one file at a time.
 
 **Deleting a file** (#1117). The server queues a deleted, restored or purged file like a new one. When none of
 a recording's files can be seen, the worker removes its Parquet and BigQuery no longer shows it, a few
