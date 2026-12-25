@@ -793,6 +793,7 @@ It excludes names, reasons and addresses.
 | `cloud/deploy/github/` | GitHub gate, release lookup, deploy monitoring and compatibility gates |
 | `cloud/deploy/tests/` | Deploy steps and PR gates exercised with stand-ins |
 | `cloud/firebase.json` | Pages, rewrites and headers for each Hosting site |
+| `cloud/staging/` | The logo and favicons with their hues turned 140° (red to green), which staging's `hosting` step copies over the sites' own; a changed logo or favicon needs its recolored copy here |
 | `infra/modules/platform/` | Resources applied inside each project |
 | `infra/envs/{staging,production}/` | Environment settings, separate state and switch tests |
 | `infra/bootstrap/` | Owner-run bootstrap and operating scripts |

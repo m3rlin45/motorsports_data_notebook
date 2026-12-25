@@ -10,11 +10,11 @@ body {
   line-height: 1.5;
 }
 main { text-align: center; padding: 1.5rem; max-width: 32rem; box-sizing: border-box; width: 100%; }
-.logo { display: block; width: min(16rem, 60vw); height: auto; margin: 0 auto; }
+.logo { display: block; width: min(13rem, 50vw); height: auto; margin: 0 auto; }
 h1 { margin: 1rem 0 0; font-size: clamp(1.5rem, 4vw, 2.25rem); font-weight: 600; letter-spacing: 0.04em; }
 .public-home { line-height: normal; }
 .public-home main { max-width: none; }
-.public-home .logo { width: min(34rem, 86vw); }
+.public-home .logo { width: min(28rem, 80vw); }
 .public-home h1 { font-size: clamp(1.75rem, 5vw, 2.75rem); }
 p { margin: 1rem 0 0; }
 [hidden] { display: none !important; }
