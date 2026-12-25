@@ -307,6 +307,12 @@ team whose invitation makes it, and neither changes. Triggers keep test users an
 other, support access and break-glass included. A test user's address is under `inferno.invalid`,
 nobody else's is, and no mail goes there. Test teams' invitations are outside the day's count.
 
+With `MEMBER-ADDRESS MEMBER-HASH` after the token's hash, the same transaction writes a second person
+and their invitation, with an operator's audit row and no mail. The role is always engineer and the
+owner's person is the inviter. The address and hash follow the owner's rules and differ from the
+owner's. The owner accepts first: the database refuses a team that has members and no owner.
+Nothing else makes an invitation whose link the caller builds: `members/invite` takes no hash.
+
 ### Mail
 
 Resend is send-only, in Tokyo. Send from `noreply@` on the environment's web origin host.
@@ -479,6 +485,16 @@ sends the mark it loaded with and reloads when it sees a new one. The server cle
 cookie for an ended session with a matching mark or for duplicate cookies. Missing or stale
 marks must not clear a newer session. The server calls the configured sign-in host's
 `/server/token` and `/server/revoke` with a ten-second limit, no cookies and no redirects.
+
+### What each customer route accepts
+
+Every customer route of the web server and the sign-in host carries a `CustomerRoute` mark where
+it is mapped (`cloud/Service/ApiRoutes.cs`): the credential forms it accepts, and whether it has a
+command, is for the browser alone (with one of four reasons), or has no command yet (with the
+issue that will give it one). `cloud/Tests/CustomerRoutesTests.cs` pins the three lists, and also
+fails when a page, the race desk's sources included, calls a path its service does not map. The
+mark admits nobody: the checks above and the route's own reading of the credential do.
+`/api/upload/device` is the uploader's alone. The master tool's routes carry no such mark.
 
 ### Browser uploads (#436, milestone 1)
 
@@ -1279,9 +1295,10 @@ although a storage URL can still accept incoming bytes until cancellation or pro
 
 ## The test tool
 
-`cloud/TestTool` acts as test users on staging: `just cloud-test-tool new-team NAME`,
+`cloud/TestTool` acts as test users on staging: `just cloud-test-tool new-team NAME [--member]`,
 `sign-in ADDRESS` or `acceptance`. It starts the `make-team` job with `--test`, as gcloud's account
-or the build's, then uses the product's own routes with a software passkey. Each user is kept in
+or the build's, then uses the product's own routes with a software passkey. With `--member` the team also gets an
+engineer, enrolled after its owner. Each user is kept in
 their own file under `~/.local/share/inferno/`. With `--local` first, each does the same against
 `just cloud-run-signin` and `just cloud-run`, both running, without gcloud; files go in `local/` there.
 For browser uploads at a desk and `--local acceptance`, also run `uploader/Testbench/start.sh`.

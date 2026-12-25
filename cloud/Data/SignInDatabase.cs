@@ -25,7 +25,7 @@ public sealed partial class SignInDatabase(MainDatabase database)
     internal const string TeamMadeAction = "team made";
 
     /// <summary>Creates the team and owner invitation in one transaction for the make-team command.</summary>
-    /// <param name="team">Team and owner details, invitation hash, optional quota counts, and the id of a test team, which no other has.</param>
+    /// <param name="team">Team and owner details, invitation hash, optional quota counts, and the id of a test team, which no other has, with its second member if it is to have one.</param>
     /// <param name="beforeCommit">Receives the new IDs after writes and before commit, without access to the transaction.</param>
     /// <remarks>
     /// A send failure rolls everything back. A commit failure after sending leaves an unusable link
@@ -56,7 +56,17 @@ public sealed partial class SignInDatabase(MainDatabase database)
                     }
                 }
 
-                var made = new TeamMaking.Made(team.TestTeam ?? Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
+                if (team is { TestTeam: null, TestMember: not null })
+                {
+                    throw new InvalidOperationException("Only a test team is made with a second member.");
+                }
+
+                var made = new TeamMaking.Made(
+                    team.TestTeam ?? Guid.CreateVersion7(),
+                    Guid.CreateVersion7(),
+                    Guid.CreateVersion7(),
+                    team.TestMember is null ? null : Guid.CreateVersion7()
+                );
                 await transaction.RunAsync(SignInSql.MakeRegistryRow, new RegistryRow(made.Team, team.Name, team.TestTeam is not null));
                 await transaction.RunAsync(SignInSql.MakeAnchor, new Anchor(made.Team));
                 await transaction.RunAsync(SignInSql.MakePerson, new NewPerson(made.Team, made.Person, team.OwnerName));
@@ -75,6 +85,21 @@ public sealed partial class SignInDatabase(MainDatabase database)
                         $"owner's person {made.Person}, invited by invitation {made.Invitation}"
                     )
                 );
+                if (team.TestMember is { } member && made.MemberInvitation is { } invitation)
+                {
+                    const string TheirRole = "engineer";
+                    var person = Guid.CreateVersion7();
+                    await transaction.RunAsync(SignInSql.MakePerson, new NewPerson(made.Team, person, "Test member"));
+                    await transaction.RunAsync(
+                        SignInSql.InviteMember,
+                        new MemberInvitation(made.Team, invitation, member.Address, TheirRole, person, made.Person, member.TokenHash, team.ExpiresAt)
+                    );
+                    await transaction.RunAsync(
+                        SignInSql.AuditOperator,
+                        new OperatorAudit(made.Team, Guid.CreateVersion7(), "invitation made", invitation, "invitation", $"role {TheirRole}, person {person}")
+                    );
+                }
+
                 await beforeCommit(made);
                 return made;
             },
@@ -1230,8 +1255,12 @@ public sealed record NewTeam(
     byte[] TokenHash,
     DateTimeOffset ExpiresAt,
     InvitationCounts? Counts = null,
-    Guid? TestTeam = null
+    Guid? TestTeam = null,
+    NewTestMember? TestMember = null
 );
+
+/// <summary>A test team's second member, invited as an engineer by the owner's person (#974).</summary>
+public sealed record NewTestMember(string Address, byte[] TokenHash);
 
 public sealed record InvitationCounts(DateTimeOffset DayFrom, DateTimeOffset AddressFrom, int PerEnvironment, int PerAddress);
 
@@ -1239,7 +1268,7 @@ public abstract record TeamMaking
 {
     private TeamMaking() { }
 
-    public sealed record Made(Guid Team, Guid Person, Guid Invitation) : TeamMaking;
+    public sealed record Made(Guid Team, Guid Person, Guid Invitation, Guid? MemberInvitation = null) : TeamMaking;
 
     public sealed record AtACount(bool Environment) : TeamMaking;
 }

@@ -229,7 +229,7 @@ public static partial class SignInApi
                     return Unavailable(logger, failed);
                 }
             }
-        );
+        ).IsBrowserOnly(BrowserOnly.MailedLink, Accepts.None);
 
         api.MapPost(
             AcceptRoute,
@@ -291,7 +291,7 @@ public static partial class SignInApi
                     return Unavailable(logger, failed);
                 }
             }
-        );
+        ).IsBrowserOnly(BrowserOnly.MailedLink, Accepts.None);
 
         // The web app's origin, where signing in starts: a page cannot know it from its own address.
         api.MapPost(
@@ -300,7 +300,7 @@ public static partial class SignInApi
                 await StrictJson.ReadAsync(http.Request, ApiJson.Strict.Nothing, cancel) is null
                     ? RefusedFor(logger, "web-app", NotTheRoutes)
                     : Results.Json(new WebAppAnswer(deployment.WebOrigin), SignInJson.Strict.WebAppAnswer)
-        );
+        ).IsBrowserOnly(BrowserOnly.SignIn, Accepts.None);
 
         api.MapPost(
             BeginRoute,
@@ -342,7 +342,7 @@ public static partial class SignInApi
                     return Unavailable(logger, failed);
                 }
             }
-        );
+        ).IsBrowserOnly(BrowserOnly.SignIn, Accepts.None);
 
         api.MapPost(
             FinishRoute,
@@ -387,7 +387,7 @@ public static partial class SignInApi
                     return Unavailable(logger, failed);
                 }
             }
-        );
+        ).IsBrowserOnly(BrowserOnly.SignIn, Accepts.None);
 
         api.MapPost(
             TeamRoute,
@@ -414,7 +414,7 @@ public static partial class SignInApi
                     return Unavailable(logger, failed);
                 }
             }
-        );
+        ).IsBrowserOnly(BrowserOnly.SignIn, Accepts.Pass);
 
         api.MapPost(
             CodeRoute,
@@ -452,13 +452,13 @@ public static partial class SignInApi
                     return Unavailable(logger, failed);
                 }
             }
-        );
+        ).IsBrowserOnly(BrowserOnly.SignIn, Accepts.Pass);
 
         api.MapPost(
             AskRecoveryRoute,
             (HttpContext http, CancellationToken cancel) =>
                 InHandAsync(asks, AskKind.Recovery, logger, () => AskRecoveryAsync(http, signIn, mail, deployment, clock, logger, cancel))
-        );
+        ).IsBrowserOnly(BrowserOnly.MailedLink, Accepts.None);
 
         api.MapPost(
             OpenRecoveryRoute,
@@ -498,7 +498,7 @@ public static partial class SignInApi
                     return Unavailable(logger, failed);
                 }
             }
-        );
+        ).IsBrowserOnly(BrowserOnly.MailedLink, Accepts.None);
 
         api.MapPost(
             FinishRecoveryRoute,
@@ -548,7 +548,7 @@ public static partial class SignInApi
                     return Unavailable(logger, failed);
                 }
             }
-        );
+        ).IsBrowserOnly(BrowserOnly.MailedLink, Accepts.None);
 
         // The account's page (#434 B2, slice 5): signed in with a passkey, its pass shows the
         // account's address and its latest security events. No team is picked or named.
@@ -590,7 +590,7 @@ public static partial class SignInApi
                     return Unavailable(logger, failed);
                 }
             }
-        );
+        ).IsBrowserOnly(BrowserOnly.OwnAccount, Accepts.Pass);
 
         // The account's events a page at a time, given its pass and the id of the last event shown (null for
         // the newest). The account is the pass's; no request names one.
@@ -618,13 +618,13 @@ public static partial class SignInApi
                     return Unavailable(logger, failed);
                 }
             }
-        );
+        ).IsBrowserOnly(BrowserOnly.OwnAccount, Accepts.Pass);
 
         api.MapPost(
             AskAddressRoute,
             (HttpContext http, CancellationToken cancel) =>
                 InHandAsync(asks, AskKind.AddressChange, logger, () => AskAddressChangeAsync(http, signIn, mail, deployment, clock, logger, cancel))
-        );
+        ).IsBrowserOnly(BrowserOnly.OwnAccount, Accepts.Pass);
 
         api.MapPost(
             ConfirmAddressRoute,
@@ -713,7 +713,7 @@ public static partial class SignInApi
                     return Results.Json(Refusal.Unavailable, ApiJson.Strict.Refusal, statusCode: 503);
                 }
             }
-        );
+        ).IsBrowserOnly(BrowserOnly.MailedLink, Accepts.Pass);
 
         api.MapPost(
             ReadMembersRoute,
@@ -739,7 +739,7 @@ public static partial class SignInApi
                     return Unavailable(logger, failed);
                 }
             }
-        );
+        ).HasNoCommandYet(973, Accepts.Pass);
 
         // The team's audit log on the members page (#434 B9): a page of it, newest first, given
         // the team's pass and the id of the last entry of the page before (null for the first), to
@@ -774,7 +774,7 @@ public static partial class SignInApi
                     return Unavailable(logger, failed);
                 }
             }
-        );
+        ).HasNoCommandYet(973, Accepts.Pass);
 
         // Revoking a pending invitation of the team (#434, slice 6), given the team's pass, as the
         // reader's role, read again here, lets them; the team is the pass's.
@@ -807,7 +807,7 @@ public static partial class SignInApi
                     return Unavailable(logger, failed);
                 }
             }
-        );
+        ).HasNoCommandYet(973, Accepts.Pass);
 
         api.MapPost(
             RemoveMemberRoute,
@@ -851,7 +851,7 @@ public static partial class SignInApi
                     return Unavailable(logger, failed);
                 }
             }
-        );
+        ).HasNoCommandYet(973, Accepts.Pass);
 
         // Support let in to the team from the members page (#434 B9), given the team's pass: by the
         // owner or an admin, as their role, read again under the step's locks, lets them, picking a
@@ -900,7 +900,7 @@ public static partial class SignInApi
                     return Unavailable(logger, failed);
                 }
             }
-        );
+        ).HasNoCommandYet(973, Accepts.Pass);
 
         // A member's role changed on the members page (#434 B4; #433, ruling 91; slice 6), given
         // the team's pass: by the owner or an admin, as their role, read again here, lets them.
@@ -947,7 +947,7 @@ public static partial class SignInApi
                     return Unavailable(logger, failed);
                 }
             }
-        );
+        ).HasNoCommandYet(973, Accepts.Pass);
 
         // A member invited by mail from the members page (#434 B1, B4, B9; #433, rulings 93, 98, 101
         // and 102; slice 6), given the team's pass: by the owner, an admin or an engineer, as their
@@ -1112,7 +1112,7 @@ public static partial class SignInApi
                     return Results.Json(Refusal.Unavailable, ApiJson.Strict.Refusal, statusCode: 503);
                 }
             }
-        );
+        ).HasNoCommandYet(973, Accepts.Pass);
 
         api.MapPost(
             DeleteAccountRoute,
@@ -1170,7 +1170,7 @@ public static partial class SignInApi
                     return Unavailable(logger, failed);
                 }
             }
-        );
+        ).IsBrowserOnly(BrowserOnly.OwnAccount, Accepts.Pass);
 
         api.MapPost(
             BeginPasskeyRoute,
@@ -1221,7 +1221,7 @@ public static partial class SignInApi
                     return Unavailable(logger, failed);
                 }
             }
-        );
+        ).IsBrowserOnly(BrowserOnly.SignIn, Accepts.Pass);
 
         api.MapPost(
             FinishPasskeyRoute,
@@ -1268,7 +1268,7 @@ public static partial class SignInApi
                     return Unavailable(logger, failed);
                 }
             }
-        );
+        ).IsBrowserOnly(BrowserOnly.SignIn, Accepts.Pass);
 
         api.MapPost(
             RenamePasskeyRoute,
@@ -1304,7 +1304,7 @@ public static partial class SignInApi
                     return Unavailable(logger, failed);
                 }
             }
-        );
+        ).IsBrowserOnly(BrowserOnly.OwnAccount, Accepts.Pass);
 
         api.MapPost(
             RemovePasskeyRoute,
@@ -1358,7 +1358,7 @@ public static partial class SignInApi
                     return Unavailable(logger, failed);
                 }
             }
-        );
+        ).IsBrowserOnly(BrowserOnly.OwnAccount, Accepts.Pass);
         MapTeamDeletion(api, signIn, logger);
         var uploadsEnabled = deployment.TakesUploads && app.Configuration[UploadStorage.Variable] is { Length: > 0 };
         MapViews(api, signIn, logger, uploadsEnabled);
@@ -1421,7 +1421,7 @@ public static partial class SignInApi
                     return Unavailable(logger, failed);
                 }
             }
-        );
+        ).HasNoCommandYet(973, Accepts.Pass);
 
         server.MapPost(
             ApiRoutes.TokenRoute,

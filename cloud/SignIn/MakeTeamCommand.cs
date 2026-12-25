@@ -21,7 +21,9 @@ namespace InfernoCloud.SignIn;
 /// <para>
 /// With <c>--test TEAM-ID TOKEN-HASH</c> after the address it makes a test team (#976), on staging
 /// or at a desk, with the id given and an invitation whose token has the SHA-256 given (lower-case
-/// hex), so that the caller has the link already. It mails nothing and needs no mail key.
+/// hex), so that the caller has the link already. It mails nothing and needs no mail key. With
+/// <c>MEMBER-ADDRESS MEMBER-HASH</c> after those, it also makes a second person and their invitation,
+/// always as an engineer and by the owner's person, which can be accepted once the owner has accepted.
 /// </para>
 /// <para>
 /// The invitation is mailed before the commit, not after: a send that fails rolls the team back
@@ -54,10 +56,10 @@ public static class MakeTeamCommand
         CancellationToken cancel
     )
     {
-        var isTest = arguments is [_, _, _, "--test", _, _];
+        var isTest = arguments is [_, _, _, "--test", _, _] or [_, _, _, "--test", _, _, _, _];
         if (!isTest && arguments.Count != 3)
         {
-            output.WriteLine($"usage: {Name} TEAM OWNER-NAME ADDRESS [--test TEAM-ID TOKEN-HASH]");
+            output.WriteLine($"usage: {Name} TEAM OWNER-NAME ADDRESS [--test TEAM-ID TOKEN-HASH [MEMBER-ADDRESS MEMBER-HASH]]");
             return 2;
         }
 
@@ -93,10 +95,28 @@ public static class MakeTeamCommand
         }
 
         var testTeam = Guid.Empty;
-        if (isTest && (!Guid.TryParseExact(arguments[4], "D", out testTeam) || arguments[5].Length != 64 || !arguments[5].All(char.IsAsciiHexDigitLower)))
+        if (isTest && (!Guid.TryParseExact(arguments[4], "D", out testTeam) || !IsHash(arguments[5])))
         {
             output.WriteLine($"{Name}: refused: a test team's id is a UUID, and its token's hash 64 lower-case hex digits. Nothing is made.");
             return 1;
+        }
+
+        NewTestMember? member = null;
+        if (arguments.Count == 8)
+        {
+            if (MailAddresses.AsKept(arguments[6]) is not { } memberAddress || !TestAddresses.Has(memberAddress) || memberAddress == MailAddresses.AsKept(given))
+            {
+                output.WriteLine($"{Name}: refused: a test team's member has an address under {TestAddresses.Domain} that is not the owner's. Nothing is made.");
+                return 1;
+            }
+
+            if (!IsHash(arguments[7]) || arguments[7] == arguments[5])
+            {
+                output.WriteLine($"{Name}: refused: the hash of the member's token is 64 lower-case hex digits, and not the owner's. Nothing is made.");
+                return 1;
+            }
+
+            member = new NewTestMember(memberAddress, Convert.FromHexString(arguments[7]));
         }
 
         await using var database = open();
@@ -128,7 +148,8 @@ public static class MakeTeamCommand
                         MailDay.Of(here).Invitations,
                         Invitations.PerAddress
                     ),
-                    isTest ? testTeam : null
+                    isTest ? testTeam : null,
+                    member
                 ),
                 async made =>
                 {
@@ -179,6 +200,11 @@ public static class MakeTeamCommand
                     $"{Name}: made team {made.Team} (\"{team}\"), its owner's person {made.Person} (\"{owner}\") and the owner's "
                         + $"invitation {made.Invitation}, which can be accepted until {expires:yyyy-MM-dd HH:mm} UTC."
                 );
+                if (made.MemberInvitation is { } second)
+                {
+                    output.WriteLine($"{Name}: made a second person and their invitation {second} as an engineer, which can be accepted once the owner has accepted.");
+                }
+
                 output.WriteLine(isTest ? $"{Name}: it is a test team, so nothing is mailed." : id is null ? $"{Mailed}." : $"{Mailed}; the mail service's id of the message: {id}.");
                 return 0;
             case TeamMaking.AtACount { Environment: true }:
@@ -220,6 +246,8 @@ public static class MakeTeamCommand
             : TestAddresses.Has(address) != isTest ? $"a test team's owner has an address under {TestAddresses.Domain}, and no other team's has"
             : null;
     }
+
+    private static bool IsHash(string given) => given.Length == 64 && given.All(char.IsAsciiHexDigitLower);
 
     internal static string? NameRefusal(string name) => MailText.NameRefusal(name);
 }
