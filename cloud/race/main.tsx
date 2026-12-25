@@ -29,8 +29,11 @@ const pages = [
 function App() {
   const { state, status, message, queue } = useRace();
   const [section, set] = useState("Schedule");
-  const [reviewing, setReviewing] = useState(false);
-  if (reviewing && !queue.length) setReviewing(false);
+  // Notification links arrive before the first membership-specific queue read.
+  const [reviewRequested, setReviewing] = useState(location.hash === "#outbox");
+  const reviewing = reviewRequested && queue.length > 0;
+  if (reviewRequested && !reviewing && status !== "Connecting")
+    setReviewing(false);
   const { Page, title } = reviewing
     ? { Page: Inbox, title: "Unsaved changes" }
     : pages.find((p) => p.title === section)!;

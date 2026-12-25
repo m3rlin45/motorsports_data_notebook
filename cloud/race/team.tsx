@@ -1,3 +1,4 @@
+import { Alerts } from "./alerts";
 import { useState } from "react";
 import type { Desk, Row } from "./sync";
 import { live, options, Remove } from "./ui";
@@ -99,6 +100,7 @@ export function Team({ desk }: { desk: Desk }) {
   const { state, edit, admin, save } = desk;
   return (
     <>
+      <Alerts />
       {desk.write && <a href="/#open=team">Manage team membership ↗</a>}
       {admin && (
         <section>
