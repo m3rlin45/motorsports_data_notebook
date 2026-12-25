@@ -1357,3 +1357,80 @@ and a queued stale write cannot replace a newer edit or recreate an erased row.
 Retain the measured duration, recovery point, missing records and costs with
 the recovery log. PostgreSQL receipts alone cannot recover later deletions
 from an earlier backup. Keep access closed if independent evidence is missing.
+
+### Entered facts beside the recordings (#438 F9)
+
+PostgreSQL is authoritative. A successful race write advances the team's
+`data_version` and records the version and digest of each changed fact in
+`team.entered_stamp`. A delete replaces the digest with null. There is no event queue
+or copy of a note in that table. The projection in `cloud/Data/EnteredSchema.cs`
+lists the engineering columns explicitly. The commit entry resolves the team from
+the active database session. The separate job entry can inspect that projection
+but cannot supply values. Access rules, account details, names of people,
+explanations, feedback, open drafts and private text cells have no export path.
+
+**Environments.** The staging raw store enables `INFERNO_ENTERED_PROJECT` on
+the server and hourly job. A deployment without that setting streams nothing.
+The server can look up dataset and log metadata and stream to team logs only.
+The job can make a dataset, maintain views, read the inputs to the approved
+window view and compare and repair the entered log.
+The import worker can still install the external views if the job made the
+dataset first. These bindings live in `infra/modules/platform/entered.tf`.
+Data stays in the recording dataset `team_<32 hex digits>` in Tokyo.
+
+**Save and repair.** After PostgreSQL commits and before returning the result,
+the server sends the changed rows with BigQuery streaming inserts. An empty
+batch, replay, conflict or denied operation sends nothing. Allow two seconds
+for that attempt. Failure, including a partial row rejection with HTTP 200,
+leaves the accepted save in place. The hourly run provisions empty destinations,
+checks the PostgreSQL and BigQuery versions by table and row key and streams
+missing or outdated rows again. Every run covers the daily comparison. Read
+`entered:` in the jobs log for totals. A failure or an unexpected key warrants
+review. One team failing does not stop checks of the other teams.
+
+**Querying.** Use the typed views rather than the private append log. Each
+view chooses the largest data version before hiding tombstones, so neither
+delivery order nor duplicate suppression determines the winner. For example,
+in the team's own default dataset run
+
+```sql
+SELECT r.id AS stint, c.name AS car, v.key, v.field_position,
+       v.number_value, v.canonical_unit, v.text_value
+FROM stint r
+JOIN car c ON c.id = r.car_id
+JOIN setup_value v ON v.setup_version_id = r.setup_version_id
+WHERE v.key = 'target_hot_pressure'
+```
+
+The ids of people are join keys only. The `approved_stint_window` view uses
+the approved recording's original UTC origin and serial with the current clock
+correction. It checks the latest assignment, car and logger and the accepted
+fragment's clock revision. A changed fragment needs a fresh approval. A later
+file cannot displace a different, already approved fragment. A window carries
+the pinned setup and channel profile revision when present. Both bounds use
+ceiling to the next whole millisecond, so a sample on a shared boundary belongs
+only to the next stint.
+
+```sql
+SELECT w.stint_id, s.recording_id, s.tick_ms, s.channel, s.f, s.i,
+       TIMESTAMP_ADD(w.corrected_origin, INTERVAL s.tick_ms MILLISECOND) AS utc
+FROM approved_stint_window w
+JOIN sample s ON s.recording_id = w.recording_id
+             AND s.tick_ms >= w.first_ms AND s.tick_ms < w.limit_ms
+```
+
+The window exists independently of the sample view. The hourly job upgrades
+existing team views on its next run. Parquet and its original clock stay intact.
+Measurements retain original and corrected values in separate rows, joined
+with `supersedes_id`.
+
+Marking a subject hides it and the rows owned through it. The log retains an
+ID-free key and version fence on deletion to block late, retried saves. The
+hourly job also removes the superseded payloads, retrying when BigQuery refuses
+to change a row still in the streaming buffer. A restore is a newer save.
+For a rebuild the job can start with a missing log. It provisions the table and
+recreates every current row through the same streaming path, including fences.
+On staging, record the commit time and the first time a query sees the new
+`data_version` for a new car, its rename and a changed setup. Verify the fifty
+queued saves by exact keys and compare again after the next sweep. Only the
+release pipeline applies the configuration.

@@ -110,6 +110,8 @@ public partial class RaceStore(TeamRequest db)
         return state;
     }
 
+    public string Entered { get; private set; } = "[]";
+
     public async Task<string> WriteAsync(RaceWrite write)
     {
         if (write.TeamId != db.Team || write.PersonId != db.Person || write.Id == Guid.Empty || write.OperationId == Guid.Empty)
@@ -144,6 +146,10 @@ public partial class RaceStore(TeamRequest db)
         var version = await db.ReadOneAsync(RaceSql.Version, None.Value);
         await db.RunAsync(RaceSql.Record, new RaceReceipt(write.OperationId, state.MembershipId, db.Person, write.Id,
             write.Kind, digest, result, write.ClientAt, write.ClientClockOffsetMs, version.DataVersion));
+        // The receipt and the copy stamp are committed together. An exact
+        // receipt replay and a rejected save send nothing.
+        if (result == "stored" && write.Kind is not ("note" or "scope"))
+            Entered = await db.EnteredAsync(write.Kind);
         return result;
     }
 

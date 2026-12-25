@@ -68,7 +68,21 @@ public sealed class ReviewTests(TestCluster cluster)
         var two = await File('b', at.AddMinutes(4), "L7");
         Assert.Empty((await View()).Windows);
         var period = Guid.NewGuid();
-        await Save("review.observe", period, new { recordingId = one, key = "P1", startMs = 0, endMs = 240000 });
+        // Execute F9's allowlisted PostgreSQL join against the real recording
+        // fixture, before any Parquet or BigQuery destinations are provisioned.
+        var observation = Write("review.observe", period, new { recordingId = one, key = "P1", startMs = 0, endMs = 240000 });
+        var batch = await InTeam(async store =>
+        {
+            Assert.Equal("stored", await store.WriteAsync(observation));
+            return store.Entered;
+        });
+        using var rows = JsonDocument.Parse(batch);
+        var fragment = Assert.Single(rows.RootElement.EnumerateArray(), x => x.GetProperty("kind").GetString() == "pit_fragment");
+        using var fact = JsonDocument.Parse(fragment.GetProperty("payload").GetString()!);
+        Assert.Equal(at, fact.RootElement.GetProperty("t0_utc").GetDateTimeOffset().UtcDateTime);
+        Assert.Equal("L7", fact.RootElement.GetProperty("device_serial").GetString());
+        Assert.Equal(one, fact.RootElement.GetProperty("recording_id").GetGuid());
+
         object Place(ReviewData d) => new { digest = d.Digest, decision = "accepted", stintId = run, carId, explanation = "Crew sheet" };
         var prior = Write("review.decide", period, Place(await View()));
         await Save("review.observe", period, new { recordingId = two, key = "P1", startMs = 0, endMs = 300000 });

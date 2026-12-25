@@ -30,5 +30,8 @@ internal static class DevicePolicyExpectations
         Execute + "import_parsed(which_team uuid, which_file uuid, parsed jsonb) to worker_role",
         Execute + "import_end(which_team uuid, which_file uuid, outcome text, why text) to worker_role",
         Execute + "import_overdue(maximum integer, OUT team_ids uuid[], OUT ids uuid[]) to system_role",
+        Execute + "entered_commit(operation text) to team_role",
+        Execute + "entered_teams() to system_role",
+        Execute + "entered_verify(tenant uuid) to system_role",
     ];
 }

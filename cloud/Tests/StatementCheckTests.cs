@@ -204,6 +204,8 @@ public sealed class StatementCheckTests(TestCluster cluster)
                 from guard.device_cancel_candidates()
                 """,
                 "way in | SystemDatabase | select guard.device_cancel_done(@TeamId, @Id, @SessionUrl)",
+                "way in | SystemDatabase | select guard.entered_teams()",
+                "way in | SystemDatabase | select guard.entered_verify(@Team)",
                 "way in | SystemDatabase | select guard.operator_forget() as deleted",
                 "way in | SystemDatabase | select guard.race_purge_due()",
                 "way in | SystemDatabase | select guard.raw_object_cursor()",
@@ -213,6 +215,7 @@ public sealed class StatementCheckTests(TestCluster cluster)
                 "way in | SystemDatabase | select guard.raw_save_position(@TeamId, @Id)",
                 "way in | SystemDatabase | select guard.raw_still_stored(@TeamId, @Id, @Sha256)",
                 "way in | SystemDatabase | select guard.support_forget() as deleted",
+                "way in | TeamDatabase | select guard.entered_commit(@Operation)",
                 "way in | TeamDatabase | select guard.team_id() as team_id, guard.team_name() as team_name",
                 "way in | TeamDatabase | select person_id, role, scoped, fresh from guard.enter(@Hash)",
                 "way in | WorkerDatabase | select * from guard.import_start(@Team, @File)",
