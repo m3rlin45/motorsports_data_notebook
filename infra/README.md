@@ -628,6 +628,57 @@ Signing out clears the snapshot and private drafts. Unsent entries wait for the 
 Browser eviction or clearing site data also removes local-only work. Backups cover only
 what reached the server. Revocation takes effect on the next successful access check.
 
+### Race day conflict alerts (#438)
+
+Open **Notifications** in the top bar for changes on this device that need
+a decision. Successful saves and edits waiting for a connection stay out of
+the list. Opening a notification or marking it read clears its unread marker.
+It stays under **All** until the entry is resolved. **Unsaved changes** also
+includes edits waiting to send. The app requests storage protection automatically
+and warns when pending edits may be lost. Reconnect to share them with the team.
+
+Use the gear in **Notifications** to turn device alerts on or off. The list
+works even when the browser blocks notifications or storage protection.
+On an iPhone, add Race day to the Home Screen and open it there before
+asking for notification permission. Before a weekend, open the app online
+and verify access with the account you intend to use. The session guard
+reports whether the session is fresh but does not give the app its end time.
+
+Push defaults to off. To enable it in a deployment, generate a distinct
+P-256 Web Push VAPID pair per environment with a trusted Web Push tool.
+Store the JSON object with fields `publicKey` and `privateKey` as a single
+Secret Manager version outside OpenTofu. Use unpadded base64url for the
+65-byte uncompressed public point and 32-byte private scalar. Grant just
+the web server's runtime identity Secret Accessor on that secret. Set
+`RACE_PUSH_SECRET` to its resource name (`projects/PROJECT/secrets/SECRET`)
+through the release configuration. Keep both the private key and subscription
+URLs out of logs and build inputs. The web app uses the deployment's web
+origin as the VAPID contact. After rotation allow ten minutes for cached
+keys, then disable and re-enable alerts to refresh a subscription.
+
+The browser keeps its own subscription. The desk remembers the consenting
+team membership on the device and attaches the endpoint only during a
+sync. The server checks the session and the view mark and sends an empty
+notification only after a conflict. The push service receives a signed
+request, short lifetime and a fixed topic. It learns timing and endpoint,
+without any team or setup content. Only Apple, Mozilla and Google push
+service hosts are accepted. The server stores neither subscriptions nor
+delivery jobs. Another member's change by itself does not trigger a push.
+The originating desk must be open for sync. Repeated alerts may coalesce.
+A provider refusal or timeout leaves review in Unsaved changes. Disable alerts
+on a shared device before handing it over. Revoke the browser's permission
+to block delivery of any outstanding alerts.
+
+Verify on a physical iPhone before release. Install from Safari, opt in on
+the Home Screen, edit offline, change the same row on another device,
+then reopen online. Check for a generic notification that opens Unsaved changes,
+verify both edits are available and resolve once. Repeat with notifications
+denied, storage persistence refused and sign-in expired. Compare delivery
+times, browser storage retention, Secret Manager reads, Cloud Run duration
+and network charges. No paid push broker is required. Provider delivery,
+billing and iOS storage retention still need real-device checks.
+
+
 After a staging deploy, check the headers on the main and sign-in sites:
 
 ```sh
