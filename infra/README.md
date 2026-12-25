@@ -491,6 +491,16 @@ cookie for an ended session with a matching mark or for duplicate cookies. Missi
 marks must not clear a newer session. The server calls the configured sign-in host's
 `/server/token` and `/server/revoke` with a ten-second limit, no cookies and no redirects.
 
+### What each customer route accepts
+
+Every customer route of the web server and the sign-in host carries a `CustomerRoute` mark where
+it is mapped (`cloud/Service/ApiRoutes.cs`): the credential forms it accepts, and whether it has a
+command, is for the browser alone (with one of four reasons), or has no command yet (with the
+issue that will give it one). `cloud/Tests/CustomerRoutesTests.cs` pins the three lists, and also
+fails when a page, the race desk's sources included, calls a path its service does not map. The
+mark admits nobody: the checks above and the route's own reading of the credential do.
+`/api/upload/device` is the uploader's alone. The master tool's routes carry no such mark.
+
 ### Browser uploads (#436, milestone 1)
 
 The first transfer path ends at verified storage. The deployment pipeline gives the web and

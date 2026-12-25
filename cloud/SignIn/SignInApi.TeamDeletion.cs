@@ -56,7 +56,7 @@ public static partial class SignInApi
                     return Unavailable(logger, failed);
                 }
             }
-        );
+        ).IsBrowserOnly(BrowserOnly.OwnAccount, Accepts.Pass);
 
         // The restore, given a pass the owner's passkey made within the last two minutes.
         api.MapPost(
@@ -88,7 +88,7 @@ public static partial class SignInApi
                     return Unavailable(logger, failed);
                 }
             }
-        );
+        ).HasNoCommandYet(973, Accepts.Pass);
 
         // Purge now, given a pass the owner's passkey made within the last two minutes and the
         // team's name as typed.
@@ -125,7 +125,7 @@ public static partial class SignInApi
                     return Unavailable(logger, failed);
                 }
             }
-        );
+        ).HasNoCommandYet(973, Accepts.Pass);
     }
 }
 
