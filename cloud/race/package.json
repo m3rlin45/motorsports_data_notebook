@@ -8,6 +8,11 @@
   },
   "dependencies": {
     "@js-temporal/polyfill": "0.5.1",
+    "@lexical/history": "0.54.0",
+    "@lexical/list": "0.54.0",
+    "@lexical/markdown": "0.54.0",
+    "@lexical/rich-text": "0.54.0",
+    "lexical": "0.54.0",
     "lucide-react": "0.577.0",
     "react": "19.2.4",
     "react-dom": "19.2.4"

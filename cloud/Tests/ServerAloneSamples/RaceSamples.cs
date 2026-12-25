@@ -13,7 +13,7 @@ internal sealed class RaceSamples : SampleFile
         yield return Writes(RaceSql.InsertEvent, eventRow with { Id = world.ExpiredUpload }, 1);
         yield return Writes(RaceSql.UpdateEvent, eventRow with { RowVersion = 2 }, 1);
         yield return Reads(RaceSql.Events, None.Value, eventRow);
-        var sessionRow = new RaceSession(world.Upload, world.Upload, "Session", "practice", 1, null, null, null, null, null, null, null, 1L);
+        var sessionRow = new RaceSession(world.Upload, world.Upload, "Session", "practice", 1, null, null, null, null, null, null, null, null, 1L);
         yield return Writes(RaceSql.InsertSession, sessionRow with { Id = world.ExpiredUpload }, 1);
         yield return Writes(RaceSql.UpdateSession, sessionRow with { RowVersion = 2 }, 1);
         yield return Reads(RaceSql.Sessions, None.Value, sessionRow);
