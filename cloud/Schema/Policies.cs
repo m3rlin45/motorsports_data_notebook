@@ -63,7 +63,7 @@ public static class Policies
         (Roles.GuardSchema, Roles.Migrator),
     ];
 
-    public static readonly string[] Unwritten = ["team", "membership", "audit_outbox", "invitation", "raw_file", "device", "device_upload", "raw_purge", "recording", "recording_source", "car", "setup_template", "setup_field", "measurement_template", "measurement_field", "setup_version", "setup_value", "note", "measurement_group", "measurement", "logger", "channel_profile", "channel_profile_version", "channel_preference", "car_profile", "recording_mapping", "recording_channel_override", "recording_clock_correction", "stint_logger", "pit_period", "pit_fragment", "pit_review", "pit_approval"];
+    public static readonly string[] Unwritten = ["entered_stamp", "team", "membership", "audit_outbox", "invitation", "raw_file", "device", "device_upload", "raw_purge", "recording", "recording_source", "car", "setup_template", "setup_field", "measurement_template", "measurement_field", "setup_version", "setup_value", "note", "measurement_group", "measurement", "logger", "channel_profile", "channel_profile_version", "channel_preference", "car_profile", "recording_mapping", "recording_channel_override", "recording_clock_correction", "stint_logger", "pit_period", "pit_fragment", "pit_review", "pit_approval"];
 
     public static readonly string[] Withheld = ["invitation", "raw_file", "device", "device_upload"];
 
@@ -96,8 +96,16 @@ public static class Policies
 
     private const string AgedPrinted = "((now() - at) > '180 days'::interval)";
 
+    // The job role and the web role see the positive projection through the
+    // guard only. Purge already granted eight source tables to the functions' owner.
+    private static readonly string[] EnteredSources = ["setup_field","setup_value","measurement_field","measurement",
+        "logger","channel_profile","channel_profile_version","channel_preference","recording_mapping",
+        "recording_channel_override","recording_clock_correction","pit_period","pit_fragment","pit_review","pit_approval"];
+
     public static readonly TablePolicy[] TablePolicies =
     [
+        .. EnteredSources.Select(table=>new TablePolicy(table,"guard_p","select",Roles.GuardOwner,"true",null,WithTable:"team.entered_stamp")),
+        new("entered_stamp","guard_p","all",Roles.GuardOwner,"true","true"),
         new(Every, "team_p", "all", Roles.Team, OwnTeam, OwnTeam),
         // The tables' owner is held to row-level security like anyone, so that nothing passes it
         // by being the owner; its policy sees every row, for a file that alters a table.
@@ -162,6 +170,8 @@ public static class Policies
 
     public static readonly TableGrant[] TableGrants =
     [
+        .. EnteredSources.Select(table=>new TableGrant(Roles.TeamSchema,table,Roles.GuardOwner,"select",WithTable:"team.entered_stamp")),
+        .. new[]{"select","insert","update"}.Select(operation=>new TableGrant(Roles.TeamSchema,"entered_stamp",Roles.GuardOwner,operation)),
         new(Roles.OperatorSchema, "security_ledger", Roles.SignIn, "select"),
         new(Roles.OperatorSchema, "security_ledger", Roles.SignIn, "insert", "transaction_id"),
         new(Roles.OperatorSchema, "security_ledger", Roles.SignIn, "insert", "kind"),
