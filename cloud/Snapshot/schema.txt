@@ -505,8 +505,12 @@ team.raw_file
   column stored_at timestamp with time zone
   column device_id uuid
   column deleted_at timestamp with time zone
+  column import_state text
+  column import_reason text
+  column import_at timestamp with time zone
   constraint raw_file_expiry CHECK ((expires_at = (created_at + '24:00:00'::interval)))
   constraint raw_file_hash_shape CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text))
+  constraint raw_file_import_shape CHECK (((import_state IS NULL) OR ((state = 'stored'::text) AND (import_at IS NOT NULL) AND (import_state = ANY (ARRAY['parsing'::text, 'parsed'::text, 'loaded'::text, 'rejected'::text, 'failed'::text])))))
   constraint raw_file_name_shape CHECK (((length(name) >= 1) AND (length(name) <= 255)))
   constraint raw_file_person_fkey FOREIGN KEY (team_id, person_id) REFERENCES team.person(team_id, id) ON DELETE RESTRICT
   constraint raw_file_pkey PRIMARY KEY (team_id, id)
@@ -515,6 +519,7 @@ team.raw_file
   constraint raw_file_team_id_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
   CREATE UNIQUE INDEX raw_file_hash_key ON team.raw_file USING btree (team_id, sha256) WHERE (state = 'stored'::text)
   CREATE UNIQUE INDEX raw_file_pending_key ON team.raw_file USING btree (team_id, sha256, person_id) WHERE (state = 'uploading'::text)
+  CREATE INDEX raw_file_unfinished ON team.raw_file USING btree (stored_at) WHERE ((state = 'stored'::text) AND (deleted_at IS NULL) AND ((import_state IS NULL) OR (import_state = ANY (ARRAY['parsing'::text, 'parsed'::text]))))
 
 team.raw_purge
   column team_id uuid not null
@@ -524,6 +529,41 @@ team.raw_purge
   constraint raw_purge_hash_shape CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text))
   constraint raw_purge_pkey PRIMARY KEY (team_id, id)
   constraint raw_purge_team_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
+
+team.recording
+  column team_id uuid not null
+  column id uuid not null default uuidv7()
+  column fingerprint text not null
+  column device_serial text
+  column t0_utc timestamp with time zone
+  column clock_source text not null
+  column duration_ms bigint not null
+  column samples bigint not null
+  column created_at timestamp with time zone not null default now()
+  constraint recording_counts CHECK (((duration_ms >= 0) AND (samples > 0)))
+  constraint recording_fingerprint_key UNIQUE (team_id, fingerprint)
+  constraint recording_fingerprint_shape CHECK ((fingerprint ~ '^[0-9a-f]{64}$'::text))
+  constraint recording_pkey PRIMARY KEY (team_id, id)
+  constraint recording_team_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
+
+team.recording_source
+  column team_id uuid not null
+  column id uuid not null default uuidv7()
+  column raw_file_id uuid not null
+  column ord integer not null
+  column recording_id uuid not null
+  column driver text
+  column vehicle text
+  column venue text
+  column series text
+  column session text
+  column comment text
+  constraint recording_source_file_fkey FOREIGN KEY (team_id, raw_file_id) REFERENCES team.raw_file(team_id, id) ON DELETE CASCADE
+  constraint recording_source_ord_key UNIQUE (team_id, raw_file_id, ord)
+  constraint recording_source_pkey PRIMARY KEY (team_id, id)
+  constraint recording_source_recording_fkey FOREIGN KEY (team_id, recording_id) REFERENCES team.recording(team_id, id) ON DELETE CASCADE
+  constraint recording_source_team_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
+  CREATE INDEX recording_source_recording ON team.recording_source USING btree (team_id, recording_id)
 
 team.team
   column team_id uuid not null
