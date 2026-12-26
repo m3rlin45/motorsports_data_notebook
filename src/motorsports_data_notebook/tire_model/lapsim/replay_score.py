@@ -1,6 +1,7 @@
 """Longitudinal replay against simple guesses on unseen dates (#812)."""
 
 from dataclasses import replace
+from itertools import islice
 
 import numpy as np
 import pandas as pd
@@ -106,7 +107,7 @@ def _scores(car, w, closed, gain, brake):
         yield row
 
 
-def _fold(drive, runs, fold):
+def _models(drive, runs, fold):
     cars = {}
     sessions = runs.drop_duplicates("sid")[["sid", "engine", "gears"]]
     for sid, engine, gears in sessions.itertuples(index=False):
@@ -138,13 +139,18 @@ def _fold(drive, runs, fold):
         closed, _ = fit_constants(examples(own[own.kind == "coast"]))
         for profile, rows in group.groupby("profile_name"):
             _, gain = fit_constants(examples(own[own.profile_name == profile]), closed=closed)
-            for w in rows.itertuples():
-                keys = dict(car=w.car, circuit=w.layout_id, kind=w.kind, date=w.date)
-                try:
-                    for result in _scores(cars.get(w.sid), w, closed, gain, brake):
-                        yield dict(**keys, **result, status="ok")
-                except Unsupported as exc:
-                    yield dict(**keys, status="no fit" if str(exc) == "no fit" else "unsupported")
+            yield rows, cars, closed, gain, brake
+
+
+def _fold(drive, runs, fold):
+    for rows, cars, closed, gain, brake in _models(drive, runs, fold):
+        for w in rows.itertuples():
+            keys = dict(car=w.car, circuit=w.layout_id, kind=w.kind, date=w.date)
+            try:
+                for result in _scores(cars.get(w.sid), w, closed, gain, brake):
+                    yield dict(**keys, **result, status="ok")
+            except Unsupported as exc:
+                yield dict(**keys, status="no fit" if str(exc) == "no fit" else "unsupported")
 
 
 def _summary(data):
@@ -171,20 +177,27 @@ def _summary(data):
     )
 
 
-def _predictions(root, cache, tracks):
+def _drives(root, cache, tracks, extra=(), part=0, workers=1):
     sessions = car.as_family(geometry.load_sessions(root)).set_index("session_id")
     sessions["fold"] = hash_fold(sessions.date, k=10, seed=0)
     keys = ["car", "layout_id", "date", "engine", "profile_name", "fold"]
     runs = pd.DataFrame(_runs(root, cache, sessions)).join(sessions[keys], on="sid")
+    if extra:
+        runs = pd.concat([runs, pd.DataFrame(extra).join(sessions[keys], on="sid")])
     sim = pg.load_sim(root, cache_dir=cache, tracks_dir=tracks)
     lines = FoldTracks(root, cache, cache / "blind_lines")
     signals = pg.SignalStore(root, cache / "signals")
-    for f, group in sessions.groupby("fold"):
+    for f, group in islice(sessions.groupby("fold"), part, None, workers):
         held = set(group.index)
         fold = pg.fold_sim(sim, held, lines.of_fold(held), signals, samples.MODEL_CARS)
         for family, group in runs.groupby("car"):
             drive = pg.fold_drive(sim, fold, str(family), held)[0]
-            yield from _fold(drive, group, f)
+            yield drive, group, f
+
+
+def _predictions(root, cache, tracks):
+    for drive, group, f in _drives(root, cache, tracks):
+        yield from _fold(drive, group, f)
 
 
 def check_replay(root, cache, tracks):
