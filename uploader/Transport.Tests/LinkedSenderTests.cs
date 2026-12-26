@@ -37,6 +37,8 @@ public sealed class LinkedSenderTests : HttpMessageHandler
         asked.Add(storage ? $"{request.Content!.Headers.ContentRange}" : request.RequestUri!.AbsoluteUri);
         sent.Add(await request.Content!.ReadAsByteArrayAsync(cancellationToken));
         Assert.Equal(storage || asked[^1].StartsWith(SignIn, StringComparison.Ordinal) ? null : $"Bearer {Secret}", request.Headers.Authorization?.ToString());
+        Assert.All(request.Headers, header => Assert.Equal("Authorization", header.Key)); // no Origin, cookie or header of a page
+        Assert.Equal(storage ? "application/octet-stream" : "application/json", $"{request.Content.Headers.ContentType}");
         return answers.Dequeue()();
     }
 
@@ -205,10 +207,11 @@ public sealed class LinkedSenderTests : HttpMessageHandler
         var linking = new Linking(new ServiceClient(Hosts.Built, this), "A computer");
         Assert.Null(await linking.RedeemAsync(Secret, TestContext.Current.CancellationToken));
         Assert.Empty(asked);
-        Answers(200, $$"""{"token":"{{Secret}}"}""");
-        Assert.Equal(new Linked(Secret, Secret, Web), await linking.RedeemAsync($" {Secret}.{Secret}\n", TestContext.Current.CancellationToken));
+        Answers(200, $$"""{"token":"{{Secret}}","team":"{{Team}}","teamName":"A team"}""");
+        Assert.Equal(new Linked(Secret, Secret, Web, Guid.Parse(Team), "A team"), await linking.RedeemAsync($" {Secret}.{Secret}\n", TestContext.Current.CancellationToken));
         Assert.Equal([$"{SignIn}/server/token"], asked);
         var verifier = JsonElement.Parse(sent[0]).GetProperty("verifier").GetString()!;
         Assert.Equal($"{SignIn}/link#challenge={Base64Url.EncodeToString(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)))}&name=A%20computer", linking.Address);
+        Assert.EndsWith("&name=A%20computer&kind=uploader", new Linking(new ServiceClient(Hosts.Built, this), "A computer", Linking.Uploader).Address, StringComparison.Ordinal);
     }
 }

@@ -74,7 +74,12 @@ public sealed record Nothing
 
 public sealed record TokenRequest(string Code, string Verifier);
 
-public sealed record TokenAnswer(string Token);
+/// <param name="Team">The team a linked program acts in; left out of a browser's, as its name is.</param>
+public sealed record TokenAnswer(
+    string Token,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? Team = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TeamName = null
+);
 
 public sealed record RevokeRequest(string Token);
 

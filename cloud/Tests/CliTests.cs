@@ -130,7 +130,7 @@ public sealed class CliTests : HttpMessageHandler
         Assert.Null(Store.Load());
         File.WriteAllText(file, $$"""{"Token":"{{Secret}}","View":"old","Host":"{{Hosts.Staging.Web}}"}"""); // as inferno wrote it before a link had a team
         Assert.Equal(new(Secret, "old", Hosts.Staging.Web), Store.Load());
-        var linked = new Linked(Secret, Secret, Hosts.Staging.Web, Guid.NewGuid());
+        var linked = new Linked(Secret, Secret, Hosts.Staging.Web, Guid.NewGuid(), "A team");
         Store.Save(linked);
         Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, new FileInfo(Assert.Single(Directory.GetFiles(folder))).UnixFileMode);
         Assert.Equal(linked, Store.Load());

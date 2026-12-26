@@ -1,5 +1,6 @@
-// The page whose address `inferno link` prints (#971): sign in, pick the team, approve with a second
-// touch. The text the service answers is shown once and kept nowhere. Loaded after common.js.
+// The page whose address `inferno link` prints (#971), or an uploader opens with kind=uploader (#969):
+// sign in, pick the team, approve with a second touch. The text the service answers is shown once and kept
+// nowhere. Loaded after common.js.
 "use strict";
 
 const messages = {
@@ -9,6 +10,7 @@ const messages = {
   notSignedIn: "We couldn't verify that passkey for this account. Try again.",
   pressAgain: "Select the button again.",
   refused: "The program wasn't linked. A support or emergency membership can't link one, and not every site links programs yet.",
+  refusedUploader: "The uploader wasn't linked. Your role in this team can't upload files, or this site doesn't link programs yet.",
   unavailable: "The service is temporarily unavailable. Try again in a minute.",
 };
 
@@ -16,7 +18,9 @@ const field = (id) => document.getElementById(id);
 // The fragment is never sent: it is read here and taken out of the address bar at once.
 const given = new URLSearchParams(window.location.hash.slice(1));
 window.history.replaceState(null, "", window.location.pathname);
-const request = { challenge: given.get("challenge") ?? "", name: (given.get("name") ?? "").trim() };
+const request = { challenge: given.get("challenge") ?? "", name: (given.get("name") ?? "").trim(),
+  kind: given.get("kind") === "uploader" ? "uploader" : "cli" };
+const uploads = request.kind === "uploader";
 let signedIn = null; // the account and its teams
 
 function failed(error) {
@@ -58,18 +62,20 @@ function choose(body) {
     { value: team.id, textContent: team.name + ", where you are " + (roles[team.role] ?? team.role) })));
   field("team").value = body.teams[0].id;
   field("name").textContent = request.name;
+  show("access", !uploads);
+  show("uploads", uploads);
   show("linking", true);
   field("approve").textContent = "Approve";
 }
 
 async function link(pass) {
-  const readOnly = !field("full").checked;
+  const readOnly = !uploads && !field("full").checked;
   let answered = await post("/api/sign-in/team", { pass, team: field("team").value }).catch(() => null);
   if (answered?.status === 200) {
     answered = await post("/api/cli/link", { pass: answered.body.pass, ...request, readOnly }).catch(() => null);
   }
   if (answered?.status !== 200) {
-    problem(answered?.status === 400 ? messages.refused : messages.unavailable);
+    problem(answered?.status !== 400 ? messages.unavailable : uploads ? messages.refusedUploader : messages.refused);
     return false;
   }
   show("linking", false);

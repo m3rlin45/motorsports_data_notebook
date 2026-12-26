@@ -10,10 +10,10 @@ public sealed class UploadCatalogTests(TestCluster cluster)
     private static string Hash(char character) => new(character, 64);
 
     // Any member may ask, so what refuses here is the catalog's own.
-    private async Task<T> InRequest<T>(byte[] hash, Func<TeamRequest, Task<T>> work, bool client = false)
+    private async Task<T> InRequest<T>(byte[] hash, Func<TeamRequest, Task<T>> work, bool client = false, Permission? asks = null)
     {
         await using var database = cluster.Service(TestCluster.Logins.Server);
-        return Assert.IsType<Entry<T>.Admitted>(await new TeamDatabase(database).InRequestAsync(hash, Permissions.SessionRead, work, Cancel, client)).Answer;
+        return Assert.IsType<Entry<T>.Admitted>(await new TeamDatabase(database).InRequestAsync(hash, asks ?? Permissions.SessionRead, work, Cancel, client)).Answer;
     }
 
     private async Task ForbiddenAsync(byte[] hash, Permission asks, bool client = false)
@@ -173,6 +173,27 @@ public sealed class UploadCatalogTests(TestCluster cluster)
         Assert.Equal("stored", (await InRequest(client, request => UploadCatalog.MarkStoredAsync(request, again.Id), client: true))?.State);
         Assert.Equal(0L, await hand.ScalarAsync<long>("select count(*) from team.raw_purge", Cancel));
         Assert.Equal("ok", await InRequest(team.Hash, request => UploadCatalog.ChangeFileAsync(request, again.Id, "purge")));
+    }
+
+    [Fact]
+    public async Task AnUploaderUploadsAsAClientDoesAndNeverOverADeletedOrPurgedFile()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var team = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        await World.PlantRawFileAsync(cluster, team, Cancel);
+        var uploader = await World.SignInAsync(cluster, team.Team, team.User, Cancel, "uploader");
+        Task<T> As<T>(Func<TeamRequest, Task<T>> work) => InRequest(uploader, work, client: true, Permissions.UploadInit);
+        async Task<UploadReservation> Asked(char content, long quota, bool reimport = false) =>
+            await As(request => UploadCatalog.ReserveAsync(request, Hash(content), 1, "two.xrk", 321, quota, reimport));
+
+        // The planted file's 512 bytes and the older uploader's 256.
+        Assert.Equal(("quota", "purged", "forbidden"), ((await Asked('b', 768)).Status, (await Asked('d', 9999)).Status, (await Asked('d', 9999, reimport: true)).Status));
+        var file = (await Asked('b', 769)).Upload!;
+        Assert.Equal("https://example.test/one", (await As(request => UploadCatalog.AttachSessionAsync(request, file.Id, "https://example.test/one")))?.SessionUrl);
+        Assert.Equal("stored", (await As(request => UploadCatalog.MarkStoredAsync(request, file.Id)))?.State);
+        Assert.Equal("exists", (await Asked('b', 9999)).Status);
+        Assert.Equal("ok", await InRequest(team.Hash, request => UploadCatalog.ChangeFileAsync(request, file.Id, "delete")));
+        Assert.Equal("deleted", (await Asked('b', 9999)).Status);
     }
 
     [Fact]

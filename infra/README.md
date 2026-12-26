@@ -107,7 +107,9 @@ The web server opens a read-write READ COMMITTED transaction as `team_role` and 
 guard with the sign-in hash. The guard resolves the account, membership and team. Requests do
 not choose a team. A guard refusal signs the caller out. Other guard failures return 503.
 A sign-in is a browser's or a linked client's (`kind` of `account.sign_in`, #971). `guard.enter`
-admits a browser's alone and `guard.enter_cli` a client's alone. At every statement
+admits a browser's alone and `guard.enter_cli` a client's alone. An uploader's (`enter_uploader`,
+`uploader_team_id()`, `uploader_` policies, #969) works the same way and is held to what an upload needs: it
+changes only an upload under way, and never deletes. At every statement
 `guard.team_id()` answers a browser's team and `guard.cli_team_id(writes)` a client's, each holding
 the kind the entry kept to the row's. A client linked read-only has its last use recorded and then
 its transaction made read-only. The choice is fixed when the client is [linked](#linked-clients), and the
@@ -417,7 +419,7 @@ own revocation, and refused everywhere else.
 | Route | Request | Answer |
 |---|---|---|
 | `POST /api/cli/link`, a page's | `pass`, `challenge` (base64url SHA-256 of the client's verifier), `name` (1–60 characters), `readOnly` | `{"paste":"CODE.VIEW"}`, the one text to paste into the client |
-| `POST /server/token`, no `Origin` | `code`, `verifier`, `"cli":true` | `{"token":"…"}`, for 90 days |
+| `POST /server/token`, no `Origin` | `code`, `verifier`, `"cli":true` | `{"token":"…","team":"…","teamName":"…"}`, for 90 days; `team` is the team's id |
 | `POST /api/cli/end`, a page's | `pass`, `id` | `{"done":true}` |
 
 `inferno link` shows `<sign-in origin>/link#challenge=CHALLENGE&name=NAME`: `CHALLENGE` as in the
@@ -430,11 +432,16 @@ and with it a client's alone; the wrong kind is refused and leaves the code unsp
 account or team pass for the person's own clients, and an owner's or admin's team pass for any in that
 team. A browser's sign-in id is refused. Every refusal is `400`.
 
+A page opened with `&kind=uploader` links an uploader, a kind of its own that only uploads (#969). It sends
+`"kind":"uploader"` and `"readOnly":false` (`kind` is `"cli"` where left out), and is refused for a member who
+may not upload. The code keeps the kind, so the program redeems it as above. Its sign-in has no fixed end and
+goes on until it is ended or unused for 180 days; it reads no view. In the next paragraph a client is of either kind.
+
 `clis` in `/api/view/account` holds the person's own in every team, and in `/api/view/team` the whole
 team's for an owner or admin and an engineer's own; drivers and viewers use the account view. Each has
-`id`, `team`, `name`, `readOnly`, `person` (their name in the view's team), `linkedAt` and `lastUsedAt`.
+`id`, `team`, `kind`, `name`, `readOnly`, `person` (their name in the view's team), `linkedAt` and `lastUsedAt`.
 Redeeming writes the security event and audit entry `cli linked`; ending by id writes the audit entry
-`cli unlinked`, and revoking by token writes neither. What ends a browser's sign-ins ends clients
+`cli unlinked` (`uploader linked` and `uploader unlinked` for an uploader), and revoking by token writes neither. What ends a browser's sign-ins ends clients
 too, but a client counts in no sign-in or sign-out event, ended sign-ins or last activity.
 
 ### A client on the data routes
@@ -461,8 +468,9 @@ and the bearer must all be of one live client, so the pasted text alone reads no
 
 The form only chooses the way in: the database admits a client's token in the client's form and a
 browser's in the page's, and refuses each in the other. On `upload/init` and `upload/commit` a bearer
-beside `X-Inferno-Device` is the uploader's and one without it a client's. `upload/device` is the
-uploader's alone, so any bearer there is looked up as an uploader's. A client whose link has ended, and
+beside `X-Inferno-Device` is the older uploader's and one without it a linked program's: a client's, or else a
+linked uploader's, which these two routes alone admit. `upload/device` is the older uploader's alone, so any
+bearer there is looked up as its grant. A client whose link has ended, and
 any token that is not a client's, gets `401` `{"error":"signed-out"}` from the web app and `400` from
 the views.
 
@@ -586,7 +594,7 @@ marks must not clear a newer session. The server calls the configured sign-in ho
 ### The command line: inferno (#974)
 
 `cloud/Cli` is `inferno`, a linked client. Linking, the kept token and the upload are `uploader/Transport`'s
-(`Inferno.Client`), which the Windows uploader is to use too. It sends exactly the client's form above. Its table of commands
+(`Inferno.Client`), which the Windows uploader uses too. It sends exactly the client's form above. Its table of commands
 (`CommandLine.Commands`) names the customer routes each calls, and `CustomerRoutesTests` holds them to the routes' declarations.
 
 | Command | Calls |
@@ -611,22 +619,23 @@ Linux and Windows as Actions artifacts for 30 days, and no release carries them.
 ### What each customer route accepts
 
 Every customer route of the web server and the sign-in host is mapped with its one declaration, a line of
-`cloud/Data/Permissions.cs`: which sign-ins may ask (browser, CLI, uploader), what the request shows (nothing, a
+`cloud/Data/Permissions.cs`: who may ask (browser, CLI, linked uploader, the older uploader's device), what the request shows (nothing, a
 session or a pass), the roles that may and whether a scoped member may, whether it changes anything, and why it is for
 the browser alone (one of four reasons) or the issue that will give it a command. Four things follow from it:
 
-- The request's form: the CLI's and the uploader's are taken only where it names them.
+- The request's form: a linked program's and a device's are taken only where it names them.
 - A client linked read-only is refused a route that changes something.
 - A member whose role or scope it does not admit gets `403` `{"error":"refused"}`, on the web app as soon as the guard has
   answered, and on the sign-in host when the acting member is read. A rule that depends on a row or on the request's body
   stays in the route's code, and on the sign-in host its refusal is a `400`.
-- The `cli_` policies: a CLI's route lists the tables it touches and how. One missing is refused by the database.
+- The `cli_` and `uploader_` policies: a program's route lists the tables it touches, how, and on which rows. One
+  missing is refused by the database.
 
 `cloud/Tests/CustomerRoutesTests.cs` pins by hand each route's list, roles and changes, takes the routes with a command from
 the CLI, and fails when a page, the race desk's sources included, calls a path its service does not map.
 A sign-in route that takes a pass is mapped by `PassRoutes` (`cloud/SignIn/SignInApi.cs`), which checks the pass;
 `/api/account/address/ask` and `/api/cli/link`, which refuse before they read the body, do that themselves.
-`/api/upload/device` is the uploader's alone. The master tool's routes carry no declaration.
+`/api/upload/device` is the older uploader's alone. The master tool's routes carry no declaration.
 
 ### Browser uploads (#436, milestone 1)
 
@@ -1460,9 +1469,10 @@ loopback through `/local-storage`, with the validated session URL in a header ou
 This run proves nothing of Google Cloud, such as IAM or storage's CORS answers.
 
 The acceptance run makes two teams, uploads random bytes from the page in a headless Chrome and a real log
-with the uploader's transport. On staging it waits until the log is imported and the bytes are refused
+with the uploader's own linking and sender. The log sent again is answered as stored with none of its bytes sent, and the
+uploader's token is refused the list of files. On staging it waits until the log is imported and the bytes are refused
 ([imports](#imports)). It checks that the second team reaches neither file. After a failure
-too, it purges the files and revokes the uploader. It also runs [`inferno`](#the-command-line-inferno-974)'s own commands
+too, it purges the files and ends the uploader, which is then refused. It also runs [`inferno`](#the-command-line-inferno-974)'s own commands
 as a second member of the first team, whom the owner first makes an admin since the audit log opens for no engineer, approving the link as the page does: it reads, uploads, deletes and restores, and finds
 the client in the audit log; a read-only client is refused a change; an unlinked one and both of a removed member are refused. The empty teams stay with their owners until a
 route marks a team for deletion (#980, #731). It does not prove real mail, a real authenticator,

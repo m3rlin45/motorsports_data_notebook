@@ -2145,11 +2145,12 @@ SignInSql.EndClient
   row EndedClient
     user_id uuid
     team_id uuid
+    kind text
     device_name text
   text
     | update account.sign_in set revoked_at = now()
-    | where id = @Id and kind = 'cli' and revoked_at is null and (user_id = @User or team_id = @InTeam)
-    | returning user_id, team_id, device_name
+    | where id = @Id and kind in ('cli', 'uploader') and revoked_at is null and (user_id = @User or team_id = @InTeam)
+    | returning user_id, team_id, kind, device_name
 
 SignInSql.EndCodes
   file Data/SignInSql.cs
@@ -2540,20 +2541,21 @@ SignInSql.LinkedClients
   row ClientRow
     id uuid
     team_id uuid
+    kind text
     device_name text
     read_only boolean
     person text
     created_at timestamp with time zone
     last_seen_at timestamp with time zone
   text
-    | select s.id, s.team_id, s.device_name, s.read_only, p.name as person, s.created_at, u.last_seen_at
+    | select s.id, s.team_id, s.kind, s.device_name, s.read_only, p.name as person, s.created_at, u.last_seen_at
     | from account.sign_in s
     | join account.sign_in_use u on u.sign_in_id = s.id
     | join operator.team t on t.id = s.team_id and t.status = 'active'
     | left join team.membership m on m.team_id = @team and m.user_id = s.user_id
     | left join team.person p on p.team_id = @team and p.id = m.person_id
-    | where s.kind = 'cli' and s.revoked_at is null and s.expires_at > now()
-    |   and now() - u.last_seen_at < interval '30 days' and (s.user_id = @User or s.team_id = @InTeam)
+    | where s.kind in ('cli', 'uploader') and s.revoked_at is null and s.expires_at > now()
+    |   and now() - u.last_seen_at < case s.kind when 'uploader' then interval '180 days' else interval '30 days' end and (s.user_id = @User or s.team_id = @InTeam)
     | order by s.created_at, s.id
 
 SignInSql.ListUploadDevices
@@ -2630,6 +2632,7 @@ SignInSql.MakeClientCode
     @CodeHash bytea
     @ExpiresAt timestamptz
     @Id uuid
+    @Kind text
     @Name text
     @ReadOnly boolean
     @Team uuid
@@ -2638,7 +2641,7 @@ SignInSql.MakeClientCode
   row None
   text
     | insert into account.auth_code (id, user_id, team_id, client, code_hash, pkce_challenge, expires_at, view_hash, device_name, read_only)
-    | select @Id, m.user_id, m.team_id, 'cli', @CodeHash, @Challenge, @ExpiresAt, @ViewHash, @Name, @ReadOnly
+    | select @Id, m.user_id, m.team_id, @Kind, @CodeHash, @Challenge, @ExpiresAt, @ViewHash, @Name, @ReadOnly
     | from team.membership m where m.team_id = @team and m.user_id = @User and m.support_reason is null
 
 SignInSql.MakeClientSignIn
@@ -2647,6 +2650,7 @@ SignInSql.MakeClientSignIn
     @CredentialHash bytea
     @ExpiresAt timestamptz
     @Id uuid
+    @Kind text
     @Name text
     @ReadOnly boolean
     @Team uuid
@@ -2656,7 +2660,7 @@ SignInSql.MakeClientSignIn
   row None
   text
     | insert into account.sign_in (id, user_id, team_id, kind, credential_hash, expires_at, view_hash, view_binding_hash, device_name, read_only)
-    | values (@Id, @User, @Team, 'cli', @CredentialHash, @ExpiresAt, @ViewHash, @ViewBindingHash, @Name, @ReadOnly)
+    | values (@Id, @User, @Team, @Kind, @CredentialHash, case @Kind when 'uploader' then 'infinity' else @ExpiresAt end, @ViewHash, @ViewBindingHash, @Name, @ReadOnly)
 
 SignInSql.MakeCode
   file Data/SignInSql.cs
@@ -3131,14 +3135,15 @@ SignInSql.RecordBreakGlassTold
 
 SignInSql.RecordClientLinked
   file Data/SignInSql.cs
-  arguments SecurityEvent
+  arguments ClientEvent
     @Detail text
     @Id uuid
+    @Kind text
     @team uuid
     @User uuid
   row None
   text
-    | insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'cli linked', @Detail)
+    | insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, @Kind || ' linked', @Detail)
 
 SignInSql.RecordEnrolment
   file Data/SignInSql.cs
@@ -3536,10 +3541,11 @@ SignInSql.SpendClientCode
     view_hash bytea
     device_name text
     read_only boolean
+    client text
   text
     | update account.auth_code set used_at = now()
-    | where code_hash = @CodeHash and client = 'cli' and used_at is null and expires_at > now()
-    | returning user_id, team_id, pkce_challenge, view_hash, device_name, read_only
+    | where code_hash = @CodeHash and client in ('cli', 'uploader') and used_at is null and expires_at > now()
+    | returning user_id, team_id, pkce_challenge, view_hash, device_name, read_only, client
 
 SignInSql.SpendCode
   file Data/SignInSql.cs
@@ -3553,10 +3559,11 @@ SignInSql.SpendCode
     view_hash bytea
     device_name text
     read_only boolean
+    client text
   text
     | update account.auth_code set used_at = now()
     | where code_hash = @CodeHash and client = 'web' and used_at is null and expires_at > now()
-    | returning user_id, team_id, pkce_challenge, view_hash, device_name, read_only
+    | returning user_id, team_id, pkce_challenge, view_hash, device_name, read_only, client
 
 SignInSql.SpendInvitationCeremony
   file Data/SignInSql.cs

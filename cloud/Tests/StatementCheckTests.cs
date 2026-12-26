@@ -102,8 +102,7 @@ public sealed class StatementCheckTests(TestCluster cluster)
                         where u.is_test and t.is_test and t.status = 'active' and m.role = 'owner'
                           and (t.id, u.id, c.id) in ((@team, @account, @retainedCredential),
                                                     (@controlTeam, @controlAccount, @controlCredential))) = 2
-                    and exists (select from team.device where team_id = @team and id = @device
-                        and (revoked_at is not null) = @revoked)
+                    and exists (select from account.sign_in where user_id = @account and id = @uploader and revoked_at is null) <> @revoked
                     and (select count(*) from account.credential where user_id = @account and id = @credential)
                         = case when @revoked then 0 else 1 end
                     and (select count(*) from operator.security_ledger where kind = 'credential-deleted'
@@ -220,8 +219,10 @@ public sealed class StatementCheckTests(TestCluster cluster)
                 "way in | TeamDatabase | select guard.cli_team_id(false) as team_id, guard.team_name() as team_name",
                 "way in | TeamDatabase | select guard.entered_commit(@Operation)",
                 "way in | TeamDatabase | select guard.team_id() as team_id, guard.team_name() as team_name",
+                "way in | TeamDatabase | select guard.uploader_team_id() as team_id, guard.team_name() as team_name",
                 "way in | TeamDatabase | select person_id, role, scoped, fresh, cli as client, read_only from guard.enter_cli(@Hash)",
                 "way in | TeamDatabase | select person_id, role, scoped, fresh, null::text as client, false as read_only from guard.enter(@Hash)",
+                "way in | TeamDatabase | select person_id, role, scoped, fresh, uploader as client, false as read_only from guard.enter_uploader(@Hash)",
                 "way in | WorkerDatabase | select * from guard.import_start(@Team, @File)",
                 "way in | WorkerDatabase | select guard.import_end(@Team, @File, @Outcome, @Reason)",
                 "way in | WorkerDatabase | select guard.import_parsed(@Team, @File, @Parsed::jsonb)",

@@ -45,7 +45,7 @@ public sealed record Function(
                 if current_setting('transaction_isolation') <> 'read committed' then
                     raise exception 'guard: the transaction is not READ COMMITTED' using errcode = '28000';
                 end if;
-                if coalesce(guard.team_id(), guard.cli_team_id(false)) is not null then
+                if coalesce(guard.team_id(), guard.cli_team_id(false), guard.uploader_team_id()) is not null then
                     raise exception 'guard: already entered' using errcode = '28000';
                 end if;
                 select r.*, s.read_only, s.device_name into found
@@ -133,7 +133,8 @@ public sealed record Function(
             """
         ),
         // What a token's hash stands for, now: a sign-in that is not ended and was last used
-        // within 30 days (#434 B2; one with no record of its use is not), whose user has a live
+        // within 30 days (#434 B2), or an uploader's within 180, since a season has a break (#969; one
+        // with no record of its use is not), whose user has a live
         // membership of its team, in a team whose status admits it: 'active' admits every
         // membership; 'deleted' with its 14 days running admits a support membership alone, which
         // is a viewer's and recorded with its reason, and guard.enter makes its transaction
@@ -168,7 +169,7 @@ public sealed record Function(
                  where s.credential_hash = hash
                    and s.revoked_at is null
                    and s.expires_at > clock_timestamp()
-                   and u.last_seen_at > clock_timestamp() - interval '30 days'
+                   and u.last_seen_at > clock_timestamp() - case s.kind when 'uploader' then interval '180 days' else interval '30 days' end
                    and (m.ends_at is null or m.ends_at > clock_timestamp())
                    and p.removed_at is null
                    and (o.status = 'active'
@@ -179,8 +180,8 @@ public sealed record Function(
         ),
         // A sign-in's last use, moved at most once a day and never waited for: a row another
         // request holds is left alone. It is not written in a transaction that only reads, so a
-        // sign-in used only in read-only transactions is not kept alive: resolve refuses it 30
-        // days after its last use in one that writes.
+        // sign-in used only in read-only transactions is not kept alive: resolve counts its idle
+        // days from its last use in one that writes.
         new(
             Roles.GuardSchema,
             "touch",
@@ -218,10 +219,13 @@ public sealed record Function(
         // nothing else (Policies.TablePolicies). To write, a client linked read-only has no team,
         // whatever the transaction's settings: the server can change those inside a statement (#1158).
         Team("cli_team_id", "writes boolean", "cli", "cli|", " and not (writes and s.read_only)"),
-        // How a request begins: a browser's, and a linked client's (#971). Each admits its own kind
-        // of sign-in alone, and a client's answers what the audit log calls it and whether it only reads (#972).
+        // The team of a linked uploader's (#969), whose policies open what an upload needs.
+        Team("uploader_team_id", "", "uploader", "uploader|"),
+        // How a request begins: a browser's, a linked client's (#971) and a linked uploader's. Each admits its own kind of
+        // sign-in alone, a program's answers its name, and a client's whether it only reads (#972).
         Entry("enter", "browser", ""),
         Entry("enter_cli", "cli", "cli|", ", OUT cli text, OUT read_only boolean", " cli := found.device_name; read_only := found.read_only;"),
+        Entry("enter_uploader", "uploader", "uploader|", ", OUT uploader text", " uploader := found.device_name;"),
         // The name of the team the transaction entered, which the web server cannot read itself:
         // it is given nothing in operator. The registry's name for the team guard.team_id answers,
         // so nothing a transaction was not admitted to, and nothing once its sign-in has ended.
@@ -235,7 +239,7 @@ public sealed record Function(
             """
 
             declare
-                entered uuid := coalesce(guard.team_id(), guard.cli_team_id(false));
+                entered uuid := coalesce(guard.team_id(), guard.cli_team_id(false), guard.uploader_team_id());
             begin
                 if entered is null then
                     return null;
