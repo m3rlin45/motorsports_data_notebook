@@ -1,0 +1,290 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+arms with all three evaluations: ['V1', 'Y4-i', 'Y4-ii'] | turns {'V1': 7668, 'Y4-i': 7668, 'Y4-ii': 7668}
+
+=== TABLE 1. Rows (figure's form), 95% bootstrap interval over the 27 dates, pooled value, paired difference against V1 ===
+merit.merit, V1
+                    pct  rmse   turns  dates  share_sse
+all               17.16  3.42  7668.0   27.0     100.00
+gentle            11.40  1.15   832.0   27.0       0.89
+medium            11.23  1.83  2356.0   27.0       7.12
+near limit        12.88  2.75  3556.0   26.0      27.20
+direction change  24.71  5.49   924.0   26.0      64.78
+gripping          12.37  2.43  7280.0   27.0      43.40
+sliding           40.39  9.05   388.0   26.0      56.60
+merit.merit, Y4-i
+                    pct  rmse   turns  dates  share_sse
+all               17.38  3.47  7668.0   27.0     100.00
+gentle            11.35  1.15   832.0   27.0       0.86
+medium            11.23  1.84  2356.0   27.0       6.89
+near limit        12.74  2.72  3556.0   26.0      25.58
+direction change  25.19  5.59   924.0   26.0      66.68
+gripping          12.21  2.40  7280.0   27.0      40.91
+sliding           41.40  9.28   388.0   26.0      59.09
+merit.merit, Y4-ii
+                    pct  rmse   turns  dates  share_sse
+all               17.29  3.45  7668.0   27.0     100.00
+gentle            11.32  1.14   832.0   27.0       0.85
+medium            11.16  1.82  2356.0   27.0       6.87
+near limit        12.65  2.70  3556.0   26.0      25.62
+direction change  25.12  5.58   924.0   26.0      66.66
+gripping          12.16  2.39  7280.0   27.0      41.03
+sliding           41.11  9.21   388.0   26.0      58.97
+
+levels, intervals, pooled values and paired differences (lo / hi = 2.5 / 97.5%; d = arm minus V1)
+                             turns  dates     V1  V1 lo  V1 hi  V1 pooled   Y4-i  Y4-i lo  Y4-i hi  Y4-i pooled  Y4-i - V1  Y4-i d lo  Y4-i d hi  Y4-ii  Y4-ii lo  Y4-ii hi  Y4-ii pooled  Y4-ii - V1  Y4-ii d lo  Y4-ii d hi
+row                                                                                                                                                                                                                          
+all                           7668     27  17.16  15.07  19.17      18.51  17.38    15.16    19.49        18.72       0.22      -0.10       0.65  17.29     15.10     19.41         18.70        0.14       -0.14        0.51
+gentle                         832     27  11.40  10.16  12.84      12.72  11.35    10.12    12.79        12.61      -0.05      -0.11       0.01  11.32     10.11     12.76         12.58       -0.08       -0.15       -0.00
+medium                        2356     27  11.23  10.59  11.90      11.85  11.23    10.60    11.89        11.78       0.01      -0.07       0.13  11.16     10.53     11.82         11.76       -0.07       -0.10       -0.03
+near limit                    3556     26  12.88  11.83  14.05      13.53  12.74    11.76    13.86        13.26      -0.13      -0.26       0.03  12.65     11.63     13.77         13.26       -0.23       -0.28       -0.18
+direction change               924     26  24.71  20.55  28.81      27.31  25.19    20.78    29.60        28.02       0.48      -0.08       1.24  25.12     20.73     29.62         27.99        0.41       -0.11        1.16
+gripping                      7280     27  12.37  11.52  13.22      12.90  12.21    11.39    13.03        12.66      -0.15      -0.24      -0.05  12.16     11.33     12.98         12.67       -0.21       -0.25       -0.17
+sliding                        388     26  40.39  36.08  45.02      42.86  41.40    36.70    46.43        44.29       1.02       0.01       2.39  41.11     36.44     46.13         44.20        0.72       -0.16        1.88
+runs of 0.3 s or more          136     23  55.87  48.78  63.44      55.10  59.50    50.06    70.39        58.07       3.62       0.37       8.74  58.66     49.75     68.40         57.94        2.78        0.15        6.66
+runs of 0.12 to 0.3 s          252     25  30.56  27.65  34.17      30.94  30.04    27.10    33.69        30.42      -0.53      -0.75      -0.33  29.96     26.98     33.66         30.40       -0.60       -0.82       -0.39
+direction change, unflagged    568     26  13.26  12.27  14.21      13.08  12.99    12.03    13.92        12.75      -0.27      -0.39      -0.16  13.00     12.03     13.92         12.81       -0.26       -0.35       -0.18
+direction change, flagged      356     24  39.91  35.53  44.71      43.08  40.99    36.22    46.10        44.57       1.08       0.00       2.50  40.69     35.86     45.87         44.49        0.78       -0.18        2.02
+
+per rotation (merit.merit on that rotation's check dates): all / gripping / sliding
+   V1     r1: 17.22 / 12.62 / 42.27   (direction change 25.76; turns 3170, sliding 158)
+   V1     r2: 17.92 / 12.22 / 43.42   (direction change 26.05; turns 1975, sliding 129)
+   V1     r3: 16.13 / 12.16 / 34.09   (direction change 21.45; turns 2523, sliding 101)
+   Y4-i   r1: 17.18 / 12.41 / 42.51   (direction change 25.89; turns 3170, sliding 158)
+   Y4-i   r2: 18.29 / 12.15 / 44.67   (direction change 26.88; turns 1975, sliding 129)
+   Y4-i   r3: 16.59 / 11.97 / 35.86   (direction change 22.09; turns 2523, sliding 101)
+   Y4-ii  r1: 17.16 / 12.41 / 42.37   (direction change 25.84; turns 3170, sliding 158)
+   Y4-ii  r2: 18.22 / 11.99 / 44.65   (direction change 27.00; turns 1975, sliding 129)
+   Y4-ii  r3: 16.37 / 11.99 / 35.03   (direction change 21.74; turns 2523, sliding 101)
+
+=== TABLE 2. Gate: per-date RMSE of the model minus the formula's, deg/s (mean, se, dates, share of dates below zero); limit +0.25 ===
+V1
+                              mean     se  dates  below  within
+row                                                            
+gentle                      -0.014  0.056     27  0.481    True
+medium                      -0.198  0.046     27  0.630    True
+near limit                  -0.422  0.042     26  1.000    True
+direction change            -0.824  0.066     26  1.000    True
+direction change, unflagged -0.557  0.062     26  0.962    True
+direction change, flagged   -1.363  0.091     24  1.000    True
+Y4-i
+                              mean     se  dates  below  within
+row                                                            
+gentle                      -0.019  0.054     27  0.481    True
+medium                      -0.197  0.047     27  0.593    True
+near limit                  -0.450  0.048     26  0.962    True
+direction change            -0.717  0.087     26  0.923    True
+direction change, unflagged -0.615  0.068     26  0.962    True
+direction change, flagged   -1.115  0.165     24  0.917    True
+Y4-ii
+                              mean     se  dates  below  within
+row                                                            
+gentle                      -0.021  0.054     27  0.481    True
+medium                      -0.209  0.047     27  0.704    True
+near limit                  -0.470  0.043     26  1.000    True
+direction change            -0.733  0.085     26  0.923    True
+direction change, unflagged -0.613  0.066     26  0.962    True
+direction change, flagged   -1.184  0.151     24  0.917    True
+
+=== TABLE 3. Fits ===
+V1 r1 (saved): {'A': [15.7122, 0.0645, 2.0, 35.0, 1.3345, 27.1282], 'B': [15.7122, 0.0645, 2.0, 35.0, 1.3139, 29.7226], 'C': [15.7122, 0.0645, 2.0, 35.0, 1.4365, 23.8006]}
+V1 r2 (saved): {'A': [15.3039, 0.0707, 2.0, 35.0, 1.2091, 30.0277], 'B': [15.3039, 0.0707, 2.0, 35.0, 1.2772, 28.9388], 'C': [15.3039, 0.0707, 2.0, 35.0, 1.406, 23.109]}
+V1 r3 (saved): {'A': [15.4092, 0.0802, 2.0, 35.0, 1.2648, 28.9914], 'B': [15.4092, 0.0802, 2.0, 35.0, 1.2923, 29.4385], 'C': [15.4092, 0.0802, 2.0, 35.0, 1.4053, 22.7266]}
+
+Y4-i r1: starts 8; selected start 2; values {'ratio': 15.7631, 'delay': 0.0641, 's0': 0.1339, 'front_grip_A': 1.3197, 'front_stiffness_A': 27.2173, 'front_grip_B': 1.3058, 'front_stiffness_B': 29.7872, 'front_grip_C': 1.3882, 'front_stiffness_C': 23.8656}
+   start 2 (s0 start 0.12): objective 2.5584 s0 0.1339 ratio 15.763 delay 0.0641 nfev 15 status 2 61 s
+   start 4 (s0 start 0.12): objective 2.5584 s0 0.1338 ratio 15.762 delay 0.0640 nfev 11 status 2 47 s
+   start 1 (s0 start 0.12): objective 2.5587 s0 0.1369 ratio 15.762 delay 0.0641 nfev 26 status 2 131 s
+   start 7 (s0 start 0.12): objective 2.5587 s0 0.1370 ratio 15.762 delay 0.0641 nfev 26 status 2 207 s
+   start 3 (s0 start 0.04): objective 2.5595 s0 0.1155 ratio 15.817 delay 0.0624 nfev 62 status 2 372 s
+   start 5 (s0 start 0.04): objective 2.5595 s0 0.1155 ratio 15.817 delay 0.0625 nfev 89 status 2 519 s
+   start 0 (s0 start 0.04): objective 4.3364 s0 0.0650 ratio 16.225 delay 0.0809 nfev 69 status 3 431 s
+   start 6 (s0 start 0.04): objective 4.3387 s0 0.0660 ratio 16.239 delay 0.0871 nfev 73 status 3 422 s
+   within 1% of the best: 6 of 8 | at the evaluation budget: 0 | third best within 1%: True
+   values at bounds (selected): [] | any start at a bound: []
+   ranges over the best three (relative; delay in s): {'objective': 0.0001, 'ratio': 0.0001, 'delay': 0.0001, 's0': 0.0231, 'front_grip_A': 0.0183, 'front_stiffness_A': 0.008, 'front_grip_B': 0.0002, 'front_stiffness_B': 0.0005, 'front_grip_C': 0.0022, 'front_stiffness_C': 0.0003}
+   ranges over starts within 1%: {'objective': 0.0005, 'ratio': 0.0034, 'delay': 0.0017, 's0': 0.1665, 'front_grip_A': 0.1319, 'front_stiffness_A': 0.065, 'front_grip_B': 0.0005, 'front_stiffness_B': 0.0032, 'front_grip_C': 0.0831, 'front_stiffness_C': 0.0255}
+   s0 over the eight starts: min 0.065 max 0.137
+
+Y4-i r2: starts 8; selected start 7; values {'ratio': 15.3662, 'delay': 0.07, 's0': 0.1196, 'front_grip_A': 1.2253, 'front_stiffness_A': 29.8322, 'front_grip_B': 1.2668, 'front_stiffness_B': 29.0318, 'front_grip_C': 1.3924, 'front_stiffness_C': 23.1819}
+   start 7 (s0 start 0.12): objective 2.5980 s0 0.1196 ratio 15.366 delay 0.0700 nfev 23 status 2 110 s
+   start 1 (s0 start 0.12): objective 2.5980 s0 0.1196 ratio 15.366 delay 0.0700 nfev 22 status 2 96 s
+   start 4 (s0 start 0.12): objective 2.6643 s0 0.1638 ratio 15.335 delay 0.0702 nfev 10 status 2 56 s
+   start 2 (s0 start 0.12): objective 2.6643 s0 0.1635 ratio 15.330 delay 0.0707 nfev 10 status 2 43 s
+   start 0 (s0 start 0.04): objective 2.8181 s0 0.0764 ratio 15.540 delay 0.0756 nfev 50 status 2 299 s
+   start 6 (s0 start 0.04): objective 3.0962 s0 0.0625 ratio 15.731 delay 0.0962 nfev 46 status 2 210 s
+   start 3 (s0 start 0.04): objective 5.5359 s0 0.0507 ratio 16.513 delay 0.0913 nfev 29 status 3 108 s
+   start 5 (s0 start 0.04): objective 5.8004 s0 0.0513 ratio 16.522 delay 0.0952 nfev 26 status 3 99 s
+   within 1% of the best: 2 of 8 | at the evaluation budget: 0 | third best within 1%: False
+   values at bounds (selected): [] | any start at a bound: []
+   ranges over the best three (relative; delay in s): {'objective': 0.0255, 'ratio': 0.002, 'delay': 0.0002, 's0': 0.3291, 'front_grip_A': 0.0246, 'front_stiffness_A': 0.0115, 'front_grip_B': 0.0039, 'front_stiffness_B': 0.0019, 'front_grip_C': 0.0042, 'front_stiffness_C': 0.0016}
+   ranges over starts within 1%: {'objective': 0.0, 'ratio': 0.0, 'delay': 0.0, 's0': 0.0001, 'front_grip_A': 0.0001, 'front_stiffness_A': 0.0001, 'front_grip_B': 0.0, 'front_stiffness_B': 0.0, 'front_grip_C': 0.0, 'front_stiffness_C': 0.0}
+   s0 over the eight starts: min 0.0507 max 0.1638
+
+Y4-i r3: starts 8; selected start 1; values {'ratio': 15.4621, 'delay': 0.0797, 's0': 0.1125, 'front_grip_A': 1.2446, 'front_stiffness_A': 29.0924, 'front_grip_B': 1.2817, 'front_stiffness_B': 29.4786, 'front_grip_C': 1.3551, 'front_stiffness_C': 22.7671}
+   start 1 (s0 start 0.12): objective 2.6014 s0 0.1125 ratio 15.462 delay 0.0797 nfev 10 status 2 54 s
+   start 2 (s0 start 0.12): objective 2.6014 s0 0.1123 ratio 15.463 delay 0.0800 nfev 10 status 2 60 s
+   start 7 (s0 start 0.12): objective 2.6015 s0 0.1119 ratio 15.471 delay 0.0800 nfev 9 status 2 40 s
+   start 4 (s0 start 0.12): objective 2.6015 s0 0.1134 ratio 15.468 delay 0.0795 nfev 10 status 2 40 s
+   start 3 (s0 start 0.04): objective 3.7996 s0 0.0827 ratio 15.539 delay 0.0763 nfev 120 status 3 466 s
+   start 6 (s0 start 0.04): objective 3.9759 s0 0.0485 ratio 16.779 delay 0.1044 nfev 37 status 2 158 s
+   start 0 (s0 start 0.04): objective 3.9759 s0 0.0485 ratio 16.783 delay 0.1044 nfev 38 status 2 177 s
+   start 5 (s0 start 0.04): objective 6.0359 s0 0.0709 ratio 18.904 delay 0.2300 nfev 50 status 2 199 s
+   within 1% of the best: 4 of 8 | at the evaluation budget: 0 | third best within 1%: True
+   values at bounds (selected): [] | any start at a bound: ['front_stiffness_B']
+   ranges over the best three (relative; delay in s): {'objective': 0.0, 'ratio': 0.0006, 'delay': 0.0003, 's0': 0.0052, 'front_grip_A': 0.0005, 'front_stiffness_A': 0.0005, 'front_grip_B': 0.0008, 'front_stiffness_B': 0.0003, 'front_grip_C': 0.0007, 'front_stiffness_C': 0.0006}
+   ranges over starts within 1%: {'objective': 0.0, 'ratio': 0.0006, 'delay': 0.0005, 's0': 0.0139, 'front_grip_A': 0.0005, 'front_stiffness_A': 0.0005, 'front_grip_B': 0.0008, 'front_stiffness_B': 0.0003, 'front_grip_C': 0.0011, 'front_stiffness_C': 0.0006}
+   s0 over the eight starts: min 0.0485 max 0.1134
+
+Y4-ii r1: starts 8; selected start 3; values {'ratio': 15.7564, 'delay': 0.0638, 's0': 0.1133, 'front_grip_A': 1.3069, 'front_stiffness_A': 27.2401, 'front_grip_B': 1.3058, 'front_stiffness_B': 29.7418, 'front_grip_C': 1.4416, 'front_stiffness_C': 23.5788}
+   start 3 (s0 start 0.04): objective 2.5554 s0 0.1133 ratio 15.756 delay 0.0638 nfev 89 status 2 442 s
+   start 1 (s0 start 0.12): objective 2.5556 s0 0.1148 ratio 15.745 delay 0.0638 nfev 10 status 2 41 s
+   start 5 (s0 start 0.04): objective 2.5557 s0 0.1153 ratio 15.757 delay 0.0639 nfev 101 status 2 506 s
+   start 7 (s0 start 0.12): objective 2.5557 s0 0.1157 ratio 15.757 delay 0.0639 nfev 14 status 2 65 s
+   start 4 (s0 start 0.12): objective 2.6066 s0 0.1531 ratio 15.741 delay 0.0643 nfev 10 status 2 41 s
+   start 2 (s0 start 0.12): objective 2.6066 s0 0.1524 ratio 15.737 delay 0.0647 nfev 11 status 2 46 s
+   start 0 (s0 start 0.04): objective 3.0611 s0 0.0585 ratio 16.250 delay 0.0826 nfev 95 status 2 482 s
+   start 6 (s0 start 0.04): objective 3.0611 s0 0.0585 ratio 16.250 delay 0.0826 nfev 94 status 2 490 s
+   within 1% of the best: 4 of 8 | at the evaluation budget: 0 | third best within 1%: True
+   values at bounds (selected): [] | any start at a bound: []
+   ranges over the best three (relative; delay in s): {'objective': 0.0001, 'ratio': 0.0008, 'delay': 0.0001, 's0': 0.0177, 'front_grip_A': 0.0145, 'front_stiffness_A': 0.006, 'front_grip_B': 0.0001, 'front_stiffness_B': 0.0007, 'front_grip_C': 0.0057, 'front_stiffness_C': 0.0024}
+   ranges over starts within 1%: {'objective': 0.0001, 'ratio': 0.0008, 'delay': 0.0001, 's0': 0.0213, 'front_grip_A': 0.0174, 'front_stiffness_A': 0.0073, 'front_grip_B': 0.0001, 'front_stiffness_B': 0.0007, 'front_grip_C': 0.0057, 'front_stiffness_C': 0.0025}
+   s0 over the eight starts: min 0.0585 max 0.1531
+
+Y4-ii r2: starts 8; selected start 1; values {'ratio': 15.3628, 'delay': 0.0706, 's0': 0.1058, 'front_grip_A': 1.2287, 'front_stiffness_A': 29.662, 'front_grip_B': 1.2668, 'front_stiffness_B': 29.017, 'front_grip_C': 1.3962, 'front_stiffness_C': 23.1384}
+   start 1 (s0 start 0.12): objective 2.5992 s0 0.1058 ratio 15.363 delay 0.0706 nfev 17 status 2 82 s
+   start 7 (s0 start 0.12): objective 2.5992 s0 0.1059 ratio 15.363 delay 0.0706 nfev 17 status 2 83 s
+   start 2 (s0 start 0.12): objective 2.6629 s0 0.1431 ratio 15.339 delay 0.0707 nfev 10 status 2 52 s
+   start 4 (s0 start 0.12): objective 2.6629 s0 0.1436 ratio 15.344 delay 0.0702 nfev 10 status 2 48 s
+   start 6 (s0 start 0.04): objective 3.0449 s0 0.0556 ratio 15.689 delay 0.0973 nfev 35 status 2 204 s
+   start 0 (s0 start 0.04): objective 3.0451 s0 0.0556 ratio 15.689 delay 0.0974 nfev 35 status 2 151 s
+   start 3 (s0 start 0.04): objective 3.3540 s0 0.1012 ratio 15.126 delay 0.0761 nfev 59 status 2 280 s
+   start 5 (s0 start 0.04): objective 3.5980 s0 0.0676 ratio 14.976 delay 0.0924 nfev 34 status 2 151 s
+   within 1% of the best: 2 of 8 | at the evaluation budget: 0 | third best within 1%: False
+   values at bounds (selected): [] | any start at a bound: []
+   ranges over the best three (relative; delay in s): {'objective': 0.0245, 'ratio': 0.0015, 'delay': 0.0002, 's0': 0.3151, 'front_grip_A': 0.0277, 'front_stiffness_A': 0.0182, 'front_grip_B': 0.0034, 'front_stiffness_B': 0.0003, 'front_grip_C': 0.0012, 'front_stiffness_C': 0.0002}
+   ranges over starts within 1%: {'objective': 0.0, 'ratio': 0.0, 'delay': 0.0, 's0': 0.0002, 'front_grip_A': 0.0002, 'front_stiffness_A': 0.0001, 'front_grip_B': 0.0, 'front_stiffness_B': 0.0, 'front_grip_C': 0.0, 'front_stiffness_C': 0.0}
+   s0 over the eight starts: min 0.0556 max 0.1436
+
+Y4-ii r3: starts 8; selected start 2; values {'ratio': 15.4424, 'delay': 0.0798, 's0': 0.1172, 'front_grip_A': 1.2479, 'front_stiffness_A': 29.041, 'front_grip_B': 1.2824, 'front_stiffness_B': 29.4691, 'front_grip_C': 1.4071, 'front_stiffness_C': 22.5469}
+   start 2 (s0 start 0.12): objective 2.6063 s0 0.1172 ratio 15.442 delay 0.0798 nfev 10 status 2 61 s
+   start 4 (s0 start 0.12): objective 2.6063 s0 0.1180 ratio 15.449 delay 0.0794 nfev 10 status 2 74 s
+   start 1 (s0 start 0.12): objective 2.6063 s0 0.1181 ratio 15.441 delay 0.0794 nfev 10 status 2 54 s
+   start 7 (s0 start 0.12): objective 2.6063 s0 0.1164 ratio 15.451 delay 0.0798 nfev 9 status 2 85 s
+   start 0 (s0 start 0.04): objective 2.7166 s0 0.0521 ratio 16.145 delay 0.0769 nfev 36 status 2 257 s
+   start 6 (s0 start 0.04): objective 2.7166 s0 0.0521 ratio 16.145 delay 0.0769 nfev 34 status 2 224 s
+   start 5 (s0 start 0.04): objective 2.7166 s0 0.0521 ratio 16.145 delay 0.0768 nfev 67 status 2 366 s
+   start 3 (s0 start 0.04): objective 2.7166 s0 0.0521 ratio 16.145 delay 0.0769 nfev 68 status 2 378 s
+   within 1% of the best: 4 of 8 | at the evaluation budget: 0 | third best within 1%: True
+   values at bounds (selected): [] | any start at a bound: []
+   ranges over the best three (relative; delay in s): {'objective': 0.0, 'ratio': 0.0005, 'delay': 0.0004, 's0': 0.0079, 'front_grip_A': 0.0007, 'front_stiffness_A': 0.0004, 'front_grip_B': 0.001, 'front_stiffness_B': 0.0003, 'front_grip_C': 0.0005, 'front_stiffness_C': 0.0004}
+   ranges over starts within 1%: {'objective': 0.0, 'ratio': 0.0006, 'delay': 0.0004, 's0': 0.0149, 'front_grip_A': 0.0007, 'front_stiffness_A': 0.0005, 'front_grip_B': 0.001, 'front_stiffness_B': 0.0004, 'front_grip_C': 0.0014, 'front_stiffness_C': 0.0004}
+   s0 over the eight starts: min 0.0521 max 0.1181
+
+=== TABLE 4. Extremes (|sideways speed| > forward speed) and nonfinite runs, by group; the sliding row under +-10% ===
+V1
+                      gripping  sliding  nonfinite
+check at the fit             0        0          0
+check_ratio_0.9              0        0          0
+check_ratio_1.1              0        0          0
+check_front_grip_0.9         0        0          0
+check_front_grip_1.1         0        0          0
+   all / gripping / sliding under each change: {'at the fit': (17.16, 12.37, 40.39), '_ratio_0.9': (17.91, 13.32, 40.69), '_ratio_1.1': (19.04, 14.78, 41.01), '_front_grip_0.9': (17.89, 13.48, 40.3), '_front_grip_1.1': (17.59, 12.73, 41.05)}
+   sliding row moves by more than 3 (a fit on a cliff): no
+Y4-i fit-frame turns (three rotations, a date is in two): 15336 {'gripping': 14560, 'sliding': 776}
+Y4-i
+                           gripping  sliding  nonfinite
+check at the fit                  0        1          0
+check_ratio_0.9                   0        2          0
+check_ratio_1.1                   0        1          0
+check_front_grip_0.9              0        0          0
+check_front_grip_1.1              0        5          0
+fit frames at the fit             0        1          0
+fit frames_ratio_0.9              0        1          0
+fit frames_ratio_1.1              0        1          0
+fit frames_front_grip_0.9         0        0          0
+fit frames_front_grip_1.1         0        7          0
+   all / gripping / sliding under each change: {'at the fit': (17.38, 12.21, 41.4), '_ratio_0.9': (18.19, 13.2, 41.85), '_ratio_1.1': (19.14, 14.54, 41.86), '_front_grip_0.9': (17.95, 13.38, 40.61), '_front_grip_1.1': (18.46, 12.69, 44.36)}
+   sliding row moves by more than 3 (a fit on a cliff): no
+Y4-ii fit-frame turns (three rotations, a date is in two): 15336 {'gripping': 14560, 'sliding': 776}
+Y4-ii
+                           gripping  sliding  nonfinite
+check at the fit                  0        1          0
+check_ratio_0.9                   0        1          0
+check_ratio_1.1                   0        1          0
+check_front_grip_0.9              0        0          0
+check_front_grip_1.1              0        3          0
+fit frames at the fit             0        2          0
+fit frames_ratio_0.9              0        2          0
+fit frames_ratio_1.1              0        1          0
+fit frames_front_grip_0.9         0        0          0
+fit frames_front_grip_1.1         0        6          0
+   all / gripping / sliding under each change: {'at the fit': (17.29, 12.16, 41.11), '_ratio_0.9': (18.12, 13.15, 41.6), '_ratio_1.1': (19.08, 14.54, 41.56), '_front_grip_0.9': (17.92, 13.33, 40.61), '_front_grip_1.1': (18.0, 12.57, 42.48)}
+   sliding row moves by more than 3 (a fit on a cliff): no
+
+=== TABLE 5. Confusion: the frozen flag on the simulated yaw against the measured flag ===
+
+V1: sliding turns 388: hit 6, miss 382 (of the misses, a simulated run elsewhere in the turn: 0); gripping turns 7280: false alarm 0 (0.00%)
+   runs of 0.3 s or more: 136 turns, hit 2
+   runs of 0.12 to 0.3 s: 252 turns, hit 4
+   onset error of hits (simulated minus measured start, s): quartiles [0.   0.16 0.35], mean +0.19, within 0.12 s: 3 of 6
+   false alarms by turn type: {}
+   largest simulated sideslip angle, gripping: median 1.05 deg, 90% 1.81, 99% 2.56, max 4.1; above 5 deg: 0, above 10 deg: 0
+   largest simulated sideslip angle, sliding: median 1.53 deg, 90% 2.26, 99% 2.99, max 3.5; above 5 deg: 0, above 10 deg: 0
+
+Y4-i: sliding turns 388: hit 15, miss 373 (of the misses, a simulated run elsewhere in the turn: 2); gripping turns 7280: false alarm 0 (0.00%)
+   runs of 0.3 s or more: 136 turns, hit 10
+   runs of 0.12 to 0.3 s: 252 turns, hit 5
+   onset error of hits (simulated minus measured start, s): quartiles [0.   0.   0.16], mean +0.10, within 0.12 s: 11 of 15
+   false alarms by turn type: {}
+   largest simulated sideslip angle, gripping: median 1.07 deg, 90% 1.82, 99% 2.59, max 5.9; above 5 deg: 3, above 10 deg: 0
+   largest simulated sideslip angle, sliding: median 1.62 deg, 90% 2.59, 99% 26.45, max 52.9; above 5 deg: 15, above 10 deg: 6
+
+Y4-ii: sliding turns 388: hit 15, miss 373 (of the misses, a simulated run elsewhere in the turn: 3); gripping turns 7280: false alarm 0 (0.00%)
+   runs of 0.3 s or more: 136 turns, hit 9
+   runs of 0.12 to 0.3 s: 252 turns, hit 6
+   onset error of hits (simulated minus measured start, s): quartiles [0.   0.   0.16], mean +0.10, within 0.12 s: 11 of 15
+   false alarms by turn type: {}
+   largest simulated sideslip angle, gripping: median 1.07 deg, 90% 1.82, 99% 2.59, max 4.4; above 5 deg: 0, above 10 deg: 0
+   largest simulated sideslip angle, sliding: median 1.63 deg, 90% 2.60, 99% 13.26, max 49.2; above 5 deg: 11, above 10 deg: 6
+
+=== TABLE 6. The kill's gain: gripping turns, live fixes, calibration (ii)'s slip; gain = sum(model x gyro) / sum(gyro^2) ===
+                                         fixes   share  V1 gain    V1 %  Y4-i gain  Y4-i %  Y4-ii gain  Y4-ii %
+cut                                                                                                            
+positive slip over 2% (the kill's cut)  185325  13.020    0.944  14.916      0.953  14.258       0.954   14.335
+2 to 5%                                 168932  11.868    0.951  13.901      0.956  13.416       0.957   13.501
+5 to 10%                                 15915   1.118    0.904  20.033      0.933  18.549       0.935   18.611
+over 10%                                   478   0.034    0.817  30.861      0.959  29.196       0.939   28.900
+within 2%                               917629  64.469    0.987  11.623      0.985  11.547       0.984   11.548
+negative slip beyond -2%                105253   7.395    0.950  13.315      0.955  12.972       0.959   12.831
+-2 to -5%                               100951   7.092    0.952  13.124      0.955  12.818       0.960   12.695
+beyond -5%                                4302   0.302    0.921  16.825      0.942  15.855       0.958   15.412
+not live (held or zero)                 215160  15.116    0.953  13.661      0.950  13.849       0.950   13.843
+
+=== TABLE 7. The slip signal ===
+calibration (i): zero check on check sessions' calibration fixes. Sessions with 50 fixes or more: 72 of 72
+   median slip per session: min -0.0172, 5% -0.0116, median +0.0002, 95% +0.0109, max +0.0552; |median| over 1%: 11, over 2%: 1
+   median slip per session and gear (209 cells): min -0.0174, 5% -0.0109, 95% +0.0198, max +0.0618; |median| over 1%: 41, over 2%: 10
+   scatter inside a session and gear (5 to 95%): median over cells 0.0432
+   source of the ratio, fixes in a gear: {'none': '0.14%', 'period and gear': '99.85%', 'gear only': '0.01%'} | live share of all check fixes: 84.8 %
+calibration (ii): zero check on check sessions' calibration fixes. Sessions with 50 fixes or more: 72 of 72
+   median slip per session: min -0.0001, 5% -0.0000, median +0.0000, 95% +0.0000, max +0.0000; |median| over 1%: 0, over 2%: 0
+   median slip per session and gear (211 cells): min -0.0000, 5% -0.0000, 95% +0.0000, max +0.0000; |median| over 1%: 0, over 2%: 0
+   scatter inside a session and gear (5 to 95%): median over cells 0.0427
+   source of the ratio, fixes in a gear: {'none': '0.04%', 'session and gear': '99.78%', 'session constant x (i)': '0.19%'} | live share of all check fixes: 84.9 %
+gear channel at 0: 11.5% of check fixes
+second before the measured onset, runs of 0.3 s or more (136 turns): live share of fixes 98%; turns with a live fix 136; gear channel at 0 in 0% of those fixes; largest live slip over 5%: 114 (84%), over 10%: 55 (40%), median +0.083
+second before the measured onset, runs of 0.12 to 0.3 s (252 turns): live share of fixes 94%; turns with a live fix 246; gear channel at 0 in 4% of those fixes; largest live slip over 5%: 143 (57%), over 10%: 31 (12%), median +0.055
+how deep the cut goes: share of fixes with k under 0.9 / 0.7 / 0.55, and turns whose smallest k is under 0.7 / 0.55
+   Y4-i gripping: 1.36% / 0.03% / 0.000% of fixes; turns 57 / 0 of 7280; median of the smallest k per turn 0.948
+   Y4-i sliding: 6.44% / 0.74% / 0.165% of fixes; turns 71 / 18 of 388; median of the smallest k per turn 0.833
+   Y4-ii gripping: 1.13% / 0.01% / 0.000% of fixes; turns 43 / 0 of 7280; median of the smallest k per turn 0.945
+   Y4-ii sliding: 6.30% / 0.74% / 0.143% of fixes; turns 77 / 23 of 388; median of the smallest k per turn 0.829
+
+=== TABLE 8. Sliding turns by the largest live slip (calibration ii) in the second before the measured onset ===
+   over 5%: 257 turns, 25 dates (runs of 0.3 s or more: 114); V1 42.0 (pooled 45.5); Y4-i 43.3 (pooled 47.3); Y4-ii 42.9 (pooled 47.2);
+   5% or under: 125 turns, 21 dates (runs of 0.3 s or more: 22); V1 35.1 (pooled 34.1); Y4-i 34.7 (pooled 33.9); Y4-ii 34.6 (pooled 33.9);
+   no live fix: 6 turns, 5 dates (runs of 0.3 s or more: 0); V1 36.4 (pooled 40.7); Y4-i 36.2 (pooled 40.3); Y4-ii 36.3 (pooled 40.4);
+
+=== Verdict quantities (frozen rules) ===
+Y4-ii sliding 41.11 (kill limb 1 fires above 36: True); gain on the kill's cut 0.954 (limb 2 fires below 0.95: False); V1's gain there 0.944
+physics (a) sliding at 38 or above: True; (b) false alarms beyond V1's 0 - 0 = 0 (limit 73), extremes on gripping turns at the fit 0: False

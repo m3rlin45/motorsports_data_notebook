@@ -1,0 +1,57 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+== T8. Rows with V1's ratio or front grip changed by 10% (rules unchanged), percent of turn rate
+                      all  gentle  medium  near limit  direction change  gripping  sliding  applied in gripping, %  applied in sliding, %
+as fitted      V1   17.16   11.40   11.23       12.88             24.71     12.37    40.39                    0.00                   0.00
+               A0   16.09   11.36   11.23       12.82             22.31     12.39    35.86                    1.07                  78.35
+               A0x  15.52   11.30   11.23       12.77             21.12     12.39    33.64                    1.07                  78.35
+               Bx   14.13   11.26   11.19       12.73             17.45     12.39    26.26                    1.06                  96.39
+               N0   16.64   11.40   11.23       12.85             23.48     12.42    38.12                    0.63                  61.34
+               N0u  18.29   11.40   11.23       12.91             26.03     14.15    39.74                    1.83                  54.64
+ratio_0.9      V1   17.91   17.60   14.58       13.07             24.99     13.32    40.69                    0.00                   0.00
+               A0   16.88   17.58   14.58       13.00             22.63     13.37    36.33                    1.09                  77.84
+               A0x  16.32   17.53   14.58       12.95             21.45     13.36    34.15                    1.09                  77.84
+               Bx   15.01   17.52   14.53       12.92             17.93     13.41    26.60                    1.21                  96.13
+               N0   17.39   17.60   14.57       13.03             23.74     13.43    38.26                    0.65                  59.79
+               N0u  19.44   17.60   14.58       13.10             26.90     15.61    40.16                    1.77                  49.74
+ratio_1.1      V1   19.04   11.90   13.16       15.37             26.14     14.78    41.01                    0.00                   0.00
+               A0   18.09   11.90   13.16       15.32             23.96     14.79    36.79                    0.95                  76.29
+               A0x  17.55   11.90   13.16       15.28             22.72     14.77    34.65                    0.95                  76.29
+               Bx   16.33   11.81   13.13       15.23             19.49     14.77    27.76                    1.04                  96.13
+               N0   18.53   11.90   13.16       15.35             25.02     14.81    38.76                    0.65                  63.14
+               N0u  19.68   11.90   13.16       15.41             26.78     16.03    39.83                    1.50                  52.84
+front_grip_0.9 V1   17.89   11.10   11.23       14.21             25.15     13.48    40.30                    0.00                   0.00
+               A0   16.82   11.07   11.23       14.13             22.69     13.52    35.68                    1.51                  81.44
+               A0x  16.30   11.01   11.23       14.07             21.55     13.52    33.53                    1.51                  81.44
+               Bx   15.22   11.00   11.20       14.06             18.46     13.55    26.89                    1.65                  96.13
+               N0   17.35   11.10   11.23       14.19             23.86     13.58    38.00                    1.11                  71.91
+               N0u  18.51   11.10   11.23       14.23             25.73     14.69    39.27                    2.20                  57.22
+front_grip_1.1 V1   17.59   11.66   11.65       13.22             25.30     12.73    41.05                    0.00                   0.00
+               A0   16.86   11.66   11.65       13.19             23.66     12.76    37.79                    0.54                  60.82
+               A0x  16.31   11.66   11.65       13.17             22.49     12.76    35.72                    0.54                  60.82
+               Bx   14.63   11.52   11.61       13.14             18.21     12.80    27.08                    0.82                  95.10
+               N0   17.30   11.66   11.64       13.19             24.58     12.78    39.78                    0.29                  35.31
+               N0u  18.82   11.66   11.65       13.28             26.98     14.58    40.25                    1.04                  29.90
+
+simulated |sideways speed| > forward speed (turns), V1's simulation (the hold does not change the simulated state):
+               extreme, gripping extreme, sliding nonfinite V1 against the saved table, largest relative difference extremes equal to the saved table
+as fitted                    0.0              0.0       0.0                                                     NaN                               NaN
+ratio_0.9                      0                0         0                                                     0.0                              True
+ratio_1.1                      0                0         0                                                     0.0                              True
+front_grip_0.9                 0                0         0                                                     0.0                              True
+front_grip_1.1                 0                0         0                                                     0.0                              True
+
+move of the sliding row against the run as fitted (a move above 3 is a fit on a cliff):
+V1 {'ratio_0.9': 0.31, 'ratio_1.1': 0.62, 'front_grip_0.9': -0.08, 'front_grip_1.1': 0.66} -> no cliff
+A0 {'ratio_0.9': 0.47, 'ratio_1.1': 0.93, 'front_grip_0.9': -0.18, 'front_grip_1.1': 1.93} -> no cliff
+A0x {'ratio_0.9': 0.52, 'ratio_1.1': 1.01, 'front_grip_0.9': -0.11, 'front_grip_1.1': 2.09} -> no cliff
+Bx {'ratio_0.9': 0.34, 'ratio_1.1': 1.5, 'front_grip_0.9': 0.63, 'front_grip_1.1': 0.82} -> no cliff
+N0 {'ratio_0.9': 0.14, 'ratio_1.1': 0.63, 'front_grip_0.9': -0.13, 'front_grip_1.1': 1.66} -> no cliff
+N0u {'ratio_0.9': 0.42, 'ratio_1.1': 0.09, 'front_grip_0.9': -0.47, 'front_grip_1.1': 0.51} -> no cliff
+
+sliding row, arm minus V1 at the same perturbation:
+                  A0   A0x     Bx    N0   N0u
+as fitted      -4.53 -6.75 -14.13 -2.26 -0.65
+ratio_0.9      -4.36 -6.54 -14.10 -2.43 -0.54
+ratio_1.1      -4.22 -6.36 -13.24 -2.25 -1.17
+front_grip_0.9 -4.63 -6.77 -13.42 -2.31 -1.04
+front_grip_1.1 -3.26 -5.32 -13.97 -1.27 -0.80

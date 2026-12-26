@@ -1,0 +1,6 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+[(1, 7668), (2, 7668), (3, 7668)]
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+(1, 1550950, 258, {3.0: 5.3213296945751125, 4.0: 5.08126345380227, 2.0: 5.684241369379528, 5.0: 4.890970881691263})
+(2, 1550950, 258, {3.0: 5.323817596176575, 4.0: 5.079497370723917, 2.0: 5.685970924722798})
+(3, 1550950, 258, {3.0: 5.323595971222305, 2.0: 5.688532653182712, 4.0: 5.079782316121955, 5.0: 4.890970881691263})

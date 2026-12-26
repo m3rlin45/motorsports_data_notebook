@@ -1,0 +1,21 @@
+windows 200 all in Y3's debug list: True | fixes 62685
+1. nesting against y3lib._machine: 88 points, failures 0
+2. oracle with blend against e03's lines: 320 turn x length cases, failures 0
+2b. blend weights inside the shape machine: 22791 fixes checked, failures 0
+3. ramp bounds and masks: 60 points, failures 0
+4. grid evaluation (3168 points, 2.2 s) against merit.merit at 40 points: largest difference 1.1e-14 -> pass
+    fuji_gp windows 64 dates 5
+    sodegaura windows 104 dates 8
+    tsukuba_2000 windows 32 dates 3
+5. subset by circuit: failures 0
+N0: turns 200, dates 16, candidate fixes 27166, positive 3017, point (0.98, 0.78, 3)
+A0: turns 200, dates 16, candidate fixes 27166, positive 3017, point (0.98, 0.78, 1), shape [0.98, 0.98, 1.0, 0.0, 3.0, 5.0, 8.0], nesting difference 1.4e-14
+6. build: 20 s; A0's out-of-fold selection table against Y3's saved debug rule: largest difference 0.0e+00; point (0.98, 0.78, 1) against (0.9, 0.7, 3)
+   final A0 learner refitted against Y3's saved one, largest score difference: 0.0 | N0 columns: ['sbank', 'grade'] removed
+7. one-turn simulation against the saved debug simulation, largest difference of any array: 0.0
+   V1 re-simulated on inputs cut after c + 2, largest difference of its state up to c: on the full turn's grid 1.2434497875801753e-14 | on the grid the harness lays on the cut turn 0.12032706290941553
+          tests  fail1  fail2  worst1        worst2  moved3     worst3  held3
+A0 hard   240.0    0.0    0.0     0.0  7.105427e-15   154.0  37.410397    3.0
+A0 shape  240.0    0.0    0.0     0.0  7.105427e-15   155.0  10.848678    6.0
+N0 hard   240.0    0.0    0.0     0.0  7.105427e-15   154.0  75.183535    5.0
+B shape   240.0    0.0    0.0     0.0  7.105427e-15   154.0   0.071653    0.0

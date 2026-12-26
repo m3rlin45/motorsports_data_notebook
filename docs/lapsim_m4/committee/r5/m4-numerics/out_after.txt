@@ -1,0 +1,51 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+A1. flagged turns (388), V1's error by phase (signed: model minus gyro in the turn's direction; gyro, model, steer: means in that direction)
+                        fixes  sse_share    pct   rmse  signed   gyro  model  steer
+ph                                                                                 
+1 before onset          54.75      12.13  19.82   4.59   -0.40   9.02   8.62  21.71
+2 onset to end of lock   8.89      68.73  86.19  27.10  -20.18  29.70   9.52   5.34
+3 after the lock        36.36      19.14  36.56   7.07   -1.33   1.95   0.61   2.50
+
+A2. the same, runs of 0.3 s or more / shorter
+                              fixes  sse_share     pct   rmse  signed   gyro  model  steer
+long  ph                                                                                  
+False 1 before onset          32.49       4.88   16.62   3.78   -0.37  10.41  10.04  24.84
+      2 onset to end of lock   5.29      15.34   56.15  16.60  -12.96  28.14  15.18  23.20
+      3 after the lock        22.90       9.81   33.30   6.38   -1.28   3.68   2.40   7.07
+True  1 before onset          22.26       7.25   23.44   5.56   -0.43   6.99   6.56  17.13
+      2 onset to end of lock   3.60      53.39  110.32  37.55  -30.80  32.00   1.20 -20.94
+      3 after the lock        13.46       9.33   41.30   8.12   -1.42  -1.01  -2.43  -5.28
+
+A3. after the lock, by time since its last fix
+             fixes  sse_share     pct   rmse  signed   gyro  model  steer
+bin                                                                      
+(0.0, 0.2]    1.48       9.76  196.19  25.00  -22.83   4.22 -18.61 -28.28
+(0.2, 0.4]    1.43       2.33   69.48  12.43   -6.74   4.76  -1.98  16.29
+(0.4, 0.8]    2.72       2.06   41.36   8.49   -1.86  13.81  11.95  29.17
+(0.8, 1.2]    2.50       0.73   27.17   5.27   -1.49  12.80  11.31  24.39
+(1.2, 2.0]    4.30       0.87   23.70   4.38   -0.65  10.00   9.35  20.96
+(2.0, 4.0]    6.42       0.58   16.31   2.94   -0.16   4.96   4.81  10.97
+(4.0, 99.0]  17.50       2.80   19.16   3.90    0.44  -4.96  -4.52 -10.95
+
+A4. after the lock, with and without another opposing run of 0.12 s or more later in the window
+       fixes  sse_share    pct  rmse  signed  gyro  model  steer
+later                                                           
+False  27.84      12.74  34.85  6.60   -1.53  3.40   1.86   5.64
+True    8.53       6.40  40.91  8.45   -0.68 -2.78  -3.46  -7.77
+   turns with a later run: 41 of 388
+
+A5. before onset, by time to onset
+               fixes  sse_share    pct  rmse  signed   gyro  model  steer
+bin                                                                      
+(-99.0, -2.0]  40.34       6.75  18.81  3.99   -0.02   3.03   3.01   6.10
+(-2.0, -1.0]    7.11       1.57  17.12  4.58   -1.05  24.61  23.56  62.46
+(-1.0, -0.5]    3.65       1.37  21.36  5.97   -1.25  26.02  24.76  67.16
+(-0.5, -0.24]   2.10       1.19  25.40  7.33   -1.66  26.70  25.04  69.57
+(-0.24, 0.0]    1.54       1.24  28.18  8.76   -3.38  29.43  26.05  69.32
+
+A6. perfect follower from onset + d to the end of the lock + x; all (sliding), gripping as V1 / 10 / 9 / 8
+   x = 0.0: d 0.00: sliding 22.3, all 13.8 / 11.9 / 11.2 / 10.4 | d 0.32: sliding 24.1, all 14.0 / 12.2 / 11.4 / 10.7 | d 0.64: sliding 28.2, all 14.8 / 13.0 / 12.3 / 11.6
+   x = 0.4: d 0.00: sliding 16.4, all 13.0 / 11.0 / 10.2 / 9.4 | d 0.32: sliding 18.8, all 13.3 / 11.3 / 10.5 / 9.7 | d 0.64: sliding 24.0, all 14.1 / 12.2 / 11.5 / 10.7
+   x = 0.8: d 0.00: sliding 15.4, all 12.9 / 10.8 / 10.0 / 9.2 | d 0.32: sliding 18.0, all 13.1 / 11.1 / 10.3 / 9.6 | d 0.64: sliding 23.4, all 13.9 / 12.1 / 11.3 / 10.6
+   x = 1.2: d 0.00: sliding 14.9, all 12.8 / 10.8 / 10.0 / 9.1 | d 0.32: sliding 17.5, all 13.1 / 11.1 / 10.3 / 9.5 | d 0.64: sliding 23.0, all 13.9 / 12.0 / 11.3 / 10.5
+   x = 99.0: d 0.00: sliding 12.4, all 12.5 / 10.4 / 9.6 / 8.7 | d 0.32: sliding 15.2, all 12.8 / 10.7 / 9.9 / 9.1 | d 0.64: sliding 21.1, all 13.6 / 11.7 / 10.9 / 10.2

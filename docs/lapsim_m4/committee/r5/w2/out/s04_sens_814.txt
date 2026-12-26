@@ -1,0 +1,26 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+== T7. V1's ratio and front grip changed by 10%, rules unchanged (simulated |sideways speed| > forward speed: turns, V1's state)
+        change arm   all  gripping  sliding  active_gripping_pct  active_flagged_pct  extreme_gripping  extreme_sliding
+     as fitted  V1 17.16     12.37    40.39                  NaN                 NaN                 0                0
+     as fitted  RN 17.06     12.48    39.86                 0.04               19.59                 0                0
+     as fitted  RP 17.16     12.37    40.39                 0.00                0.00                 0                0
+     as fitted  R0 17.16     12.37    40.39                 0.00                0.00                 0                0
+     ratio_0.9  V1 17.91     13.32    40.69                  NaN                 NaN                 0                0
+     ratio_0.9  RN 17.78     13.43    40.16                 0.04               20.36                 0                0
+     ratio_0.9  RP 17.91     13.32    40.69                 0.00                0.00                 0                0
+     ratio_0.9  R0 17.91     13.32    40.69                 0.00                0.00                 0                0
+     ratio_1.1  V1 19.04     14.78    41.01                  NaN                 NaN                 0                0
+     ratio_1.1  RN 18.97     14.87    40.62                 0.03               19.33                 0                0
+     ratio_1.1  RP 19.04     14.78    41.01                 0.00                0.00                 0                0
+     ratio_1.1  R0 19.04     14.78    41.01                 0.00                0.00                 0                0
+front_grip_0.9  V1 17.89     13.48    40.30                  NaN                 NaN                 0                0
+front_grip_0.9  RN 17.80     13.57    39.84                 0.03               15.98                 0                0
+front_grip_0.9  RP 17.89     13.48    40.30                 0.00                0.00                 0                0
+front_grip_0.9  R0 17.89     13.48    40.30                 0.00                0.00                 0                0
+front_grip_1.1  V1 17.59     12.73    41.05                  NaN                 NaN                 0                0
+front_grip_1.1  RN 17.48     12.84    40.69                 0.04               20.36                 0                0
+front_grip_1.1  RP 17.59     12.73    41.05                 0.00                0.00                 0                0
+front_grip_1.1  R0 17.59     12.73    41.05                 0.00                0.00                 0                0
+RN: largest move of the sliding row 0.84 -> under 3
+RP: largest move of the sliding row 0.66 -> under 3
+R0: largest move of the sliding row 0.66 -> under 3

@@ -1,0 +1,15 @@
+Downloading scikit-learn (9.1MiB)
+ Downloaded scikit-learn
+Installed 7 packages in 121ms
+steering, speed, bank, grade: weighted R2 of the per-turn gain on held-out groups, gripping turns, by type {'direction change': np.float64(0.11), 'gentle': np.float64(-0.24), 'medium': np.float64(0.02), 'near limit': np.float64(0.41)}
+plus throttle and brake: weighted R2 of the per-turn gain on held-out groups, gripping turns, by type {'direction change': np.float64(0.1), 'gentle': np.float64(-0.21), 'medium': np.float64(0.03), 'near limit': np.float64(0.39)}
+steering, speed; folds = circuits: weighted R2 of the per-turn gain on held-out groups, gripping turns, by type {'direction change': np.float64(-0.64), 'gentle': np.float64(-0.55), 'medium': np.float64(-0.38), 'near limit': np.float64(-0.36)}
+                    V1  gain per turn (uses the answer)  gain learned from steering and speed summaries  ... plus throttle and brake summaries  ... held out by circuit instead
+all               17.2                             15.9                                            17.1                                   17.1                             17.6
+gentle            11.4                              7.6                                            11.1                                   11.1                             12.9
+medium            11.2                              8.8                                            10.9                                   10.9                             12.1
+near limit        12.9                             11.4                                            12.4                                   12.4                             13.4
+direction change  24.7                             23.5                                            24.8                                   24.8                             25.0
+gripping          12.4                             11.0                                            12.2                                   12.2                             12.9
+sliding           40.4                             38.9                                            40.5                                   40.5                             40.5
+spread of the per-turn gain, gripping turns (sd, weighted by predicted energy): {'direction change': 0.041, 'gentle': 0.073, 'medium': 0.066, 'near limit': 0.051}

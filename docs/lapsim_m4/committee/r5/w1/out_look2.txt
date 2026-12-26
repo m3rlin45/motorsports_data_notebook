@@ -1,0 +1,28 @@
+cuts with the largest change of V1's outputs before the cut fix, reading B
+   set  rotation      circuit  samples  cut  flagged  B_T0v_before  B_T0v_at B_worst_before  B_v1_before_deg_s  B_v1_at_deg_s  A_v1_at_deg_s  B_U0_before_deg_s  B_K0_before_deg_s  B_P0_before_deg_s
+ slide         1    sodegaura      374  323     True        0.0243    0.0006   T0.v1yaw_000             0.0431         0.0012         0.0574             0.1899             0.0793             0.0793
+random         3      fuji_gp      669  573     True        0.0064    0.0004   T0.v1yaw_000             0.0083         0.0007         0.0128             0.7531             0.2361             0.4515
+random         3 tsukuba_2000      183  160    False        0.0050    0.0003   T0.v1lat_000             0.0022         0.0005         0.0142             0.0950             0.1413             0.1363
+random         1      fuji_gp      669  574     True        0.0043    0.0006   T0.v1yaw_000             0.0046         0.0004         0.1127             0.0853             0.0951             0.0476
+random         1    sodegaura      261  110    False        0.0034    0.0034   T0.v1lat_000             0.0044         0.0002         0.0041             0.0399             0.0918             0.0625
+ slide         3      fuji_gp      747  452     True        0.0033    0.0007   T0.v1yaw_000             0.0045         0.0001         0.0218             0.1411             0.1632             0.2331
+
+cuts with the largest change of the learner's output before the cut fix, reading B
+   set  rotation      circuit  samples  cut  flagged  B_T0v_before  B_T0v_at B_worst_before  B_v1_before_deg_s  B_v1_at_deg_s  A_v1_at_deg_s  B_U0_before_deg_s  B_K0_before_deg_s  B_P0_before_deg_s
+random         1 tsukuba_2000      269  139     True        0.0021    0.0021   T0.v1yaw_000             0.0045         0.0012         0.0183             1.8554             0.0741             0.1116
+ slide         3    sodegaura      761  383     True        0.0007    0.0006   T0.v1lat_000             0.0016         0.0004         0.0000             1.0666             0.0608             0.0848
+random         3      fuji_gp      669  573     True        0.0064    0.0004   T0.v1yaw_000             0.0083         0.0007         0.0128             0.7531             0.2361             0.4515
+random         3    sodegaura      390  323    False        0.0008    0.0003   T0.v1lat_000             0.0026         0.0003         0.1413             0.2230             0.1562             0.1994
+ slide         2    sodegaura      190  126     True        0.0007    0.0004   T0.v1lat_000             0.0016         0.0007         0.0391             0.1914             0.0772             0.0726
+ slide         1    sodegaura      374  323     True        0.0243    0.0006   T0.v1yaw_000             0.0431         0.0012         0.0574             0.1899             0.0793             0.0793
+reading A: V1's yaw rate before the cut fix moved by over 0.001 deg/s in 79 cuts, over 0.01 in 2, of 402; at the cut fix over 0.01 in 314, over 0.1 in 26
+   U0: learner's correction before the cut fix moved by over 0.1 deg/s in 31 cuts, over 1 in 2; at the cut fix over 0.1 in 8, over 1 in 1
+   K0: learner's correction before the cut fix moved by over 0.1 deg/s in 28 cuts, over 1 in 0; at the cut fix over 0.1 in 7, over 1 in 1
+   P0: learner's correction before the cut fix moved by over 0.1 deg/s in 50 cuts, over 1 in 0; at the cut fix over 0.1 in 5, over 1 in 0
+reading B: V1's yaw rate before the cut fix moved by over 0.001 deg/s in 79 cuts, over 0.01 in 2, of 402; at the cut fix over 0.01 in 0, over 0.1 in 0
+   U0: learner's correction before the cut fix moved by over 0.1 deg/s in 30 cuts, over 1 in 2; at the cut fix over 0.1 in 1, over 1 in 0
+   K0: learner's correction before the cut fix moved by over 0.1 deg/s in 30 cuts, over 1 in 0; at the cut fix over 0.1 in 0, over 1 in 0
+   P0: learner's correction before the cut fix moved by over 0.1 deg/s in 50 cuts, over 1 in 0; at the cut fix over 0.1 in 1, over 1 in 0
+cuts with V1's outputs exactly unchanged under B: 159 of 402
+
+L2 (Y7's T2 circuit-unseen run fitted again by r5/w1/learn.py, rotation 1, fuji_gp): largest |correction - Y7's saved correction| 0 deg/s over 94129 fixes

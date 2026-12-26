@@ -1,0 +1,22 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+rotation 1 fit frame 4498 check frame 3170 draw 476 turns on 16 dates
+rotation 2 fit frame 5693 check frame 1975 draw 476 turns on 18 dates
+rotation 3 fit frame 5145 check frame 2523 draw 468 turns on 20 dates
+     18s ('gate', 1, 6) 3.3349859911051825 nfev 12 status 2 17s 
+     19s ('gate', 1, 7) 3.3349860484924916 nfev 13 status 2 19s 
+     21s ('gate', 1, 2) 3.3349858795469363 nfev 14 status 2 20s 
+     23s ('gate', 1, 3) 3.3349858207682024 nfev 15 status 2 22s 
+     58s ('gate', 1, 4) 3.3349862062636135 nfev 40 status 2 57s 
+     73s ('gate', 1, 0) 3.334985782523233 nfev 46 status 2 72s 
+     77s ('gate', 1, 5) 3.3349863989270845 nfev 45 status 2 76s 
+     85s ('gate', 1, 1) 3.334985865533462 nfev 51 status 2 84s 
+3.335 46 2 [14.006  0.107  2.    45.     1.266 27.772  1.183 32.635  1.346 23.777]
+3.335 15 2 [14.007  0.107  2.    45.     1.266 27.774  1.183 32.638  1.346 23.78 ]
+3.335 51 2 [14.007  0.107  2.    45.     1.266 27.775  1.183 32.639  1.346 23.779]
+3.335 14 2 [14.007  0.107  2.    45.     1.266 27.776  1.183 32.638  1.346 23.781]
+3.335 12 2 [14.005  0.107  2.    45.     1.266 27.768  1.183 32.632  1.346 23.773]
+3.335 13 2 [14.007  0.107  2.    45.     1.266 27.775  1.183 32.644  1.346 23.782]
+3.335 40 2 [14.003  0.107  2.    45.     1.266 27.763  1.183 32.622  1.346 23.768]
+3.335 45 2 [14.004  0.107  2.    45.     1.266 27.767  1.183 32.634  1.346 23.772]
+GATE PASS all 8 at 3.335: True
+done 85 s

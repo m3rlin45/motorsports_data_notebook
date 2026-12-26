@@ -1,0 +1,18 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+reference ratios: 81 date-gear cells; example [((datetime.date(2025, 3, 8), 3), 205.361568223063), ((datetime.date(2025, 3, 8), 4), 160.26133616489795), ((datetime.date(2025, 3, 8), 2), 298.80890490007357), ((datetime.date(2025, 3, 16), 3), 204.54145192829174)]
+
+F1. sliding turns with rpm and gear: 388 of 388
+   by time relative to the start of the opposing run: median of the largest wheel slip in the bin, share above 5% and 10%, mean throttle, mean brake bar, mean |lat g|, mean long g
+      -3 to -2  : slip median +0.011, over 5%: 6%, over 10%: 0%, throttle 0.16, brake 8.0, lat 0.95, long -0.18 (n 332)
+      -2 to -1.5: slip median +0.017, over 5%: 12%, over 10%: 0%, throttle 0.21, brake 4.5, lat 1.00, long -0.10 (n 347)
+    -1.5 to -1  : slip median +0.031, over 5%: 21%, over 10%: 1%, throttle 0.29, brake 2.5, lat 1.03, long -0.02 (n 358)
+      -1 to -0.5: slip median +0.043, over 5%: 37%, over 10%: 5%, throttle 0.36, brake 1.6, lat 1.04, long +0.04 (n 372)
+    -0.5 to 0   : slip median +0.062, over 5%: 64%, over 10%: 20%, throttle 0.43, brake 1.5, lat 1.00, long +0.03 (n 378)
+       0 to 0.5 : slip median +0.063, over 5%: 61%, over 10%: 23%, throttle 0.40, brake 1.6, lat 0.84, long +0.02 (n 381)
+     0.5 to 1   : slip median +0.023, over 5%: 20%, over 10%: 6%, throttle 0.54, brake 2.1, lat 0.73, long +0.08 (n 363)
+       1 to 2   : slip median +0.019, over 5%: 10%, over 10%: 1%, throttle 0.67, brake 2.1, lat 0.63, long +0.14 (n 329)
+   runs of 0.3 s or more: 136; largest slip in the second before the run: median +0.095; over 5%: 87%; over 10%: 48%; brake above 5 bar in that second: 6%; throttle above 0.5: 59%
+   runs of 0.12 to 0.3 s: 252; largest slip in the second before the run: median +0.058; over 5%: 59%; over 10%: 13%; brake above 5 bar in that second: 17%; throttle above 0.5: 46%
+
+F2. base rate, gripping near-limit and direction-change turns: fixes on throttle above 0.3 and over 0.8 lateral g: 258769; slip over 5%: 4.9%; over 10%: 0.2%
+   largest slip in a random 1.2 s stretch: median +0.023; over 5%: 10%; over 10%: 0% (n 3886)

@@ -1,0 +1,13 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+debug turns 192 dates 16 cells {('Inferno 86 A', 'direction change'): 16, ('Inferno 86 A', 'gentle'): 16, ('Inferno 86 A', 'medium'): 16, ('Inferno 86 A', 'near limit'): 16, ('Inferno 86 B', 'direction change'): 16, ('Inferno 86 B', 'gentle'): 16, ('Inferno 86 B', 'medium'): 16, ('Inferno 86 B', 'near limit'): 16, ('Inferno 86 C', 'direction change'): 16, ('Inferno 86 C', 'gentle'): 16, ('Inferno 86 C', 'medium'): 16, ('Inferno 86 C', 'near limit'): 16}
+measured path rate: non-finite fixes 0 of 43065; slope of yaw on path 1.0021; correlation 0.9920; rms yaw 20.07, rms (yaw - path) 2.54 deg/s
+lat_g * g / speed against the centred 0.5 s difference of course: largest |difference| per turn, median 4.09e-13, max 1.30e-11 deg/s over 192 turns
+minimum speed in the debug turns 11.45 m/s; fix spacing 0.04
+model path rate against the 0.5 s mean of (yaw + sideslip rate): largest |difference| 7.687e-03 deg/s; fixes used by the second part 40377 of 43065
+V1 on the debug turns: yaw rms error 3.335, path rms error 3.445 deg/s, yaw rms error on the same fixes 3.424; extremes 0; simulated flags 0; measured flags 11
+measured run length equals merit's counter_s on the debug turns: True
+trace sse equals h.evaluate sse: True
+candidate.fit 2.337901 6 | y6.fit 2.337901 6 | theta identical: True | objective identical: True | path part at that point 2.3748
+candidate.fit 2.338423 6 | y6.fit 2.338423 6 | theta identical: True | objective identical: True | path part at that point 2.3729
+time: candidate.fit 14 s, y6.fit 16 s for 2 starts x 6 evaluations on 192 turns
+two-part, free rear, 6 evaluations: 10 s; layout ['ratio', 'delay', 'rear_grip', 'rear_stiffness', 'front_grip_A', 'front_stiffness_A', 'front_grip_B', 'front_stiffness_B', 'front_grip_C', 'front_stiffness_C']; objective 4.1643 = yaw 2.3256 + 0.789 x path 2.3289; check 4.1643; finite True; lower [3.0, 0.0, 0.6, 3.0, 0.6, 3.0, 0.6, 3.0, 0.6, 3.0]; upper [30.0, 0.3, 2.0, 150.0, 2.0, 150.0, 2.0, 150.0, 2.0, 150.0]

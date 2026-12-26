@@ -1,0 +1,17 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+largest relative difference between my V1 squared errors and Y3's: 0.0
+i1 agrees with Y3's on 388 of 388
+
+clip up to 0.2 s after the lock
+   V1: all 17.16 -> 16.81; direction change 24.71 -> 23.96; sliding 40.39 -> 38.67
+   A0: all 16.09 -> 15.72; direction change 22.31 -> 21.47; sliding 35.86 -> 33.88
+   A1: all 15.87 -> 15.50; direction change 21.76 -> 20.89; sliding 34.57 -> 32.53
+   B: all 15.00 -> 14.58; direction change 19.43 -> 18.42; sliding 30.32 -> 27.93
+   C: all 14.53 -> 14.10; direction change 18.39 -> 17.31; sliding 26.82 -> 24.02
+
+clip up to 0.4 s after the lock
+   V1: all 17.16 -> 16.85; direction change 24.71 -> 24.06; sliding 40.39 -> 38.86
+   A0: all 16.09 -> 15.75; direction change 22.31 -> 21.57; sliding 35.86 -> 34.06
+   A1: all 15.87 -> 15.53; direction change 21.76 -> 21.00; sliding 34.57 -> 32.74
+   B: all 15.00 -> 14.62; direction change 19.43 -> 18.55; sliding 30.32 -> 28.16
+   C: all 14.53 -> 14.14; direction change 18.39 -> 17.47; sliding 26.82 -> 24.31

@@ -1,0 +1,31 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+== T7. Rows with V1's ratio or front grip changed by 10% (rule unchanged), percent of turn rate
+                     all  gentle  medium  near limit  direction change  gripping  sliding  fires in gripping, %  fires in sliding, %
+as fitted      V1  17.16   11.40   11.23       12.88             24.71     12.37    40.39                  0.00                 0.00
+               A0  16.09   11.36   11.23       12.82             22.31     12.39    35.86                  1.07                78.35
+               A1  15.87   11.37   11.23       12.78             21.76     12.35    34.57                  1.25                78.87
+ratio_0.9      V1  17.91   17.60   14.58       13.07             24.99     13.32    40.69                  0.00                 0.00
+               A0  16.88   17.58   14.58       13.00             22.63     13.37    36.33                  1.09                77.84
+               A1  16.64   17.59   14.56       12.97             22.06     13.33    34.97                  1.26                77.06
+ratio_1.1      V1  19.04   11.90   13.16       15.37             26.14     14.78    41.01                  0.00                 0.00
+               A0  18.09   11.90   13.16       15.32             23.96     14.79    36.79                  0.95                76.29
+               A1  17.90   11.88   13.15       15.28             23.46     14.76    35.58                  1.14                78.09
+front_grip_0.9 V1  17.89   11.10   11.23       14.21             25.15     13.48    40.30                  0.00                 0.00
+               A0  16.82   11.07   11.23       14.13             22.69     13.52    35.68                  1.51                81.44
+               A1  16.69   11.07   11.23       14.12             22.31     13.48    34.56                  1.35                80.15
+front_grip_1.1 V1  17.59   11.66   11.65       13.22             25.30     12.73    41.05                  0.00                 0.00
+               A0  16.86   11.66   11.65       13.19             23.66     12.76    37.79                  0.54                60.82
+               A1  16.56   11.64   11.64       13.17             22.98     12.74    36.45                  0.80                67.27
+
+simulated |sideways speed| > forward speed (turns), V1's simulation (the rule does not change the simulated state):
+               extreme, gripping extreme, sliding nonfinite V1 against the saved table, largest relative difference extremes equal to the saved table
+as fitted                    0.0              0.0       0.0                                                     NaN                               NaN
+ratio_0.9                      0                0         0                                                     0.0                              True
+ratio_1.1                      0                0         0                                                     0.0                              True
+front_grip_0.9                 0                0         0                                                     0.0                              True
+front_grip_1.1                 0                0         0                                                     0.0                              True
+
+move of the sliding row against the run as fitted (a move above 3 is a fit on a cliff):
+V1 {'ratio_0.9': 0.31, 'ratio_1.1': 0.62, 'front_grip_0.9': -0.08, 'front_grip_1.1': 0.66} -> no cliff
+A0 {'ratio_0.9': 0.47, 'ratio_1.1': 0.93, 'front_grip_0.9': -0.18, 'front_grip_1.1': 1.93} -> no cliff
+A1 {'ratio_0.9': 0.4, 'ratio_1.1': 1.01, 'front_grip_0.9': -0.01, 'front_grip_1.1': 1.88} -> no cliff

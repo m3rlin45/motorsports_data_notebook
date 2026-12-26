@@ -1,0 +1,14 @@
+slip tables 6 s
+calibration 1 max |module - harness| over 192 turns: 0.0 | two sims per turn in 5.0 s
+calibration 2 max |module - harness| over 192 turns: 0.0 | two sims per turn in 0.5 s
+evaluate through the rebound harness, max |sse difference|: 0.0
+s0 = 0.05: turns whose yaw differs from V1: 190 of 192 | finite: True
+calibration 1 live share 0.858 slip quantiles 1/5/50/95/99% [-0.037 -0.023  0.005  0.054  0.084] held nonzero fixes 781
+calibration 2 live share 0.858 slip quantiles 1/5/50/95/99% [-0.04  -0.023  0.002  0.036  0.072] held nonzero fixes 781
+calibration 1 cells {('Inferno 86 A', 2): (293.1, 6320), ('Inferno 86 A', 3): (204.9, 24612), ('Inferno 86 A', 4): (160.7, 12559), ('Inferno 86 A', 5): (132.8, 174), ('Inferno 86 B', 2): (291.7, 34566), ('Inferno 86 B', 3): (203.9, 73452), ('Inferno 86 B', 4): (160.3, 16005), ('Inferno 86 B', 5): (132.9, 336), ('Inferno 86 C', 2): (277.7, 6237), ('Inferno 86 C', 3): (193.5, 19115), ('Inferno 86 C', 4): (152.3, 2887)} gear fallback {3: 203.6, 4: 160.3, 2: 290.9, 5: 132.9}
+calibration 2 cells 211 of 220 session-gear cells; sessions with a constant 72
+smoke fit 10 s; nfev 6 njev 6 start [12.    0.05  0.04  1.15 26.25  1.15 26.25  1.15 26.25] theta [15.9205  0.057   0.0597  1.3334 26.6249  1.2737 29.6204  1.1082 26.3975]
+starts [[np.float64(12.0), np.float64(0.05), np.float64(0.04), np.float64(1.15)], [np.float64(12.0), np.float64(0.05), np.float64(0.12), np.float64(1.4)], [np.float64(12.0), np.float64(0.1), np.float64(0.12), np.float64(1.15)], [np.float64(12.0), np.float64(0.1), np.float64(0.04), np.float64(1.4)], [np.float64(16.0), np.float64(0.05), np.float64(0.12), np.float64(1.15)], [np.float64(16.0), np.float64(0.05), np.float64(0.04), np.float64(1.4)], [np.float64(16.0), np.float64(0.1), np.float64(0.04), np.float64(1.15)], [np.float64(16.0), np.float64(0.1), np.float64(0.12), np.float64(1.4)]]
+lower [3.0, 0.0, 0.005, 0.6, 3.0, 0.6, 3.0, 0.6, 3.0]
+upper [30.0, 0.3, 2.0, 2.0, 45.0, 2.0, 45.0, 2.0, 45.0]
+layout ['ratio', 'delay', 's0', 'front_grip_A', 'front_stiffness_A', 'front_grip_B', 'front_stiffness_B', 'front_grip_C', 'front_stiffness_C']

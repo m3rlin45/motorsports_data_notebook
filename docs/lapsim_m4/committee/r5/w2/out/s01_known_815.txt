@@ -1,0 +1,15 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+rotation 1: turns 3170, A0 operating point (0.8, 0.6, 1), held fixes 1087
+rotation 2: turns 1975, A0 operating point (0.6, 0.4, 3), held fixes 1308
+rotation 3: turns 2523, A0 operating point (0.8, 0.6, 1), held fixes 814
+turns 7668 dates 27
+V1 against V1's saved table: largest relative difference of a turn's squared error 7.771561172376096e-16
+A0 against Y3's saved per-turn table: largest relative difference 5.551115123125783e-16 | turns with a hold equal in 7668 of 7668
+                     V1     A0
+all               17.17  16.04
+gentle            11.51  11.49
+medium            11.26  11.27
+near limit        12.85  12.84
+direction change  24.74  22.16
+gripping          12.37  12.44
+sliding           40.48  35.46

@@ -1,0 +1,39 @@
+V1 from the saved per-fix output: 17.16 / 11.40 / 11.23 / 12.88 / 24.71 / 12.37 / 40.39
+flagged 388, long 136; onset to the opposite lock, quartiles: all [0.56 0.78 1.08], long [0.51 0.72 0.96]
+share of V1's squared error in flagged turns, %: before onset 12.1, onset to the lock 16.7, in the lock 53.5, after it 19.1
+the same, runs of 0.3 s or more: 10.4, 12.8, 65.7, 13.3
+
+A. No error from recognition to the end of the window; before it V1's error scaled like the gripping row
+   all turns (sliding row); recognition at:          onset        +0.12 s        +0.20 s        +0.32 s        +0.48 s        +0.80 s  opposite lock starts   V1 on slides   slides at zero
+   gripping 12.37:   12.5 (12.4)    12.6 (13.1)    12.6 (13.8)    12.8 (15.2)    13.1 (17.8)    14.2 (24.5)    13.5 (21.4)    17.2    11.6
+   gripping 11.30:   11.4 (11.3)    11.5 (12.0)    11.5 (12.6)    11.7 (13.9)    12.0 (16.3)    13.0 (22.4)    12.3 (19.6)    16.4    10.6
+   gripping 11.00:   11.1 (11.0)    11.2 (11.7)    11.2 (12.3)    11.4 (13.5)    11.7 (15.9)    12.6 (21.8)    12.0 (19.1)    16.2    10.4
+   gripping 10.00:   10.1 (10.0)    10.2 (10.6)    10.2 (11.2)    10.3 (12.3)    10.6 (14.4)    11.5 (19.8)    10.9 (17.3)    15.6     9.4
+   gripping  9.00:    9.1 ( 9.0)     9.1 ( 9.5)     9.2 (10.0)     9.3 (11.1)     9.5 (13.0)    10.3 (17.8)     9.8 (15.6)    15.0     8.5
+   gripping  8.70:    8.8 ( 8.7)     8.8 ( 9.2)     8.9 ( 9.7)     9.0 (10.7)     9.2 (12.6)    10.0 (17.2)     9.5 (15.1)    14.8     8.2
+   gripping  8.20:    8.3 ( 8.2)     8.3 ( 8.7)     8.4 ( 9.1)     8.5 (10.1)     8.7 (11.8)     9.4 (16.3)     8.9 (14.2)    14.5     7.7
+   gripping  7.60:    7.7 ( 7.6)     7.7 ( 8.1)     7.8 ( 8.5)     7.8 ( 9.3)     8.1 (11.0)     8.7 (15.1)     8.3 (13.2)    14.2     7.2
+   gripping  6.00:    6.1 ( 6.0)     6.1 ( 6.4)     6.1 ( 6.7)     6.2 ( 7.4)     6.4 ( 8.7)     6.9 (11.9)     6.5 (10.4)    13.3     5.6
+   gripping  0.00:    0.0 ( 0.0)     0.0 ( 0.0)     0.0 ( 0.0)     0.0 ( 0.0)     0.0 ( 0.0)     0.0 ( 0.0)     0.0 ( 0.0)    11.6     0.0
+
+B. No error from recognition to the end of the opposite lock; V1's error elsewhere in the turn, scaled like the gripping row
+   all turns (sliding row); recognition at:          onset        +0.12 s        +0.20 s        +0.32 s        +0.48 s        +0.80 s  opposite lock starts   V1 on slides   slides at zero
+   gripping 12.37:   13.8 (22.3)    13.9 (22.7)    13.9 (23.2)    14.0 (24.1)    14.3 (26.0)    15.3 (31.0)    14.7 (28.3)    17.2    11.6
+   gripping 11.30:   12.6 (20.4)    12.7 (20.8)    12.7 (21.2)    12.8 (22.0)    13.1 (23.8)    14.0 (28.3)    13.4 (25.9)    16.4    10.6
+   gripping 11.00:   12.3 (19.8)    12.3 (20.2)    12.4 (20.6)    12.5 (21.5)    12.7 (23.1)    13.6 (27.5)    13.0 (25.2)    16.2    10.4
+   gripping 10.00:   11.2 (18.0)    11.2 (18.4)    11.3 (18.8)    11.4 (19.5)    11.6 (21.0)    12.4 (25.0)    11.9 (22.9)    15.6     9.4
+   gripping  9.00:   10.0 (16.2)    10.1 (16.6)    10.1 (16.9)    10.2 (17.6)    10.4 (18.9)    11.1 (22.5)    10.7 (20.6)    15.0     8.5
+   gripping  8.70:    9.7 (15.7)     9.8 (16.0)     9.8 (16.3)     9.9 (17.0)    10.1 (18.3)    10.8 (21.8)    10.3 (19.9)    14.8     8.2
+   gripping  8.20:    9.2 (14.8)     9.2 (15.1)     9.2 (15.4)     9.3 (16.0)     9.5 (17.2)    10.2 (20.5)     9.7 (18.8)    14.5     7.7
+   gripping  7.60:    8.5 (13.7)     8.5 (14.0)     8.6 (14.3)     8.6 (14.8)     8.8 (16.0)     9.4 (19.0)     9.0 (17.4)    14.2     7.2
+   gripping  6.00:    6.7 (10.8)     6.7 (11.0)     6.8 (11.3)     6.8 (11.7)     7.0 (12.6)     7.4 (15.0)     7.1 (13.7)    13.3     5.6
+   gripping  0.00:    0.0 ( 0.0)     0.0 ( 0.0)     0.0 ( 0.0)     0.0 ( 0.0)     0.0 ( 0.0)     0.0 ( 0.0)     0.0 ( 0.0)    11.6     0.0
+
+C. As A with V1's own gripping level, long runs only delayed (shorter runs at zero from onset):
+                    onset: all 12.5, sliding 12.4, runs of 0.3 s or more 16.3
+                  +0.12 s: all 12.6, sliding 12.9, runs of 0.3 s or more 17.4
+                  +0.20 s: all 12.6, sliding 13.3, runs of 0.3 s or more 18.5
+                  +0.32 s: all 12.7, sliding 14.2, runs of 0.3 s or more 20.6
+                  +0.48 s: all 12.9, sliding 15.9, runs of 0.3 s or more 24.5
+                  +0.80 s: all 13.7, sliding 20.8, runs of 0.3 s or more 35.3
+     opposite lock starts: all 13.0, sliding 15.9, runs of 0.3 s or more 24.4

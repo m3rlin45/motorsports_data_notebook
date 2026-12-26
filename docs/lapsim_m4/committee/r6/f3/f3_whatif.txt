@@ -1,0 +1,6 @@
+D1 refit, seed 814: without slides 13.26; also without the 103 moved-out turns 12.78 (formula 15.26); turns left 7344 (95.8% of all 7,668)
+  gentle 817 10.96
+  medium 2211 10.82
+  near limit 3257 12.69
+  direction change 1059 13.77
+moved-out by D1 class {'near limit': 81, 'medium': 22} by circuit {'sodegaura': 61, 'tsukuba_2000': 23, 'fuji_gp': 19}
