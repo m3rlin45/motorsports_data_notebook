@@ -28,6 +28,7 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from .._util import detect_file_type
+from .structure import structure
 
 SCHEMA = pa.schema(
     [
@@ -37,6 +38,16 @@ SCHEMA = pa.schema(
         pa.field("f", pa.float64()),
         pa.field("i", pa.int64()),
     ]
+)
+LAP_INTERVAL = pa.list_(
+    pa.struct(
+        {
+            "num": pa.int64(),
+            "kind": pa.string(),
+            "start_ms": pa.int64(),
+            "end_ms": pa.int64(),
+        }
+    )
 )
 RECORDING = pa.schema(
     {
@@ -68,16 +79,14 @@ RECORDING = pa.schema(
                 }
             )
         ),
-        "laps": pa.list_(
-            pa.struct(
-                {
-                    "num": pa.int64(),
-                    "kind": pa.string(),
-                    "start_ms": pa.int64(),
-                    "end_ms": pa.int64(),
-                }
-            )
+        "layout_id": pa.string(),
+        "verdict": pa.string(),
+        "outside_windows": pa.string(),
+        "bindings": pa.list_(
+            pa.struct({"name": pa.string(), "canonical": pa.string(), "family": pa.string()})
         ),
+        "laps": LAP_INTERVAL,
+        "intervals": LAP_INTERVAL,
     }
 )
 MAX_BYTES = 512 * 1024 * 1024  # inflated; the largest real XRK is 97 MB
@@ -243,6 +252,12 @@ def parse(data: bytes, output: Path) -> dict:
             for lap in log.laps.to_pylist()
         ],
     }
+    if kind == "aim":
+        # The raw import stays usable when a logger cannot supply a usable motion trace.
+        try:
+            row.update(structure([log], [0]))
+        except (ArithmeticError, ValueError, TypeError, IndexError, KeyError, pa.ArrowInvalid):
+            pass
     facts = output / "0.recording.parquet"
     pq.write_table(pa.Table.from_pylist([row], RECORDING), facts, compression="zstd")
     declared = {ours: str(log.metadata.get(theirs) or "") for theirs, ours in DECLARED.items()}

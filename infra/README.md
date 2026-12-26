@@ -924,8 +924,17 @@ the raw store:
   can read an original by name but not list them, and add to the samples or remove from them but not replace
   any. In BigQuery it owns the datasets it makes, one a team.
 - **The parser** is Python, with an image of its own
-  (`src/motorsports_data_notebook/cloud_etl/Dockerfile`), built again only when `src` or the lock changes. It
+  (`src/motorsports_data_notebook/cloud_etl/Dockerfile`), built again when its inputs change. It
   takes one file at a time and its account has no role: the link is all it is given.
+
+**Recording structure** (#437). For AiM, the parser also stores the GPS layout, corrected
+half-open lap intervals in recording milliseconds, proposed channel names from the built-in
+profiles and the telemetry registry, and sensor decisions inside and outside laps. The worker
+checks the new schema on the temporary copy. On a team's next import it makes the BigQuery
+`structure` view over the same recording files. A recording without a verdict, including
+one from the earlier parser, stays available in the raw views and needs replay for analysis.
+A sensor decision applies to the clock on which it was made. Split recordings need a
+shared calculation over the approved offsets before they can supply a session verdict.
 
 Neither service answers a caller Cloud Run does not know. The pipeline's checks ask with an identity token
 for the service's own address, and require a request with none to be refused.

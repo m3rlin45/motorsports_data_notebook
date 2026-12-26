@@ -17,6 +17,8 @@ steps:
       git clone --quiet --filter=blob:none --no-checkout "$REPOSITORY" src
       git -C src sparse-checkout set cloud infra src uploader workspace_template/data
       git -C src checkout --quiet "$COMMIT"
+      mkdir -p src/data/telemetry
+      git -C src show "$COMMIT:data/telemetry/channels.yaml" > src/data/telemetry/channels.yaml
       mkdir -p run
 
   - id: order

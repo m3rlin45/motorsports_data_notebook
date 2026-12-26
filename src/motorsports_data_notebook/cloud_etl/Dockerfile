@@ -8,5 +8,7 @@ RUN UV_PROJECT_ENVIRONMENT=/app uv sync --frozen --no-dev --no-editable --compil
 
 FROM python:3.13-slim-trixie
 COPY --from=build /app /app
+# tire_etl.dataset resolves the M0 registry relative to the installed package.
+COPY data/telemetry/channels.yaml /app/lib/python3.13/data/telemetry/channels.yaml
 ENTRYPOINT ["/app/bin/python", "-I", "-m"]
 CMD ["motorsports_data_notebook.cloud_etl.serve"]

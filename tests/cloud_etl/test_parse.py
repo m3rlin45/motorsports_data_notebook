@@ -10,6 +10,7 @@ import pytest
 
 from motorsports_data_notebook.cloud_etl import parse as parser
 from motorsports_data_notebook.cloud_etl.parse import main, parse
+from motorsports_data_notebook.cloud_etl.structure import recording as restore_log, structure
 
 SAMPLE = next((Path(__file__).parents[2] / "workspace_template" / "data").glob("*.xrz"))
 START = 1_780_000_000_000 // parser.WEEK_MS * parser.WEEK_MS
@@ -72,6 +73,14 @@ def test_a_real_file_round_trips_and_its_typed_in_text_does_not_identify_it(tmp_
     facts = _facts(tmp_path / "a")
     assert facts["t0_utc"].timestamp() * 1000 == recording["clock"]["t0_utc_ms"]
     assert [lap["num"] for lap in facts["laps"]] == aim_xrk(str(SAMPLE)).laps["num"].to_pylist()
+    assert facts["layout_id"] == "fuji_gp"
+    assert facts["intervals"][:2] == [
+        dict(num=0, kind="out", start_ms=0, end_ms=150454),
+        dict(num=1, kind="full", start_ms=150454, end_ms=279602),
+    ]
+    assert json.loads(facts["verdict"])["ref_lap"] == 14
+    assert json.loads(facts["outside_windows"])["window_s"] == 20
+    assert dict(name="GPS Speed", canonical="speed_ms", family="gps") in facts["bindings"]
     # Neither file holds what a person typed in.
     assert recording["declared"]["vehicle"] not in str(facts)
 
@@ -151,3 +160,28 @@ def test_inflation_stops_at_the_limit():
     bomb = zlib.compress(b"\0" * 10_000_000)
     with pytest.raises(parser.Rejected, match="too_large"):
         parser._inflate(bomb, 1_000_000)
+
+
+def test_two_parts_share_one_lap_sequence_and_preserve_the_gap(monkeypatch, tmp_path):
+    log = _log(
+        {"R_BRK": ([0, 5, 9], pa.array([0, 2, 1], pa.float32()))}, **{"Logger ID": "8401203"}
+    )
+    _parse_log(monkeypatch, tmp_path, log)
+    facts = _facts(tmp_path)
+    parts = [restore_log(tmp_path / "0.parquet", facts) for _ in range(2)]
+    result = structure(parts, [0, 33257], vehicle="KK-SII")
+    assert result["intervals"] == [
+        dict(num=1, kind="full", start_ms=0, end_ms=50),
+        dict(num=2, kind="full", start_ms=33257, end_ms=33307),
+    ]
+    assert dict(name="R_BRK", canonical="rear_brake_bar", family=None) in result["bindings"]
+
+
+def test_no_motion_solution_still_preserves_the_samples(monkeypatch, tmp_path):
+    def fail(*_):
+        raise ValueError("broken trace")
+
+    monkeypatch.setattr(parser, "structure", fail)
+    _parse_log(monkeypatch, tmp_path, _log({"custom": ([0], pa.array([3]))}))
+    assert _facts(tmp_path)["verdict"] is None
+    assert _restore(tmp_path)["custom"]["value"].to_pylist() == [3]

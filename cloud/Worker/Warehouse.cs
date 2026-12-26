@@ -23,13 +23,16 @@ public sealed class Warehouse(GoogleApi api, string project, string location, st
             channel STRING, ord INT64, tick_ms INT64, f FLOAT64, i INT64
         ) WITH PARTITION COLUMNS (recording_id STRING)
         OPTIONS (format = 'PARQUET', uris = ['{files}/samples/*'], hive_partition_uri_prefix = '{files}/samples');
-        CREATE EXTERNAL TABLE IF NOT EXISTS {dataset}.recording_{which} (
+        CREATE EXTERNAL TABLE IF NOT EXISTS {dataset}.recording_v2_{which} (
             fingerprint STRING, decoder STRING, device_serial STRING, t0_utc TIMESTAMP, clock_source STRING,
             clock STRING, duration_ms INT64, count INT64,
             channels ARRAY<STRUCT<name STRING, type STRING, units STRING, interpolate BOOL, count INT64,
                 invalid INT64, not_a_number INT64, first_ms INT64, last_ms INT64, rate_hz FLOAT64,
                 gaps INT64, ties INT64, backward INT64, logged STRING>>,
-            laps ARRAY<STRUCT<num INT64, kind STRING, start_ms INT64, end_ms INT64>>
+            laps ARRAY<STRUCT<num INT64, kind STRING, start_ms INT64, end_ms INT64>>,
+            layout_id STRING, verdict STRING, outside_windows STRING,
+            bindings ARRAY<STRUCT<name STRING, canonical STRING, family STRING>>,
+            intervals ARRAY<STRUCT<num INT64, kind STRING, start_ms INT64, end_ms INT64>>
         ) WITH PARTITION COLUMNS (recording_id STRING)
         OPTIONS (format = 'PARQUET', enable_list_inference = true, uris = ['{files}/recordings/*'],
             hive_partition_uri_prefix = '{files}/recordings');
@@ -38,16 +41,21 @@ public sealed class Warehouse(GoogleApi api, string project, string location, st
     // Made in this order: the last one there means that all are.
     private const string Views = """
         CREATE VIEW IF NOT EXISTS {dataset}.recording AS
-        SELECT * EXCEPT (channels, laps) REPLACE (PARSE_JSON(clock) AS clock) FROM {dataset}.recording_file;
+        SELECT * EXCEPT (channels, laps, bindings, intervals, layout_id, verdict, outside_windows) REPLACE (PARSE_JSON(clock) AS clock) FROM {dataset}.recording_v2_file;
         CREATE VIEW IF NOT EXISTS {dataset}.channel AS
-        SELECT recording_id, c.* REPLACE (PARSE_JSON(c.logged) AS logged) FROM {dataset}.recording_file, UNNEST(channels) c;
+        SELECT recording_id, c.* REPLACE (PARSE_JSON(c.logged) AS logged) FROM {dataset}.recording_v2_file, UNNEST(channels) c;
         -- The laps as the logger marked them, on the recording's clock. The laps of the analysis are computed.
         CREATE VIEW IF NOT EXISTS {dataset}.logger_lap AS
-        SELECT recording_id, l.* FROM {dataset}.recording_file, UNNEST(laps) l;
+        SELECT recording_id, l.* FROM {dataset}.recording_v2_file, UNNEST(laps) l;
         CREATE VIEW IF NOT EXISTS {dataset}.sample AS
         SELECT s.recording_id, s.channel, s.ord, s.tick_ms, s.f, s.i,
             TIMESTAMP_ADD(r.t0_utc, INTERVAL s.tick_ms MILLISECOND) AS utc
-        FROM {dataset}.sample_file s JOIN {dataset}.recording_file r ON r.recording_id = s.recording_id;
+        FROM {dataset}.sample_file s JOIN {dataset}.recording_v2_file r ON r.recording_id = s.recording_id;
+        CREATE VIEW IF NOT EXISTS {dataset}.structure AS
+        SELECT recording_id, layout_id, intervals, verdict, outside_windows,
+            ARRAY(SELECT AS STRUCT c.name, b.canonical, b.family, c.interpolate, c.units, c.type
+                  FROM UNNEST(channels) c LEFT JOIN UNNEST(bindings) b ON c.name = b.name) AS channels
+        FROM {dataset}.recording_v2_file WHERE verdict IS NOT NULL;
         """;
 
     // The two files against each other, and against what the main database was told.
@@ -56,17 +64,19 @@ public sealed class Warehouse(GoogleApi api, string project, string location, st
             SELECT COUNT(*) = 1 AND LOGICAL_AND(fingerprint = @fingerprint AND decoder = @decoder
                 AND device_serial IS NOT DISTINCT FROM @serial AND t0_utc IS NOT DISTINCT FROM TIMESTAMP_MILLIS(@t0)
                 AND clock_source = @clock_source AND PARSE_JSON(clock) IS NOT NULL
+                AND (verdict IS NULL OR (PARSE_JSON(verdict) IS NOT NULL AND PARSE_JSON(outside_windows) IS NOT NULL))
+                AND NOT EXISTS (SELECT 1 FROM UNNEST(intervals) WHERE num < 0 OR end_ms <= start_ms)
                 AND duration_ms = @duration AND count = @count
                 AND count = (SELECT SUM(c.count) FROM UNNEST(channels) c WHERE PARSE_JSON(c.logged) IS NOT NULL)
                 AND NOT EXISTS (SELECT 1 FROM UNNEST(laps) WHERE num < 0 OR end_ms < start_ms))
-            FROM recording_unchecked WHERE recording_id = @id
+            FROM recording_v2_unchecked WHERE recording_id = @id
         ) AS 'the recording is not whole';
         ASSERT NOT EXISTS (
             SELECT 1 FROM (
                 SELECT channel AS name, COUNT(tick_ms) AS count, MAX(ord) + 1 AS ords, COUNTIF(f IS NULL AND i IS NULL) AS invalid
                 FROM sample_unchecked WHERE recording_id = @id GROUP BY channel
             ) s FULL JOIN (
-                SELECT c.name, c.count, c.invalid FROM recording_unchecked, UNNEST(channels) c
+                SELECT c.name, c.count, c.invalid FROM recording_v2_unchecked, UNNEST(channels) c
                 WHERE recording_id = @id AND c.count > 0
             ) c USING (name)
             WHERE NOT COALESCE(s.count = c.count AND s.ords = c.count AND s.invalid = c.invalid, FALSE)
@@ -96,13 +106,13 @@ public sealed class Warehouse(GoogleApi api, string project, string location, st
     public async Task LoadAsync(Guid team, Guid recording, ParserReply.Parsed parsed, CancellationToken cancel)
     {
         var (dataset, attempt, row) = (DatasetOf(team), Guid.NewGuid(), parsed.Row);
-        var ready = await HasAsync(dataset, "sample", cancel);
+        var ready = await HasAsync(dataset, "structure", cancel);
         // BigQuery makes no table over a place with no file, so each pair is made once a file is there.
         await StoreAsync(UncheckedOf(team), attempt, ".unchecked", parsed, cancel);
         if (!ready)
         {
             await MakeDatasetAsync(dataset, cancel);
-            await MakeAsync(dataset, "recording_unchecked", FilesIn("unchecked", UncheckedOf(team)), cancel);
+            await MakeAsync(dataset, "recording_v2_unchecked", FilesIn("unchecked", UncheckedOf(team)), cancel);
         }
 
         var wrong = await QueryAsync(dataset, Check, cancel,
@@ -117,7 +127,7 @@ public sealed class Warehouse(GoogleApi api, string project, string location, st
         await StoreAsync(FilesOf(team), recording, "", parsed, cancel);
         if (!ready)
         {
-            await MakeAsync(dataset, "sample", FilesIn("file", FilesOf(team)) + Views, cancel);
+            await MakeAsync(dataset, "structure", FilesIn("file", FilesOf(team)) + Views, cancel);
         }
 
         string FilesIn(string which, string under) => Files.Replace("{which}", which, StringComparison.Ordinal)

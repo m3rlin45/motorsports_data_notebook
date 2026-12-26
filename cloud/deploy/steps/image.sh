@@ -15,7 +15,7 @@ fi
 docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE:$COMMIT" > "$RUN_DIR/image"
 echo "image: $(cat "$RUN_DIR/image")"
 
-parser=(pyproject.toml uv.lock README.md src)
+parser=(pyproject.toml uv.lock README.md src data/telemetry/channels.yaml)
 made_from="$(find "${parser[@]}" -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-40)"
 if docker pull --quiet "$PARSER_IMAGE:$made_from" 2>/dev/null; then
   echo "already built: $PARSER_IMAGE:$made_from"
