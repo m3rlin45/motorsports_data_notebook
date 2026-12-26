@@ -41,7 +41,7 @@ public sealed class RemoveMemberLockTests(TestCluster cluster)
     private async Task<SignInStep<MemberRemoved>> RemoveAsync(byte[] pass, Guid membership)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
-        return await new SignInDatabase(database).RemoveMemberAsync(pass, membership, Cancel);
+        return await new SignInDatabase(database).RemoveMemberAsync(Permissions.MembersRemove, pass, membership, Cancel);
     }
 
     private Task<long> LiveSignInsAsync(Guid user, Guid team) =>

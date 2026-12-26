@@ -11,8 +11,6 @@ public sealed class HandOverLockTests(TestCluster cluster)
 
     private static readonly TimeSpan Ends = TimeSpan.FromSeconds(30);
 
-    private const string NotTheOwner = "the account is admin in the pass's team, and the owner alone hands the team over";
-
     private async Task<T> Look<T>(string sql, params (string, object)[] parameters)
     {
         await using var look = cluster.AsSuperuser();
@@ -36,7 +34,7 @@ public sealed class HandOverLockTests(TestCluster cluster)
     private async Task<SignInStep<HandOver>> HandOverAsync(byte[] pass, Guid membership)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
-        return await new SignInDatabase(database).HandOverAsync(pass, membership, DateOnly.FromDateTime(DateTime.UtcNow), Cancel);
+        return await new SignInDatabase(database).HandOverAsync(Permissions.MembersHandOver, pass, membership, DateOnly.FromDateTime(DateTime.UtcNow), Cancel);
     }
 
     private async Task<SignInStep<HandOver>> HeldHandOverAsync(byte[] pass, Guid membership, Task until, TaskCompletionSource took)
@@ -46,7 +44,7 @@ public sealed class HandOverLockTests(TestCluster cluster)
             SignInDatabase.Role,
             async transaction =>
             {
-                var made = await SignInDatabase.HandOverAsync(transaction, pass, membership, DateOnly.FromDateTime(DateTime.UtcNow));
+                var made = await SignInDatabase.HandOverAsync(transaction, Permissions.MembersHandOver, pass, membership, DateOnly.FromDateTime(DateTime.UtcNow));
                 Assert.True(made is SignInStep<HandOver>.Done { Made.Made: true }, $"the held hand-over was {made}");
                 took.TrySetResult();
                 await until;
@@ -63,7 +61,7 @@ public sealed class HandOverLockTests(TestCluster cluster)
             SignInDatabase.Role,
             async transaction =>
             {
-                var actor = await SignInDatabase.HoldMembersStepAsync(transaction, pass, [new AccountHold(target.User, SignInSql.ShareAccount)]);
+                var actor = await SignInDatabase.HoldMembersStepAsync(transaction, Permissions.MembersRole, pass, [new AccountHold(target.User, SignInSql.ShareAccount)]);
                 Assert.NotNull(actor);
                 await transaction.ActAsAsync(Actor.Person(actor.Person));
                 Assert.Equal(
@@ -81,13 +79,13 @@ public sealed class HandOverLockTests(TestCluster cluster)
     private async Task<SignInStep<RoleChanged>> ChangeAsync(byte[] pass, Guid membership, string role)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
-        return await new SignInDatabase(database).ChangeRoleAsync(pass, membership, role, Cancel);
+        return await new SignInDatabase(database).ChangeRoleAsync(Permissions.MembersRole, pass, membership, role, Cancel);
     }
 
     private async Task<SignInStep<MemberRemoved>> RemoveAsync(byte[] pass, Guid membership)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
-        return await new SignInDatabase(database).RemoveMemberAsync(pass, membership, Cancel);
+        return await new SignInDatabase(database).RemoveMemberAsync(Permissions.MembersRemove, pass, membership, Cancel);
     }
 
     private Task<string> TeamAsync(Guid team) =>
@@ -142,7 +140,7 @@ public sealed class HandOverLockTests(TestCluster cluster)
         letGo.SetResult();
         await handing.WaitAsync(Ends, Cancel);
 
-        Assert.Equal(NotTheOwner, Assert.IsType<SignInStep<HandOver>.Refused>(await again.WaitAsync(Ends, Cancel)).Why);
+        Assert.Equal(Answer.NotAdmitted("admin"), (await Assert.ThrowsAsync<RoleRefused>(() => again.WaitAsync(Ends, Cancel))).Message);
         Assert.Equal(
             heirFirst
                 ? "admin admin owner; told: the team alpha, from owner to admin, the team alpha, from driver to owner"
@@ -251,7 +249,7 @@ public sealed class HandOverLockTests(TestCluster cluster)
         var now = DateTimeOffset.UtcNow;
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
         return await new SignInDatabase(database).InviteMemberAsync(
-            new MemberToInvite(
+            Permissions.MembersInvite, new MemberToInvite(
                 pass,
                 role,
                 address,

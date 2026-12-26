@@ -18,7 +18,7 @@ public sealed partial class SignInDatabase
     // answered in parts (`AuditDetails`), every id it holds named by the team's person it is
     // (`SignInSql.AuditNames`, which holds the role as well) or not shown, never answered as an id. The page, or a
     // refusal with its reason for the log. DatabaseException: The database refused or could not be reached.
-    public Task<SignInStep<AuditLogPage>> ReadAuditLogAsync(byte[] pass, Guid? before, CancellationToken cancel) =>
+    public Task<SignInStep<AuditLogPage>> ReadAuditLogAsync(Permission asks, byte[] pass, Guid? before, CancellationToken cancel) =>
         database.InTransactionAsync(
             Role,
             async transaction =>
@@ -28,14 +28,9 @@ public sealed partial class SignInDatabase
                     return Refuse<AuditLogPage>("the pass is not a team's pass that is unexpired");
                 }
 
-                if (await transaction.ReadOptionalAsync(SignInSql.ActingMember, new MemberAt(team, held.UserId)) is not { } actor)
+                if (await ActingAsync(transaction, asks, team, held.UserId) is null)
                 {
                     return Refuse<AuditLogPage>("the account has no live membership of the pass's team");
-                }
-
-                if (actor.Role is not ("owner" or "admin"))
-                {
-                    return Refuse<AuditLogPage>($"the account is {actor.Role} in the pass's team, for whom the audit log does not open");
                 }
 
                 return new SignInStep<AuditLogPage>.Done(await AuditPageAsync(transaction, team, held.UserId, before));

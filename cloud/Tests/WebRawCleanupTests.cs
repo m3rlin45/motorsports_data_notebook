@@ -197,7 +197,7 @@ public sealed partial class WebApiTests
         {
             var hash = System.Security.Cryptography.SHA256.HashData(Base64Url.DecodeFromChars(session.Cookie.Split('=', 2)[1]));
             async Task<string> Reserve(long quota) => Assert.IsType<Entry<UploadReservation>.Admitted>(await new TeamDatabase(server).InRequestAsync(
-                hash, request => UploadCatalog.ReserveAsync(request, new string('d', 64), 1, "d.xrk", 0, quota), Cancel)).Answer.Status;
+                hash, Permissions.UploadInit, request => UploadCatalog.ReserveAsync(request, new string('d', 64), 1, "d.xrk", 0, quota), Cancel)).Answer.Status;
             Assert.Equal("quota", await Reserve(2 * half));
             Assert.Equal("reserved", await Reserve((2 * half) + 1));
         }

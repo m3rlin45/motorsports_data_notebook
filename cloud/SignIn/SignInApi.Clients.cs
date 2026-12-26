@@ -38,12 +38,12 @@ public static partial class SignInApi
                 var (code, view) = (Secret.New(), Secret.New());
                 var made = new CodeToMake(code.Hash, challenge, clock.GetUtcNow() + ClientCodeLifetime);
                 return Answered(
-                    await signIn.MakeClientCodeAsync(pass, made, view.Hash, name, request.ReadOnly, cancel),
+                    await signIn.MakeClientCodeAsync(ApiRoutes.PermissionOf(http), pass, made, view.Hash, name, request.ReadOnly, cancel),
                     route, logger, _ => Results.Json(new LinkClientAnswer($"{code.Text}.{view.Text}"), SignInJson.Strict.LinkClientAnswer));
             }
-        ).IsBrowserOnly(BrowserOnly.SignIn, Accepts.Pass);
+        ).WithMetadata(Permissions.CliLink);
 
-        MapEndById(withPass, EndClientRoute, "cli end", signIn.EndClientAsync).HasNoCommandYet(973);
+        MapEndById(withPass, Permissions.CliEnd, EndClientRoute, "cli end", signIn.EndClientAsync);
     }
 }
 

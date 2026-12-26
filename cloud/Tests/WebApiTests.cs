@@ -1059,7 +1059,7 @@ public sealed class TeamDatabaseTests(TestCluster cluster)
         }
 
         await using var database = cluster.Service(TestCluster.Logins.Server);
-        var entry = await new TeamDatabase(database).InRequestAsync(team.Hash, request => request.ReadOneAsync(State, None.Value), Cancel);
+        var entry = await new TeamDatabase(database).InRequestAsync(team.Hash, Permissions.SessionRead, request => request.ReadOneAsync(State, None.Value), Cancel);
 
         var state = Assert.IsType<Entry<TransactionState>.Admitted>(entry).Answer;
         Assert.Equal(new TransactionState("read committed", "off", team.Team, team.Team), state);
@@ -1075,6 +1075,7 @@ public sealed class TeamDatabaseTests(TestCluster cluster)
 
         var entry = await new TeamDatabase(database).InRequestAsync(
             World.MadeUp(),
+            Permissions.SessionRead,
             request =>
             {
                 ran = true;
@@ -1095,7 +1096,7 @@ public sealed class TeamDatabaseTests(TestCluster cluster)
         await using var database = cluster.Service(TestCluster.Logins.Server);
 
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            new TeamDatabase(database).InRequestAsync(team.Hash, request => request.ReadOneAsync(Named, new Naming(Guid.NewGuid())), Cancel)
+            new TeamDatabase(database).InRequestAsync(team.Hash, Permissions.SessionRead, request => request.ReadOneAsync(Named, new Naming(Guid.NewGuid())), Cancel)
         );
 
         Assert.Equal("Naming has a property named team; a team statement is given its team by the guard, never by its arguments.", refused.Message);
@@ -1170,13 +1171,13 @@ public sealed class TeamDatabaseTests(TestCluster cluster)
         await using var database = cluster.Service(TestCluster.Logins.Server);
         var teams = new TeamDatabase(database);
 
-        var before = await teams.InRequestAsync(team.Hash, request => Task.FromResult((request.Team, request.TeamName)), Cancel);
+        var before = await teams.InRequestAsync(team.Hash, Permissions.SessionRead, request => Task.FromResult((request.Team, request.TeamName)), Cancel);
         await using (var hand = cluster.AsSuperuser())
         {
             await hand.RunAsync("update operator.team set name = 'Alpha Racing (renamed)' where id = @team", Cancel, ("team", team.Team));
         }
 
-        var after = await teams.InRequestAsync(team.Hash, request => Task.FromResult(request.TeamName), Cancel);
+        var after = await teams.InRequestAsync(team.Hash, Permissions.SessionRead, request => Task.FromResult(request.TeamName), Cancel);
 
         Assert.Equal((team.Team, "alpha"), Assert.IsType<Entry<(Guid, string)>.Admitted>(before).Answer);
         Assert.Equal("Alpha Racing (renamed)", Assert.IsType<Entry<string>.Admitted>(after).Answer);

@@ -345,18 +345,18 @@ public sealed class MembersApiTests(TestCluster cluster)
             var mark = site.Log.Lines.Count;
             var answer = await site.PostAsync(SignInApi.ReadMembersPath, body);
             Assert.Equal([$"Warning: A sign-in step was refused at members read: {why}."], site.Log.Since(mark));
+            Assert.Equal(Answer.StatusFor(why), answer.Status);
             return answer;
         }
 
-        static string Is(string role) => $"the account is {role} in the pass's team, for whom the members page does not open";
         const string NotATeamPass = "the pass is not a team's pass that is unexpired";
         const string NoMember = "the account has no live membership of the pass's team";
         List<Answer> refused =
         [
-            await RefusedAsync(PassBody(driver), Is("driver")),
-            await RefusedAsync(PassBody(viewer), Is("viewer")),
-            await RefusedAsync(PassBody(support), Is("viewer")),
-            await RefusedAsync(PassBody(bravos), Is("driver")),
+            await RefusedAsync(PassBody(driver), Answer.NotAdmitted("driver")),
+            await RefusedAsync(PassBody(viewer), Answer.NotAdmitted("viewer")),
+            await RefusedAsync(PassBody(support), Answer.NotAdmitted("viewer")),
+            await RefusedAsync(PassBody(bravos), Answer.NotAdmitted("driver")),
             await RefusedAsync(PassBody(account), NotATeamPass),
             await RefusedAsync(PassBody(expired), NotATeamPass),
             await RefusedAsync(PassBody(Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32))), NotATeamPass),
@@ -370,7 +370,7 @@ public sealed class MembersApiTests(TestCluster cluster)
         await HandAsync("update operator.team set status = 'suspended' where id = @team", ("team", crew.Alpha.Team));
         refused.Add(await RefusedAsync(PassBody(await PlantedPassAsync(crew.Alpha.User, crew.Alpha.Team)), NoMember));
 
-        Assert.All(refused, answer => Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody, true), (answer.Status, answer.Body, answer.NoStore)));
+        Assert.All(refused, answer => Assert.Equal((Answer.RefusedBody, true), (answer.Body, answer.NoStore)));
     }
 
     [Fact]

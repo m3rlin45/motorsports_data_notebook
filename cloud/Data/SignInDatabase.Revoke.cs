@@ -16,8 +16,8 @@ public sealed partial class SignInDatabase
     // Revokes a pending invitation of the team (#434, slice 6), given a team's pass, in one transaction
     // (`RevokeAsync`). The invitation revoked, or a refusal with its reason for the log. DatabaseException: The
     // database refused or could not be reached.
-    public Task<SignInStep<Guid>> RevokeInvitationAsync(byte[] pass, Guid invitation, CancellationToken cancel) =>
-        database.InTransactionAsync(Role, transaction => RevokeAsync(transaction, pass, invitation), cancel);
+    public Task<SignInStep<Guid>> RevokeInvitationAsync(Permission asks, byte[] pass, Guid invitation, CancellationToken cancel) =>
+        database.InTransactionAsync(Role, transaction => RevokeAsync(transaction, asks, pass, invitation), cancel);
 
     // The revocation, in a transaction of the sign-in service's: the members step's locks (`HoldMembersStepAsync`,
     // holding no account but the actor's), so the team's lock comes before the invitation's row; the actor named;
@@ -25,9 +25,9 @@ public sealed partial class SignInDatabase
     // revoke (`MayRevoke`); then the one update that finds it still pending, which takes its row, so that of this
     // and an acceptance one has it and the other finds nothing; and the team's audit row, in the same transaction.
     // The address stays on the row. A refusal has written nothing.
-    internal static async Task<SignInStep<Guid>> RevokeAsync(Transaction transaction, byte[] pass, Guid invitation)
+    internal static async Task<SignInStep<Guid>> RevokeAsync(Transaction transaction, Permission asks, byte[] pass, Guid invitation)
     {
-        if (await HoldMembersStepAsync(transaction, pass, []) is not { } actor)
+        if (await HoldMembersStepAsync(transaction, asks, pass, []) is not { } actor)
         {
             return Refuse<Guid>("the pass is not an unexpired team's pass of a live member of an active team that has an owner");
         }
