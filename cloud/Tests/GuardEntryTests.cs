@@ -375,6 +375,76 @@ public sealed class GuardEntryTests(TestCluster cluster)
         }
     }
 
+    // What an entry keeps, written by hand in a transaction that has entered nothing.
+    private Task<long> PeopleKept(string mark, byte[] hash, bool readOnly = false) =>
+        World.AsServerAsync(
+            cluster,
+            null,
+            async connection =>
+            {
+                await connection.RunAsync(
+                    "select set_config('guard.entered', to_char(now() at time zone 'utc', 'YYYYMMDDHH24MISSUS') || '|' || @kept, true)",
+                    Cancel,
+                    ("kept", mark + Convert.ToHexStringLower(hash))
+                );
+                await connection.RunAsync($"set transaction read {(readOnly ? "only" : "write")}", Cancel);
+                return await People(connection);
+            },
+            Cancel
+        );
+
+    [Theory]
+    [InlineData("enter", "browser", "", "cli|")]
+    [InlineData("enter_cli", "cli", "cli|", "")]
+    public async Task AnEntryAdmitsItsOwnKindAloneAndSoDoesWhatItKeeps(string entry, string kind, string mark, string otherMark)
+    {
+        var team = await OneTeam();
+        var own = await World.SignInAsync(cluster, team.Team, team.User, Cancel, kind);
+        var other = await World.SignInAsync(cluster, team.Team, team.User, Cancel, kind == "cli" ? "browser" : "cli");
+
+        Assert.Equal(1, await World.AsServerAsync(cluster, own, People, Cancel, entry));
+        var refused = await Assert.ThrowsAsync<PostgresException>(() => World.AsServerAsync(cluster, other, People, Cancel, entry));
+        Assert.Equal(("28000", "guard: refused"), (refused.SqlState, refused.MessageText));
+
+        Assert.Equal((1, 0, 0), (await PeopleKept(mark, own), await PeopleKept(otherMark, own), await PeopleKept(mark, other)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AClientsLastUseIsRecordedAndOneThatOnlyReadsCannotWrite(bool readOnly)
+    {
+        var team = await OneTeam();
+        var client = await World.SignInAsync(cluster, team.Team, team.User, Cancel, "cli", readOnly);
+        await using var look = cluster.AsSuperuser();
+        await look.RunAsync("update account.sign_in_use set last_seen_at = now() - interval '25 hours'", Cancel);
+        await using var database = cluster.As(TestCluster.Logins.Server, errorDetail: true);
+        await using var connection = await database.OpenConnectionAsync(Cancel);
+
+        await using (var transaction = await connection.BeginTransactionAsync(Cancel))
+        {
+            await World.EnterAsync(connection, client, Cancel, "enter_cli");
+            Assert.Equal(1, await People(connection));
+            await transaction.CommitAsync(Cancel);
+        }
+
+        Assert.True(
+            await look.ScalarAsync<bool>(
+                "select u.last_seen_at > now() - interval '1 minute' from account.sign_in_use u join account.sign_in s on s.id = u.sign_in_id where s.kind = 'cli'",
+                Cancel
+            )
+        );
+        await using (var transaction = await connection.BeginTransactionAsync(Cancel))
+        {
+            await World.EnterAsync(connection, client, Cancel, "enter_cli");
+            var refused = await Record.ExceptionAsync(() => connection.RunAsync("update team.person set name = 'Renamed'", Cancel));
+            Assert.Equal(readOnly ? PostgresErrorCodes.ReadOnlySqlTransaction : null, (refused as PostgresException)?.SqlState);
+        }
+
+        // The entry passed over, in a transaction that could write.
+        Assert.Equal((readOnly ? 0 : 1, 1), (await PeopleKept("cli|", client), await PeopleKept("cli|", client, readOnly: true)));
+    }
+
     [Fact]
     public async Task AConnectionGoesBackToThePoolWithNothingOfTheRequest()
     {
