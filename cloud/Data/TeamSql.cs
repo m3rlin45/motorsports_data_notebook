@@ -110,6 +110,15 @@ public static class TeamSql
         """
     );
 
+    // The detail starts with who made the change, so that no file's name can say another did.
+    public static readonly Statement<FileAudit, None> AuditFile = Statement<FileAudit, None>.Of(
+        $"""
+        insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail)
+        select @team, @Id, @Person, '{Actor.PersonKind}', @Action, f.id, 'file', @By || f.name
+        from team.raw_file f where f.team_id = @team and f.id = @File
+        """
+    );
+
     public static readonly Statement<RawPurge, None> RememberPurge = Statement<RawPurge, None>.Of(
         "insert into team.raw_purge (team_id, id, sha256) values (@team, @Id, @Sha256)"
     );
@@ -151,5 +160,6 @@ public sealed record RawPageAt(Guid Person, Guid? Before, bool Deleted = false);
 public sealed record RawPurge(Guid Id, string Sha256);
 public sealed record RawPurged(bool Purged);
 public sealed record RawFileAt(Guid Id);
+public sealed record FileAudit(Guid Id, Guid Person, string Action, Guid File, string By);
 public sealed record RawDigest(string Sha256);
 public sealed record RawSession(Guid Id, Guid Person, string SessionUrl);

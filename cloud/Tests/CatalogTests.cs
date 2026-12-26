@@ -100,7 +100,7 @@ public sealed class CatalogTests(TestCluster cluster)
                 "each role runs the functions of guard_owner's that name it: grant execute on function "
                     + "guard.enter(hash bytea, OUT person_id uuid, OUT role text, OUT scoped boolean, OUT fresh boolean) to team_role",
                 "each role runs the functions of guard_owner's that name it: grant execute on function "
-                    + "guard.enter_cli(hash bytea, OUT person_id uuid, OUT role text, OUT scoped boolean, OUT fresh boolean) to team_role",
+                    + "guard.enter_cli(hash bytea, OUT person_id uuid, OUT role text, OUT scoped boolean, OUT fresh boolean, OUT cli text, OUT read_only boolean) to team_role",
                 "each role runs the functions of guard_owner's that name it: grant execute on function guard.team_name() to team_role",
                 "each role runs the functions of guard_owner's that name it: grant execute on function "
                     + "guard.support_enter(team uuid, reason text) to support_role",

@@ -147,7 +147,7 @@ public sealed partial class CustomerRoutesTests
             where MarkOf(route) is null
             let path = route.RoutePattern.RawText!
             select $"""
-            {FileMapping(service.Folder, path)}: {path} does not say what it accepts. End its MapPost(...) with one of these lines, with the credentials it takes (Accepts.None, Session, Pass, Uploader):
+            {FileMapping(service.Folder, path)}: {path} does not say what it accepts. End its MapPost(...) with one of these lines, with the credentials it takes (Accepts.None, Session, Pass, Uploader; a command also takes a linked client's token):
                 .HasCommand(Accepts.Session);
                 .HasNoCommandYet(ISSUE, Accepts.Session);
                 .IsBrowserOnly(BrowserOnly.REASON, Accepts.Session);

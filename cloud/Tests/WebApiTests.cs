@@ -25,13 +25,13 @@ internal sealed class WebSite : IAsyncDisposable
     private readonly WebApplicationFactory<WebServer> factory;
     private readonly MainDatabase database;
 
-    public WebSite(TestCluster cluster, ISignInService signIn, Action<IServiceCollection>? more = null, MainDatabase? database = null)
+    public WebSite(TestCluster cluster, ISignInService signIn, Action<IServiceCollection>? more = null, MainDatabase? database = null, Deployment? here = null)
     {
         this.database = database ?? cluster.Service(TestCluster.Logins.Server);
         factory = new WebApplicationFactory<WebServer>().WithWebHostBuilder(host =>
             host.ConfigureTestServices(services =>
             {
-                services.AddSingleton(Deployment.Staging);
+                services.AddSingleton(here ?? Deployment.Staging);
                 services.AddSingleton(this.database);
                 services.AddSingleton(signIn);
                 Log.Add(services);
@@ -1125,6 +1125,7 @@ public sealed class TeamDatabaseTests(TestCluster cluster)
                 nameof(TeamSql.FailedImport),
                 nameof(TeamSql.DeleteRawFile),
                 nameof(TeamSql.RestoreRawFile),
+                nameof(TeamSql.AuditFile),
                 nameof(TeamSql.RememberPurge),
                 nameof(TeamSql.PurgeRawFile),
                 nameof(TeamSql.AttachRawSession),
@@ -1136,13 +1137,21 @@ public sealed class TeamDatabaseTests(TestCluster cluster)
             statements,
             statement =>
             {
-                if (statement.Name is nameof(TeamSql.ReserveRawUpload) or nameof(TeamSql.RememberPurge))
+                var (table, row) = statement.Name switch
                 {
-                    var table = statement.Name == nameof(TeamSql.ReserveRawUpload) ? "raw_file" : "raw_purge";
+                    nameof(TeamSql.ReserveRawUpload) => ("raw_file", "values (@team,"),
+                    nameof(TeamSql.RememberPurge) => ("raw_purge", "values (@team,"),
+                    nameof(TeamSql.AuditFile) => ("audit_outbox", "select @team,"),
+                    _ => (null, null),
+                };
+                if (table is not null)
+                {
                     Assert.StartsWith($"insert into team.{table} (team_id,", statement.Text, StringComparison.Ordinal);
-                    Assert.Contains("values (@team,", statement.Text, StringComparison.Ordinal);
+                    Assert.Contains(row!, statement.Text, StringComparison.Ordinal);
                 }
-                else
+
+                // An entry of the audit log is written to the team and reads the file's name from it: both are held.
+                if (table is null or "audit_outbox")
                 {
                     Assert.Contains("team_id = @team", statement.Text, StringComparison.Ordinal);
                 }

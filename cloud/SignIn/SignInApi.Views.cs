@@ -73,7 +73,7 @@ public static partial class SignInApi
                     SignInJson.Strict.ViewRequest,
                     "view team",
                     logger,
-                    (_, view, binding) => signIn.ReadTeamViewAsync(view, binding, cancel),
+                    (_, view, binding) => signIn.ReadTeamViewAsync(view, binding, cancel, ApiRoutes.ClientHash(http.Request)),
                     view => TeamViewAnswered(view, devicesEnabled),
                     cancel
                 )
@@ -86,7 +86,7 @@ public static partial class SignInApi
                     SignInJson.Strict.AuditViewRequest,
                     "view audit",
                     logger,
-                    (request, view, binding) => signIn.ReadAuditViewAsync(view, binding, request.Before, cancel),
+                    (request, view, binding) => signIn.ReadAuditViewAsync(view, binding, request.Before, cancel, ApiRoutes.ClientHash(http.Request)),
                     log => Results.Json(new AuditLogAnswer([.. log.Entries.Select(AuditEntryAnswer.Of)], log.More), SignInJson.Strict.AuditLogAnswer),
                     cancel
                 )
@@ -118,7 +118,7 @@ public static partial class SignInApi
             return (await read(request, view, binding)) switch
             {
                 ViewResult<TPage>.Done done => answer(done.Data),
-                ViewResult<TPage>.Expired => RefusedFor(logger, route, "the request does not name a live browser view"),
+                ViewResult<TPage>.Expired => RefusedFor(logger, route, "the request does not name a live view of its own kind of sign-in"),
                 ViewResult<TPage>.Forbidden => Results.Json(Refusal.Refused, ApiJson.Strict.Refusal, statusCode: 403),
                 _ => throw new InvalidOperationException("No answer for this view result."),
             };

@@ -29,7 +29,7 @@ public sealed partial class SignInDatabase
         );
 
     /// <summary>The active team's page, with its current role and the account the page represents.</summary>
-    public Task<ViewResult<TeamView>> ReadTeamViewAsync(byte[] view, byte[] binding, CancellationToken cancel) =>
+    public Task<ViewResult<TeamView>> ReadTeamViewAsync(byte[] view, byte[] binding, CancellationToken cancel, byte[]? client = null) =>
         ReadViewAsync<TeamView>(
             view,
             binding,
@@ -46,33 +46,37 @@ public sealed partial class SignInDatabase
                 var clients = (await ClientsAsync(transaction, whose)).Where(client => client.Team == session.TeamId);
                 return new ViewResult<TeamView>.Done(new TeamView(session.UserId, team, page, [.. clients]));
             },
-            cancel
+            cancel,
+            client
         );
 
     /// <summary>A page of the active team's audit log, for its current owners and admins.</summary>
-    public Task<ViewResult<AuditLogPage>> ReadAuditViewAsync(byte[] view, byte[] binding, Guid? before, CancellationToken cancel) =>
+    public Task<ViewResult<AuditLogPage>> ReadAuditViewAsync(byte[] view, byte[] binding, Guid? before, CancellationToken cancel, byte[]? client = null) =>
         ReadViewAsync<AuditLogPage>(
             view,
             binding,
             async (transaction, session, actor) => actor.Role is "owner" or "admin"
                 ? new ViewResult<AuditLogPage>.Done(await AuditPageAsync(transaction, session.TeamId, session.UserId, before))
                 : new ViewResult<AuditLogPage>.Forbidden(),
-            cancel
+            cancel,
+            client
         );
 
     // Authorization and reads share one read-only snapshot. Changes in account, role or session
     // committed before the request are visible, and no read can move the session's last-use time.
+    // `client` is the hash of a linked client's token (#972), whose own view it must then be; null for a page.
     private Task<ViewResult<T>> ReadViewAsync<T>(
         byte[] view,
         byte[] binding,
         Func<Transaction, ViewSessionRow, ActingMemberRow, Task<ViewResult<T>>> read,
-        CancellationToken cancel
+        CancellationToken cancel,
+        byte[]? client = null
     ) =>
         database.InTransactionAsync(
             Role,
             async transaction =>
             {
-                var session = await transaction.ReadOptionalAsync(SignInSql.ViewSession, new ViewAt(view, binding));
+                var session = await transaction.ReadOptionalAsync(SignInSql.ViewSession, new ViewAt(view, binding, client));
                 if (session is null)
                 {
                     return new ViewResult<T>.Expired();
