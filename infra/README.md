@@ -1514,6 +1514,22 @@ reports. End users receive no bucket role, listing permission, service
 account token or ability to sign arbitrary requests. Signed links are
 transferable bearer credentials. Keep them out of caches, logs and pins.
 
+For example, run this query through `Telemetry.sql()` on the selected sessions.
+
+```sql
+WITH peaks AS (
+  SELECT session_id, lap_num, MAX(value) AS peak
+  FROM samples
+  WHERE channel = 'speed_ms'
+  GROUP BY session_id, lap_num
+)
+SELECT session_id, lap_num, peak FROM peaks
+JOIN laps USING (session_id, lap_num)
+WHERE lap_type = 'full'
+ORDER BY peak DESC LIMIT 50
+```
+
+
 #### Relations and clocks
 
 - `recordings` identifies each approved window by session, recording and

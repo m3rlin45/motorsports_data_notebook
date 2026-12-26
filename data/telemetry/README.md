@@ -134,6 +134,21 @@ key = train.fingerprint()
 The memory budget limits concurrent sessions based on a 128 MB working
 estimate per session. The returned Arrow table must fit in memory.
 
+## Querying a service selection
+
+For a service selection, DuckDB executes the same local query interface.
+The service receives fixed relation names and session keys. A query over
+`samples_raw` or `samples` reads privately granted Parquet objects. The
+reader obtains original sample files only for whole eligible recordings.
+A restricted selection receives filtered shards. Use `only()` to narrow the
+sessions before reading samples or freezing a fit. Metadata alone does not
+download those files.
+
+A signed object URL is a five-minute bearer credential. Do not print, share
+or persist manifests. Reopen the selection after a failed download or
+authorization change. The host remains responsible for the access controls
+and retention of any local data it chooses to keep.
+
 ## Running a fit from a service selection
 
 An authenticated caller supplies `post(payload)` yielding decompressed NDJSON lines

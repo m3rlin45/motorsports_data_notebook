@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from copy import copy
 from dataclasses import dataclass
 from functools import lru_cache
@@ -27,7 +28,7 @@ from .. import profiles
 from ..tire_etl.dataset import validate_timeseries_schema
 from ..tire_etl.kinematics import KINEMATICS_COLUMNS, KinematicsVerdict
 from ..tire_etl.paths import default_dataset_root
-from . import pins, service
+from . import pins, relations, service
 from .corrections import (
     DEFAULT,
     RAW,
@@ -327,7 +328,10 @@ class Telemetry:
             statements = con.extract_statements(query)
             if [s.type for s in statements] != [duckdb.StatementType.SELECT]:
                 raise ValueError("sql() takes a single SELECT")
-            return con.execute(statements[0], parameters).to_arrow_table()
+            with ExitStack() as scans:
+                if isinstance(self._service, service.Selection):
+                    relations._register_service(con, self, scans)
+                return con.execute(statements[0], parameters).to_arrow_table()
 
     def only(self, sessions: Iterable[str]) -> Telemetry:
         ids = frozenset(sessions)

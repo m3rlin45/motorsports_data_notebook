@@ -183,6 +183,19 @@ def samples(reader, wanted):
     return blocks
 
 
+def tables(reader, name, schema):
+    if name == "native_rows":
+        for window, part in _files(reader):
+            for col in IDENTITY:
+                if col not in part.column_names:
+                    part = part.append_column(
+                        col, pa.repeat(pa.scalar(window[col], pa.string()), len(part))
+                    )
+            yield part
+    elif reader._sessions:
+        yield reader._service.query(name, sorted(reader._sessions))
+
+
 def parts(sid, blocks, wanted, motion, laps, registry):
     samples: tuple[list, list] = ([], [])
     kin: tuple[list, list] = ([], [])

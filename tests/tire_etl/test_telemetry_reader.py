@@ -512,6 +512,34 @@ def test_service_batch_matches_local_motion_and_respects_selection(dataset, tele
         train.sql(query)
 
 
+def test_service_parquet_relations_and_reports(dataset, telemetry_service):
+    _, post, sent, _ = telemetry_service
+    tel = Telemetry(dataset, post=post)
+    assert tel.only([]).sql("SELECT * FROM samples").num_rows == 0
+    assert all(r["relation"] != "files" for r in sent)
+    result = tel.sql(
+        """
+        WITH visible AS (
+            SELECT session_id, recording_id, lap_num, count(*) AS n,
+                   max(value) AS v, max(unit) AS u
+            FROM samples WHERE channel = ? AND t_session_ms = 500 GROUP BY ALL
+        )
+        SELECT session_id,n,v,u, r.f, r.units,r.ord
+        FROM visible JOIN samples_raw r USING(session_id,recording_id,lap_num)
+        WHERE r.channel='gear' AND r.tick_ms=500 ORDER BY session_id,r.ord
+    """,
+        ["gear"],
+    )
+    assert result["session_id"].to_pylist() == ["a", "a", "b", "b"]
+    assert result["n"].to_pylist() == [2] * 4
+    assert result["v"].to_pylist() == [5.0] * 4
+    assert result["f"].to_pylist() == [2.0] * 4
+    assert result["units"].to_pylist() == ["raw"] * 4
+    assert result["u"].to_pylist() == ["standard"] * 4
+    assert result["ord"][1].as_py() == result["ord"][0].as_py() + 1
+    assert not any(r["relation"] in ("lap_figures", "corner_figures") for r in sent)
+
+
 def test_manifest_batches_and_incomplete_grants(monkeypatch):
     from motorsports_data_notebook.telemetry import service
 
