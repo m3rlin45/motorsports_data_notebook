@@ -185,6 +185,55 @@ def test_sql_reads_only_the_selection_and_feeds_frame(dataset):
             train.sql(refused)
 
 
+def test_sql_reads_only_referenced_samples(dataset, monkeypatch):
+    train = Telemetry(dataset).only(["b"])
+    paths = []
+    open_file = pq.ParquetFile
+
+    def watch(path, *args, **kwargs):
+        paths.append(path)
+        return open_file(path, *args, **kwargs)
+
+    monkeypatch.setattr(pq, "ParquetFile", watch)
+    train.sql("SELECT * FROM laps AS samples WHERE lap_num=?", [1])
+    train.sql("WITH lap_figures AS (SELECT * FROM laps) SELECT * FROM lap_figures")
+    assert not paths
+    result = train.sql("SELECT (SELECT COUNT(*) FROM samples), (SELECT COUNT(*) FROM samples)")
+    assert paths and all(path.stem == "b" for path in paths)
+    assert result[0][0].as_py() == result[1][0].as_py() > 0
+
+
+def test_duckdb_crossings_and_figures(dataset):
+    train = Telemetry(dataset).only(["a"])
+    assert train.sql("SELECT * FROM crossings").select(
+        ["session_id", "lap_num", "t_session_ms"]
+    ).to_pylist() == [{"session_id": "a", "lap_num": 1, "t_session_ms": 0}]
+    samples = train.sql(
+        "SELECT ord,tick_ms,lap_num FROM samples WHERE channel=? ORDER BY ord", ["gear"]
+    )
+    assert samples["tick_ms"].to_pylist() == [0, 500, 500, 2000, 3000, 3500.25]
+    assert samples["lap_num"].to_pylist() == [1, 1, 1, 1, None, None]
+    figures = train.sql("SELECT lap_ms, speed_count, speed_kmh_max, heat_proxy FROM lap_figures")
+    assert figures.to_pylist() == [
+        dict(lap_ms=3000, speed_count=60, speed_kmh_max=36.0, heat_proxy=None)
+    ]
+    for name in ("samples", "lap_figures", "corner_figures", "crossings"):
+        assert len(train.only([]).sql(f'SELECT * FROM "{name}"')) == 0
+    assert (
+        train.sql("select COUNT(*) from lap_figures join crossings using(session_id,lap_num)")[0][
+            0
+        ].as_py()
+        == 1
+    )
+    assert (
+        train.sql("select count(*) from samples where channel='surf_temp_fl_ch1_c' AND invalid")[0][
+            0
+        ].as_py()
+        == 1
+    )
+    assert len(train.sql("SELECT * FROM corner_figures")) == 4
+
+
 def test_motion_matches_legacy_and_blank_spans(dataset):
     tel = Telemetry(dataset).only(["a"])
     src = pq.read_table(dataset / "timeseries/2025-01/a.parquet")
@@ -486,6 +535,9 @@ def test_pin_freezes_clock_dependencies_and_selection(
         )
         stored = Telemetry.pinned(destination, digest)
     assert stored.sql("select count(*) from recordings")[0][0].as_py() == 1
+    assert stored.sql("SELECT MAX(press_max) FROM corner_figures")[0][0].as_py() is None
+    assert stored.sql("SELECT COUNT(*) FROM samples WHERE channel='gear'")[0][0].as_py() == 0
+    assert stored.sql("SELECT speed_count FROM lap_figures")[0][0].as_py() == 60
     assert stored.recordings["session_id"].to_pylist() == ["a"]
     with pytest.raises(ValueError, match="selection"):
         stored.using(RAW).native("b", "gps")
