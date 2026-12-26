@@ -2085,10 +2085,12 @@ test("an expired approval digest is discarded and never shown for an ineligible 
 });
 
 test("Team lists linked programs and ends one with a fresh team pass", async () => {
-  const clients = [{ id: "c-9", name: "Pit laptop", readOnly: false, person: "Ada", linkedAt: "2026-12-10T09:00:00+00:00", lastUsedAt: "2026-12-12T09:00:00+00:00" }];
+  const used = { person: "Ada", linkedAt: "2026-12-10T09:00:00+00:00", lastUsedAt: "2026-12-12T09:00:00+00:00" };
+  const clients = [{ id: "c-9", kind: "cli", name: "Pit laptop", readOnly: false, ...used }, { id: "u-9", kind: "uploader", name: "Garage PC", readOnly: false, ...used }];
   const page = await opened({ "/api/view/team": answer(200, { ...own, clis: clients }), "/api/cli/end": answer(200, { done: true }) });
-  const [item] = page.found.get("clients").children;
-  assert.match(textOf(item), /Full role, acts as Ada\. Linked /);
+  const [item, uploader] = page.found.get("clients").children;
+  assert.match(textOf(item), /Command line, full role, acts as Ada\. Linked /);
+  assert.match(textOf(uploader), /^Garage PCUploader, acts as Ada\. Linked /);
   item.children.at(-1).fire("click");
   await settle();
   item.children.at(-1).children[1].fire("click"); // the question's "Unlink program"

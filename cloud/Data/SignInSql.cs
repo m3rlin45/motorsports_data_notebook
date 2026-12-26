@@ -196,15 +196,15 @@ internal static class SignInSql
         """
         update account.auth_code set used_at = now()
         where code_hash = @CodeHash and client = 'web' and used_at is null and expires_at > now()
-        returning user_id, team_id, pkce_challenge, view_hash, device_name, read_only
+        returning user_id, team_id, pkce_challenge, view_hash, device_name, read_only, client
         """
     );
 
-    /// <summary>A linked client's code (#971): a support membership's account makes none.</summary>
+    /// <summary>A linked program's code (#971): a support membership's account makes none.</summary>
     internal static readonly Statement<NewClientCode, None> MakeClientCode = Statement<NewClientCode, None>.Of(
         """
         insert into account.auth_code (id, user_id, team_id, client, code_hash, pkce_challenge, expires_at, view_hash, device_name, read_only)
-        select @Id, m.user_id, m.team_id, 'cli', @CodeHash, @Challenge, @ExpiresAt, @ViewHash, @Name, @ReadOnly
+        select @Id, m.user_id, m.team_id, @Kind, @CodeHash, @Challenge, @ExpiresAt, @ViewHash, @Name, @ReadOnly
         from team.membership m where m.team_id = @team and m.user_id = @User and m.support_reason is null
         """
     );
@@ -212,33 +212,34 @@ internal static class SignInSql
     internal static readonly Statement<CodeAt, SpentCode> SpendClientCode = Statement<CodeAt, SpentCode>.Of(
         """
         update account.auth_code set used_at = now()
-        where code_hash = @CodeHash and client = 'cli' and used_at is null and expires_at > now()
-        returning user_id, team_id, pkce_challenge, view_hash, device_name, read_only
+        where code_hash = @CodeHash and client in ('cli', 'uploader') and used_at is null and expires_at > now()
+        returning user_id, team_id, pkce_challenge, view_hash, device_name, read_only, client
         """
     );
 
+    /// <summary>An uploader's has no fixed end (#969): it goes on until it is ended or is not used for 180 days.</summary>
     internal static readonly Statement<NewClientSignIn, None> MakeClientSignIn = Statement<NewClientSignIn, None>.Of(
         """
         insert into account.sign_in (id, user_id, team_id, kind, credential_hash, expires_at, view_hash, view_binding_hash, device_name, read_only)
-        values (@Id, @User, @Team, 'cli', @CredentialHash, @ExpiresAt, @ViewHash, @ViewBindingHash, @Name, @ReadOnly)
+        values (@Id, @User, @Team, @Kind, @CredentialHash, case @Kind when 'uploader' then 'infinity' else @ExpiresAt end, @ViewHash, @ViewBindingHash, @Name, @ReadOnly)
         """
     );
 
-    internal static readonly Statement<SecurityEvent, None> RecordClientLinked = Statement<SecurityEvent, None>.Of(
-        "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'cli linked', @Detail)"
+    internal static readonly Statement<ClientEvent, None> RecordClientLinked = Statement<ClientEvent, None>.Of(
+        "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, @Kind || ' linked', @Detail)"
     );
 
-    /// <summary>The live linked clients of an account in every team, or of one team, each with its person's name in the team asked from.</summary>
+    /// <summary>The live linked programs of an account in every team, or of one team, each with its person's name in the team asked from.</summary>
     internal static readonly Statement<ClientsOf, ClientRow> LinkedClients = Statement<ClientsOf, ClientRow>.Of(
         """
-        select s.id, s.team_id, s.device_name, s.read_only, p.name as person, s.created_at, u.last_seen_at
+        select s.id, s.team_id, s.kind, s.device_name, s.read_only, p.name as person, s.created_at, u.last_seen_at
         from account.sign_in s
         join account.sign_in_use u on u.sign_in_id = s.id
         join operator.team t on t.id = s.team_id and t.status = 'active'
         left join team.membership m on m.team_id = @team and m.user_id = s.user_id
         left join team.person p on p.team_id = @team and p.id = m.person_id
-        where s.kind = 'cli' and s.revoked_at is null and s.expires_at > now()
-          and now() - u.last_seen_at < interval '30 days' and (s.user_id = @User or s.team_id = @InTeam)
+        where s.kind in ('cli', 'uploader') and s.revoked_at is null and s.expires_at > now()
+          and now() - u.last_seen_at < case s.kind when 'uploader' then interval '180 days' else interval '30 days' end and (s.user_id = @User or s.team_id = @InTeam)
         order by s.created_at, s.id
         """
     );
@@ -246,8 +247,8 @@ internal static class SignInSql
     internal static readonly Statement<ClientToEnd, EndedClient> EndClient = Statement<ClientToEnd, EndedClient>.Of(
         """
         update account.sign_in set revoked_at = now()
-        where id = @Id and kind = 'cli' and revoked_at is null and (user_id = @User or team_id = @InTeam)
-        returning user_id, team_id, device_name
+        where id = @Id and kind in ('cli', 'uploader') and revoked_at is null and (user_id = @User or team_id = @InTeam)
+        returning user_id, team_id, kind, device_name
         """
     );
 
@@ -1345,24 +1346,26 @@ internal sealed record NewCode(Guid Id, Guid User, Guid Team, byte[] CodeHash, b
 internal sealed record CodeAt(byte[] CodeHash);
 
 /// <summary>A code as it was when it was used.</summary>
-internal sealed record SpentCode(Guid UserId, Guid TeamId, byte[] PkceChallenge, byte[]? ViewHash, string? DeviceName, bool? ReadOnly);
+internal sealed record SpentCode(Guid UserId, Guid TeamId, byte[] PkceChallenge, byte[]? ViewHash, string? DeviceName, bool? ReadOnly, string Client);
 
 internal sealed record NewClientCode(
-    Guid Id, Guid User, Guid Team, byte[] CodeHash, byte[] Challenge, DateTimeOffset ExpiresAt, byte[] ViewHash, string Name, bool ReadOnly
+    Guid Id, Guid User, Guid Team, byte[] CodeHash, byte[] Challenge, DateTimeOffset ExpiresAt, byte[] ViewHash, string Kind, string Name, bool ReadOnly
 );
 
 internal sealed record NewClientSignIn(
-    Guid Id, Guid User, Guid Team, byte[] CredentialHash, DateTimeOffset ExpiresAt, byte[]? ViewHash, byte[]? ViewBindingHash, string Name, bool ReadOnly
+    Guid Id, Guid User, Guid Team, byte[] CredentialHash, DateTimeOffset ExpiresAt, byte[]? ViewHash, byte[]? ViewBindingHash, string Kind, string Name, bool ReadOnly
 );
+
+internal sealed record ClientEvent(Guid Id, Guid User, string Kind, string Detail);
 
 /// <summary>Whose clients: an account's, or every one of a team. The other is null.</summary>
 internal sealed record ClientsOf(Guid Team, Guid? User, Guid? InTeam);
 
-internal sealed record ClientRow(Guid Id, Guid TeamId, string DeviceName, bool ReadOnly, string? Person, DateTime CreatedAt, DateTime LastSeenAt);
+internal sealed record ClientRow(Guid Id, Guid TeamId, string Kind, string DeviceName, bool ReadOnly, string? Person, DateTime CreatedAt, DateTime LastSeenAt);
 
 internal sealed record ClientToEnd(Guid Id, Guid User, Guid? InTeam);
 
-internal sealed record EndedClient(Guid UserId, Guid TeamId, string DeviceName);
+internal sealed record EndedClient(Guid UserId, Guid TeamId, string Kind, string DeviceName);
 
 /// <summary>A sign-in to make.</summary>
 internal sealed record NewSignIn(

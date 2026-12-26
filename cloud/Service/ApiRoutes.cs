@@ -22,9 +22,9 @@ namespace InfernoCloud.Service;
 /// origin, ours included, reaches it. Either is refused with 403, <c>{"error":"forbidden"}</c>.
 /// </para>
 /// <para>
-/// A customer route carries its <see cref="Permission"/>. One that <see cref="Kinds.Uploader"/> may ask also accepts the
-/// uploader's bearer-only request without an origin, session or cookie, and one that <see cref="Kinds.Cli"/> may a linked
-/// client's, the same without <see cref="DeviceUpload.IdHeader"/>. No other page route accepts either form.
+/// A customer route carries its <see cref="Permission"/>. One that <see cref="Kinds.Device"/> may ask also accepts the
+/// older uploader's bearer-only request without an origin, session or cookie, and one that <see cref="Kinds.Cli"/> may a linked
+/// program's, the same without <see cref="DeviceUpload.IdHeader"/>. No other page route accepts either form.
 /// The check belongs to the route, not to a path: it runs on every request whose route carries a
 /// mark, after routing has chosen the route (so whatever the letter case of the path that reached
 /// it) and before the route's handler binds or reads anything. A request that reaches no route is
@@ -108,16 +108,16 @@ public static class ApiRoutes
 
     private static bool Admits(Kinds kinds, HttpRequest request, string pageOrigin, bool linksClients)
     {
-        var uploader = kinds.HasFlag(Kinds.Uploader);
+        var device = kinds.HasFlag(Kinds.Device);
         var client = kinds.HasFlag(Kinds.Cli);
         var headers = request.Headers;
-        if (!uploader && !client || !headers.ContainsKey("Authorization"))
+        if (!device && !client || !headers.ContainsKey("Authorization"))
         {
-            return !(uploader && headers.ContainsKey(DeviceUpload.IdHeader)) && IsPageWrite(request, pageOrigin);
+            return !(device && headers.ContainsKey(DeviceUpload.IdHeader)) && IsPageWrite(request, pageOrigin);
         }
 
-        // The uploader names its grant beside its bearer, but on the route that is its alone; a client never does.
-        return (client && !headers.ContainsKey(DeviceUpload.IdHeader) ? linksClients : uploader) &&
+        // The older uploader names its grant beside its bearer, but on the route that is its alone; a linked program never does.
+        return (client && !headers.ContainsKey(DeviceUpload.IdHeader) ? linksClients : device) &&
             headers.Authorization.Count == 1 && !headers.ContainsKey("Origin") &&
             !headers.ContainsKey("Cookie") && !headers.ContainsKey(WriteHeader) &&
             !headers.ContainsKey("X-Inferno-Session") && !headers.ContainsKey("Sec-Fetch-Site");
