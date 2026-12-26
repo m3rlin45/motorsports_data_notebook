@@ -391,3 +391,63 @@ def test_frame_masks_gps_speed_gap_without_changing_alignment(dataset):
     assert np.isnan(speed[gap]).all()
     assert np.isfinite(speed[~gap]).all()
     assert np.isfinite(frame["long_g"].to_numpy()[gap]).all()
+
+
+def test_service_batch_matches_local_motion_and_respects_selection(dataset):
+    local = Telemetry(dataset)
+    sent = []
+    revision = "v1"
+
+    def post(request):
+        sent.append(request)
+        sql = request["sql"]
+        if sql == "SELECT * FROM samples":
+            yield json.dumps(
+                {
+                    "revision": revision,
+                    "columns": ["session_id", "channel", "t_session_ms", "readings"],
+                }
+            )
+            for sid in request["sessions"]:
+                for path in local._paths(sid):
+                    table = pq.read_table(path)
+                    for channel in request["channels"]:
+                        if channel not in table.column_names:
+                            continue
+                        series = table.select(["t_session_s", channel]).drop_null()
+                        ticks = np.rint(series["t_session_s"].to_numpy() * 1000).astype(int)
+                        yield json.dumps(
+                            [sid, channel, ticks.tolist(), series[channel].to_pylist()]
+                        )
+        else:
+            tel = local if request["sessions"] is None else local.only(request["sessions"])
+            table = tel.sql(sql)
+            yield json.dumps({"revision": revision, "columns": table.column_names})
+            for row in table.to_pylist():
+                yield json.dumps([None if v is None else str(v) for v in row.values()])
+        yield '{"complete":true}'
+
+    remote = Telemetry(dataset, post=post)
+    train = remote.only(["a"])
+    query = "SELECT session_id, lap_num FROM laps ORDER BY session_id"
+    assert train.sql(query).to_pylist() == [{"session_id": "a", "lap_num": 1}]
+    assert sent[-1]["sessions"] == ["a"]
+    with pytest.raises(ValueError, match="selection"):
+        train.frame(["gear"], remote.laps)
+    keys = remote.sql(query)
+    names = ["speed_ms", "gear"]
+    got = remote.frame(names, keys)
+    expected = local.frame(names, keys)
+    assert got.select(["session_id", "lap_num", "t_ms"]).equals(
+        expected.select(["session_id", "lap_num", "t_ms"])
+    )
+    for name in names:
+        np.testing.assert_array_equal(got[name].to_numpy(), expected[name].to_numpy())
+    assert [req["sessions"] for req in sent if req["channels"]] == [["a", "b"]]
+    assert "gps_lat" in sent[-1]["channels"]
+    with pytest.raises(ValueError, match="Incomplete"):
+        Telemetry(dataset, post=lambda req: list(post(req))[:-1])
+
+    revision = "v2"
+    with pytest.raises(ValueError, match="changed"):
+        train.sql(query)
