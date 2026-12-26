@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 import tempfile
 from types import CodeType
-from typing import Any, Callable, Iterable
+from typing import TYPE_CHECKING, Any, Callable, Iterable
 
 import numpy as np
 import pyarrow as pa
@@ -27,7 +27,7 @@ from .. import profiles
 from ..tire_etl.dataset import validate_timeseries_schema
 from ..tire_etl.kinematics import KINEMATICS_COLUMNS, KinematicsVerdict
 from ..tire_etl.paths import default_dataset_root
-from . import pins, service
+from . import pins, service, surveys
 from .corrections import (
     DEFAULT,
     RAW,
@@ -183,6 +183,10 @@ def _fix_code(fn, seen: set) -> list[str]:
     return out
 
 
+if TYPE_CHECKING:
+    from ..tire_model.lapsim.circuit import Circuit
+
+
 class Telemetry:
     """A metadata snapshot with an immutable session selection.
 
@@ -299,6 +303,28 @@ class Telemetry:
     @property
     def catalog(self) -> pa.Table:
         return _select(self._catalog, "session_id", self._sessions)
+
+    @property
+    def circuits(self) -> pa.Table:
+        """One row per authorized session and layout, including unsurveyed gates."""
+        if self._service is not None:
+            return _select(
+                self._service.query("circuits", sorted(self._sessions)),
+                "session_id",
+                self._sessions,
+            )
+        return surveys.relation(self.recordings)
+
+    def circuit(self, layout_id: str) -> Circuit | None:
+        """Resolve the approved M1 version for this selection, or None if unsurveyed."""
+        from ..tire_model.lapsim.circuit import read_circuit
+
+        data = surveys.asset(layout_id, self.circuits, self._pin)
+        return read_circuit(layout_id, data) if data else None
+
+    def geometry_copy(self, layout_id: str, *, authorize):
+        """Produce an independent operator handoff only with the caller's verified grant."""
+        return surveys.handoff(self, layout_id, authorize)
 
     def sql(self, query: str, parameters: Any = None) -> pa.Table:
         """Run GoogleSQL online or a local metadata SELECT on an archive or offline pin."""
@@ -663,6 +689,8 @@ class Telemetry:
 
     def fingerprint(self) -> str:
         digest = hashlib.sha256()
+        for row in sorted(repr(_stable(r)) for r in self.circuits.to_pylist()):
+            digest.update(row.encode())
         if self._service is not None:
             digest.update(str(self._service.revision).encode())
             digest.update(repr(_stable(self.registry)).encode())
