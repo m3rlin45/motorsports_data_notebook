@@ -110,7 +110,8 @@ A sign-in is a browser's or a linked client's (`kind` of `account.sign_in`, #971
 admits a browser's alone and `guard.enter_client` a client's alone, and `guard.team_id()` holds the
 kind the entry kept to the row's at every statement. A client linked read-only has its last use
 recorded and then its transaction made read-only, and the guard answers no team for it in any other
-transaction. The choice is fixed when the client is [linked](#linked-clients). No route admits one yet.
+transaction. The choice is fixed when the client is [linked](#linked-clients), and the
+[data routes](#a-client-on-the-data-routes) choose the entry by the request's form.
 The database does not enforce a member's role, and it holds the read-only choice only on an honest
 web server: that stops a client's own token from writing, but a taken-over web server that holds
 the token's hash can still write with it (#1158).
@@ -211,6 +212,8 @@ Unscoped owners, admins and engineers can delete a stored file on the upload pag
 Team → Restore files opens the separate restoration page for the next 14 days. The Team
 link opens the app at `/#team/restore-files` without passing credentials between sites.
 The app uses its current session and checks the role and team again.
+A delete and a restore each write an audit entry, `file deleted` or `file restored`, by the person. Its
+detail is `file NAME`, or `by client CLIENT: file NAME` when a linked client made the change.
 Deleted files still count against quota. Owners and admins may purge immediately. The hourly
 job purges expired entries. Purge releases the original's quota and leaves the team digest
 to block automatic resends (HTTP 410). It retires open transfers for cancellation and
@@ -406,7 +409,8 @@ share Resend's 100-per-day and 3,000-per-month allowance. A refused send is not 
 ### Linked clients
 
 The sign-in service links the CLI to an account's membership of one team (#971), and lists and ends
-what is linked. Until #972 a client's token is refused everywhere but at its own revocation.
+what is linked. A client's token is admitted on [the data routes](#a-client-on-the-data-routes) and at its
+own revocation, and refused everywhere else.
 
 | Route | Request | Answer |
 |---|---|---|
@@ -430,6 +434,41 @@ team's for an owner or admin and an engineer's own; drivers and viewers use the 
 Redeeming writes the security event and audit entry `client linked`; ending by id writes the audit entry
 `client unlinked`, and revoking by token writes neither. What ends a browser's sign-ins ends clients
 too, but a client counts in no sign-in or sign-out event, ended sign-ins or last activity.
+
+### A client on the data routes
+
+A linked client calls the routes the pages call, and the same handlers answer it (#972). A route
+admits one exactly where its [mark](#what-each-customer-route-accepts) gives it a command, and only
+where `Deployment.LinksClients` is on. Everywhere else a client's form is `403`
+`{"error":"forbidden"}` before the body is read.
+
+**The client's form**, on both hosts: `POST` with `Content-Type: application/json`, exactly one
+`Authorization: Bearer TOKEN`, and none of `Origin`, `Cookie`, `Sec-Fetch-Site`, `X-Inferno`,
+`X-Inferno-Session` or `X-Inferno-Device`. The body is the page's.
+
+| Host | Routes | Body |
+|---|---|---|
+| Web app | `session/read`, `files/list`, `files/delete`, `files/restore`, `files/retry`, `upload/init`, `upload/commit` | As [the page sends it](#browser-uploads-436-milestone-1) |
+| Sign-in | `view/team`, `view/audit`, `view/devices` | `view`, the `VIEW` half of the pasted text, and `binding`; `view/audit` also takes `before` |
+
+`binding` is [the page's proof](#reading-account-login-history-and-team-from-an-existing-sign-in),
+which the client computes from its token: the mark is base64url of
+`SHA-256("inferno-session-mark-v1\n" || the token's 32 bytes)`, and the binding base64url of
+`SHA-256("inferno-view-browser-v1\n" || the ASCII mark)`, both without padding. The view, the binding
+and the bearer must all be of one live client, so the pasted text alone reads nothing.
+
+The form only chooses the way in: the database admits a client's token in the client's form and a
+browser's in the page's, and refuses each in the other. On `upload/init` and `upload/commit` a bearer
+beside `X-Inferno-Device` is the uploader's and one without it a client's. `upload/device` is the
+uploader's alone, so any bearer there is looked up as an uploader's. A client whose link has ended, and
+any token that is not a client's, gets `401` `{"error":"signed-out"}` from the web app and `400` from
+the views.
+
+A client linked read-only reads what its person's session reads. Any change answers `403`
+`{"error":"refused"}`, the answer to a role that may not make it, and the link goes on. The route refuses
+before it asks the storage or the import queue anything, and the transaction is read-only besides. No client
+purges a file or re-imports a purged one: the data layer refuses both. What a client deletes, the team can
+restore for 14 days.
 
 ### The limit on anonymous begin
 
@@ -549,7 +588,8 @@ it is mapped (`cloud/Service/ApiRoutes.cs`): the credential forms it accepts, an
 command, is for the browser alone (with one of four reasons), or has no command yet (with the
 issue that will give it one). `cloud/Tests/CustomerRoutesTests.cs` pins the three lists, and also
 fails when a page, the race desk's sources included, calls a path its service does not map. The
-mark admits nobody: the checks above and the route's own reading of the credential do.
+mark alone admits a [linked client](#a-client-on-the-data-routes), where it gives a command. It admits nobody
+else: the checks above and the route's own reading of the credential do.
 `/api/upload/device` is the uploader's alone. The master tool's routes carry no such mark.
 
 ### Browser uploads (#436, milestone 1)

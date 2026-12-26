@@ -3765,6 +3765,7 @@ SignInSql.ViewSession
   file Data/SignInSql.cs
   arguments ViewAt
     @BindingHash bytea
+    @Client bytea
     @team uuid
     @ViewHash bytea
   row ViewSessionRow
@@ -3776,7 +3777,8 @@ SignInSql.ViewSession
     | from account.sign_in s
     | join account.sign_in_use u on u.sign_in_id = s.id
     | join operator.team t on t.id = s.team_id and t.status = 'active'
-    | where s.view_hash = @ViewHash and s.view_binding_hash = @BindingHash and s.kind = 'browser'
+    | where s.view_hash = @ViewHash and s.view_binding_hash = @BindingHash
+    |   and s.kind = case when @Client is null then 'browser' else 'client' end and (@Client is null or s.credential_hash = @Client)
     |   and s.revoked_at is null and s.expires_at > now()
     |   and now() - u.last_seen_at < interval '30 days'
 
@@ -3974,6 +3976,21 @@ TeamSql.AttachRawSession
     | update team.raw_file set session_url = @SessionUrl
     | where team_id = @team and id = @Id and person_id = @Person
     | and state = 'uploading' and session_url is null and expires_at > clock_timestamp()
+
+TeamSql.AuditFile
+  file Data/TeamSql.cs
+  arguments FileAudit
+    @Action text
+    @By text
+    @File uuid
+    @Id uuid
+    @Person uuid
+    @team uuid
+  row None
+  text
+    | insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail)
+    | select @team, @Id, @Person, 'person', @Action, f.id, 'file', @By || f.name
+    | from team.raw_file f where f.team_id = @team and f.id = @File
 
 TeamSql.DeleteRawFile
   file Data/TeamSql.cs

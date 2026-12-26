@@ -487,7 +487,7 @@ public sealed class PolicyTests(TestCluster cluster)
         "each role runs the functions of guard_owner's that name it: grant execute on function "
             + "guard.enter(hash bytea, OUT person_id uuid, OUT role text, OUT scoped boolean, OUT fresh boolean) to team_role",
         "each role runs the functions of guard_owner's that name it: grant execute on function "
-            + "guard.enter_client(hash bytea, OUT person_id uuid, OUT role text, OUT scoped boolean, OUT fresh boolean) to team_role",
+            + "guard.enter_client(hash bytea, OUT person_id uuid, OUT role text, OUT scoped boolean, OUT fresh boolean, OUT client text, OUT read_only boolean) to team_role",
         TeamNameMayRun,
         .. SupportMayRun,
         SystemMayRun,
