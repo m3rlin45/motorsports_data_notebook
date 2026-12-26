@@ -373,7 +373,7 @@ public sealed class SessionViewApiTests(TestCluster cluster)
         var token = (await Redeem(paste[0], client: true)).Json.GetProperty("token").GetString()!;
         var hash = Secret.HashOf(token)!;
 
-        Task<Guid> Enter(string entry) => World.AsServerAsync(cluster, hash, each => each.ScalarAsync<Guid>("select guard.team_id()", Cancel), Cancel, entry);
+        Task<Guid> Enter(string entry) => World.AsServerAsync(cluster, hash, each => each.ScalarAsync<Guid>("select guard.cli_team_id(false)", Cancel), Cancel, entry);
         Assert.Equal(alpha.Team, await Enter("enter_client"));
         await Assert.ThrowsAsync<Npgsql.PostgresException>(() => Enter("enter"));
         Assert.Equal(HttpStatusCode.BadRequest, (await ReadAsync(site, SignInApi.AccountViewPath, paste[1], BindingOf(token))).Status);

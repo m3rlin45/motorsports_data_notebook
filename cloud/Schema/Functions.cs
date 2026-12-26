@@ -45,7 +45,7 @@ public sealed record Function(
                 if current_setting('transaction_isolation') <> 'read committed' then
                     raise exception 'guard: the transaction is not READ COMMITTED' using errcode = '28000';
                 end if;
-                if guard.team_id() is not null then
+                if coalesce(guard.team_id(), guard.cli_team_id(false)) is not null then
                     raise exception 'guard: already entered' using errcode = '28000';
                 end if;
                 select r.*, s.read_only, s.device_name into found
@@ -71,6 +71,42 @@ public sealed record Function(
                 role := found.role;
                 scoped := found.scoped;
                 fresh := found.fresh;{told}
+            end
+
+            """,
+            Roles.Team
+        );
+
+    // The team of the transaction for one kind of sign-in: what its entry kept, if it was kept by
+    // this transaction, resolved again now. The server can write what an entry keeps itself, so the
+    // kind is held to the row's, and never to what was kept.
+    private static Function Team(string name, string arguments, string kind, string mark, string only = "") =>
+        new(
+            Roles.GuardSchema,
+            name,
+            arguments,
+            "uuid",
+            "stable",
+            Definer: true,
+            $$"""
+
+            declare
+                kept text := current_setting('guard.entered', true);
+                stamped text := guard.stamp() || '{{mark}}';
+                hash text := substr(kept, length(stamped) + 1);
+                found uuid;
+            begin
+                if current_setting('transaction_isolation') <> 'read committed' then
+                    return null;
+                end if;
+                if (starts_with(kept, stamped) and hash ~ '^[0-9a-f]{64}$') is not true then
+                    return null;
+                end if;
+                select r.team_id into found
+                  from guard.resolve(decode(hash, 'hex')) r
+                  join account.sign_in s on s.id = r.sign_in_id
+                 where s.kind = '{{kind}}'{{only}};
+                return found;
             end
 
             """,
@@ -171,46 +207,17 @@ public sealed record Function(
 
             """
         ),
-        // The team of the transaction, which every team table's policy reads once per statement:
-        // what enter kept, if it was kept by this transaction, resolved again now. A sign-in or a
-        // membership that has ended since answers nothing, and the statement sees no row. Its
-        // name and its arguments never change: the policies depend on it. Only at READ COMMITTED:
-        // the server can write what enter keeps itself, and at REPEATABLE READ or SERIALIZABLE the
-        // sign-in would be resolved on the transaction's first snapshot, so one ended after the
-        // transaction began would go on admitting it until it ends. For the same reason the kind
-        // kept (nothing for a browser, 'client|' for a linked client) is held to the row's, and a
-        // read-only client's row answers only in a transaction that only reads.
-        new(
-            Roles.GuardSchema,
-            "team_id",
-            "",
-            "uuid",
-            "stable",
-            Definer: true,
-            """
-
-            declare
-                kept text := current_setting('guard.entered', true);
-                said text[] := regexp_match(substr(kept, 22), '^(client\|)?([0-9a-f]{64})$');
-                found uuid;
-            begin
-                if current_setting('transaction_isolation') <> 'read committed' then
-                    return null;
-                end if;
-                if said is null or left(kept, 21) <> guard.stamp() then
-                    return null;
-                end if;
-                select r.team_id into found
-                  from guard.resolve(decode(said[2], 'hex')) r
-                  join account.sign_in s on s.id = r.sign_in_id
-                 where s.kind = case when said[1] is null then 'browser' else 'cli' end
-                   and (not s.read_only or current_setting('transaction_read_only') = 'on');
-                return found;
-            end
-
-            """,
-            Roles.Team
-        ),
+        // The team of a browser's transaction, which every team table's policy reads once per statement.
+        // A sign-in or a membership that has ended since the entry answers nothing, and the statement
+        // sees no row. Its name and its arguments never change: the policies depend on it. Only at READ
+        // COMMITTED: at REPEATABLE READ or SERIALIZABLE the sign-in would be resolved on the
+        // transaction's first snapshot, so one ended after the transaction began would go on admitting
+        // it until it ends.
+        Team("team_id", "", "browser", ""),
+        // The team of a linked client's, for the policies that open to it what its commands need and
+        // nothing else (Policies.TablePolicies). To write, a client linked read-only has no team,
+        // whatever the transaction's settings: the server can change those inside a statement (#1158).
+        Team("cli_team_id", "writes boolean", "cli", "client|", " and not (writes and s.read_only)"),
         // How a request begins: a browser's, and a linked client's (#971). Each admits its own kind
         // of sign-in alone, and a client's answers what the audit log calls it and whether it only reads (#972).
         Entry("enter", "browser", ""),
@@ -228,7 +235,7 @@ public sealed record Function(
             """
 
             declare
-                entered uuid := guard.team_id();
+                entered uuid := coalesce(guard.team_id(), guard.cli_team_id(false));
             begin
                 if entered is null then
                     return null;

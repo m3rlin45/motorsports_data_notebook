@@ -41,14 +41,10 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
             ("team", team)
         );
 
-    [Theory]
-    [InlineData("enter", "browser")]
-    [InlineData("enter_client", "cli")]
-    public async Task EnteredForATeamEveryTeamTableShowsThatTeamsRowsAndNoOther(string entry, string kind)
+    [Fact]
+    public async Task EnteredForATeamEveryTeamTableShowsThatTeamsRowsAndNoOther()
     {
         var (a, b) = await TwoTeams();
-        a = a with { Hash = await World.SignInAsync(cluster, a.Team, a.User, Cancel, kind) };
-        b = b with { Hash = await World.SignInAsync(cluster, b.Team, b.User, Cancel, kind) };
         await using var look = cluster.AsSuperuser();
         var tables = await World.TeamTablesAsync(look, Cancel);
         Assert.Contains("membership", tables);
@@ -66,20 +62,120 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
             if (table == "device")
             {
                 var denied = await Assert.ThrowsAsync<PostgresException>(() =>
-                    World.AsServerAsync(cluster, a.Hash, connection => Rows(connection, table, a.Team), Cancel, entry)
+                    World.AsServerAsync(cluster, a.Hash, connection => Rows(connection, table, a.Team), Cancel)
                 );
                 Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, denied.SqlState);
                 continue;
             }
 
-            var seen = await World.AsServerAsync(cluster, a.Hash, connection => Rows(connection, table, a.Team), Cancel, entry);
+            var seen = await World.AsServerAsync(cluster, a.Hash, connection => Rows(connection, table, a.Team), Cancel);
             Assert.True(seen.Own > 0, $"team.{table}: an entered request sees none of its own team's rows.");
             Assert.Equal(0, seen.Others);
 
-            var other = await World.AsServerAsync(cluster, b.Hash, connection => Rows(connection, table, b.Team), Cancel, entry);
+            var other = await World.AsServerAsync(cluster, b.Hash, connection => Rows(connection, table, b.Team), Cancel);
             Assert.True(other.Own > 0);
             Assert.Equal(0, other.Others);
         }
+    }
+
+    // What a linked client's commands need. Every other table the web server's role holds a right on, in any schema,
+    // is closed to a client: one opened to it and not named here fails.
+    private static readonly string[] OpenToAClient =
+    [
+        "team.audit_outbox insert", "team.device_upload read", "team.person read", "team.raw_file insert", "team.raw_file lock", "team.raw_file read",
+        "team.raw_file update", "team.raw_purge delete", "team.raw_purge read", "team.recording read", "team.recording_source read", "team.team lock", "team.team read",
+    ];
+
+    // Every command the role holds on every table, by the catalog and by its effect: a closed read, update or delete
+    // touches nothing and says nothing. No statement but a read or a lock reads a column, so each meets its own policy
+    // alone. The entry is passed over, so no transaction here is read-only. A browser's shows that each would be seen.
+    [Theory]
+    [InlineData("browser", "", false)]
+    [InlineData("cli", "client|", false)]
+    [InlineData("cli", "client|", true)]
+    public async Task AClientReachesWhatItsCommandsNeedAndOneThatOnlyReadsWritesNothing(string kind, string mark, bool readOnly)
+    {
+        var (a, b) = await TwoTeams();
+        var hash = await World.SignInAsync(cluster, a.Team, a.User, Cancel, kind, readOnly);
+        await using var look = cluster.AsSuperuser();
+        var held = await look.ScalarAsync<string[]>(
+            $"""
+            select array_agg(t.name || ' ' || c.command || '|' || c.statement)
+            from (select oid, format('%I.%I', relnamespace::regnamespace, relname) as name from pg_class
+                where relkind in ('r', 'p', 'v', 'm', 'f') and relnamespace::regnamespace::text !~ '^(pg_|information_schema)') t
+            cross join lateral (values
+                ('read', has_any_column_privilege('{Roles.Team}', t.oid, 'select'), format('select team_id from %s', t.name)),
+                ('lock', has_any_column_privilege('{Roles.Team}', t.oid, 'update'), format('select team_id from %s for no key update', t.name)),
+                ('insert', has_any_column_privilege('{Roles.Team}', t.oid, 'insert'), format('insert into %s (team_id) values (@team)', t.name)),
+                ('update', has_any_column_privilege('{Roles.Team}', t.oid, 'update'), format('update %s set %s = null', t.name, (
+                    select quote_ident(attname) from pg_attribute where attrelid = t.oid and attnum > 0 and has_column_privilege('{Roles.Team}', t.oid, attnum, 'update') order by attnum limit 1))),
+                ('delete', has_table_privilege('{Roles.Team}', t.oid, 'delete'), format('delete from %s', t.name))
+            ) c (command, held, statement)
+            where c.held
+            """,
+            Cancel
+        );
+        var open = new List<string>();
+        foreach (var (what, statement) in held.Select(each => each.Split('|')).Select(each => (each[0], each[1])))
+        {
+            if (await IsOpen(statement, a.Team))
+            {
+                open.Add(what);
+            }
+
+            Assert.False(what.EndsWith(" insert", StringComparison.Ordinal) && await IsOpen(statement, b.Team), $"{what}: a row of the other team's.");
+
+            Task<bool> IsOpen(string statement, Guid team) =>
+                World.AsServerAsync(cluster, null, async connection =>
+                {
+                    await World.KeepAsync(connection, mark, hash, Cancel);
+                    await using var command = new NpgsqlCommand(statement, connection);
+                    command.Parameters.AddWithValue("team", team);
+                    try
+                    {
+                        await using var reader = await command.ExecuteReaderAsync(Cancel);
+                        var rows = Math.Max(reader.RecordsAffected, 0);
+                        for (; await reader.ReadAsync(Cancel); rows++)
+                        {
+                            Assert.Equal(a.Team, reader.GetGuid(0));
+                        }
+
+                        return rows > 0;
+                    }
+                    catch (PostgresException refused) when (refused.SqlState.StartsWith("23", StringComparison.Ordinal))
+                    {
+                        // Past the policy, to a key or a check of the row's.
+                        return true;
+                    }
+                    catch (PostgresException refused) when (refused.MessageText.Contains("violates row-level security policy", StringComparison.Ordinal))
+                    {
+                        return false;
+                    }
+                }, Cancel);
+        }
+
+        var expected = kind == "browser" ? held.Select(each => each.Split('|')[0]) : OpenToAClient.Where(what => !readOnly || what.EndsWith(" read", StringComparison.Ordinal));
+        Assert.Equal(expected.Order(StringComparer.Ordinal), open.Order(StringComparer.Ordinal));
+    }
+
+    // No policy binds a function that runs with its owner's rights, so each the role may run is named here: the entries
+    // answer who entered, and the others ask the guard which team.
+    [Fact]
+    public async Task NoFunctionTheWebServerMayRunGivesAClientMoreThanItsTeam()
+    {
+        var (a, _) = await TwoTeams();
+        var client = await World.SignInAsync(cluster, a.Team, a.User, Cancel, "cli");
+        await using var look = cluster.AsSuperuser();
+        Assert.Equal(
+            "cli_team_id, enter, enter_client, entered_commit, team_id, team_name",
+            await look.ScalarAsync<string>(
+                $"select string_agg(proname, ', ' order by proname) from pg_proc where pronamespace::regnamespace::text !~ '^(pg_|information_schema)' and has_function_privilege('{Roles.Team}', oid, 'execute')",
+                Cancel));
+
+        // The entered records' copy, whole, which a page's write of a race day answers.
+        const string Asked = "select concat_ws(' ', guard.team_id() is null, guard.team_name(), guard.entered_commit('all') = '[]')";
+        Task<string> Answered(byte[] hash, string entry) => World.AsServerAsync(cluster, hash, connection => connection.ScalarAsync<string>(Asked, Cancel), Cancel, entry);
+        Assert.Equal(("f alpha f", "t alpha t"), (await Answered(a.Hash, "enter"), await Answered(client, "enter_client")));
     }
 
     public static readonly TheoryData<string, string> Toward = new()

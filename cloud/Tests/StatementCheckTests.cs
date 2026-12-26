@@ -217,6 +217,7 @@ public sealed class StatementCheckTests(TestCluster cluster)
                 "way in | SystemDatabase | select guard.raw_still_stored(@TeamId, @Id, @Sha256)",
                 "way in | SystemDatabase | select guard.recording_teams_due(@Hour)",
                 "way in | SystemDatabase | select guard.support_forget() as deleted",
+                "way in | TeamDatabase | select guard.cli_team_id(false) as team_id, guard.team_name() as team_name",
                 "way in | TeamDatabase | select guard.entered_commit(@Operation)",
                 "way in | TeamDatabase | select guard.team_id() as team_id, guard.team_name() as team_name",
                 "way in | TeamDatabase | select person_id, role, scoped, fresh, client, read_only from guard.enter_client(@Hash)",
