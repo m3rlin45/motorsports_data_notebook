@@ -117,6 +117,17 @@ public sealed class ReviewTests(TestCluster cluster)
         await Save("review.override", one, new { standard = "pressure", rawName = "right" });
         Assert.Equal(100m, Assert.Single((await View()).Bindings).Convert(1));
 
+        // Profile pins and local choices take effect without a reimport.
+        await Save("review.pin", two, new { versionId = version }, 1);
+        var bound = Assert.Single((await InTeam(s => s.WindowsAsync()))!);
+        Assert.Contains("left", bound.bindings);
+        Assert.Contains("6.894757293168", bound.bindings);
+        await Save("review.override", two, new { standard = "pressure", rawName = "right" });
+        var changedBinding = Assert.Single((await InTeam(s => s.WindowsAsync()))!);
+        Assert.DoesNotContain("left", changedBinding.bindings);
+        Assert.Contains("right", changedBinding.bindings);
+        Assert.Contains("100", changedBinding.bindings);
+
         // The file's vehicle name still says Roadster after the logger moves.
         // Only an explicit decision can place the second period on the other car.
         var secondCar = Guid.NewGuid();
@@ -151,6 +162,33 @@ public sealed class ReviewTests(TestCluster cluster)
         Assert.Equal(secondCar, Assert.Single(windows, x => x.Includes(300000)).CarId);
         Assert.Equal(secondCar, Assert.Single(windows, x => x.Includes(899999)).CarId);
         Assert.DoesNotContain(windows, x => x.Includes(900000));
+
+        // The same recording changes car at noon. Reuse the review fixture
+        // to check the live authorization before any remote job starts.
+        var reader = await World.AddMemberAsync(cluster, team, "Driver", "driver", cancel);
+        await World.AsSignInAsync(cluster, connection => connection.RunAsync(
+            "update team.membership set scoped=true where team_id=@team and id=@member",
+            cancel, ("team", team.Team), ("member", reader.Membership)), cancel);
+        var hash = await World.SignInAsync(cluster, team.Team, reader.User, cancel);
+        async Task<TelemetryWindow[]> Visible(byte[] credential)
+        {
+            var reply = await new TeamDatabase(db).InRequestAsync(credential, r => new RaceStore(r).WindowsAsync(), cancel);
+            return Assert.IsType<Entry<TelemetryWindow[]?>.Admitted>(reply).Answer!;
+        }
+        Assert.Empty(await Visible(hash));
+        var other = await World.MakeTeamAsync(cluster, "another", cancel);
+        Assert.Empty(await Visible(other.Hash));
+        var member = (await Read()).Members.Single(m => m.Id == reader.Membership);
+        var grant = Write("scope", reader.Membership, new { scoped = true, scopes = new[] { new { carId = secondCar } } }, member.RowVersion);
+        Assert.Equal("stored", await Submit(grant));
+        var afternoonOnly = Assert.Single(await Visible(hash));
+        Assert.Equal(continuous, afternoonOnly.recording);
+        Assert.Equal(300000, afternoonOnly.first);
+        Assert.Null(afternoonOnly.fingerprint);
+        var revoke = Write("scope", reader.Membership, new { scoped = true, scopes = Array.Empty<object>() },
+            (await Read()).Members.Single(m => m.Id == reader.Membership).RowVersion);
+        Assert.Equal("stored", await Submit(revoke));
+        Assert.Empty(await Visible(hash));
 
         var extra = Guid.NewGuid();
         var link = Guid.NewGuid();
