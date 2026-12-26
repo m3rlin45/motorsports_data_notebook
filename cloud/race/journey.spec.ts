@@ -512,11 +512,7 @@ test("Expiry clears sibling views and preserves pending work until reauthenticat
   expect(env.state().cars[0].name).toBe("Kept car");
 });
 
-test("Review a proposed file and fence a stale placement", async ({
-  page,
-}, info) => {
-  const env = await start(page);
-  const state = env.state();
+function linkedEvidence(state: Snapshot) {
   const id = randomUUID(),
     file = randomUUID(),
     car = randomUUID(),
@@ -531,11 +527,15 @@ test("Review a proposed file and fence a stale placement", async ({
     name: "Tsukuba Club Race",
     timeZone: "Asia/Tokyo",
     startsOn: "2026-12-26",
+    endsOn: "2026-12-26",
+    kind: "race",
     rowVersion: 1,
   });
   state.sessions.push({
     id: session,
     name: "Morning practice",
+    kind: "practice",
+    venueDay: "2026-12-26",
     eventId: race,
     rowVersion: 1,
   });
@@ -659,7 +659,109 @@ test("Review a proposed file and fence a stale placement", async ({
     active: [linked],
     candidates: [third],
   });
-  state.review.laps = [66000, 65200, 64980, 63043, 64000, 65000, 64000].map(
+  return { id, file, car, race, session, run, stamp, finish, third, linked };
+}
+
+test("The active schedule reads full laps once and drops partial or revoked replies", async ({
+  page,
+}, info) => {
+  const env = await start(page);
+  const state = env.state();
+  const { race, third, session, car } = linkedEvidence(state);
+  const calls: string[] = [];
+  let release: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const api = "**/api/telemetry";
+  await page.route(api, async (route) => {
+    const req = route.request(),
+      data = req.postDataJSON();
+    expect(req.method()).toBe("POST");
+    expect(req.headers()["x-inferno"]).toBe("1");
+    expect(req.headers()["x-inferno-session"]).toBe(mark);
+    expect(req.headers().origin).toBe(new URL(req.url()).origin);
+    expect(data.sessions).toEqual([session + "_" + car]);
+    expect(data.channels).toBeNull();
+    expect(data.sql).toContain("WHERE lap_type = 'full'");
+    expect(data.sql).toMatch(/LIMIT 2001$/);
+    calls.push(state.review!.digest);
+    const n = calls.length;
+    const header = {
+      revision: "revision-" + n,
+      columns: ["stint_uuid", "lap_num", "start_ms", "end_ms"],
+    };
+    const row = [third, "8", "30000", "85321"];
+    if (n === 3) await pending;
+    if (n === 5) return route.fulfill({ status: 404 });
+    if (n === 6) return route.fulfill({ status: 401 });
+    const lines =
+      n === 1
+        ? [header, row]
+        : n === 4
+          ? [header, { complete: true }]
+          : [header, row, { complete: true }];
+    return route.fulfill({
+      contentType: "application/x-ndjson",
+      body: lines.map((r) => JSON.stringify(r)).join("\n") + "\n",
+    });
+  });
+  await page.getByRole("button", { name: "Online" }).click();
+  expect(calls).toHaveLength(0);
+  await page
+    .getByRole("button", { name: "Schedule", exact: true })
+    .first()
+    .click();
+  await page.getByRole("combobox", { name: "Event" }).selectOption(race);
+  const best = page.getByText("Best L8 · 0:55.321");
+  const retry = page.getByRole("button", { name: "Retry lap times" });
+  await expect(retry).toBeVisible();
+  await expect(best).not.toBeAttached();
+  await retry.click();
+  await expect(best).toBeVisible();
+  if (process.env.RACE_SCREENSHOTS && info.project.name === "desktop")
+    await page.screenshot({
+      path: join(process.env.RACE_SCREENSHOTS, "queried-laps.png"),
+      fullPage: true,
+    });
+  expect(calls).toHaveLength(2);
+  expect(
+    await page.evaluate(() => localStorage.getItem("inferno.race.snapshot")),
+  ).not.toContain("55321");
+  state.review!.digest = "corrected-clock";
+  await page.getByRole("button", { name: "Online" }).click();
+  await expect(page.getByText("Loading lap times…")).toBeVisible();
+  await expect(best).not.toBeAttached();
+  state.review!.digest = "updated-link";
+  await page.getByRole("button", { name: "Online" }).click();
+  await expect(page.getByText("No full laps in this stint")).toBeVisible();
+  release!();
+  await expect(best).not.toBeAttached();
+  expect(calls).toEqual([
+    "pit-snapshot",
+    "pit-snapshot",
+    "corrected-clock",
+    "updated-link",
+  ]);
+  state.review!.digest = "disabled";
+  await page.getByRole("button", { name: "Online" }).click();
+  await expect.poll(() => calls.length).toBe(5);
+  await expect(page.getByText("No full laps in this stint")).not.toBeAttached();
+  await expect(retry).not.toBeAttached();
+  state.review!.digest = "signed-out";
+  await page.getByRole("button", { name: "Online" }).click();
+  await expect(page.getByText(/Sign in again to verify/)).toBeVisible();
+  await expect(best).not.toBeAttached();
+  expect(env.errors).toEqual([]);
+});
+
+test("Review a proposed file and fence a stale placement", async ({
+  page,
+}, info) => {
+  const env = await start(page);
+  const state = env.state();
+  const { id, file, car, race, run, third, linked } = linkedEvidence(state);
+  state.review!.laps = [66000, 65200, 64980, 63043, 64000, 65000, 64000].map(
     (durationMs, i) => ({ number: i + 1, durationMs, stintId: third }),
   );
   await page.reload();
