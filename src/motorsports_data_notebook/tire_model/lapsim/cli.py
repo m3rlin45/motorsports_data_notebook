@@ -92,7 +92,9 @@ def main(argv: list[str] | None = None) -> int:
     turns = sub.add_parser("check-turns", help="Score steering replay on held-out dates.")
     turns.add_argument("--workers", type=int, default=1)
     turns.add_argument(
-        "--experiment", choices=["stable"], help="Use fixed fit starts for Inferno 86 only."
+        "--experiment",
+        choices=["stable", "curve"],
+        help="Use fixed fit starts for Inferno 86 only.",
     )
     blind = sub.add_parser(
         "check-blind", help="Day-best laps without a supplied time, and with it."

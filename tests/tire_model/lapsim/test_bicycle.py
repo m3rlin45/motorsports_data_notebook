@@ -73,6 +73,24 @@ def test_exact_steady_turn():
     assert abs(np.degrees(motion.state[-1, 2] - fine.state[-1, 2])) < 0.01
 
 
+def test_fourth_power_curve():
+    # Unit normalized slip at the front at turn-in, with no longitudinal demand.
+    angle = TIRE.front_grip / TIRE.front_stiffness
+    case = turn(steer=np.degrees(angle) * TIRE.ratio, n=2)
+    tire = replace(TIRE, fourth_power=True)
+    motion = b.simulate(case, tire, NAME)
+    limit = b.G * SHARE * tire.front_grip
+    assert motion.forces[0, 5] == pytest.approx(np.cos(angle) * limit / 2**0.25)
+
+    # A 3-4-5 friction circle leaves four units for lateral force.
+    for slip in (1e-8, -0.1, 100.0):
+        along, across = b._axle(-3.0, slip, 5.0, 1.0, 8.0, True)
+        z = 10 * slip
+        assert across == pytest.approx(4 * z / (1 + z**4) ** 0.25, rel=1e-12, abs=0)
+        assert np.hypot(along, across) <= 5.0 + 1e-12
+    assert b._axle(-6.0, 0.1, 5.0, 1.0, 8.0, True) == (-5.0, 0.0)
+
+
 def test_force_handover():
     case = turn(20, 40, n=70)
 
