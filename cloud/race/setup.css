@@ -1,0 +1,217 @@
+.panel:has(.setup-sheet) > .bar {
+  flex-wrap: nowrap;
+}
+.panel:has(.setup-sheet) > .bar button {
+  flex: none;
+}
+.panel:has(.setup-sheet) form,
+.panel:has(.setup-sheet) form > p {
+  margin: 0;
+}
+.setup-hint {
+  color: #555;
+  font-size: 0.91rem;
+}
+.setup-hint svg {
+  margin-right: 3px;
+  color: var(--accent);
+}
+.setup-sheet {
+  container-type: inline-size;
+  display: grid;
+  gap: 8px;
+}
+.setup-group {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 325px), 1fr));
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: white;
+}
+.setup-group h4 {
+  grid-column: 1/-1;
+  margin: 0;
+  padding: 7px 12px;
+  border-radius: 8px 8px 0 0;
+  background: #ececee;
+  font-size: 0.78rem;
+  text-align: center;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+}
+.setup-corner h4,
+.setup-pair {
+  display: grid;
+  grid-template-columns: 1fr 56px 1fr;
+  align-items: center;
+}
+.setup-corner h4 {
+  color: white;
+  background: #232325;
+  padding: 7px 0;
+}
+.setup-corner h4 span:nth-child(2) {
+  font-size: 0.7rem;
+  color: #eee;
+}
+.setup-corner h4 span:is(:first-child, :last-child) {
+  font-size: 0.95rem;
+  letter-spacing: 0.12em;
+}
+.setup-pair + .setup-pair {
+  border-top: 1px solid #eee;
+}
+.setup-field:only-of-type {
+  grid-column: 1 / -1;
+}
+.setup-field:not(.setup-pair):only-of-type {
+  justify-self: center;
+  width: min(100%, 470px);
+}
+.setup-changed small {
+  margin-top: 2px;
+}
+.setup-pair {
+  grid-column: 1/-1;
+}
+.setup-setting {
+  display: grid;
+  grid-template-columns: 1fr minmax(132px, 44%);
+  gap: 8px;
+  align-items: center;
+  padding: 8px 12px;
+  overflow-wrap: anywhere;
+}
+.setup-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 8px;
+  font-size: 0.9rem;
+}
+.setup-title div {
+  margin-right: auto;
+}
+.setup-title :is(button, select) {
+  min-height: 32px;
+  padding: 4px 6px;
+  font-size: 0.8rem;
+}
+.setup-title button {
+  border: none;
+  color: #666;
+}
+.setup-title svg {
+  width: 16px;
+}
+.setup-setting label:not(.pick) > select {
+  margin-top: 0;
+}
+.setup-setting input[type="number"] {
+  appearance: textfield;
+  padding-inline: 2px;
+  text-align: center;
+}
+.setup-setting input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.setup-pair [aria-pressed] {
+  justify-self: center;
+  width: 44px;
+  padding: 0;
+  border-radius: 50%;
+  color: #666;
+  border-style: dashed;
+}
+.setup-pair [aria-pressed="true"] {
+  color: var(--accent);
+  border: 1px solid #efbabe;
+  background: #fff1f2;
+}
+.setup-changed,
+.setup-changed small {
+  color: var(--accent);
+  font-weight: 600;
+}
+.setup-changed :is(input, select) {
+  border-color: var(--accent);
+  background: #fff8f7;
+}
+.setup-value {
+  display: block;
+  font-weight: 650;
+  white-space: pre-wrap;
+}
+@container (width > 680px) {
+  .setup-pair:has(.setup-changed)
+    .setup-setting
+    > :last-child:not(.setup-changed)::after {
+    content: "";
+    display: block;
+    margin-top: 2px;
+    font-size: 0.82rem;
+    height: 1lh;
+  }
+  .setup-pair .setup-setting:last-child {
+    grid-template-columns: minmax(132px, 44%) 1fr;
+    text-align: right;
+  }
+  .setup-pair .setup-setting:last-child .setup-title {
+    order: 1;
+    justify-content: flex-end;
+  }
+  .setup-pair .setup-setting:last-child .setup-title div {
+    margin-right: 0;
+  }
+  .setup-pair .setup-setting > :last-child {
+    text-align: center;
+  }
+}
+@container (max-width: 680px) {
+  .setup-setting {
+    grid-template-columns: 1fr;
+  }
+  .setup-pair {
+    padding: 8px;
+    gap: 4px;
+    grid-template-columns: 1fr 44px 1fr;
+  }
+  .setup-pair .setup-setting {
+    display: contents;
+  }
+  .setup-pair .setup-title {
+    grid-column: 1/-1;
+  }
+  .setup-pair .setup-setting:last-child .setup-title {
+    display: none;
+  }
+  .setup-pair .setup-setting > :last-child {
+    align-self: start;
+  }
+  .setup-pair select {
+    padding-inline: 5px;
+  }
+}
+@container (max-width: 340px) {
+  .setup-pair .cell:has(button) {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .setup-pair .cell input {
+    grid-area: 1 / 1 / 2 / -1;
+  }
+}
+@media (max-width: 450px) {
+  .run .panel:has(.setup-sheet) {
+    margin-inline: -0.5rem;
+  }
+  .setup-sheet {
+    margin-inline: -10px;
+  }
+}
+@container (max-width: 255px) {
+  .setup-pair {
+    gap: 2px;
+    padding-inline: 3px;
+  }
+}

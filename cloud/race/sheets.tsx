@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { SlidersHorizontal, Gauge } from "lucide-react";
+import { SlidersHorizontal, Gauge, Link2, Unlink, Copy } from "lucide-react";
 import { type Desk, type Row, draft, keepDraft, draftKey } from "./sync";
 import {
   find,
@@ -14,6 +14,8 @@ import {
   Notes,
   ref,
 } from "./ui";
+
+import "./setup.css";
 
 type Choice = { code: string; labelEn: string };
 type Field = {
@@ -632,12 +634,14 @@ function unit(f: Field) {
 function Control({
   field: f,
   label,
+  accessible,
   value,
   change,
   u,
 }: {
   field: Field;
   label: string;
+  accessible?: string;
   value: string;
   change: (v: string) => void;
   u: string;
@@ -652,8 +656,12 @@ function Control({
           ];
     return (
       <label>
-        {label}
-        <select value={value} onChange={(e) => change(e.target.value)}>
+        {!accessible && label}
+        <select
+          aria-label={accessible}
+          value={value}
+          onChange={(e) => change(e.target.value)}
+        >
           <option value="">—</option>
           {choices.map((c) => (
             <option key={c.code} value={c.code}>
@@ -672,18 +680,19 @@ function Control({
       (f.maximum != null && n > f.maximum));
   return (
     <label>
-      {label} {u}
+      {!accessible && [label, u].join(" ")}
       <div className="cell">
         {f.step && (
           <button
             type="button"
-            aria-label="Decrease"
+            aria-label={accessible ? "Decrease " + accessible : "Decrease"}
             onClick={() => change(String(n - f.step!))}
           >
             −
           </button>
         )}
         <input
+          aria-label={accessible}
           type={numeric ? "number" : "text"}
           step="any"
           min={
@@ -704,7 +713,7 @@ function Control({
         {f.step && (
           <button
             type="button"
-            aria-label="Increase"
+            aria-label={accessible ? "Increase " + accessible : "Increase"}
             onClick={() => change(String(n + f.step!))}
           >
             +
@@ -715,16 +724,33 @@ function Control({
     </label>
   );
 }
-function Cells({
+function Unit({ field: f, refresh }: { field: Field; refresh: () => void }) {
+  return (
+    units[f.canonicalUnit ?? ""]?.length > 1 && (
+      <select
+        aria-label={"Unit for " + f.labelEn}
+        value={localStorage.getItem(unitKey(f)) ?? ""}
+        onChange={(e) => {
+          localStorage.setItem(unitKey(f), e.target.value);
+          refresh();
+        }}
+      >
+        <option value="">Team · {f.defaultUnit}</option>
+        {units[f.canonicalUnit!].map((u) => (
+          <option key={u}>{u}</option>
+        ))}
+      </select>
+    )
+  );
+}
+function MeasurementCells({
   fields,
   values,
   update,
-  baseline = {},
 }: {
   fields: Field[];
   values: Values;
   update: (v: Values) => void;
-  baseline?: Values;
 }) {
   const [, render] = useState(0);
   return (
@@ -756,21 +782,7 @@ function Cells({
               <b>
                 {f.section} / {f.labelEn}
               </b>
-              {units[f.canonicalUnit ?? ""]?.length > 1 && (
-                <select
-                  aria-label={"Unit for " + f.labelEn}
-                  value={localStorage.getItem(unitKey(f)) ?? ""}
-                  onChange={(e) => {
-                    localStorage.setItem(unitKey(f), e.target.value);
-                    render((n) => n + 1);
-                  }}
-                >
-                  <option value="">Team · {f.defaultUnit}</option>
-                  {units[f.canonicalUnit!].map((u) => (
-                    <option key={u}>{u}</option>
-                  ))}
-                </select>
-              )}
+              <Unit field={f} refresh={() => render((n) => n + 1)} />
             </div>
             <div className="cells">
               {locations.map((p) => (
@@ -811,17 +823,6 @@ function Cells({
                 })}
               </div>
             )}
-            {locations.map((p) => {
-              const k = key(f, p);
-              return (
-                (values[k] ?? "") !== (baseline[k] ?? "") && (
-                  <small key={p}>
-                    {place[p]} · {baseline[k] || "—"} → {values[k] || "—"}{" "}
-                    {f.canonicalUnit}
-                  </small>
-                )
-              );
-            })}
           </section>
         );
       })}
@@ -834,9 +835,172 @@ type Draft = {
   forkedFromId?: string;
   label: string;
   reason: string;
+  links?: Record<string, boolean>;
   values: Values;
   updated: string;
 };
+function describe(f: Field, v: string, u: string) {
+  if (!v) return "Unknown";
+  if (f.type === "number") return [display(Number(v), u), u].join(" ").trim();
+  if (f.type === "boolean") return v === "true" ? "Yes" : "No";
+  return f.choices?.find((c) => c.code === v)?.labelEn ?? v;
+}
+function SetupSheet({
+  fields,
+  values,
+  baseline,
+  links = {},
+  update,
+  changesOnly,
+}: {
+  fields: Field[];
+  values: Values;
+  baseline?: Values;
+  links?: Draft["links"];
+  update?: (patch: Partial<Draft>) => void;
+  changesOnly?: boolean;
+}) {
+  const [, render] = useState(0);
+  function group(title: string, scope: string, locations: string[]) {
+    const rows = fields
+      .filter((f) => f.position === scope)
+      .map((f) => {
+        const value = (p: string) => values[key(f, p)] ?? "";
+        const prior = (p: string) => baseline?.[key(f, p)] ?? "";
+        if (changesOnly && locations.every((p) => prior(p) === value(p)))
+          return null;
+        const u = unit(f);
+        const [left, right] = locations;
+        const mixed = right && value(left) !== value(right);
+        const linked =
+          !!right &&
+          (links[key(f, left)] ?? (!mixed && prior(left) === prior(right)));
+        const link = "Link " + title.toLowerCase() + " " + f.labelEn;
+        function apply(targets: string[], v: string) {
+          if (
+            (targets.length > locations.length || (mixed && linked)) &&
+            targets.some((p) => value(p) && value(p) !== v) &&
+            !confirm(
+              "Replace " +
+                targets
+                  .map((p) => place[p] + " " + describe(f, value(p), u))
+                  .join(", ") +
+                " with " +
+                describe(f, v, u) +
+                "?",
+            )
+          )
+            return;
+          update?.({
+            values: {
+              ...values,
+              ...Object.fromEntries(targets.map((p) => [key(f, p), v])),
+            },
+          });
+        }
+        function cell(p: string) {
+          const changed = baseline && value(p) !== prior(p);
+          const copy = update && p === "fl";
+          const caption = "Copy FL to all corners";
+          return (
+            <div className="setup-setting">
+              <div className="setup-title">
+                <div>
+                  <b>{f.labelEn}</b>
+                  <small>
+                    {[f.section, update && u].filter(Boolean).join(" · ")}
+                  </small>
+                </div>
+                {p === left && mixed && <small>Mixed</small>}
+                {p === left && (
+                  <Unit field={f} refresh={() => render((n) => n + 1)} />
+                )}
+                {copy && (
+                  <button
+                    type="button"
+                    title={caption}
+                    aria-label={caption + " · " + f.labelEn}
+                    onClick={() => apply(positions[scope], value(left))}
+                  >
+                    <Copy />
+                  </button>
+                )}
+              </div>
+              <div className={changed ? "setup-changed" : undefined}>
+                {update ? (
+                  <Control
+                    field={f}
+                    label={place[p]}
+                    accessible={[place[p], f.labelEn, u]
+                      .filter(Boolean)
+                      .join(" ")}
+                    value={value(p)}
+                    u={u}
+                    change={(v) => apply(linked ? locations : [p], v)}
+                  />
+                ) : (
+                  <span className="setup-value">
+                    {describe(f, value(p), u)}
+                  </span>
+                )}
+                {changed && <small>Was {describe(f, prior(p), u)}</small>}
+              </div>
+            </div>
+          );
+        }
+        return (
+          <section
+            key={f.id}
+            className={"setup-field" + (right ? " setup-pair" : "")}
+          >
+            {cell(left)}
+            {right && (
+              <>
+                {update ? (
+                  <button
+                    type="button"
+                    aria-label={link}
+                    aria-pressed={linked}
+                    title={
+                      (linked ? "Unlink" : "Link") + " left and right edits"
+                    }
+                    onClick={() =>
+                      update({ links: { ...links, [key(f, left)]: !linked } })
+                    }
+                  >
+                    {linked ? <Link2 size={20} /> : <Unlink size={18} />}
+                  </button>
+                ) : (
+                  <span />
+                )}
+                {cell(right)}
+              </>
+            )}
+          </section>
+        );
+      });
+    if (!rows.some(Boolean)) return null;
+    return (
+      <div className={"setup-group setup-" + scope}>
+        <h4>
+          {locations.length === 2 && <span>{place[locations[0]]}</span>}
+          <span>{title}</span>
+          {locations.length === 2 && <span>{place[locations[1]]}</span>}
+        </h4>
+        {rows}
+      </div>
+    );
+  }
+  return (
+    <div className="setup-sheet">
+      {group("Front", "corner", ["fl", "fr"])}
+      {group("Front axle", "axle", ["front"])}
+      {group("Whole car", "car", ["car"])}
+      {group("Rear axle", "axle", ["rear"])}
+      {group("Rear", "corner", ["rl", "rr"])}
+    </div>
+  );
+}
 function caption(v: Row) {
   return [v.label || ref(v), when(v.recordedAt, "UTC") + " UTC"].join(" · ");
 }
@@ -1088,15 +1252,26 @@ export function Setups({
                 />
               </label>
             </div>
-            <p>
-              Changes from {base ? caption(base) : "blank"} · empty cells stay
-              unknown
-            </p>
-            <Cells
+            <div className="bar setup-hint">
+              <span>
+                {base
+                  ? "Changes from " + caption(base)
+                  : "Empty settings stay unknown."}
+              </span>
+              {state.fields.some(
+                (f) => f.templateId === pinned.id && f.position === "corner",
+              ) && (
+                <span>
+                  <Link2 /> Linked pairs change together
+                </span>
+              )}
+            </div>
+            <SetupSheet
               fields={definitions(state.fields, pinned.id)}
               values={work.values}
-              baseline={initial(desk, base?.id)}
-              update={(values) => change({ values })}
+              baseline={base && initial(desk, base.id)}
+              links={work.links}
+              update={change}
             />
             <label>
               Stint
@@ -1158,11 +1333,6 @@ function Compare({ desk, version }: { desk: Desk; version: Row }) {
   const before = initial(desk, against),
     after = initial(desk, version.id);
   const fields = definitions(state.fields, version.templateId);
-  function describe(f: Field, v: string) {
-    if (!v) return "Unknown";
-    if (f.type === "number") return display(Number(v), unit(f)) + " " + unit(f);
-    return f.choices.find((c) => c.code === v)?.labelEn ?? v;
-  }
   return (
     <>
       <label>
@@ -1188,22 +1358,12 @@ function Compare({ desk, version }: { desk: Desk; version: Row }) {
         />{" "}
         All settings
       </label>
-      {fields.map((f) =>
-        positions[f.position].map((p) => {
-          const k = key(f, p);
-          if (!all && before[k] === after[k]) return null;
-          return (
-            <div key={k} className="row">
-              <b>
-                {f.labelEn} · {place[p]}
-              </b>
-              <span>
-                {describe(f, before[k])} → {describe(f, after[k])}
-              </span>
-            </div>
-          );
-        }),
-      )}
+      <SetupSheet
+        fields={fields}
+        values={after}
+        baseline={against ? before : undefined}
+        changesOnly={!all}
+      />
     </>
   );
 }
@@ -1413,7 +1573,7 @@ export function Checks({
                 </select>
               </label>
             )}
-            <Cells fields={fields} values={values} update={set} />
+            <MeasurementCells fields={fields} values={values} update={set} />
             {issue && <aside>{issue}</aside>}
             <div>
               <button className="primary" disabled={!fields.length}>
