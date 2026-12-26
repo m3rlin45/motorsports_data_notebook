@@ -635,7 +635,7 @@ fresh staging
 with_imports
 expect "deploy runs in staging with the import worker and the parser" step deploy
 expect "  the worker, from the services' image, with the database's socket and its settings" called "run deploy worker --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=worker/InfernoCloud.Worker.dll --no-traffic --tag=candidate --set-cloudsql-instances=inferno-racing-staging:asia-northeast1:main --update-env-vars=$SETTINGS_WORKER"
-expect "  the parser, from its own image, told this commit and nothing of a database" called "run deploy parser --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=asia-northeast1-docker.pkg.dev/inferno-racing-staging/images/parser@sha256:5678 --args=motorsports_data_notebook.cloud_etl.serve --no-traffic --tag=candidate --update-env-vars=COMMIT=$COMMIT_A"
+expect "  the parser, from its own image, told this commit and nothing of a database" called "run deploy parser --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=asia-northeast1-docker.pkg.dev/inferno-racing-staging/images/parser@sha256:5678 --args=serve --no-traffic --tag=candidate --update-env-vars=COMMIT=$COMMIT_A"
 
 fresh production
 expect "deploy runs in production, which is held back" step deploy
@@ -903,7 +903,7 @@ production_with_the_switch_on() {
   expect "  the web server, with production's database, its own login and the environment's name" called "run deploy server --project=inferno-racing-prod --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=server/InfernoCloud.Server.dll --no-traffic --tag=candidate --set-cloudsql-instances=inferno-racing-prod:asia-northeast1:main --update-env-vars=$settings_server"
   expect "  the sign-in service, told where production's mail key is kept too" called "run deploy signin --project=inferno-racing-prod --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=signin/InfernoCloud.SignIn.dll --no-traffic --tag=candidate --set-cloudsql-instances=inferno-racing-prod:asia-northeast1:main --update-env-vars=$settings_signin"
   expect "  the master tool, with production's database and its own login" called "run deploy master --project=inferno-racing-prod --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=master/InfernoCloud.Master.dll --no-traffic --tag=candidate --set-cloudsql-instances=inferno-racing-prod:asia-northeast1:main --update-env-vars=$settings_master"
-  expect "  the parser, from the image staging ran" called "run deploy parser --project=inferno-racing-prod --region=asia-northeast1 --quiet --image=asia-northeast1-docker.pkg.dev/inferno-racing-staging/images/parser@sha256:5678 --args=motorsports_data_notebook.cloud_etl.serve --no-traffic --tag=candidate --update-env-vars=COMMIT=$COMMIT_A"
+  expect "  the parser, from the image staging ran" called "run deploy parser --project=inferno-racing-prod --region=asia-northeast1 --quiet --image=asia-northeast1-docker.pkg.dev/inferno-racing-staging/images/parser@sha256:5678 --args=serve --no-traffic --tag=candidate --update-env-vars=COMMIT=$COMMIT_A"
   expect "  the import worker, with production's database and its own login" called "run deploy worker --project=inferno-racing-prod --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=worker/InfernoCloud.Worker.dll --no-traffic --tag=candidate --set-cloudsql-instances=inferno-racing-prod:asia-northeast1:main --update-env-vars=$settings_worker"
 
   expect "switch on: check passes when all revisions answer this commit, signed in to the database" step check

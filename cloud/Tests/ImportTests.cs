@@ -20,40 +20,40 @@ public sealed class ImportTests(TestCluster cluster)
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    private static readonly byte[] Facts = "PAR1 of A PAR1"u8.ToArray();
-
-    private static byte[] Reply(Action<JsonNode>? change = null, byte[]? samples = null)
+    private static byte[] Reply(Action<JsonNode>? change = null)
     {
         var document = JsonNode.Parse($$"""
-            {"status":"parsed","format":"aim","decoder":"libxrk 1","recordings":[{"ord":0,"files":[
-                {"name":"0.recording.parquet","bytes":{{Facts.Length}},"sha256":"{{Convert.ToHexStringLower(SHA256.HashData(Facts))}}"},
-                {"name":"0.parquet","bytes":{{Samples.Length}},"sha256":"{{Convert.ToHexStringLower(SHA256.HashData(Samples))}}"}],"fingerprint":"{{new string('f', 64)}}","device_serial":"77",
+            {"status":"parsed","format":"aim","decoder":"libxrk 1","recordings":[{"ord":0,"fingerprint":"{{new string('f', 64)}}","device_serial":"77",
              "clock":{"source":"gps","t0_utc_ms":1777600984123},"duration_ms":1000,"count":5,
              "declared":{"driver":"A. Driver","vehicle":" 86 ","venue":"","series":"","session":"","comment":""}
              }]}
             """)!;
         document["recordings"]![0]!["declared"]!["comment"] = "wet\0";
         change?.Invoke(document);
-        return [.. Encoding.UTF8.GetBytes(document.ToJsonString()), (byte)'\n', .. Facts, .. samples ?? Samples];
+        return Encoding.UTF8.GetBytes(document.ToJsonString());
     }
 
     /// <summary>Google and the parser, as far as an import asks them.</summary>
     private sealed class Outside : HttpMessageHandler, IGoogleIdentity
     {
         public Queue<(HttpStatusCode Status, byte[] Body)> Parser { get; } = [];
-        public Queue<string?> QueryErrors { get; } = [];
         public int TableFailures { get; set; }
         public bool HasDataset { get; set; } = true;
+        public string? StructureVersion { get; set; }
+        public string? Published { get; set; }
+        public JsonArray Grants { get; set; } = [JsonNode.Parse("""{"role":"READER","groupByEmail":"group.example","condition":{"expression":"true"}}""")];
+        public int Patches { get; private set; }
+        public bool FailPublication { get; set; }
         public string? Link { get; private set; }
         public string? Queued { get; private set; }
         public bool QueueFails { get; set; }
-        public string? Signed { get; private set; }
+        public string? Put { get; private set; }
+        public List<string> Signed { get; } = [];
         public Dictionary<string, byte[]> Stored { get; } = [];
         public List<string> Removed { get; } = [];
         public bool RemovalFails { get; set; }
         public Func<Task>? WhileStoring { get; set; }
         public List<string> Tables { get; } = [];
-        public JsonNode? Checked { get; private set; }
 
         public Task<string> AccessTokenAsync(CancellationToken cancel) => Task.FromResult("access");
 
@@ -71,7 +71,18 @@ public sealed class ImportTests(TestCluster cluster)
             if (address.StartsWith(ParserAddress, StringComparison.Ordinal))
             {
                 Link = (string?)Json()["url"];
+                Put = (string?)Json()["put"];
                 var (status, reply) = Parser.Dequeue();
+                if (status == HttpStatusCode.OK && (string?)JsonNode.Parse(reply)!["status"] == "parsed")
+                {
+                    var name = Uri.UnescapeDataString(new Uri(Put!).AbsolutePath["/example-samples/".Length..]);
+                    Assert.True(Stored.TryAdd(name, Samples));
+                    if (WhileStoring is { } meanwhile)
+                    {
+                        await meanwhile();
+                    }
+                }
+
                 return new HttpResponseMessage(status) { Content = new ByteArrayContent(reply) };
             }
 
@@ -83,29 +94,42 @@ public sealed class ImportTests(TestCluster cluster)
 
             if (address.EndsWith(":signBlob", StringComparison.Ordinal))
             {
-                Signed = Encoding.UTF8.GetString(Convert.FromBase64String((string)Json()["payload"]!));
+                Signed.Add(Encoding.UTF8.GetString(Convert.FromBase64String((string)Json()["payload"]!)));
                 return Answer("""{"signedBlob":"q80="}""");
             }
 
             if (address.StartsWith("https://storage.googleapis.com/upload/storage/v1/b/example-samples/o?uploadType=media&ifGenerationMatch=0&name=", StringComparison.Ordinal))
             {
                 var name = Uri.UnescapeDataString(address.Split("&name=")[1]);
-                if (name.EndsWith("/recording.parquet", StringComparison.Ordinal) && WhileStoring is { } meanwhile)
-                {
-                    await meanwhile();
-                }
-
+                Assert.EndsWith("/recording_id=none/none.parquet", name, StringComparison.Ordinal);
                 return Answer("{}", Stored.TryAdd(name, body) ? HttpStatusCode.OK : HttpStatusCode.PreconditionFailed);
             }
 
             const string objects = "https://storage.googleapis.com/storage/v1/b/example-samples/o";
+            if (address.StartsWith(objects + "/", StringComparison.Ordinal) && request.Method == HttpMethod.Get)
+            {
+                var name = Uri.UnescapeDataString(address.Split('?')[0][(objects.Length + 1)..]);
+                return Stored.TryGetValue(name, out var bytes) ? Answer($$"""{"size":"{{bytes.Length}}"}""") : Answer("{}", HttpStatusCode.NotFound);
+            }
+
+            if (address.StartsWith(objects + "/", StringComparison.Ordinal) && request.Method == HttpMethod.Post)
+            {
+                var parts = address[(objects.Length + 1)..].Split("/copyTo/b/example-samples/o/");
+                var source = Uri.UnescapeDataString(parts[0]);
+                Assert.EndsWith("?ifGenerationMatch=0", parts[1], StringComparison.Ordinal);
+                var target = Uri.UnescapeDataString(parts[1].Split('?')[0]);
+                if (FailPublication)
+                {
+                    return Answer("{}", HttpStatusCode.ServiceUnavailable);
+                }
+
+                return Answer("{}", Stored.TryAdd(target, Stored[source]) ? HttpStatusCode.OK : HttpStatusCode.PreconditionFailed);
+            }
+
             if (request.Method == HttpMethod.Delete && address.StartsWith(objects + "/", StringComparison.Ordinal))
             {
                 var name = Uri.UnescapeDataString(address[(objects.Length + 1)..]);
                 Removed.Add(name);
-                // BigQuery fails a question asked of a place with no file.
-                var place = name[..name.IndexOf("recording_id=", StringComparison.Ordinal)];
-                Assert.Contains(Stored.Keys, other => other != name && other.StartsWith(place, StringComparison.Ordinal));
                 return RemovalFails ? Answer("{}", HttpStatusCode.ServiceUnavailable) : new HttpResponseMessage(Stored.Remove(name) ? HttpStatusCode.NoContent : HttpStatusCode.NotFound);
             }
 
@@ -128,9 +152,34 @@ public sealed class ImportTests(TestCluster cluster)
                 return Answer(list.ToJsonString());
             }
 
-            if ((address.EndsWith("/tables/recording_unchecked", StringComparison.Ordinal) && Tables.Count < 1) || (address.EndsWith("/tables/sample", StringComparison.Ordinal) && !HasDataset && Tables.Count < 2))
+            if (address.EndsWith("/tables/structure", StringComparison.Ordinal))
             {
-                return Answer("{}", HttpStatusCode.NotFound);
+                return HasDataset ? Answer(new JsonObject { ["description"] = StructureVersion }.ToJsonString()) : Answer("{}", HttpStatusCode.NotFound);
+            }
+
+            if (address.EndsWith("/tables/laps", StringComparison.Ordinal))
+            {
+                return Published is null ? Answer("{}", HttpStatusCode.NotFound)
+                    : Answer(new JsonObject { ["description"] = Published }.ToJsonString());
+            }
+
+            if (address.EndsWith("?accessPolicyVersion=3", StringComparison.Ordinal))
+            {
+                if (request.Method == HttpMethod.Get)
+                {
+                    return Answer(new JsonObject { ["access"] = Grants.DeepClone(), ["etag"] = $"etag{Patches}" }.ToJsonString());
+                }
+
+                Assert.Equal(HttpMethod.Patch, request.Method);
+                Assert.Equal($"etag{Patches}", request.Headers.GetValues("If-Match").Single());
+                if (++Patches == 1)
+                {
+                    Grants.Add(new JsonObject { ["specialGroup"] = "projectOwners", ["role"] = "OWNER" });
+                    return Answer("{}", HttpStatusCode.PreconditionFailed);
+                }
+
+                Grants = Json()["access"]!.AsArray();
+                return Answer("{}");
             }
 
             if (address.EndsWith("/datasets", StringComparison.Ordinal))
@@ -141,7 +190,7 @@ public sealed class ImportTests(TestCluster cluster)
             if (address.EndsWith("/jobs", StringComparison.Ordinal))
             {
                 var query = Json()["configuration"]!["query"]!;
-                if (((string)query["query"]!).Contains("CREATE EXTERNAL TABLE", StringComparison.Ordinal))
+                if (((string)query["query"]!).Contains("CREATE OR REPLACE EXTERNAL TABLE", StringComparison.Ordinal))
                 {
                     // BigQuery makes no table over a place with no file.
                     Assert.All(Regex.Matches((string)query["query"]!, "uris = \\['gs://example-samples/([^*]+)"), of => Assert.Contains(Stored.Keys, name => name.StartsWith(of.Groups[1].Value, StringComparison.Ordinal)));
@@ -150,15 +199,17 @@ public sealed class ImportTests(TestCluster cluster)
                         return Answer("""{"status":{"state":"DONE","errorResult":{"reason":"rateLimitExceeded"}}}""");
                     }
 
-                    Tables.Add((string)query["query"]!);
+                    var ddl = (string)query["query"]!;
+                    StructureVersion = ddl.Split("description='")[1].Split('\'')[0];
+
+                    HasDataset = true;
+                    Tables.Add(ddl);
                 }
                 else
                 {
-                    Checked = query;
-                    if (QueryErrors.TryDequeue(out var error) && error is not null)
-                    {
-                        return Answer(new JsonObject { ["status"] = new JsonObject { ["state"] = "DONE", ["errorResult"] = new JsonObject { ["reason"] = "invalidQuery", ["message"] = error } } }.ToJsonString());
-                    }
+                    Assert.Contains("ALTER VIEW", (string?)query["query"], StringComparison.Ordinal);
+                    Published = ((string)query["query"]!).Split("description='")[1].Split('\'')[0];
+                    Tables.Add((string)query["query"]!);
                 }
 
                 return Answer("""{"status":{"state":"DONE"}}""");
@@ -168,12 +219,12 @@ public sealed class ImportTests(TestCluster cluster)
         }
     }
 
-    private static Import Of(MainDatabase main, Outside outside)
+    private static Import Of(MainDatabase main, Outside outside, string? connection = null)
     {
         var http = new HttpClient(outside);
         var api = new GoogleApi(http, outside);
-        return new Import(new WorkerDatabase(main), new RawLinks(api, outside, "example-raw", new ManualClock(new DateTimeOffset(2026, 5, 1, 2, 3, 4, TimeSpan.Zero))),
-            new InfernoCloud.Worker.Parser(http, outside, ParserAddress), new Warehouse(api, "example", "asia-northeast1", "example-samples") { Pause = TimeSpan.FromMilliseconds(1) });
+        return new Import(new WorkerDatabase(main), new RawLinks(api, outside, "example-raw", "example-samples", new ManualClock(new DateTimeOffset(2026, 5, 1, 2, 3, 4, TimeSpan.Zero))),
+            new InfernoCloud.Worker.Parser(http, outside, ParserAddress), new Warehouse(api, "example", "asia-northeast1", "example-samples", connection) { Pause = TimeSpan.FromMilliseconds(1) });
     }
 
     private async Task<(Guid Team, Guid File)> StoreAsync()
@@ -202,6 +253,39 @@ public sealed class ImportTests(TestCluster cluster)
     }
 
     [Fact]
+    public async Task OnlyAConfiguredConnectionPublishesScopedViewsAndRepairsThem()
+    {
+        var (team, file) = await StoreAsync();
+        await using var main = cluster.Service(TestCluster.Logins.Worker, pool: ConnectionBudget.WorkerPool);
+        using var outside = new Outside { HasDataset = false };
+        outside.Parser.Enqueue((HttpStatusCode.OK, Reply()));
+        var import = Of(main, outside, "example.asia-northeast1.telemetry");
+        Assert.Equal("loaded", await import.RunAsync(team, file, Cancel));
+
+        var sql = outside.Tables[^1];
+        var source = Warehouse.DatasetOf(team);
+        var dataset = TelemetryQuery.Dataset(team);
+        Assert.Single(Regex.Matches(outside.Tables[0], "WITH CONNECTION `example.asia-northeast1.telemetry` WITH PARTITION COLUMNS"));
+        Assert.Contains($"{source}.structure", outside.Tables[0], StringComparison.Ordinal);
+        Assert.Contains(TelemetryQuery.Views(team), sql, StringComparison.Ordinal);
+        Assert.DoesNotContain($"TABLE IF NOT EXISTS {dataset}.", sql, StringComparison.Ordinal);
+        Assert.Equal(2, outside.Patches);
+        Assert.Equal("true", (string?)outside.Grants[0]!["condition"]!["expression"]);
+        Assert.Equal("projectOwners", (string?)outside.Grants[1]!["specialGroup"]);
+        var grant = outside.Grants[2]!["dataset"]!;
+        Assert.Equal(dataset, (string?)grant["dataset"]!["datasetId"]);
+        Assert.Equal("VIEWS", (string?)grant["targetTypes"]!.AsArray().Single());
+
+        var count = outside.Tables.Count;
+        await import.CheckAsync(team, Cancel);
+        Assert.Equal(count, outside.Tables.Count);
+        outside.Published = "older";
+        await import.CheckAsync(team, Cancel);
+        Assert.Equal(count + 1, outside.Tables.Count);
+        Assert.Equal(2, outside.Patches);
+    }
+
+    [Fact]
     public async Task AFileIsParsedRecordedAndLoadedOnce()
     {
         var (team, file) = await StoreAsync();
@@ -213,8 +297,11 @@ public sealed class ImportTests(TestCluster cluster)
         Assert.Equal("loaded", await import.RunAsync(team, file, Cancel));
 
         Assert.Equal("loaded", await StateAsync(file));
-        Assert.Equal(2, outside.Tables.Count);
-        Assert.DoesNotContain("{", string.Concat(outside.Tables), StringComparison.Ordinal);
+        var ddl = Assert.Single(outside.Tables);
+        Assert.Single(Regex.Matches(ddl, "CREATE OR REPLACE EXTERNAL TABLE"));
+        Assert.Contains("PARSE_JSON(facts", ddl, StringComparison.Ordinal);
+        Assert.Contains(".structure AS", ddl, StringComparison.Ordinal);
+        Assert.DoesNotContain("{", ddl, StringComparison.Ordinal);
         Assert.StartsWith(
             $"https://storage.googleapis.com/example-raw/t/{team:D}/raw/{new string('a', 64)}?X-Goog-Algorithm=GOOG4-RSA-SHA256"
                 + "&X-Goog-Credential=worker%40example.iam.gserviceaccount.com%2F20260501%2Fauto%2Fstorage%2Fgoog4_request"
@@ -222,27 +309,22 @@ public sealed class ImportTests(TestCluster cluster)
         // The form of Google's own conformance tests (storage/v1/v4_signatures.json, "Simple GET").
         var link = new Uri(outside.Link!);
         var canonical = $"GET\n{link.AbsolutePath}\n{link.Query[1..link.Query.IndexOf("&X-Goog-Signature", StringComparison.Ordinal)]}\nhost:storage.googleapis.com\n\nhost\nUNSIGNED-PAYLOAD";
-        Assert.Equal($"GOOG4-RSA-SHA256\n20260501T020304Z\n20260501/auto/storage/goog4_request\n{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)))}", outside.Signed);
-        var values = outside.Checked!["queryParameters"]!.AsArray().ToDictionary(value => (string)value!["name"]!, value => (string?)value!["parameterValue"]!["value"]);
-        Assert.DoesNotContain("A. Driver", outside.Checked.ToJsonString(), StringComparison.Ordinal);
+        Assert.Equal($"GOOG4-RSA-SHA256\n20260501T020304Z\n20260501/auto/storage/goog4_request\n{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)))}", outside.Signed[0]);
+        var put = new Uri(outside.Put!);
+        Assert.Contains("X-Goog-SignedHeaders=host%3Bx-goog-if-generation-match", put.Query, StringComparison.Ordinal);
+        canonical = $"PUT\n{put.AbsolutePath}\n{put.Query[1..put.Query.IndexOf("&X-Goog-Signature", StringComparison.Ordinal)]}\nhost:storage.googleapis.com\nx-goog-if-generation-match:0\n\nhost;x-goog-if-generation-match\nUNSIGNED-PAYLOAD";
+        Assert.Equal($"GOOG4-RSA-SHA256\n20260501T020304Z\n20260501/auto/storage/goog4_request\n{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)))}", outside.Signed[1]);
         await using var look = cluster.AsSuperuser();
         Assert.Equal("A. Driver|86|-|wet", await look.ScalarAsync<string>(
             """
             select concat_ws('|', s.driver, s.vehicle, coalesce(s.venue, '-'), s.comment)
             from team.recording_source s where s.raw_file_id = @id
             """, Cancel, ("id", file)));
-        Assert.Equal(("1777600984123", "5"), (values["t0"], values["count"]));
-        Assert.Equal(Warehouse.DatasetOf(team), (string?)outside.Checked["defaultDataset"]!["datasetId"]);
-        // Read apart first, then stored where it shows, the samples before what shows them.
         var recording = await look.ScalarAsync<Guid>("select recording_id from team.recording_source where raw_file_id = @id", Cancel, ("id", file));
-        Assert.Equal(
-            [
-                ($"t/{team:D}/unchecked/samples/recording_id={values["id"]}/samples.parquet.unchecked", Samples),
-                ($"t/{team:D}/unchecked/recordings/recording_id={values["id"]}/recording.parquet.unchecked", Facts),
-                ($"t/{team:D}/parsed/samples/recording_id={recording:D}/samples.parquet", Samples),
-                ($"t/{team:D}/parsed/recordings/recording_id={recording:D}/recording.parquet", Facts),
-            ], outside.Stored.Select(of => (of.Key, of.Value)));
-
+        var final = $"t/{team:D}/parsed/logger/recording_id={recording:D}/samples.parquet";
+        Assert.Equal($"/example-samples/{final}", Uri.UnescapeDataString(put.AbsolutePath));
+        Assert.Equal(final, Assert.Single(outside.Stored.Keys));
+        Assert.Empty(outside.Removed);
         Assert.Equal("already loaded", await import.RunAsync(team, file, Cancel));
         Assert.Equal("gone", await import.RunAsync(Guid.NewGuid(), file, Cancel));
     }
@@ -258,14 +340,6 @@ public sealed class ImportTests(TestCluster cluster)
         outside.Parser.Enqueue((HttpStatusCode.InternalServerError, []));
         await Assert.ThrowsAsync<AttemptFailed>(() => import.RunAsync(team, file, Cancel));
         Assert.Equal("parsing", await StateAsync(file));
-
-        // BigQuery's own words can quote the team's data.
-        outside.Parser.Enqueue((HttpStatusCode.OK, Reply()));
-        outside.QueryErrors.Enqueue("secret 42 is not a number");
-        var failed = await Assert.ThrowsAsync<AttemptFailed>(() => import.RunAsync(team, file, Cancel));
-        Assert.Equal("BigQuery failed at checking a recording: invalidQuery.", failed.Message);
-        Assert.All(outside.Stored.Keys, name => Assert.EndsWith(".unchecked", name, StringComparison.Ordinal));
-        Assert.Equal("parsed", await StateAsync(file));
 
         outside.Parser.Enqueue((HttpStatusCode.OK, Reply()));
         Assert.Equal("loaded", await import.RunAsync(team, file, Cancel));
@@ -318,13 +392,13 @@ public sealed class ImportTests(TestCluster cluster)
 
         await DeleteAsync(first);
         Assert.Equal("gone", await import.RunAsync(team, first, Cancel));
-        Assert.Equal((2, "stored"), (Shown(outside).Length, await RecordingsAsync()));
+        Assert.Equal((1, "stored"), (Shown(outside).Length, await RecordingsAsync()));
 
-        // What shows it goes first. A removal that stopped is done again.
+        // A removal that stopped is done again.
         await DeleteAsync(last);
         outside.RemovalFails = true;
         await Assert.ThrowsAsync<AttemptFailed>(() => import.RunAsync(team, last, Cancel));
-        Assert.EndsWith("/recording.parquet", Assert.Single(outside.Removed), StringComparison.Ordinal);
+        Assert.EndsWith("/samples.parquet", outside.Removed.Last(), StringComparison.Ordinal);
         Assert.Equal("stored", await RecordingsAsync());
         outside.RemovalFails = false;
         Assert.Equal("gone", await import.RunAsync(team, last, Cancel));
@@ -340,12 +414,12 @@ public sealed class ImportTests(TestCluster cluster)
         outside.Parser.Enqueue((HttpStatusCode.OK, Reply()));
         Assert.Equal("loaded", await import.RunAsync(team, first, Cancel));
         Assert.Equal("already loaded", await import.RunAsync(team, last, Cancel));
-        Assert.Equal((2, "stored"), (Shown(outside).Length, await RecordingsAsync()));
+        Assert.Equal((1, "stored"), (Shown(outside).Length, await RecordingsAsync()));
         Assert.Equal(recording, await look.ScalarAsync<Guid>("select id from team.recording", Cancel));
 
         await PurgeAsync(first);
         Assert.Equal("gone", await import.RunAsync(team, first, Cancel));
-        Assert.Equal((2, "stored"), (Shown(outside).Length, await RecordingsAsync()));
+        Assert.Equal((1, "stored"), (Shown(outside).Length, await RecordingsAsync()));
         await DeleteAsync(last);
         Assert.Equal("gone", await import.RunAsync(team, last, Cancel));
         Assert.Equal("removed", await RecordingsAsync());
@@ -358,9 +432,9 @@ public sealed class ImportTests(TestCluster cluster)
     }
 
     [Theory]
-    [InlineData(false, "removed")]
-    [InlineData(true, "none")]
-    public async Task AFileDeletedWhileItIsStoredLeavesNothing(bool purged, string left)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFileDeletedWhileItIsStoredLeavesNothing(bool purged)
     {
         var (team, file) = await StoreAsync();
         await using var main = cluster.Service(TestCluster.Logins.Worker, pool: ConnectionBudget.WorkerPool);
@@ -368,7 +442,32 @@ public sealed class ImportTests(TestCluster cluster)
         outside.Parser.Enqueue((HttpStatusCode.OK, Reply()));
         Assert.Equal("gone", await Of(main, outside).RunAsync(team, file, Cancel));
         Assert.Empty(Shown(outside));
-        Assert.Equal(left, await RecordingsAsync());
+        Assert.Equal("none", await RecordingsAsync());
+    }
+
+    [Fact]
+    public async Task CleanupKeepsAnUploadInFlightAndReapsItAfterASupersedingAttempt()
+    {
+        var (team, file) = await StoreAsync();
+        await using var main = cluster.Service(TestCluster.Logins.Worker, pool: ConnectionBudget.WorkerPool);
+        using var outside = new Outside();
+        var import = Of(main, outside);
+        outside.WhileStoring = async () =>
+        {
+            Assert.Equal((0, 0), await import.CheckAsync(team, Cancel));
+            Assert.Single(Shown(outside));
+            throw new AttemptFailed("lost parser reply");
+        };
+        outside.Parser.Enqueue((HttpStatusCode.OK, Reply()));
+        await Assert.ThrowsAsync<AttemptFailed>(() => import.RunAsync(team, file, Cancel));
+        await using var jobs = cluster.Service(TestCluster.Logins.Jobs, pool: ConnectionBudget.Job);
+        Assert.Contains(team, await new SystemDatabase(jobs).TeamsToCheckAsync(team.ToByteArray()[15] % 24, Cancel));
+
+        outside.WhileStoring = null;
+        outside.Parser.Enqueue((HttpStatusCode.OK, Reply()));
+        Assert.Equal("loaded", await import.RunAsync(team, file, Cancel));
+        Assert.Equal((1, 0), await import.CheckAsync(team, Cancel));
+        Assert.Single(Shown(outside));
     }
 
     [Fact]
@@ -389,20 +488,19 @@ public sealed class ImportTests(TestCluster cluster)
         Assert.Equal((0, 0), await import.CheckAsync(team, Cancel));
 
         var (whole, stray) = (Shown(outside).Length, Guid.NewGuid());
-        outside.Stored[$"t/{team:D}/parsed/samples/recording_id={stray:D}/samples.parquet"] = [];
-        outside.Stored[$"t/{other.Team:D}/parsed/samples/recording_id={stray:D}/samples.parquet"] = [];
+        outside.Stored[$"t/{team:D}/parsed/logger/recording_id={stray:D}/samples.parquet"] = [];
+        outside.Stored[$"t/{other.Team:D}/parsed/logger/recording_id={stray:D}/samples.parquet"] = [];
         Assert.Equal((1, 0), await import.CheckAsync(team, Cancel));
         Assert.Equal(whole + 1, Shown(outside).Length); // the other team's is not this check's
 
-        // One file of the two is as good as none.
-        outside.Stored.Remove(Shown(outside).First(name => name.StartsWith($"t/{team:D}/parsed/recordings/", StringComparison.Ordinal)));
+        outside.Stored.Remove(Shown(outside).First(name => name.StartsWith($"t/{team:D}/parsed/logger/", StringComparison.Ordinal)));
         Assert.Equal((0, 1), await import.CheckAsync(team, Cancel));
         Assert.Equal((0, 0), await import.CheckAsync(team, Cancel));
         await using var jobs = cluster.Service(TestCluster.Logins.Jobs, pool: ConnectionBudget.Job);
         Assert.Equal([(team, file)], await new SystemDatabase(jobs).OverdueImportsAsync(100, Cancel));
         outside.Parser.Enqueue((HttpStatusCode.OK, Reply()));
         Assert.Equal("loaded", await import.RunAsync(team, file, Cancel));
-        Assert.Equal(2, Shown(outside).Count(name => name.StartsWith($"t/{team:D}/", StringComparison.Ordinal)));
+        Assert.Equal(1, Shown(outside).Count(name => name.StartsWith($"t/{team:D}/", StringComparison.Ordinal)));
 
         // Each team is compared in one hour of the day.
         var checks = new List<Guid>();
@@ -412,6 +510,44 @@ public sealed class ImportTests(TestCluster cluster)
         }
 
         Assert.Equal(new[] { team, other.Team }.Order(), checks.Order());
+    }
+
+    [Fact]
+    public async Task AMissingRecordingIsRestoredByItsFingerprintAfterAnInterruptedUpload()
+    {
+        var (team, file) = await StoreAsync();
+        await using var main = cluster.Service(TestCluster.Logins.Worker, pool: ConnectionBudget.WorkerPool);
+        await using var jobs = cluster.Service(TestCluster.Logins.Jobs, pool: ConnectionBudget.Job);
+        using var outside = new Outside();
+        var import = Of(main, outside);
+        outside.Parser.Enqueue((HttpStatusCode.OK, Reply()));
+        Assert.Equal("loaded", await import.RunAsync(team, file, Cancel));
+
+        var recording = Assert.Single(Shown(outside));
+        outside.Stored.Remove(recording);
+        Assert.Equal((0, 1), await import.CheckAsync(team, Cancel));
+        Assert.Equal([(team, file)], await new SystemDatabase(jobs).OverdueImportsAsync(200, Cancel));
+
+        outside.Parser.Enqueue((HttpStatusCode.OK, Encoding.UTF8.GetBytes("""{"status":"rejected","reason":"unreadable","recordings":[]}""" + "\n")));
+        await Assert.ThrowsAsync<DatabaseException>(() => import.RunAsync(team, file, Cancel));
+        Assert.Equal("parsing", await StateAsync(file));
+        outside.Parser.Enqueue((HttpStatusCode.OK, Reply(d => d["recordings"]![0]!["fingerprint"] = new string('a', 64))));
+        await Assert.ThrowsAsync<DatabaseException>(() => import.RunAsync(team, file, Cancel));
+        Assert.Equal("parsing", await StateAsync(file));
+        outside.Parser.Enqueue((HttpStatusCode.OK, Reply()));
+        outside.FailPublication = true;
+        await Assert.ThrowsAsync<AttemptFailed>(() => import.RunAsync(team, file, Cancel));
+        Assert.Equal("parsed", await StateAsync(file));
+        Assert.DoesNotContain(recording, outside.Stored.Keys);
+
+        outside.FailPublication = false;
+        outside.Parser.Enqueue((HttpStatusCode.OK, Reply()));
+        Assert.Equal("loaded", await import.RunAsync(team, file, Cancel));
+        Assert.Equal("already loaded", await import.RunAsync(team, file, Cancel));
+        Assert.Equal(Samples, outside.Stored[recording]);
+        await import.CheckAsync(team, Cancel);
+        Assert.Equal(recording, Assert.Single(Shown(outside)));
+        Assert.Empty(await new SystemDatabase(jobs).OverdueImportsAsync(200, Cancel));
     }
 
     [Fact]
@@ -473,7 +609,6 @@ public sealed class ImportTests(TestCluster cluster)
             "no document"u8.ToArray(),
             "{}\n"u8.ToArray(),
             "[]\n"u8.ToArray(),
-            Reply(samples: Samples[..^1]),
             Reply(of => of["status"] = "odd"),
             Reply(of => of["recordings"] = new JsonArray()),
             Reply(of => of["recordings"]![0]!["fingerprint"] = "F"),
@@ -482,9 +617,6 @@ public sealed class ImportTests(TestCluster cluster)
             Reply(of => of["recordings"]![0]!["clock"]!["t0_utc_ms"] = 1),
             Reply(of => of["recordings"]![0]!["clock"]!["source"] = "guess"),
             [.. Reply(), 0],
-            Reply(of => of["recordings"]![0]!["files"]![0]!["bytes"] = -1),
-            Reply(of => of["recordings"]![0]!["files"]![1]!["bytes"] = 1000),
-            Reply(of => of["recordings"]![0]!["files"]!.AsArray().RemoveAt(1)),
             Reply(of => of["recordings"]![0]!.AsObject().Remove("declared")),
             Reply(of => (of["status"], of["reason"]) = ("rejected", "<b>")),
         ];
