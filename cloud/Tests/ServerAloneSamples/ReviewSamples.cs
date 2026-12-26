@@ -38,6 +38,24 @@ internal sealed class ReviewSamples : SampleFile
         yield return Writes(ReviewSql.AddPitApproval, new PitApproval(next, rec, id, 1L, null), 1);
 
         yield return Reads(ReviewSql.Data, None.Value, new LoggedRow(rec, TwoTeams.StoredHash, null, null, "gps", 1000, 10, Array.Empty<string>(), Array.Empty<string>()));
+        yield return new LoadedPeriods(world);
         yield return Reads(ReviewSql.Claims, None.Value, new RecordingClaim(rec, rec, rec, null));
+    }
+
+    private sealed class LoadedPeriods(TwoTeams world) : Sample
+    {
+        public override object Statement => ReviewSql.Periods;
+        public override int Runs => 1;
+        public override Answered Expected(int run) => Answered.OfRows(new[] { new RecordedWindow(world.StoredUpload, 1, 0, 1000, 15) });
+
+        public override Task PrepareAsync(Senders senders, int run) => senders.AsSuperuserAsync(
+            """
+            update team.raw_file set import_state='loaded', import_reason=null where id=@file;
+            update team.recording_source set pit_starts=array[0], pit_limits=array[1000],
+                pit_proof=array[case when team_id=@team then 15 else 8 end] where raw_file_id=@file;
+            """, ("file", world.StoredUpload), ("team", world.A.Team));
+
+        public override async Task<Answered> SendAsync(Senders senders, Sender sender, int run) =>
+            Answered.OfRows(await senders.AsServerAsync(r => r.ReadAsync(ReviewSql.Periods, None.Value)));
     }
 }
