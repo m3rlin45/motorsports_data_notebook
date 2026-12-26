@@ -9,10 +9,10 @@ public sealed class UploadCatalogTests(TestCluster cluster)
 
     private static string Hash(char character) => new(character, 64);
 
-    private async Task<T> InRequest<T>(byte[] hash, Func<TeamRequest, Task<T>> work)
+    private async Task<T> InRequest<T>(byte[] hash, Func<TeamRequest, Task<T>> work, bool client = false)
     {
         await using var database = cluster.Service(TestCluster.Logins.Server);
-        return Assert.IsType<Entry<T>.Admitted>(await new TeamDatabase(database).InRequestAsync(hash, work, Cancel)).Answer;
+        return Assert.IsType<Entry<T>.Admitted>(await new TeamDatabase(database).InRequestAsync(hash, work, Cancel, client)).Answer;
     }
 
     private Task<UploadReservation> Reserve(byte[] hash, char content, long size, long quota, string name = "one.xrk") =>
@@ -124,9 +124,7 @@ public sealed class UploadCatalogTests(TestCluster cluster)
         var reader = await World.SignInAsync(cluster, team.Team, team.User, Cancel, "cli", readOnly: true);
         var raw = Assert.IsType<RawUpload>((await Reserve(team.Hash, 'a', 80, 100)).Upload);
         await InRequest(team.Hash, request => UploadCatalog.MarkStoredAsync(request, raw.Id));
-        await using var database = cluster.Service(TestCluster.Logins.Server);
-        async Task<T> As<T>(byte[] hash, Func<TeamRequest, Task<T>> work) =>
-            Assert.IsType<Entry<T>.Admitted>(await new TeamDatabase(database).InRequestAsync(hash, work, Cancel, client: true)).Answer;
+        Task<T> As<T>(byte[] hash, Func<TeamRequest, Task<T>> work) => InRequest(hash, work, client: true);
 
         // No route says here that it changes anything, so it is the database that refuses.
         foreach (var action in new[] { "delete", "restore", "retry" })
@@ -141,6 +139,33 @@ public sealed class UploadCatalogTests(TestCluster cluster)
         Task<string> Again(bool reimport) =>
             As(client, async request => (await UploadCatalog.ReserveAsync(request, Hash('a'), 80, "one.xrk", 321, 100, reimport)).Status);
         Assert.Equal(("purged", "forbidden"), (await Again(false), await Again(true)));
+    }
+
+    // Tables whose rows the policies hide from a client without an error: each closed would change an answer here.
+    [Fact]
+    public async Task AClientsListingQuotaAndCommitReachTheRowsAPagesDo()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var team = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        await World.PlantRawFileAsync(cluster, team, Cancel);
+        var client = await World.SignInAsync(cluster, team.Team, team.User, Cancel, "cli");
+        await using var hand = cluster.AsSuperuser();
+        await hand.RunAsync("update team.raw_file set state = 'stored', stored_at = now(); update team.recording_source set venue = 'Suzuka'", Cancel);
+
+        var listed = Assert.Single((await InRequest(client, request => UploadCatalog.ListAsync(request, null), client: true))!.Files);
+        Assert.Equal((1000L, "Suzuka"), (listed.DurationMs, listed.Venue));
+        Assert.Equal(listed, Assert.Single((await InRequest(team.Hash, request => UploadCatalog.ListAsync(request, null)))!.Files));
+
+        // The stored file's 512 bytes and the uploader's 256.
+        Task<UploadReservation> Asked(char content, long quota) =>
+            InRequest(client, request => UploadCatalog.ReserveAsync(request, Hash(content), 1, "two.xrk", 321, quota), client: true);
+        Assert.Equal(("quota", "reserved", "purged"), ((await Asked('b', 768)).Status, (await Asked('b', 769)).Status, (await Asked('d', 9999)).Status));
+
+        // The page brings a purged file in again and the client commits it, so that it can be purged once more.
+        var again = (await InRequest(team.Hash, request => UploadCatalog.ReserveAsync(request, Hash('d'), 1, "gone.xrk", 321, 9999, true))).Upload!;
+        Assert.Equal("stored", (await InRequest(client, request => UploadCatalog.MarkStoredAsync(request, again.Id), client: true))?.State);
+        Assert.Equal(0L, await hand.ScalarAsync<long>("select count(*) from team.raw_purge", Cancel));
+        Assert.Equal("ok", await InRequest(team.Hash, request => UploadCatalog.ChangeFileAsync(request, again.Id, "purge")));
     }
 
     [Fact]
