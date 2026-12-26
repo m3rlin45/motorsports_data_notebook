@@ -12,7 +12,7 @@ from .._util import MergedLogFile, _post_process_session
 from ..tire_etl.archive import _supplement, load_registry
 from ..tire_etl.paths import default_dataset_root
 from ..tire_etl.extract import build_session_timeseries, session_channel_names
-from ..tire_etl.kinematics import IMU_SOURCES, reference_lap_order, score_windows, validate_session
+from ..tire_etl.kinematics import session_verdicts
 from ..tire_etl.layouts import apply_layout_correction, detect_layout
 from ..tire_etl.stints import assign_stint_ids
 
@@ -40,31 +40,6 @@ def recording(samples: Path, facts: dict) -> Any:
     return SimpleNamespace(
         channels=channels, laps=laps, metadata={"Logger ID": facts["device_serial"]}, file_name=""
     )
-
-
-def session_verdicts(base: pa.Table, supplement: pa.Table, laps: pa.Table) -> tuple[dict, dict]:
-    times = (laps["end_ms"].to_numpy() - laps["start_ms"].to_numpy()) / 1000.0
-    refs = reference_lap_order(
-        laps["lap_num"].to_pylist(), times.tolist(), laps["lap_type"].to_pylist()
-    )
-    verdict = (
-        validate_session(base, refs[0] if refs else None, refs)
-        if len(base)
-        else validate_session(supplement, None)
-    )
-    first, windows, n = score_windows(
-        supplement,
-        verdict.accel_source if verdict.accel_source in IMU_SOURCES else None,
-        verdict.gps_fallback,
-        imu_rot_deg=verdict.imu_rot_deg,
-    )
-    inside = verdict.to_json()
-    # BigQuery requires finite JSON numbers. Missing regression evidence is null.
-    for check in inside["checks"].values():
-        for key, value in check.items():
-            if value != value:
-                check[key] = None
-    return inside, dict(inside, window_first=first, windows=windows, n_mismatch=n)
 
 
 def structure(logs: list[Any], offsets_ms: list[int], vehicle: str | None = None) -> dict:

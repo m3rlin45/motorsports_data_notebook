@@ -19,6 +19,7 @@ from motorsports_data_notebook.telemetry import (
     Telemetry,
     hash_fold,
 )
+from motorsports_data_notebook.telemetry.service import Selection
 from motorsports_data_notebook.telemetry.corrections import assign_laps
 from motorsports_data_notebook.telemetry.reader import _fill
 from motorsports_data_notebook.tire_etl.dataset import timeseries_summary, write_timeseries
@@ -391,3 +392,104 @@ def test_frame_masks_gps_speed_gap_without_changing_alignment(dataset):
     assert np.isnan(speed[gap]).all()
     assert np.isfinite(speed[~gap]).all()
     assert np.isfinite(frame["long_g"].to_numpy()[gap]).all()
+
+
+@pytest.fixture
+def telemetry_service(dataset):
+    local = Telemetry(dataset)
+    sent: list[dict] = []
+    version = {"revision": "v1"}
+    tables = {sid: [pq.read_table(path) for path in local._paths(sid)] for sid in local._sessions}
+
+    def post(request):
+        sent.append(request)
+        name = request["relation"]
+        tel = local if request["sessions"] is None else local.only(request["sessions"])
+        if name == "samples":
+            assert set(request) == {"relation", "sessions", "channels"}
+            yield json.dumps(
+                {**version, "columns": ["session_id", "channel", "t_session_ms", "readings"]}
+            )
+            for sid in request["sessions"]:
+                for table in tables[sid]:
+                    for channel in request["channels"]:
+                        if channel not in table.column_names:
+                            continue
+                        series = table.select(["t_session_s", channel]).drop_null()
+                        ticks = np.rint(series["t_session_s"].to_numpy() * 1000).astype(int)
+                        yield json.dumps(
+                            [sid, channel, ticks.tolist(), series[channel].to_pylist()]
+                        )
+        else:
+            assert set(request) == {"relation", "sessions"}
+            table = tel.sql("SELECT * FROM laps") if name == "full_laps" else getattr(tel, name)
+            yield json.dumps({**version, "columns": table.column_names})
+            for row in table.to_pylist():
+                yield json.dumps([None if v is None else str(v) for v in row.values()])
+        yield '{"complete":true}'
+
+    return local, post, sent, version
+
+
+def test_service_batch_matches_local_motion_and_respects_selection(
+    dataset, telemetry_service, monkeypatch
+):
+    local, post, sent, version = telemetry_service
+    remote = Telemetry(dataset, post=post)
+    train = remote.only(["a"])
+    query = "SELECT session_id, lap_num FROM laps ORDER BY session_id"
+    assert train.sql(query).to_pylist() == [{"session_id": "a", "lap_num": 1}]
+    with pytest.raises(Exception, match="read_parquet"):
+        train.sql("SELECT * FROM read_parquet('https://example.invalid/telemetry.parquet')")
+    with pytest.raises(ValueError, match="selection"):
+        train.frame(["gear"], remote.laps)
+    keys = remote.sql(query)
+    names = ["speed_ms", "gear"]
+    with monkeypatch.context() as patch:
+
+        def deny(*args, **kwargs):
+            pytest.fail("Client opened Parquet")
+
+        patch.setattr(pq, "ParquetFile", deny)
+        patch.setattr(pq, "read_table", deny)
+        got = remote.frame(names, keys)
+    expected = local.frame(names, keys)
+    assert got.select(["session_id", "lap_num", "t_ms"]).equals(
+        expected.select(["session_id", "lap_num", "t_ms"])
+    )
+    for name in names:
+        np.testing.assert_array_equal(got[name].to_numpy(), expected[name].to_numpy())
+    assert [req["sessions"] for req in sent if req["relation"] == "samples"] == [["a", "b"]]
+
+    with pytest.raises(ValueError, match="Incomplete"):
+        Telemetry(dataset, post=lambda req: list(post(req))[:-1])
+
+    version["revision"] = "v2"
+    with pytest.raises(ValueError, match="changed"):
+        train.sql(query)
+
+
+def test_service_rejects_unscoped_or_incomplete_samples():
+    def post(payload):
+        yield '{"columns":["session_id","channel","t_session_ms","readings"],"revision":"1"}'
+        yield '["a","gear",[1,1],[2,null]]'
+
+    selection = Selection(post)
+    with pytest.raises(ValueError, match="outside"):
+        selection.query("samples", ["b"], ["gear"])
+    with pytest.raises(ValueError, match="outside"):
+        selection.query("samples", ["a"], ["speed_ms"])
+    with pytest.raises(ValueError, match="Incomplete"):
+        selection.query("samples", ["a"], ["gear"])
+
+
+def test_service_typed_sql_clocks_and_missing_values():
+    def post(payload):
+        yield '{"columns":["session_id","utc","value","discard"],"revision":"1","types":["STRING","TIMESTAMP","FLOAT64","BOOLEAN"]}'
+        yield '["s","1.700000000000001E9",null,"false"]'
+        yield '{"complete":true}'
+
+    result = Selection(post).query("pit_events")
+    assert result["utc"].cast(pa.int64()).to_pylist() == [1700000000000001]
+    assert result["value"].type == pa.float64() and result["value"].null_count == 1
+    assert result["discard"].to_pylist() == [False]
