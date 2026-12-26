@@ -19,6 +19,7 @@ from motorsports_data_notebook.telemetry import (
     Telemetry,
     hash_fold,
 )
+from motorsports_data_notebook.telemetry.service import Selection
 from motorsports_data_notebook.telemetry.corrections import assign_laps
 from motorsports_data_notebook.telemetry.reader import _fill
 from motorsports_data_notebook.tire_etl.dataset import timeseries_summary, write_timeseries
@@ -393,10 +394,11 @@ def test_frame_masks_gps_speed_gap_without_changing_alignment(dataset):
     assert np.isfinite(frame["long_g"].to_numpy()[gap]).all()
 
 
-def test_service_batch_matches_local_motion_and_respects_selection(dataset):
+@pytest.fixture
+def telemetry_service(dataset):
     local = Telemetry(dataset)
-    sent = []
-    revision = "v1"
+    sent: list[dict] = []
+    version = {"revision": "v1"}
 
     def post(request):
         sent.append(request)
@@ -404,7 +406,7 @@ def test_service_batch_matches_local_motion_and_respects_selection(dataset):
         if sql == "SELECT * FROM samples":
             yield json.dumps(
                 {
-                    "revision": revision,
+                    **version,
                     "columns": ["session_id", "channel", "t_session_ms", "readings"],
                 }
             )
@@ -422,11 +424,16 @@ def test_service_batch_matches_local_motion_and_respects_selection(dataset):
         else:
             tel = local if request["sessions"] is None else local.only(request["sessions"])
             table = tel.sql(sql)
-            yield json.dumps({"revision": revision, "columns": table.column_names})
+            yield json.dumps({**version, "columns": table.column_names})
             for row in table.to_pylist():
                 yield json.dumps([None if v is None else str(v) for v in row.values()])
         yield '{"complete":true}'
 
+    return local, post, sent, version
+
+
+def test_service_batch_matches_local_motion_and_respects_selection(dataset, telemetry_service):
+    local, post, sent, version = telemetry_service
     remote = Telemetry(dataset, post=post)
     train = remote.only(["a"])
     query = "SELECT session_id, lap_num FROM laps ORDER BY session_id"
@@ -448,6 +455,71 @@ def test_service_batch_matches_local_motion_and_respects_selection(dataset):
     with pytest.raises(ValueError, match="Incomplete"):
         Telemetry(dataset, post=lambda req: list(post(req))[:-1])
 
-    revision = "v2"
+    version["revision"] = "v2"
     with pytest.raises(ValueError, match="changed"):
         train.sql(query)
+
+
+def test_pin_freezes_clock_dependencies_and_selection(
+    dataset, telemetry_service, tmp_path, monkeypatch
+):
+    local, post, sent, version = telemetry_service
+    train = Telemetry(dataset, post=post).only(["a"])
+    key = train.fingerprint()
+    now = train.using(RAW).native("a", "gps", ["speed_ms", "gps_lat"])
+    ref = local.using(RAW).native("a", "gps", ["speed_ms", "gps_lat"])
+    assert now.select(["speed_ms", "gps_lat", "t_ms", "discard"]).equals(
+        ref.select(["speed_ms", "gps_lat", "t_ms", "discard"])
+    )
+    destination = tmp_path / "training"
+    destination.mkdir()
+    digest = train.pin(destination, ["speed_ms"])
+    assert sent[-1]["sessions"] == ["a"] and "gps_lat" in sent[-1]["channels"]
+    assert "gear" not in sent[-1]["channels"]
+    n = len(sent)
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            pq, "read_table", lambda *a, **kw: pytest.fail("Offline reader accessed the archive")
+        )
+        patch.setattr(
+            profiles, "load_profile_definitions", lambda: pytest.fail("Reloaded a local profile")
+        )
+        stored = Telemetry.pinned(destination, digest)
+    assert stored.sql("select count(*) from recordings")[0][0].as_py() == 1
+    assert stored.recordings["session_id"].to_pylist() == ["a"]
+    with pytest.raises(ValueError, match="selection"):
+        stored.using(RAW).native("b", "gps")
+    with pytest.raises(ValueError, match="Unregistered|pin"):
+        stored.samples(["gear"])
+    assert stored.using(RAW).native("a", "gps", ["speed_ms", "gps_lat"]).equals(now)
+    expected = local.only(["a"]).frame(["speed_ms"], stored.laps)
+    got = stored.frame(["speed_ms"], stored.laps)
+    np.testing.assert_array_equal(got["speed_ms"].to_numpy(), expected["speed_ms"].to_numpy())
+    assert len(sent) == n
+    with pytest.raises(ValueError, match="match"):
+        Telemetry.pinned(destination, "00" * 32)
+    with pytest.raises(FileExistsError):
+        train.pin(destination, ["speed_ms"])
+    version["revision"] = "v2"
+    assert Telemetry(dataset, post=post).only(["a"]).fingerprint() != key
+    fresh = tmp_path / "fresh"
+    fresh.mkdir()
+    with pytest.raises(ValueError, match="changed"):
+        train.pin(fresh, ["speed_ms"])
+    assert not list(fresh.iterdir())
+    link = tmp_path / "unsafe"
+    link.symlink_to(destination)
+    with pytest.raises(OSError):
+        Telemetry.pinned(link, digest)
+
+
+def test_service_typed_sql_clocks_and_missing_values():
+    def post(payload):
+        yield '{"columns":["session_id","utc","value","discard"],"revision":"1","types":["STRING","TIMESTAMP","FLOAT64","BOOLEAN"]}'
+        yield '["s","1.700000000000001E9",null,"false"]'
+        yield '{"complete":true}'
+
+    result = Selection(post).query("SELECT * FROM samples")
+    assert result["utc"].cast(pa.int64()).to_pylist() == [1700000000000001]
+    assert result["value"].type == pa.float64() and result["value"].null_count == 1
+    assert result["discard"].to_pylist() == [False]

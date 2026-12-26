@@ -133,3 +133,26 @@ key = train.fingerprint()
 `Settings(threads=..., memory_mb=..., temp_dir=...)` configures a reader.
 The memory budget limits concurrent sessions based on a 128 MB working
 estimate per session. The returned Arrow table must fit in memory.
+
+## Running a fit from a service selection
+
+An authenticated caller supplies `post(payload)` yielding decompressed NDJSON lines
+from `/api/telemetry`. Open a new reader when the authorized selection changes.
+Select the training sessions before materializing the input. Each job gets a
+private, empty directory. Keep the returned SHA-256 digest in the job record.
+
+~~~python
+train = Telemetry(post=post).only(training_ids).using(SIM)
+digest = train.pin(job_directory, ["speed_ms", "brake_bar"])
+offline = Telemetry.pinned(job_directory, digest, corrections=SIM)
+frame = offline.frame(["speed_ms", "brake_bar"], offline.laps)
+~~~
+
+The job receives one `telemetry.arrow` file containing the selected sessions'
+metadata, bindings, verdicts, vehicle settings and native samples including
+correction dependencies. Opening verifies the digest before decoding and runs
+SQL against the pinned tables locally. Reopening needs no credentials or local
+sample archive. `offline.using(RAW).native(sid, "gps")` retains tied readings on
+their own clocks. Use `offline.fingerprint()` in fit caches to include the
+selection, saved input and correction code. Allocate a new job directory and
+digest after a scope, input, channel or calibration change.

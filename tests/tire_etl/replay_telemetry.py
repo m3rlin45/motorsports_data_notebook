@@ -123,6 +123,9 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--laps", type=Path)
     mode.add_argument("--staging-project")
+    parser.add_argument(
+        "--pin", type=Path, help="Write and verify an offline pin in this allocated job directory"
+    )
     args = parser.parse_args()
     local = Telemetry.open()
     keys = local.sql(QUERY)
@@ -199,6 +202,20 @@ def main():
             actual[name].to_numpy(), expected[name].to_numpy(), err_msg=name
         )
     print("Identical keys, times, validity masks and seven channels")
+    if args.pin:
+        train = cloud.only(selected["session_id"].to_pylist()).using(SIM)
+        digest = train.pin(args.pin, CHANNELS)
+        before = requests
+        offline = Telemetry.pinned(args.pin, digest, corrections=SIM)
+        assert offline.sql(QUERY).to_pylist() == keys.to_pylist()
+        replay = offline.frame(CHANNELS, selected, hz=20)
+        assert requests == before
+        for name in ["session_id", "lap_num", "t_ms", *CHANNELS]:
+            assert replay[name].is_null().equals(expected[name].is_null()), name
+            np.testing.assert_array_equal(
+                replay[name].to_numpy(), expected[name].to_numpy(), err_msg=name
+            )
+        print("Verified pinned replay with zero requests")
 
 
 if __name__ == "__main__":
