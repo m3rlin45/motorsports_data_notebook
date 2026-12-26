@@ -9,8 +9,8 @@ public sealed partial record TelemetryQuery(string Relation, string[]? Sessions,
 {
     private static readonly string[] Reports =
     [
-        "recordings", "laps", "verdicts", "catalog", "stints", "pit_events", "crossings",
-        "samples_raw", "samples"
+        "recordings", "laps", "verdicts", "catalog", "stints", "pit_events", "crossings", "setups",
+        "measurements", "conditions", "samples_raw", "samples"
     ];
 
     public static string Dataset(Guid team) => $"telemetry_{team:N}";
@@ -49,6 +49,7 @@ public sealed partial record TelemetryQuery(string Relation, string[]? Sessions,
             var extra = name switch
             {
                 "laps" => "",
+                "setups" or "measurements" or "conditions" => ", " + Engineering,
                 "catalog" => ", " + Catalog,
                 "samples_raw" or "samples" => ", " + Relations,
                 _ => ", " + Metadata
@@ -72,6 +73,7 @@ public sealed partial record TelemetryQuery(string Relation, string[]? Sessions,
                 JSON_VALUE(w,'$.pitOut') AS pit_out_utc, JSON_VALUE(w,'$.pitIn') AS pit_in_utc,
                 INT64(w['pitOutMs']) AS pit_out_ms, INT64(w['pitInMs']) AS pit_in_ms,
                 TIMESTAMP(JSON_VALUE(w,'$.zeroUtc')) AS zero_utc, layout_id, intervals, channels, verdict, outside_windows,
+                JSON_VALUE(w,'$.context') AS context,
                 JSON_QUERY_ARRAY(JSON_VALUE(w,'$.bindings')) AS rules
             FROM UNNEST(JSON_QUERY_ARRAY(PARSE_JSON(@windows))) w
             JOIN `{team}.structure` ON recording_id=JSON_VALUE(w,'$.recording')
