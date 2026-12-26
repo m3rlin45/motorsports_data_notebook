@@ -48,7 +48,9 @@ public partial class RaceStore(TeamRequest db)
     private static T Parse<T>(JsonElement data) where T : class =>
         data.Deserialize<T>(Input) ?? throw new ArgumentException("Missing data.");
 
-    public async Task<RaceSnapshot?> ReadAsync()
+    public Task<RaceSnapshot?> ReadAsync() => ReadAsync(false);
+
+    private async Task<RaceSnapshot?> ReadAsync(bool forTelemetry)
     {
         await db.ReadOneAsync(TeamSql.LockUploads, None.Value);
         var members = await db.ReadAsync(RaceSql.Members, None.Value);
@@ -106,7 +108,7 @@ public partial class RaceStore(TeamRequest db)
             People = people.Where(p => !db.Scoped || drivers.Contains(p.Id) || p.Id == db.Person).ToArray(),
         };
         await LoadSetupAsync(state);
-        await LoadReviewAsync(state);
+        if (state.CanPlan || forTelemetry) await LoadReviewAsync(state);
         return state;
     }
 
