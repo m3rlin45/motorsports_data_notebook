@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from threading import Lock
 from typing import Callable
 from functools import partial
 
 import pyarrow as pa
 
+from ..tire_etl.aggregates import CORNERS, compute_corner_aggregates, compute_lap_dynamics
 from . import service, surveys
 
 
@@ -53,6 +54,25 @@ STINT = dict(session_id=pa.string(), stint_uuid=pa.string())
 LAP = dict(STINT, lap_num=pa.int32())
 
 
+def _figures_schema():
+    empty = pa.table({})
+    dynamics = compute_lap_dynamics(empty)
+    dynamics.update(speed_min_ms=0.0, speed_max_ms=0.0, speed_mean_ms=0.0)
+    lap = dict(
+        LAP,
+        lap_ms=pa.int64(),
+        speed_count=pa.int64(),
+        motion_status=pa.string(),
+        **dict.fromkeys(dynamics, pa.float64()),
+    )
+    tire = asdict(compute_corner_aggregates(empty, CORNERS[0]))
+    corner = dict(LAP, corner=pa.string(), **dict.fromkeys(tire, pa.float64()))
+    return {"lap_figures": lap, "corner_figures": corner}
+
+
+FIGURES = _figures_schema()
+
+
 # Bind fixed reports without executing any of them during SQL planning.
 def _fields(columns, typ=None):
     return dict.fromkeys(columns.split(), typ or pa.string())
@@ -80,6 +100,7 @@ def _register_service(con, reader, scans):
             "reading_id": pa.string(),
         },
         "conditions": engineering,
+        **FIGURES,
         "native_rows": {
             **STINT,
             **_fields("recording_id channel"),

@@ -192,6 +192,9 @@ def tables(reader, name, schema):
                         col, pa.repeat(pa.scalar(window[col], pa.string()), len(part))
                     )
             yield part
+    elif name in ("lap_figures", "corner_figures"):
+        for batch in _batches(reader._sessions):
+            yield reader._service.query(name, batch)
     elif reader._sessions:
         yield reader._service.query(name, sorted(reader._sessions))
 

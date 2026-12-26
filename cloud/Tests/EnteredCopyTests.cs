@@ -111,6 +111,21 @@ public sealed class EnteredCopyTests(TestCluster cluster)
         Assert.DoesNotContain("complete", lines);
     }
 
+    [Fact]
+    public void FiguresAndCatalogUseOnlyAuthorizedTicks()
+    {
+        foreach (var relation in new[] { "corner_figures", "lap_figures", "catalog" })
+        {
+            var plan = new TelemetryQuery(relation, ["active"]).Plan();
+            Assert.Contains("WHERE s.tick_ms >= low AND s.tick_ms < high", plan);
+            Assert.EndsWith($"SELECT * FROM {relation}", plan);
+        }
+        Assert.Contains("c.factor, c.bias, c.unit", new TelemetryQuery("catalog", null).Plan());
+        Assert.Contains("selected_motion", new TelemetryQuery("lap_figures", ["active"]).Plan());
+        Assert.False(new TelemetryQuery("lap_figures", null).Valid());
+        Assert.False(new TelemetryQuery("corner_figures", new string[65]).Valid());
+    }
+
     private static TelemetryWindow Window(string session, string? fingerprint = null) =>
         new(session, Guid.NewGuid(), Guid.NewGuid(), "car", "vehicle", 0, 0, 101, fingerprint, null, null, 0, null,
             DateTime.UnixEpoch, DateTime.UnixEpoch.AddSeconds(1), 0, 1000, DateTime.UnixEpoch);

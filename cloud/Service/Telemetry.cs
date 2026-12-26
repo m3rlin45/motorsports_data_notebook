@@ -12,6 +12,7 @@ public sealed partial record TelemetryQuery(string Relation, string[]? Sessions)
     public bool Valid() => Sessions is not { Length: > 512 } && Relation switch
     {
         "files" => Sessions is { Length: > 0 and <= 64 },
+        "lap_figures" or "corner_figures" => Sessions is { Length: <= 64 },
         _ => Plan() != null
     };
 
@@ -26,6 +27,8 @@ public sealed partial record TelemetryQuery(string Relation, string[]? Sessions)
         "setups" or "measurements" or "conditions" => $", {Engineering} SELECT * FROM {Relation}",
         "circuits" => $", {Circuits} SELECT * FROM circuits",
         "catalog" => $", {Relations} SELECT * FROM catalog",
+        "lap_figures" => $", {Relations}, {Dynamics} SELECT * FROM lap_figures",
+        "corner_figures" => $", {Relations}, {Tires} SELECT * FROM corner_figures",
         _ => null
     };
 
