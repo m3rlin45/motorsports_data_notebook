@@ -100,8 +100,22 @@ car = tel.only(laps["session_id"].to_pylist())
 `tel.sql(query, parameters)` runs one DuckDB `SELECT` over `recordings`, `laps`,
 `verdicts` and `catalog`, and returns an Arrow table. It needs the `tire-etl` extra.
 `laps` also carries its session's `car`, `vehicle`, `layout_id` and `date`. The query
-sees only the reader's selected sessions and cannot open files. It has no sample
-relation: pass the returned keys to `frame()`.
+sees only the reader's selected sessions and cannot open files. Use `only(session_ids)` before sample queries.
+DuckDB reads the selected sessions when a query references a sample relation.
+Metadata-only queries read no samples.
+
+- `crossings` returns full- and in-lap starts in session milliseconds.
+- `samples` gives registered readings before corrections on their own clocks.
+  `ord` breaks ties within a channel and session. Nonfinite readings keep their
+  clock and have `invalid=true` and null `value`. Only single-recording sessions
+  identify a recording and its relative clock unambiguously. Local archives
+  and pins have no original payload columns or guaranteed absolute UTC.
+- `lap_figures` and `corner_figures` run the tire ETL kernels on half-open
+  intervals. Join them to `laps` using `(session_id, lap_num)`. Missing
+  measurements and unavailable heat return null. A pin only includes the
+  channels and dependencies that were frozen. A speed-only pin cannot supply
+  tire readings. Local `stint_id` is a session number, separate from the
+  service's `stint_uuid`.
 
 Use `car.samples(channels)` for corrected readings. The default corrections
 put speed, lateral and longitudinal acceleration, and yaw rate onto the

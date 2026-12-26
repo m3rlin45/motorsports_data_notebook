@@ -357,8 +357,7 @@ class Telemetry:
             if [s.type for s in statements] != [duckdb.StatementType.SELECT]:
                 raise ValueError("sql() takes a single SELECT")
             with ExitStack() as scans:
-                if isinstance(self._service, service.Selection):
-                    relations._register_service(con, self, scans)
+                relations.register(con, self, scans)
                 return con.execute(statements[0], parameters).to_arrow_table()
 
     def only(self, sessions: Iterable[str]) -> Telemetry:
