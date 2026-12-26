@@ -59,6 +59,11 @@ def _fields(columns, typ=None):
 
 
 def _register_service(con, reader, scans):
+    engineering = {
+        **STINT,
+        **_fields("field_key field_position reading units source group_id phase"),
+        "measured_at": pa.timestamp("us", tz="UTC"),
+    }
     reports = {
         "stints": {
             **STINT,
@@ -67,6 +72,13 @@ def _register_service(con, reader, scans):
         },
         "pit_events": {**STINT, **_fields("event_type utc"), "t_session_ms": pa.int64()},
         "crossings": {**LAP, "t_session_ms": pa.int64()},
+        "setups": {**STINT, **_fields("setup_version_id field_key field_position target units")},
+        "measurements": {
+            **engineering,
+            "reading": pa.decimal128(38, 18),
+            "reading_id": pa.string(),
+        },
+        "conditions": engineering,
         "native_rows": {
             **STINT,
             **_fields("recording_id channel"),
