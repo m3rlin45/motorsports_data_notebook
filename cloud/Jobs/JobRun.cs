@@ -120,6 +120,8 @@ public static class JobRun
         await output.WriteLineAsync($"imports: {overdue.Count} queued.");
         await output.WriteLineAsync($"recordings: {teams.Length} teams to check.");
 
+        await output.WriteLineAsync($"import batches: {await database.ImportProgressAsync(cancel)}");
+
         // Failing the run is what mails the operator, once for all of them (infra/modules/platform/runner_alert.tf).
         var troubled = await database.TroubledImportsAsync(20, cancel);
         foreach (var (team, file) in troubled)
