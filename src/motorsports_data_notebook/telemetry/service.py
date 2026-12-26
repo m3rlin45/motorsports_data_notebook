@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
+from decimal import Decimal
 import json
 from typing import Callable, Iterable
 
@@ -11,10 +12,21 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from ..tire_etl.kinematics import KINEMATICS_COLUMNS
+from ..tire_etl.kinematics import KINEMATICS_COLUMNS, KinematicsVerdict
 from .corrections import assign_laps, concat, samples_for
 
 Post = Callable[[dict], Iterable[str]]
+BQ_TYPES = {
+    "INTEGER": pa.int64(),
+    "INT64": pa.int64(),
+    "BOOLEAN": pa.bool_(),
+    "BOOL": pa.bool_(),
+    "FLOAT": pa.float64(),
+    "FLOAT64": pa.float64(),
+    "DATE": pa.date32(),
+    "NUMERIC": pa.decimal128(38, 9),
+    "BIGNUMERIC": pa.decimal256(76, 38),
+}
 TYPES = {
     "lap_num": pa.int32(),
     "stint_id": pa.int32(),
@@ -23,6 +35,13 @@ TYPES = {
     "offset_ms": pa.int64(),
     "interpolate": pa.bool_(),
 }
+
+
+def _column(name, typ, cells):
+    if typ == "TIMESTAMP":
+        micros = [None if x is None else int(Decimal(x) * 1000000) for x in cells]
+        return pa.array(micros, pa.timestamp("us", tz="UTC"))
+    return pa.array(cells, pa.string()).cast(TYPES.get(name, BQ_TYPES.get(typ, pa.string())))
 
 
 @dataclass
@@ -45,12 +64,11 @@ class Selection:
             if row == {"complete": True}:
                 if channels is not None:
                     return blocks
+                types = header.get("types", [None] * len(columns))
                 return pa.table(
                     {
-                        name: pa.array([r[i] for r in rows], pa.string()).cast(
-                            TYPES.get(name, pa.string())
-                        )
-                        for i, name in enumerate(columns)
+                        name: _column(name, typ, [r[i] for r in rows])
+                        for i, (name, typ) in enumerate(zip(columns, types, strict=True))
                     }
                 )
             if channels is None:
@@ -118,3 +136,54 @@ def verdicts(rows, base, outside, laps):
         base.append_column("t_ms", pc.round(pc.multiply(base["t_session_s"], 1000))), laps
     )
     return session_verdicts(base, outside if outside is not None else base.slice(0, 0), laps)
+
+
+def native(sid, blocks, names, family, laps, decisions, include_supplements):
+    """Keep simultaneous readings together without joining on a possibly repeated tick."""
+    clocks: list[dict] = []
+    for name, block in blocks:
+        if name not in names or not len(block):
+            continue
+        values = (
+            block["value"] if name in ("gps_lat", "gps_lon") else block["value"].cast(pa.float32())
+        )
+        for clock in clocks:
+            if clock["t_ms"].equals(block["t_ms"]):
+                clock[name] = values
+                break
+        else:
+            clocks.append({"t_ms": block["t_ms"], name: values})
+    tables = []
+    for cols in clocks:
+        timebase = (
+            family if len(clocks) == 1 else family + "/" + "+".join(sorted(set(cols) - {"t_ms"}))
+        )
+        n = len(cols["t_ms"])
+        t = cols["t_ms"].to_numpy() / 1000
+        table = assign_laps(
+            pa.table(
+                dict(
+                    session_id=pa.repeat(sid, n),
+                    timebase=pa.repeat(timebase, n),
+                    family=pa.repeat(family, n),
+                    sample_idx=pa.array(np.arange(n, dtype=np.int32)),
+                    t_session_s=t,
+                    **cols,
+                )
+            ),
+            laps,
+        )
+        inside = pc.is_valid(table["lap_num"])
+        for mask, verdict in zip((inside, pc.invert(inside)), decisions):
+            section = table.filter(mask)
+            if len(section):
+                discard = (
+                    KinematicsVerdict.from_json(verdict).window_codes(
+                        section["t_session_s"].to_numpy()
+                    )
+                    == b"D"
+                )
+                tables.append(section.append_column("discard", pa.array(discard)))
+            if not include_supplements:
+                break
+    return pa.concat_tables(tables, promote_options="permissive") if tables else None
