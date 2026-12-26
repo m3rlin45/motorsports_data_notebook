@@ -15,8 +15,10 @@ steps:
       set -euo pipefail
       # The commit graph, and of the files only these folders and those at the root.
       git clone --quiet --filter=blob:none --no-checkout "$REPOSITORY" src
-      git -C src sparse-checkout set cloud infra src uploader workspace_template/data
+      git -C src sparse-checkout set cloud infra src desktop_app_cs/tools uploader workspace_template/data
       git -C src checkout --quiet "$COMMIT"
+      mkdir -p src/data/telemetry
+      git -C src show "$COMMIT:data/telemetry/channels.yaml" > src/data/telemetry/channels.yaml
       mkdir -p run
 
   - id: order

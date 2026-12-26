@@ -3,20 +3,22 @@
 #   the server, on a stored file --\
 #   the hourly job, on one overdue --> the queue "imports" --as importer--> the worker --as worker--> the parser
 #
-# The worker is the program that reads the main database, signs a link to one original, and writes the samples
-# bucket and BigQuery. The parser reads bytes nobody vouches for: its account may do nothing at all, and the
-# link is all it is given. Neither service answers a caller that Cloud Run does not know.
+# The worker is the program that reads the main database, signs one GET and one create-only PUT,
+# and maintains BigQuery views. The parser reads bytes nobody vouches for: its account may do nothing at all, and the
+# two links are all it is given. Neither service answers a caller that Cloud Run does not know.
 locals {
   # What each program is told. Empty where imports are off.
   import_settings = local.raw_store_enabled ? {
     server = { INFERNO_IMPORTS = google_cloud_tasks_queue.imports[0].id, INFERNO_ENTERED_PROJECT = var.project_id }
     jobs   = { INFERNO_IMPORTS = google_cloud_tasks_queue.imports[0].id, INFERNO_ENTERED_PROJECT = var.project_id }
-    worker = {
+    worker = merge({
       INFERNO_PARSER     = google_cloud_run_v2_service.parser[0].uri
       INFERNO_PROJECT    = var.project_id
       INFERNO_RAW_BUCKET = google_storage_bucket.raw[0].name
       INFERNO_SAMPLES    = google_storage_bucket.samples[0].name
-    }
+      }, local.telemetry ? {
+      INFERNO_TELEMETRY_CONNECTION = "${var.project_id}.${var.region}.${google_bigquery_connection.telemetry[0].connection_id}"
+    } : {})
   } : {}
 }
 
@@ -98,7 +100,7 @@ resource "google_cloud_run_v2_service" "parser" {
 }
 
 # One instance: it waits on others for most of a file, and its pool of one connection is counted
-# (cloud/Data/ConnectionBudget.cs). It holds up to 128 MB for each of ten files.
+# (cloud/Data/ConnectionBudget.cs).
 resource "google_cloud_run_v2_service" "worker" {
   count = local.raw_store_enabled ? 1 : 0
 
@@ -258,16 +260,6 @@ resource "google_storage_bucket" "samples" {
     retention_duration_seconds = 0
   }
 
-  # What the worker stored only to have BigQuery check it (cloud/Worker/Warehouse.cs).
-  lifecycle_rule {
-    action {
-      type = "Delete"
-    }
-    condition {
-      age            = 1
-      matches_suffix = [".unchecked"]
-    }
-  }
 }
 
 # The worker's rights: to read an original by its name, which its links carry; to add to the samples, read
