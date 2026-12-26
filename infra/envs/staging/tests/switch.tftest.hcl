@@ -960,6 +960,42 @@ run "an_import_gives_each_account_its_part_alone" {
 
   assert {
     condition = (
+      google_project_iam_member.server_queries[0].member == "serviceAccount:server@example.iam.gserviceaccount.com"
+      && toset(google_project_iam_custom_role.telemetry_job[0].permissions) == toset(["bigquery.jobs.create"])
+      && toset(google_project_iam_custom_role.telemetry_read[0].permissions) == toset(["bigquery.tables.get", "bigquery.tables.getData"])
+      && google_project_iam_member.server_telemetry[0].condition[0].expression == "resource.type == 'bigquery.googleapis.com/Table' && resource.name.startsWith('projects/example/datasets/team_') && resource.name.extract('/tables/{table}') in ['structure', 'recording_v2_file', 'sample_file']"
+      && google_storage_bucket_iam_member.server_reads_parquet[0].role == "roles/storage.objectViewer"
+      && google_storage_bucket_iam_member.server_reads_parquet[0].bucket == "example-samples"
+    )
+    error_message = "Restrict the telemetry reader to query creation, the structure and measurement inputs, and derived Parquet."
+  }
+
+  assert {
+    condition = (
+      google_storage_bucket.selections[0].name == "example-selections"
+      && google_storage_bucket.selections[0].uniform_bucket_level_access
+      && google_storage_bucket.selections[0].public_access_prevention == "enforced"
+      && one(google_storage_bucket.selections[0].soft_delete_policy).retention_duration_seconds == 0
+      && one(one(google_storage_bucket.selections[0].lifecycle_rule).condition).age == 1
+      && one(one(google_storage_bucket.selections[0].lifecycle_rule).action).type == "Delete"
+      && toset(google_project_iam_custom_role.selection["selectionSource"].permissions) == toset(["bigquery.tables.export"])
+      && google_project_iam_member.server_exports_samples[0].condition[0].expression == "resource.type == 'bigquery.googleapis.com/Table' && resource.name.startsWith('projects/example/datasets/team_') && resource.name.endsWith('/tables/sample_file')"
+      && google_storage_bucket_iam_member.server_exports[0].bucket == "example-selections"
+      && toset(google_project_iam_custom_role.selection["selectionExport"].permissions) == toset(["storage.objects.create", "storage.objects.delete", "storage.objects.list"])
+      && google_service_account.parquet_reader[0].account_id == "parquet-reader"
+      && google_service_account_iam_member.server_signs_parquet[0].member == "serviceAccount:${google_service_account.server.email}"
+      && toset(google_project_iam_custom_role.selection["parquetSign"].permissions) == toset(["iam.serviceAccounts.signBlob"])
+      && toset(google_project_iam_custom_role.selection["parquetGet"].permissions) == toset(["storage.objects.get"])
+      && google_storage_bucket_iam_member.signer["published_samples_only"].bucket == "example-samples"
+      && google_storage_bucket_iam_member.signer["published_samples_only"].condition[0].expression == "resource.name.startsWith('projects/_/buckets/example-samples/objects/t/') && resource.name.endsWith('/samples.parquet')"
+      && google_storage_bucket_iam_member.signer["selection_shards_only"].bucket == "example-selections"
+      && google_storage_bucket_iam_member.signer["selection_shards_only"].condition[0].expression == "resource.name.startsWith('projects/_/buckets/example-selections/objects/t/') && resource.name.endsWith('.parquet')"
+    )
+    error_message = "Only the private, disposable selection bucket accepts exports. A separate signer can only fetch named Parquet objects."
+  }
+
+  assert {
+    condition = (
       google_storage_bucket.samples[0].name == "example-samples"
       && google_storage_bucket.samples[0].uniform_bucket_level_access
       && google_storage_bucket.samples[0].public_access_prevention == "enforced"

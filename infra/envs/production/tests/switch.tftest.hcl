@@ -163,7 +163,17 @@ run "the_switch_and_the_slot_asked_for_make_one_slot" {
 
   assert {
     condition = (
-      toset(one(google_storage_bucket.raw[0].cors).origin) == toset(["https://inferno.racing"])
+      length(google_project_iam_member.server_queries) == 0
+      && length(google_project_iam_member.server_telemetry) == 0
+      && length(google_storage_bucket_iam_member.server_reads_parquet) == 0
+      && length(google_project_iam_member.server_exports_samples) == 0
+      && length(google_storage_bucket.selections) == 0
+      && length(google_service_account.parquet_reader) == 0
+      && length(google_service_account_iam_member.server_signs_parquet) == 0
+      && length(google_storage_bucket_iam_member.server_exports) == 0
+      && length(google_storage_bucket_iam_member.signer) == 0
+      && length(google_project_iam_custom_role.selection) == 0
+      && toset(one(google_storage_bucket.raw[0].cors).origin) == toset(["https://inferno.racing"])
       && google_storage_bucket.raw[0].public_access_prevention == "enforced"
       && toset(google_project_iam_custom_role.raw_upload[0].permissions) == toset(["storage.objects.create", "storage.objects.get"])
     )

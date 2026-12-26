@@ -968,6 +968,7 @@ whole team (#734) and of a test team (#980).
 | `incoming` | Not shown to anyone | The bucket drops it after two days | The bucket's own rule |
 | `raw` | Kept for 14 days, to be restored | The hourly job removes it, and Cloud Storage forgets it 14 days later | The hourly job lists the bucket, a page an hour |
 | `parsed` | The worker removes it with the last file seen | Gone already, and the recording's row goes | The worker compares each team once a day |
+| `selections` | A signed link expires after five minutes | The private selections bucket drops every shard after a day with soft delete disabled | The bucket’s own rule covers failed exports and deleted teams |
 | `unchecked` | Not shown to anyone | The bucket drops it after a day | The bucket's own rule |
 
 ## The master tool
@@ -1465,6 +1466,110 @@ Retain the measured duration, recovery point, missing records and costs with
 the recovery log. PostgreSQL receipts alone cannot recover later deletions
 from an earlier backup. Keep access closed if independent evidence is missing.
 
+### Scoped telemetry proof (#437)
+
+On staging, POST `/api/telemetry` with the same signed-in cookie, origin, session
+mark and write header as `/api/race/read`. Both properties are required, for
+example `{"relation":"laps","sessions":null}`. A session key joins the event
+session and car UUIDs with an underscore. Use `null` for all visible sessions
+on metadata reads or pass a list of permitted keys to narrow the selection.
+An empty selection gives no access. Unknown keys fail the request.
+
+The API accepts a fixed report name. The schedule requests `schedule` for
+complete full laps. The Python reader requests metadata and reports by name
+and executes the engineer's SELECT in DuckDB. SQL text, bucket names, object
+names and export destinations are never accepted as request parameters.
+
+#### Granting file access
+
+The reader requests `files` with one to 64 session keys. The service uses
+live PostgreSQL approvals to choose the files. It rechecks that scope after
+signing and before sending any links.
+
+- A single unscoped window that covers a whole recording can use its
+  published sample Parquet directly. A fixed BigQuery check verifies that
+  every physical tick fits the window, including any negative ticks.
+- For other windows, BigQuery writes only authorized samples to a fresh
+  `t/{team}/selections/{selection}/` prefix. Filtering precedes ordinal
+  numbering so gaps cannot reveal the number of excluded readings.
+  The service checks the completed shard list before signing it.
+- Each manifest row contains `recording_id` and `url`. A null recording ID
+  identifies a shard with session, recording and stint keys in the file.
+  Clients send no application cookie or Google credential to storage.
+  A reader must discard an incomplete response, an expired grant or a
+  changed revision and request fresh authorization.
+
+The server still needs direct access to the external tables for fixed
+reports. End users receive no bucket role, listing permission, service
+account token or ability to sign arbitrary requests. Signed links are
+transferable bearer credentials. Keep them out of caches, logs and pins.
+
+#### Relations and clocks
+
+- `recordings` identifies each approved window by session, recording and
+  stint with `low` and exclusive `high` in logger milliseconds, corrected
+  `offset_ms` and recording origin `zero_utc`. `catalog` shows raw channels with samples inside the window,
+  logged units, storage type, interpolation, conversion factor, bias,
+  resolved unit and standard key
+  where available. `verdicts` holds the in-lap and outside-window motion choices.
+- `samples_raw` keys a reading by session, recording, raw channel and `ord`
+  (zero-based logger order within those visible samples). `tick_ms` is the
+  recording clock, `t_session_ms` adds the clock-corrected offset, and `utc`
+  is the corrected instant. Floating and integral measurements keep separate
+  `f` and `i` columns. Both null means no reading. The invalid flag also
+  covers nonfinite floats. `samples` uses the resolved channel and unit,
+  keeps the raw name and returns null for invalid readings. Tied ticks keep
+  their relative order. Motion corrections and resampling happen in M0.
+- `stints` uses session and stint UUID. `pit_events` uses reviewed pit-out
+  and pit-in on both the UTC and session clocks. Those instants can differ
+  from the first and last authorized sample ticks.
+- `laps` keys complete half-open lap intervals by session and lap number.
+  Their clocks are session milliseconds. `crossings` gives the start of
+  each full or in lap. A sample outside a complete interval has null lap
+  number.
+
+The server builds half-open recording windows from current PostgreSQL membership,
+scopes, accepted fragments, live files, logger assignments and clock revisions.
+Those windows constrain samples and complete lap intervals before numbering or
+selection. Clock corrections align fragments to the first approved file. Overlap
+refuses the read. A profile pin replaces the parser's suggestion for each covered
+standard, including unresolved choices. Its resolved bindings include overrides
+and conversion to the pinned unit. Whole-file fingerprints and motion decisions
+are withheld on partial windows or scoped membership. Pinned mappings also
+require fresh motion decisions in the reader.
+
+The service account can submit jobs, read the structure view and its
+`recording_v2_file` input, and read `sample_file`. External Parquet wildcards
+require object listing and reading across the samples bucket. These permissions
+span teams in staging. Only the service selects the dataset, using the team
+authenticated by PostgreSQL. The new grants and endpoint are disabled in
+production. The service limits each query to 1 GiB billed for metadata or 32 GiB
+for plans reading the sample files. It allows 50 seconds of
+job time, 55 seconds overall and 768 MiB of uncompressed output. It checks the
+session and the live windows again for each returned page.
+
+In staging the server has `bigquery.tables.export` only on team `sample_file` tables.
+It can create, delete and list selection shards in the private
+`<project>-selections` export bucket for partial recordings. The server can call
+`signBlob` on `parquet-reader`. That account has only `storage.objects.get`
+for published sample objects and exported Parquet shards. Each V4 link allows
+a GET of one object for five minutes. Anyone holding the link can read it until
+expiry or object removal, including after a membership or scope change. Keep
+the links out of logs.
+
+The compressed NDJSON response starts with column names, ordered types and
+a revision of the visible windows. BigQuery reports include processed bytes.
+A final `{"complete":true}` marks success. Sample bytes travel directly from
+Cloud Storage to the reader. The HTTP response limit above applies to
+metadata and manifests. Check file sizes separately.
+
+During staging acceptance, use two teams and a scoped member. Verify that
+changing an object path fails in storage, a shared recording yields only
+the approved ticks and a revoked membership cannot request new grants.
+Check that the previous link stops working at expiry and that an abandoned
+export is eligible for lifecycle deletion. Never paste a signed URL into
+a test report.
+
 ### Entered facts beside the recordings (#438 F9)
 
 PostgreSQL is authoritative. A successful race write advances the team's
@@ -1478,7 +1583,7 @@ explanations, feedback, open drafts and private text cells have no export path.
 
 **Environments.** The staging raw store enables `INFERNO_ENTERED_PROJECT` on
 the server and hourly job. A deployment without that setting streams nothing.
-The server can look up dataset and log metadata and stream to team logs only.
+For entered facts the server can look up dataset and log metadata and stream to team logs only.
 The job can make a dataset, maintain views, read the inputs to the approved
 window view and compare and repair the entered log.
 The import worker can still install the external views if the job made the

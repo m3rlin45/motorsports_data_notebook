@@ -157,3 +157,57 @@ resource "google_project_iam_member" "jobs_read_window_inputs" {
     expression = "resource.type == 'bigquery.googleapis.com/Table' && resource.name.startsWith('projects/${var.project_id}/datasets/team_') && resource.name.extract('/tables/{table}') in ${jsonencode(local.entered_window_inputs)}"
   }
 }
+
+# #437. The server can submit bounded jobs in staging and read just
+# the structure view and the two external tables used for telemetry.
+locals {
+  telemetry = local.raw_store_enabled && var.environment == "staging"
+}
+
+resource "google_project_iam_custom_role" "telemetry_job" {
+  count = local.telemetry ? 1 : 0
+
+  project     = var.project_id
+  role_id     = "telemetryQuery"
+  title       = "Run telemetry selections"
+  permissions = ["bigquery.jobs.create"]
+  depends_on  = [google_project_service.imports]
+}
+
+resource "google_project_iam_member" "server_queries" {
+  count = local.telemetry ? 1 : 0
+
+  project = var.project_id
+  role    = google_project_iam_custom_role.telemetry_job[0].name
+  member  = "serviceAccount:${google_service_account.server.email}"
+}
+
+resource "google_project_iam_custom_role" "telemetry_read" {
+  count = local.telemetry ? 1 : 0
+
+  project     = var.project_id
+  role_id     = "telemetryRead"
+  title       = "Read telemetry inputs"
+  permissions = ["bigquery.tables.get", "bigquery.tables.getData"]
+  depends_on  = [google_project_service.imports]
+}
+
+resource "google_project_iam_member" "server_telemetry" {
+  count = local.telemetry ? 1 : 0
+
+  project = var.project_id
+  role    = google_project_iam_custom_role.telemetry_read[0].name
+  member  = "serviceAccount:${google_service_account.server.email}"
+  condition {
+    title      = "telemetry_inputs_only"
+    expression = "resource.type == 'bigquery.googleapis.com/Table' && resource.name.startsWith('projects/${var.project_id}/datasets/team_') && resource.name.extract('/tables/{table}') in ['structure', 'recording_v2_file', 'sample_file']"
+  }
+}
+
+resource "google_storage_bucket_iam_member" "server_reads_parquet" {
+  count = local.telemetry ? 1 : 0
+
+  bucket = google_storage_bucket.samples[0].name
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${google_service_account.server.email}"
+}

@@ -83,6 +83,130 @@ public sealed class EnteredCopyTests(TestCluster cluster)
         await Assert.ThrowsAsync<AttemptFailed>(() => copy.AppendAsync(team, source, TestContext.Current.CancellationToken));
     }
 
+    [Fact]
+    public async Task FixedReadsRejectUnknownSelectorsAndCheckAuthorityBeforeEachPage()
+    {
+        foreach (var relation in new[] { "SELECT * FROM laps", "samples", "samples_raw", "authorized", "other.laps", "files/../../x", "laps LIMIT 1" })
+            Assert.False(new TelemetryQuery(relation, ["one"]).Valid());
+        foreach (var sessions in new string[]?[] { null, [], new string[65] })
+            Assert.False(new TelemetryQuery("files", sessions).Valid());
+        var query = new TelemetryQuery("schedule", ["active"]);
+        var team = Guid.NewGuid();
+        using var http = new HttpClient(new TwoPages(team));
+        var copy = new EnteredCopy(new GoogleApi(http, new Account()), "test");
+        using var result = new MemoryStream();
+        int checks = 0;
+        await Assert.ThrowsAsync<RaceRefused>(() => copy.QueryTelemetryAsync(team, [Window("active")], query, "approved",
+            () => Task.FromResult(++checks == 1), result, TestContext.Current.CancellationToken));
+        var lines = System.Text.Encoding.UTF8.GetString(result.ToArray());
+        Assert.Contains("permitted", lines);
+        Assert.Contains("\"types\":[\"STRING\",\"INTEGER\"]", lines);
+        Assert.DoesNotContain("revoked", lines);
+        Assert.DoesNotContain("complete", lines);
+    }
+
+    private static TelemetryWindow Window(string session, string? fingerprint = null) =>
+        new(session, Guid.NewGuid(), Guid.NewGuid(), "car", "vehicle", 0, 0, 101, fingerprint, null, null, 0, null,
+            DateTime.UnixEpoch, DateTime.UnixEpoch.AddSeconds(1), 0, 1000, DateTime.UnixEpoch);
+
+    [Fact]
+    public async Task OnlyCoveredOriginalsAreSignedAndRevocationWithholdsAllLinks()
+    {
+        var team = Guid.NewGuid();
+        var original = Window("active", "whole");
+        var outside = Window("active", "negative-tick");
+        var scoped = Window("active") with { first = 15 };
+        var hidden = Window("hidden", "other");
+        var transport = new Selections(team, original.recording);
+        using var http = new HttpClient(transport);
+        var copy = new EnteredCopy(new GoogleApi(http, new Account()), "test");
+        using var result = new MemoryStream();
+        Task Read(string[] ids, Func<Task<bool>> current) => copy.QueryTelemetryAsync(team, [original, outside, scoped, hidden],
+            new("files", ids), "approved", current, result, TestContext.Current.CancellationToken);
+
+        await Assert.ThrowsAsync<RaceRefused>(() => Read(["active", "missing"], () => Task.FromResult(true)));
+        Assert.Empty(transport.Queries);
+        int checks = 0;
+        await Assert.ThrowsAsync<RaceRefused>(() => Read(["active"], () => Task.FromResult(++checks == 1)));
+        Assert.Equal(0, result.Length);
+        Assert.Equal(2, transport.Signatures);
+
+        await Read(["active"], () => Task.FromResult(true));
+        var (bounds, candidates) = transport.Queries[0];
+        Assert.Contains("s.tick_ms < low OR s.tick_ms >= high", bounds);
+        Assert.Equal([original, outside], candidates);
+        var (export, clipped) = transport.Queries[1];
+        Assert.StartsWith($"EXPORT DATA OPTIONS(uri='gs://test-selections/t/{team:D}/selections/", export);
+        Assert.Contains("WHERE s.tick_ms >= low AND s.tick_ms < high", export);
+        Assert.Contains("ROW_NUMBER()", export);
+        Assert.Equal([outside, scoped], clipped);
+        Assert.NotEqual(export, transport.Queries[3].Sql);
+        var lines = System.Text.Encoding.UTF8.GetString(result.ToArray()).Trim().Split('\n');
+        Assert.Equal(4, lines.Length);
+        Assert.Contains("[null,", lines[1]);
+        Assert.Contains("test-selections", lines[1]);
+        Assert.Contains($"recording_id%3D{original.recording:D}/samples.parquet", lines[2]);
+        Assert.Contains("X-Goog-Expires=300", lines[2]);
+        Assert.DoesNotContain(outside.recording.ToString(), lines[2]);
+        Assert.Contains("complete", lines[3]);
+    }
+
+    private sealed class Selections(Guid team, Guid original) : HttpMessageHandler
+    {
+        public List<(string Sql, TelemetryWindow[] Windows)> Queries { get; } = [];
+        public int Signatures { get; private set; }
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
+        {
+            string answer;
+            if (request.RequestUri!.Host == "storage.googleapis.com")
+            {
+                var prefix = System.Web.HttpUtility.ParseQueryString(request.RequestUri.Query)["prefix"];
+                Assert.StartsWith($"t/{team:D}/selections/", prefix);
+                answer = JsonSerializer.Serialize(new { items = new[] { new { name = prefix + "part-000000000000.parquet" } } });
+            }
+            else if (request.RequestUri.Host == "iamcredentials.googleapis.com")
+            {
+                Signatures++;
+                answer = """{"signedBlob":"AQ=="}""";
+            }
+            else
+            {
+                var body = JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancel))!;
+                var sql = (string)body["query"]!;
+                var windows = (string)body["queryParameters"]![0]!["parameterValue"]!["value"]!;
+                Queries.Add((sql, JsonSerializer.Deserialize<TelemetryWindow[]>(windows)!));
+                answer = sql.StartsWith("EXPORT DATA", StringComparison.Ordinal)
+                    ? """{"jobComplete":true}"""
+                    : JsonSerializer.Serialize(new { jobComplete = true, rows = new[] { new { f = new[] { new { v = original } } } } });
+            }
+            return new(HttpStatusCode.OK) { Content = new StringContent(answer) };
+        }
+    }
+
+    private sealed class TwoPages(Guid team) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                var body = JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancel))!;
+                var sql = (string)body["query"]!;
+                Assert.Contains($"`team_{team:N}.structure`", sql);
+                Assert.Contains("WHERE l.start_ms >= low AND l.end_ms <= high", sql);
+                Assert.Contains("WHERE lap_type = 'full' ORDER BY start_ms LIMIT 2001", sql);
+                Assert.Equal("1073741824", (string?)body["maximumBytesBilled"]);
+                return new(HttpStatusCode.OK) { Content = new StringContent("""
+                    {"jobComplete":true,"jobReference":{"jobId":"read"},"totalBytesProcessed":"100","schema":{"fields":[{"name":"session_id","type":"STRING"},{"name":"lap_num","type":"INTEGER"}]},
+                     "rows":[{"f":[{"v":"permitted"},{"v":"0"}]}],"pageToken":"next"}
+                    """) };
+            }
+            Assert.EndsWith("/queries/read?location=asia-northeast1&pageToken=next", request.RequestUri!.AbsoluteUri);
+            return new(HttpStatusCode.OK) { Content = new StringContent("""
+                {"jobComplete":true,"rows":[{"f":[{"v":"revoked"},{"v":"1"}]}]}
+                """) };
+        }
+    }
+
     private sealed class Account : IGoogleIdentity
     {
         public Task<string> AccessTokenAsync(CancellationToken cancel) => Task.FromResult("access");
