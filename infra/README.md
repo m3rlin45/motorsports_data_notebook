@@ -419,7 +419,7 @@ own revocation, and refused everywhere else.
 | Route | Request | Answer |
 |---|---|---|
 | `POST /api/cli/link`, a page's | `pass`, `challenge` (base64url SHA-256 of the client's verifier), `name` (1–60 characters), `readOnly` | `{"paste":"CODE.VIEW"}`, the one text to paste into the client |
-| `POST /server/token`, no `Origin` | `code`, `verifier`, `"cli":true` | `{"token":"…","team":"…"}`, for 90 days; `team` is the team's id |
+| `POST /server/token`, no `Origin` | `code`, `verifier`, `"cli":true` | `{"token":"…","team":"…","teamName":"…"}`, for 90 days; `team` is the team's id |
 | `POST /api/cli/end`, a page's | `pass`, `id` | `{"done":true}` |
 
 `inferno link` shows `<sign-in origin>/link#challenge=CHALLENGE&name=NAME`: `CHALLENGE` as in the
@@ -1469,7 +1469,8 @@ loopback through `/local-storage`, with the validated session URL in a header ou
 This run proves nothing of Google Cloud, such as IAM or storage's CORS answers.
 
 The acceptance run makes two teams, uploads random bytes from the page in a headless Chrome and a real log
-with the uploader's own linking and sender. On staging it waits until the log is imported and the bytes are refused
+with the uploader's own linking and sender. The log sent again is answered as stored with none of its bytes sent, and the
+uploader's token is refused the list of files. On staging it waits until the log is imported and the bytes are refused
 ([imports](#imports)). It checks that the second team reaches neither file. After a failure
 too, it purges the files and ends the uploader, which is then refused. It also runs [`inferno`](#the-command-line-inferno-974)'s own commands
 as a second member of the first team, whom the owner first makes an admin since the audit log opens for no engineer, approving the link as the page does: it reads, uploads, deletes and restores, and finds

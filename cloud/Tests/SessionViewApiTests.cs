@@ -369,9 +369,9 @@ public sealed class SessionViewApiTests(TestCluster cluster)
         var web = (await site.CodeAsync(pass, challenge)).Json.GetProperty("code").GetString()!;
         Assert.Equal(Answer.RefusedBody, (await Redeem(paste[0], client: false)).Body);
         Assert.Equal(Answer.RefusedBody, (await Redeem(web, client: true)).Body);
-        Assert.False((await Redeem(web, client: false)).Json.TryGetProperty("team", out _));
+        Assert.Equal(["token"], (await Redeem(web, client: false)).Json.EnumerateObject().Select(each => each.Name));
         var linked = (await Redeem(paste[0], client: true)).Json;
-        Assert.Equal(alpha.Team, linked.GetProperty("team").GetGuid());
+        Assert.Equal((alpha.Team, "alpha"), (linked.GetProperty("team").GetGuid(), linked.GetProperty("teamName").GetString()));
         var token = linked.GetProperty("token").GetString()!;
         var hash = Secret.HashOf(token)!;
 
@@ -414,7 +414,7 @@ public sealed class SessionViewApiTests(TestCluster cluster)
         var paste = (await Link()).Json.GetProperty("paste").GetString()!.Split('.');
         var made = (await site.PostAsync(ApiRoutes.TokenPath, JsonSerializer.Serialize(new { code = paste[0], verifier, cli = true }), origin: null, header: null)).Json;
         var token = made.GetProperty("token").GetString()!;
-        Assert.Equal(alpha.Team, made.GetProperty("team").GetGuid());
+        Assert.Equal((alpha.Team, "alpha"), (made.GetProperty("team").GetGuid(), made.GetProperty("teamName").GetString()));
         Assert.Equal(alpha.Team, await World.AsServerAsync(cluster, Secret.HashOf(token)!, each => each.ScalarAsync<Guid>("select guard.uploader_team_id()", Cancel), Cancel, "enter_uploader"));
         Assert.Equal(HttpStatusCode.BadRequest, (await ReadAsync(site, SignInApi.AccountViewPath, paste[1], BindingOf(token))).Status);
         Assert.Equal(HttpStatusCode.BadRequest, (await site.PostAsync(SignInApi.TeamViewPath, JsonSerializer.Serialize(new { view = paste[1], binding = BindingOf(token) }),

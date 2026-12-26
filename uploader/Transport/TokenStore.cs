@@ -5,7 +5,8 @@ namespace Inferno.Client;
 
 /// <summary>What a link leaves on this computer. The token and the view are credentials.</summary>
 /// <param name="Team">The link's team. A file that inferno wrote before the service named it has none.</param>
-public sealed record Linked(string Token, string View, string Host, Guid? Team = null);
+/// <param name="TeamName">Its name when it was linked, to show.</param>
+public sealed record Linked(string Token, string View, string Host, Guid? Team = null, string? TeamName = null);
 
 /// <summary>Keeps the link to one host: protected by the user's data protection on Windows, elsewhere in a file only the user can read.</summary>
 public sealed class TokenStore(string folder, Hosts hosts)

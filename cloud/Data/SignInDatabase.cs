@@ -528,7 +528,8 @@ public sealed partial class SignInDatabase(MainDatabase database)
                 if (session.IsClient)
                 {
                     await LinkClientAsync(transaction, made, session, spent, member.PersonId);
-                    return new SignInStep<SignInMade>.Done(made);
+                    var names = await transaction.ReadOneAsync(SignInSql.NamesOf, new PersonOf(made.Team, member.PersonId));
+                    return new SignInStep<SignInMade>.Done(made with { TeamName = names.TeamName });
                 }
 
                 var binding = spent.ViewHash is not null ? session.ViewBindingHash : null;
@@ -1188,7 +1189,8 @@ public sealed record SignedIn(Guid Account, IReadOnlyList<TeamOfAccount> Teams, 
 
 public sealed record PassOfTeam(Guid Account, Guid Team);
 
-public sealed record SignInMade(Guid SignIn, Guid Account, Guid Team);
+/// <param name="TeamName">For a linked program alone.</param>
+public sealed record SignInMade(Guid SignIn, Guid Account, Guid Team, string? TeamName = null);
 
 public abstract record SignInStep<T>
 {

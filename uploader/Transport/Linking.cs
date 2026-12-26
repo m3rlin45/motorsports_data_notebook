@@ -25,10 +25,10 @@ public sealed class Linking(ServiceClient client, string name, string? kind = nu
         }
 
         var made = ServiceClient.Read<TokenAnswer>(await client.PostAsync(client.Hosts.SignIn, "/server/token", new { code, verifier, cli = true }, token: null, cancel));
-        return new Linked(IsSecret(made.Token) ? made.Token! : throw new JsonException(), view, client.Hosts.Web, made.Team);
+        return new Linked(IsSecret(made.Token) ? made.Token! : throw new JsonException(), view, client.Hosts.Web, made.Team, made.TeamName);
     }
 
     private static bool IsSecret(string? text) => text is { Length: 43 } && Base64Url.IsValid(text, out var bytes) && bytes == 32;
 
-    private sealed record TokenAnswer(string? Token, Guid? Team);
+    private sealed record TokenAnswer(string? Token, Guid? Team, string? TeamName);
 }
