@@ -963,7 +963,7 @@ run "an_import_gives_each_account_its_part_alone" {
       google_project_iam_member.server_queries[0].member == "serviceAccount:server@example.iam.gserviceaccount.com"
       && toset(google_project_iam_custom_role.telemetry_job[0].permissions) == toset(["bigquery.jobs.create"])
       && toset(google_project_iam_custom_role.telemetry_read[0].permissions) == toset(["bigquery.tables.get", "bigquery.tables.getData"])
-      && google_project_iam_member.server_telemetry[0].condition[0].expression == "resource.type == 'bigquery.googleapis.com/Table' && resource.name.startsWith('projects/example/datasets/team_') && resource.name.extract('/tables/{table}') in ['structure', 'recording_v2_file', 'sample_file']"
+      && google_project_iam_member.server_telemetry[0].condition[0].expression == "resource.type == 'bigquery.googleapis.com/Table' && resource.name.startsWith('projects/example/datasets/team_') && resource.name.extract('/tables/{table}') in ['structure', 'recording_file', 'structure_v2_file', 'sample_file']"
       && google_storage_bucket_iam_member.server_reads_parquet[0].role == "roles/storage.objectViewer"
       && google_storage_bucket_iam_member.server_reads_parquet[0].bucket == "example-samples"
     )

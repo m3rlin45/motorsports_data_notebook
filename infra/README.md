@@ -930,9 +930,10 @@ the raw store:
 **Recording structure** (#437). For AiM, the parser also stores the GPS layout, corrected
 half-open lap intervals in recording milliseconds, proposed channel names from the built-in
 profiles and the telemetry registry, and sensor decisions inside and outside laps. The worker
-checks the new schema on the temporary copy. On a team's next import it makes the BigQuery
-`structure` view over the same recording files. A recording without a verdict, including
-one from the earlier parser, stays available in the raw views and needs replay for analysis.
+checks this third file against the recording's fingerprint and structure revision. It
+publishes the complete result with one create-only write under `parsed/structure-v2`.
+The team's `structure` view joins it to the original facts by recording ID and fingerprint.
+A logger without a motion decision stays available to raw queries.
 A sensor decision applies to the clock on which it was made. Split recordings need a
 shared calculation over the approved offsets before they can supply a session verdict.
 
@@ -956,6 +957,15 @@ rows, `recording_id=none`, because BigQuery fails a query over a folder with no 
 **Leftovers.** Each hour the job queues every team that still has a recording to remove, and a twenty-fourth of
 the others. For each the worker compares the team's recordings with what is stored. It removes Parquet that no
 recording keeps, and has a recording that is not whole imported again. It logs how many of each.
+
+**Upgrade and repair** (#437 E6). The check marks up to 100 incomplete recordings per
+team per pass. That includes each old recording missing its revision 2 structure. The next
+hourly pass adds the team's files to the existing import queue, up to 200 files across teams.
+Workers replay the original through the parser. The ledger reports parsing, parsed, loaded
+or failed. Create-only writes preserve both native files, and a changed fingerprint fails
+before publication. An interrupted attempt can be delivered again. The next complete import
+or daily check also installs the structure view, replacing its earlier definition if present.
+Deleting a recording removes all three files. A restore uses the same queue and recording ID.
 
 ## Stored files
 
@@ -1539,7 +1549,7 @@ are withheld on partial windows or scoped membership. Pinned mappings also
 require fresh motion decisions in the reader.
 
 The service account can submit jobs, read the structure view and its
-`recording_v2_file` input, and read `sample_file`. External Parquet wildcards
+`recording_file` and `structure_v2_file` inputs, and read `sample_file`. External Parquet wildcards
 require object listing and reading across the samples bucket. These permissions
 span teams in staging. Only the service selects the dataset, using the team
 authenticated by PostgreSQL. The new grants and endpoint are disabled in
