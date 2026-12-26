@@ -10,7 +10,7 @@ from functools import partial
 
 import pyarrow as pa
 
-from . import service
+from . import service, surveys
 
 
 @dataclass
@@ -65,6 +65,7 @@ def _register_service(con, reader, scans):
         "measured_at": pa.timestamp("us", tz="UTC"),
     }
     reports = {
+        "circuits": surveys.FIELDS,
         "stints": {
             **STINT,
             **_fields("pit_out_utc pit_in_utc"),

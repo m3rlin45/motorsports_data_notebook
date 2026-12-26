@@ -147,6 +147,7 @@ def main():
             for c in f["channels"]
         )
     relations = {"recordings": records, "laps": laps, "verdicts": verdicts, "catalog": catalog}
+    relations["circuits"] = local.circuits.to_pylist()
     requests = wire = 0
 
     def post(request):

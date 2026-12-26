@@ -61,6 +61,7 @@ _FIT_SOURCES = (
     "../telemetry/relations.py",
     "../telemetry/service.py",
     "../telemetry/pins.py",
+    "../telemetry/surveys.py",
     "../profiles.py",
     "../suspension.py",
     "../_types.py",
