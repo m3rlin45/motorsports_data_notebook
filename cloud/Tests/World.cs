@@ -517,10 +517,11 @@ internal static class World
         Guid user,
         CancellationToken cancel,
         string kind = "browser",
-        bool readOnly = false
+        bool readOnly = false,
+        byte[]? known = null
     )
     {
-        var (id, hash) = (Guid.CreateVersion7(), MadeUp());
+        var (id, hash) = (Guid.CreateVersion7(), known ?? MadeUp());
         await AsSignInAsync(
             cluster,
             async connection =>

@@ -26,7 +26,7 @@ public static partial class WebApi
 
         async Task<IResult> ContactAsync(HttpContext http, CancellationToken cancel)
         {
-            if (DeviceHash(http.Request) is not { } hash || http.Request.Headers.ContainsKey(ApiRoutes.DeviceUpload.IdHeader))
+            if (ApiRoutes.BearerHash(http.Request) is not { } hash || http.Request.Headers.ContainsKey(ApiRoutes.DeviceUpload.IdHeader))
             {
                 return Error(401);
             }
@@ -50,10 +50,10 @@ public static partial class WebApi
         async Task<IResult> ListFilesAsync(HttpContext http, CancellationToken cancel)
         {
             const string route = "files/list";
-            var session = Session.Read(http.Request);
-            if (session is Session.Held.None none)
+            var (hash, client, stranger) = CallerOf(http, logger, route);
+            if (stranger is not null)
             {
-                return HoldsNone(http, logger, route, none);
+                return stranger;
             }
 
             var body = await StrictJson.ReadAsync(http.Request, WebJson.Strict.FileListRequest, cancel);
@@ -62,10 +62,9 @@ public static partial class WebApi
                 return Refused;
             }
 
-            var hash = SHA256.HashData(((Session.Held.Token)session).Bytes);
             try
             {
-                var entry = await teams.InRequestAsync(hash, request => UploadCatalog.ListAsync(request, body.Before, body.Deleted), cancel);
+                var entry = await teams.InRequestAsync(hash, request => UploadCatalog.ListAsync(request, body.Before, body.Deleted), cancel, client);
                 if (entry is not Entry<RawFilePage?>.Admitted admitted)
                 {
                     return SignedOut(http, logger, route, "session ended", clear: true);
@@ -75,17 +74,17 @@ public static partial class WebApi
             }
             catch (DatabaseException failed)
             {
-                return Unavailable(logger, failed);
+                return Unavailable(logger, failed, client);
             }
         }
 
         async Task<IResult> ChangeFileAsync(HttpContext http, string action, CancellationToken cancel)
         {
             var route = "files/" + action;
-            var session = Session.Read(http.Request);
-            if (session is Session.Held.None none)
+            var (hash, client, stranger) = CallerOf(http, logger, route);
+            if (stranger is not null)
             {
-                return HoldsNone(http, logger, route, none);
+                return stranger;
             }
 
             var body = await StrictJson.ReadAsync(http.Request, WebJson.Strict.UploadCommit, cancel);
@@ -94,10 +93,10 @@ public static partial class WebApi
                 return Refused;
             }
 
-            var hash = SHA256.HashData(((Session.Held.Token)session).Bytes);
             try
             {
-                var entry = await teams.InRequestAsync(hash, async request => (request.Team, await UploadCatalog.ChangeFileAsync(request, body.Id, action)), cancel);
+                var entry = await teams.InRequestAsync(
+                    hash, async request => (request.Team, await UploadCatalog.ChangeFileAsync(request, body.Id, action)), cancel, client, changes: true);
                 if (entry is not Entry<(Guid, string)>.Admitted admitted)
                 {
                     return SignedOut(http, logger, route, "session ended", clear: true);
@@ -120,7 +119,7 @@ public static partial class WebApi
             }
             catch (DatabaseException failed)
             {
-                return Unavailable(logger, failed);
+                return Unavailable(logger, failed, client);
             }
         }
 
@@ -128,10 +127,12 @@ public static partial class WebApi
         {
             var route = start ? "upload/init" : "upload/commit";
             byte[] hash;
+            var client = false;
             Guid device = Guid.Empty;
-            if (http.Request.Headers.ContainsKey("Authorization"))
+            // The grant's id beside a bearer is what tells the uploader's from a linked client's.
+            if (http.Request.Headers.ContainsKey(ApiRoutes.DeviceUpload.IdHeader))
             {
-                if (DeviceHash(http.Request) is not { } credential ||
+                if (ApiRoutes.BearerHash(http.Request) is not { } credential ||
                     http.Request.Headers[ApiRoutes.DeviceUpload.IdHeader] is not [{ } id] ||
                     !Guid.TryParseExact(id, "D", out device) || device == Guid.Empty)
                 {
@@ -142,13 +143,11 @@ public static partial class WebApi
             }
             else
             {
-                var session = Session.Read(http.Request);
-                if (session is Session.Held.None none)
+                (hash, client, var stranger) = CallerOf(http, logger, route);
+                if (stranger is not null)
                 {
-                    return HoldsNone(http, logger, route, none);
+                    return stranger;
                 }
-
-                hash = SHA256.HashData(((Session.Held.Token)session).Bytes);
             }
 
             try
@@ -178,7 +177,7 @@ public static partial class WebApi
             }
             catch (DatabaseException failed)
             {
-                return Unavailable(logger, failed);
+                return Unavailable(logger, failed, client);
             }
             catch (UploadStorageFailed)
             {
@@ -187,14 +186,17 @@ public static partial class WebApi
             }
 
             // Never hold a database connection while waiting on Cloud Storage. Each transaction
-            // derives the team again from the same session, including after the external call.
+            // derives the team again from the same sign-in, including after the external call, and the
+            // first refuses a client that only reads.
+            Task<Entry<T>> InTeamAsync<T>(Func<TeamRequest, Task<T>> work) => teams.InRequestAsync(hash, work, cancel, client, changes: true);
+
             async Task<IResult> StartAsync(UploadFile file)
             {
-                var entry = await teams.InRequestAsync(hash, async request =>
+                var entry = await InTeamAsync(async request =>
                 {
                     var reservation = await UploadCatalog.ReserveAsync(request, file.Sha256, file.Size, file.Name, file.ModifiedMs, TeamStorageBytes, file.Reimport);
                     return (request.Team, reservation);
-                }, cancel);
+                });
                 if (entry is not Entry<(Guid Team, UploadReservation Reservation)>.Admitted admitted)
                 {
                     return SignedOut(http, logger, route, "session ended", clear: true);
@@ -222,7 +224,7 @@ public static partial class WebApi
                 }
 
                 var url = await storage.StartAsync(team, upload.Id, upload.Size, cancel);
-                var attached = await teams.InRequestAsync(hash, request => UploadCatalog.AttachSessionAsync(request, upload.Id, url), cancel);
+                var attached = await InTeamAsync(request => UploadCatalog.AttachSessionAsync(request, upload.Id, url));
                 var chosen = (attached as Entry<RawUpload?>.Admitted)?.Answer;
                 if (chosen?.SessionUrl != url)
                 {
@@ -235,7 +237,7 @@ public static partial class WebApi
 
             async Task<IResult> CommitAsync(Guid id)
             {
-                var entry = await teams.InRequestAsync(hash, async request => (request.Team, await UploadCatalog.ReadAsync(request, id)), cancel);
+                var entry = await InTeamAsync(async request => (request.Team, await UploadCatalog.ReadAsync(request, id)));
                 if (entry is not Entry<(Guid Team, RawUpload? File)>.Admitted admitted)
                 {
                     return SignedOut(http, logger, route, "session ended", clear: true);
@@ -264,7 +266,7 @@ public static partial class WebApi
                 catch (Exception failed) when (failed is UploadMismatch or UploadNotReady)
                 {
                     var empty = failed is UploadNotReady && await storage.CancelEmptyAsync(team, id, upload.SessionUrl, cancel);
-                    var retired = await teams.InRequestAsync(hash, request => UploadCatalog.RetireAsync(request, id, empty), cancel);
+                    var retired = await InTeamAsync(request => UploadCatalog.RetireAsync(request, id, empty));
                     if (retired is not Entry<RawUpload?>.Admitted authorized)
                     {
                         return SignedOut(http, logger, route, "session ended", clear: true);
@@ -275,7 +277,7 @@ public static partial class WebApi
                         : Error(failed is UploadMismatch ? 422 : 409);
                 }
 
-                var stored = await teams.InRequestAsync(hash, request => UploadCatalog.MarkStoredAsync(request, id), cancel);
+                var stored = await InTeamAsync(request => UploadCatalog.MarkStoredAsync(request, id));
                 if (stored is not Entry<RawUpload?>.Admitted { Answer: { State: "stored" } result })
                 {
                     return Error(409);
