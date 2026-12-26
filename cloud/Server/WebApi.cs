@@ -130,34 +130,15 @@ public static partial class WebApi
 
         api.MapPost(
             ReadRoute,
+            // The cookie answered to the mark, so it is the session of the page that sent
+            // it, and the guard admits it to nothing (revoked, expired, the membership
+            // ended, the person gone): that session has ended, and its cookie is cleared.
             async (HttpContext http, CancellationToken cancel) =>
-            {
-                if (await StrictJson.ReadAsync(http.Request, ApiJson.Strict.Nothing, cancel) is null)
-                {
-                    return RefusedFor(logger, "read", NotTheRoutes);
-                }
-
-                var (hash, client, stranger) = CallerOf(http, logger, "read");
-                if (stranger is not null)
-                {
-                    return stranger;
-                }
-
-                try
-                {
-                    var entry = await teams.InRequestAsync(hash, request => ReadSessionAsync(request, uploads is not null), cancel, client);
-                    // The cookie answered to the mark, so it is the session of the page that sent
-                    // it, and the guard admits it to nothing (revoked, expired, the membership
-                    // ended, the person gone): that session has ended, and its cookie is cleared.
-                    return entry is Entry<SessionAnswer?>.Admitted { Answer: { } answer }
-                        ? Results.Json(answer, WebJson.Strict.SessionAnswer)
-                        : SignedOut(http, logger, "read", "the guard admits the token to nothing", clear: true);
-                }
-                catch (DatabaseException failed)
-                {
-                    return Unavailable(logger, failed, client);
-                }
-            }
+                await StrictJson.ReadAsync(http.Request, ApiJson.Strict.Nothing, cancel) is not { } body
+                    ? RefusedFor(logger, "read", NotTheRoutes)
+                    : await ForTeamAsync(teams, logger, http, "read", () => Task.FromResult<Nothing?>(body), (request, _) => ReadSessionAsync(request, uploads is not null),
+                        answer => Task.FromResult(answer is null ? SignedOut(http, logger, "read", NotAdmitted, clear: true) : Results.Json(answer, WebJson.Strict.SessionAnswer)),
+                        cancel, ended: NotAdmitted)
         ).HasCommand(Accepts.Session);
 
         // Signing out: the sign-in ended at the sign-in service, then the cookie cleared. The
@@ -199,6 +180,8 @@ public static partial class WebApi
                 uploads && UploadCatalog.CanUpload(request), uploads && UploadCatalog.CanReadFiles(request))
             : null;
 
+    private const string NotAdmitted = "the guard admits the token to nothing";
+
     private const string NotTheRoutes = "the body is not the route's JSON";
 
     private static IResult Refused { get; } = Results.Json(Refusal.Refused, ApiJson.Strict.Refusal, statusCode: StatusCodes.Status400BadRequest);
@@ -218,6 +201,37 @@ public static partial class WebApi
             Session.Held.Token held => (SHA256.HashData(held.Bytes), false, null),
             var none => ([], false, HoldsNone(http, logger, route, (Session.Held.None)none)),
         };
+
+    // A team's route: who asks, then the body by `read`, then `work` in one transaction of theirs, then `answer` once that
+    // has committed. `ended`: why the log says a caller the guard admits to nothing was signed out.
+    private static async Task<IResult> ForTeamAsync<TBody, T>(
+        TeamDatabase teams, ILogger logger, HttpContext http, string route, Func<Task<TBody?>> read, Func<TeamRequest, TBody, Task<T>> work,
+        Func<T, Task<IResult>> answer, CancellationToken cancel, bool changes = false, string ended = "session ended"
+    )
+        where TBody : class
+    {
+        var (hash, client, stranger) = CallerOf(http, logger, route);
+        if (stranger is not null)
+        {
+            return stranger;
+        }
+
+        if (await read() is not { } body)
+        {
+            return Refused;
+        }
+
+        try
+        {
+            return await teams.InRequestAsync(hash, request => work(request, body), cancel, client, changes) is Entry<T>.Admitted admitted
+                ? await answer(admitted.Answer)
+                : SignedOut(http, logger, route, ended, clear: true);
+        }
+        catch (DatabaseException failed)
+        {
+            return Unavailable(logger, failed, client);
+        }
+    }
 
     private static IResult SignedOut(HttpContext http, ILogger logger, string route, string why, bool clear)
     {
