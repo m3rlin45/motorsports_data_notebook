@@ -923,6 +923,8 @@ const auditWords = {
   "team restored": "Team restored",
   "team to be purged now": "Team scheduled for permanent deletion",
   "team mark changed": "Team's deletion changed",
+  "file deleted": "File deleted",
+  "file restored": "File restored",
 };
 
 function auditWho(entry) {
