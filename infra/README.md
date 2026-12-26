@@ -594,7 +594,7 @@ marks must not clear a newer session. The server calls the configured sign-in ho
 ### The command line: inferno (#974)
 
 `cloud/Cli` is `inferno`, a linked client. Linking, the kept token and the upload are `uploader/Transport`'s
-(`Inferno.Client`), which the Windows uploader is to use too. It sends exactly the client's form above. Its table of commands
+(`Inferno.Client`), which the Windows uploader uses too. It sends exactly the client's form above. Its table of commands
 (`CommandLine.Commands`) names the customer routes each calls, and `CustomerRoutesTests` holds them to the routes' declarations.
 
 | Command | Calls |
@@ -1469,9 +1469,9 @@ loopback through `/local-storage`, with the validated session URL in a header ou
 This run proves nothing of Google Cloud, such as IAM or storage's CORS answers.
 
 The acceptance run makes two teams, uploads random bytes from the page in a headless Chrome and a real log
-with the uploader's transport. On staging it waits until the log is imported and the bytes are refused
+with the uploader's own linking and sender. On staging it waits until the log is imported and the bytes are refused
 ([imports](#imports)). It checks that the second team reaches neither file. After a failure
-too, it purges the files and revokes the uploader. It also runs [`inferno`](#the-command-line-inferno-974)'s own commands
+too, it purges the files and ends the uploader, which is then refused. It also runs [`inferno`](#the-command-line-inferno-974)'s own commands
 as a second member of the first team, whom the owner first makes an admin since the audit log opens for no engineer, approving the link as the page does: it reads, uploads, deletes and restores, and finds
 the client in the audit log; a read-only client is refused a change; an unlinked one and both of a removed member are refused. The empty teams stay with their owners until a
 route marks a team for deletion (#980, #731). It does not prove real mail, a real authenticator,

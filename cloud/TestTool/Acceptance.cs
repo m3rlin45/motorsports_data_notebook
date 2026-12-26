@@ -11,7 +11,7 @@ public sealed class Acceptance(Services services, Func<Services, TestUser, strin
     private readonly List<TestUser> owners = [];
     private readonly List<Guid> files = [];
     private readonly DirectoryInfo computers = Directory.CreateTempSubdirectory("inferno-acceptance-");
-    private string? uploader;
+    private TestUploader? uploader;
     private TestUser member = null!;
     private Guid membership;
     private TestCli client = null!;
@@ -53,19 +53,10 @@ public sealed class Acceptance(Services services, Func<Services, TestUser, strin
 
     private async Task<string> UploadFromAnUploaderAsync()
     {
-        var session = await services.SignInAsync(owners[0]);
-        var secret = DeviceApproval.CreateSecret();
-        uploader = DeviceApproval.Bearer(secret);
-        await services.PostAsync(services.Site.SignIn, "/api/members/device/approve", new { pass = session.Pass, code = DeviceApproval.PairingCode(secret), name = "Acceptance" });
-        if (await ContactAsync() is not { } grant || grant.TeamId != owners[0].Team)
-        {
-            throw new Failure("the uploader is not admitted to the team that approved it");
-        }
-
-        var (name, content) = ($"uploader-{Guid.NewGuid()}.xrz", await File.ReadAllBytesAsync(RealLog()));
-        var (modified, hash) = (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Convert.ToHexStringLower(SHA256.HashData(content)));
-        var sent = await new DeviceSender(uploader, grant, services.Handler).SendAsync(new MemoryStream(content), name, modified, hash, CancellationToken.None);
-        return sent == SendResult.Stored ? await FoundAsync(session, name) : throw new Failure($"uploader {grant.Id} ended with {sent}");
+        uploader = await TestUploader.LinkAsync(services, owners[0], "Acceptance uploader");
+        var name = $"uploader-{Guid.NewGuid()}.xrz";
+        var sent = await uploader.SendAsync(name, await File.ReadAllBytesAsync(RealLog()));
+        return sent == SendResult.Stored ? await FoundAsync(await services.SignInAsync(owners[0]), name) : throw new Failure($"the uploader ended with {sent}");
     }
 
     // The real log is imported and the page's random bytes are refused, by services that may have to start.
@@ -142,8 +133,7 @@ public sealed class Acceptance(Services services, Func<Services, TestUser, strin
             throw new Failure("the client is not its member in their team");
         }
 
-        var linked = (await client.ReadAsync("team")).GetProperty("clis").EnumerateArray().Any(each => each.GetProperty("name").GetString() == name);
-        var uploaders = (await client.ReadAsync("uploaders")).GetProperty("devices").GetArrayLength();
+        var linked = string.Join(", ", (await client.ReadAsync("team")).GetProperty("clis").EnumerateArray().Select(each => each.GetProperty("name").GetString()).Order());
         var log = Path.Combine(computers.FullName, $"client-{Guid.NewGuid()}.xrk");
         await File.WriteAllBytesAsync(log, RandomNumberGenerator.GetBytes(4096));
         var id = (await client.ReadAsync("upload", log)).GetProperty("id").GetString()!;
@@ -153,9 +143,9 @@ public sealed class Acceptance(Services services, Func<Services, TestUser, strin
         var audited = (await client.ReadAsync("audit")).GetProperty("entries").EnumerateArray()
             .Any(entry => entry.GetProperty("action").GetString() == "file deleted" && entry.GetRawText().Contains(name, StringComparison.Ordinal));
         await client.RunAsync(Exit.Done, "files", "restore", id);
-        return linked && uploaders == 1 && stored && deleted && audited && await ListsAsync(id)
+        return linked == $"{name}, Acceptance uploader" && stored && deleted && audited && await ListsAsync(id)
             ? $"file {id} was uploaded, deleted in the client's name and restored"
-            : throw new Failure($"linked {linked}, uploaders {uploaders}, stored {stored}, deleted {deleted}, audited {audited}, or not restored");
+            : throw new Failure($"linked {linked}, stored {stored}, deleted {deleted}, audited {audited}, or not restored");
     }
 
     private async Task<bool> ListsAsync(string id, params string[] deleted) =>
@@ -216,19 +206,7 @@ public sealed class Acceptance(Services services, Func<Services, TestUser, strin
         return clean;
     }
 
-    private async Task<string> RevokeAsync()
-    {
-        var id = (await ContactAsync())?.Id;
-        if (id is not null)
-        {
-            await services.PostAsync(services.Site.SignIn, "/api/members/device/revoke", new { pass = (await services.SignInAsync(owners[0])).Pass, id });
-        }
-
-        return await ContactAsync() is null ? $"uploader {id}" : throw new Failure($"uploader {id} is still admitted");
-    }
-
-    // Not disposed of, since that would take the run's handler with it.
-    private Task<DeviceGrant?> ContactAsync() => new DeviceApproval(services.Handler).ContactAsync(uploader!, CancellationToken.None);
+    private async Task<string> RevokeAsync() => $"uploader {await uploader!.EndAsync(await services.SignInAsync(owners[0]))}";
 
     private async Task<string> ChangeAsync(Session session, string change, Guid id, HttpStatusCode expected = HttpStatusCode.OK)
     {
