@@ -160,7 +160,7 @@ public sealed class TestToolTests(TestCluster cluster) : HttpMessageHandler, IUp
         Assert.DoesNotMatch("@|://|[A-Za-z0-9_+/=-]{37,}", said);
         await using var look = cluster.AsSuperuser();
         Assert.Equal(0, await look.ScalarAsync<long>(
-            "select (select count(*) from team.raw_file where state in ('stored', 'uploading')) + (select count(*) from team.device where revoked_at is null)", Cancel));
+            "select (select count(*) from team.raw_file where state in ('stored', 'uploading')) + (select count(*) from account.sign_in where device_name like '%uploader' and revoked_at is null)", Cancel));
     }
 
     [Theory]
@@ -233,8 +233,8 @@ public sealed class TestToolTests(TestCluster cluster) : HttpMessageHandler, IUp
 
         await using var look = cluster.AsSuperuser();
         Assert.True(await look.ScalarAsync<bool>(
-            "select exists (select from team.device where team_id = @team and id = @device and created_at < @point and revoked_at > @point)",
-            Cancel, ("team", team), ("device", fixture.GetProperty("device").GetGuid()), ("point", point)));
+            "select exists (select from account.sign_in where team_id = @team and id = @uploader and created_at < @point and revoked_at > @point)",
+            Cancel, ("team", team), ("uploader", fixture.GetProperty("uploader").GetGuid()), ("point", point)));
         Assert.False(await look.ScalarAsync<bool>(
             "select exists (select from account.credential where id = @id)",
             Cancel, ("id", fixture.GetProperty("credential").GetGuid())));
@@ -294,7 +294,7 @@ public sealed class TestToolTests(TestCluster cluster) : HttpMessageHandler, IUp
         refuseUploader = true;
         var (exit, said) = await RunAsync("acceptance");
         Assert.True(exit == 1, said);
-        Assert.Matches("failed uploader: uploader \\S+ ended with Revoked\\s+passed revoke: .*\\s+passed clean-up: .*\\s+passed purge: ", said);
+        Assert.Matches("failed uploader: the uploader ended with Revoked\\s+passed revoke: .*\\s+passed clean-up: .*\\s+passed purge: ", said);
         await CheckCleanAsync(said);
     }
 
