@@ -988,6 +988,35 @@ A failed upload or missing result never completes the ledger entry. The daily
 check skips in-flight attempts and removes unreferenced objects. A missing
 recording is rebuilt from its original through the normal queue.
 
+**Replay progress** (#437 E6). One team's check admits up to 100 missing
+recordings together. Each becomes a child on the existing recording row,
+with its request time and the same batch ID. Marking the recording absent
+closes reads immediately. A repeated request keeps the first parent and a
+second missing result reopens its own child while any sibling is unfinished.
+An original or another verified source can restore a child. Completion
+requires every retained child to have committed its load. A file tombstone
+blocks its attempts and the last source's purge removes the child from the
+denominator. Purging the team removes the progress too. A completed child
+can join a later batch after its parent closes. The hourly job records at
+most 100 oldest unfinished or recently completed parents. The one-hour
+completion window is an operator report, independent of audit retention.
+
+New uploads go straight to the existing queue. The hourly repair scan
+alternates uploads and replay, one turn per team in each lane. A dispatch
+lost before delivery becomes eligible again in 15 minutes. Team locks
+serialize scheduling with deletion. A new claim replaces the previous
+ticket and the parser and load callbacks check that ticket again.
+The hourly scan retries stopped replay attempts up to three starts in
+all. The queue can redeliver a task. An incomplete batch stays open when
+automatic retries end. Inspect the import alert and reconcile the verified
+original through the normal import path before continuing.
+
+`stored_at` is upload completion, `parsed_at` is the last committed parser
+result, and `loaded_at` is the last successful worker load. Old history
+can be unknown. The job reports elapsed replay time and observed delays
+between these stages. `available_at` stays unknown until the authorized lap
+reader supplies a serving observation. A warehouse load alone cannot establish it.
+
 ## Stored files
 
 Every kind of file kept for a team, by the folder in its name. A new kind needs a row here (a test checks)

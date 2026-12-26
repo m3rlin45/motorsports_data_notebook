@@ -113,4 +113,74 @@ public sealed class WorkerDatabaseTests(TestCluster cluster)
         await using var main = cluster.Service(TestCluster.Logins.Worker, pool: ConnectionBudget.WorkerPool);
         Assert.Equal("parsing", (await new WorkerDatabase(main).StartAsync(team.Team, stopped, Cancel)).Status);
     }
+
+    [Fact]
+    public async Task ReplayHasOneWinnerAndFinishesOnlyAfterTheLastLoad()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var team = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var other = await World.MakeTeamAsync(cluster, "bravo", Cancel);
+        await using var main = cluster.Service(TestCluster.Logins.Worker, pool: ConnectionBudget.WorkerPool);
+        await using var jobs = cluster.Service(TestCluster.Logins.Jobs, pool: ConnectionBudget.Job);
+        var db = new WorkerDatabase(main);
+        var runner = new SystemDatabase(jobs);
+        var files = new List<Guid>();
+        var records = new List<Guid>();
+        foreach (var name in "abc")
+        {
+            var id = await StoreAsync(team.Team, team.Person, name);
+            await db.StartAsync(team.Team, id, Cancel);
+            records.Add(Assert.Single((await db.ParsedAsync(team.Team, id, [Recording(name)], Cancel))!));
+            Assert.True(await db.EndAsync(team.Team, id, "loaded", null, Cancel));
+            files.Add(id);
+        }
+        var batch = Guid.CreateVersion7();
+        Assert.Equal(0, await db.ReplayAsync(other.Team, batch, [.. records], Cancel));
+        Assert.Equal(3, await db.ReplayAsync(team.Team, batch, [.. records], Cancel));
+        Assert.Equal(0, await db.ReplayAsync(team.Team, batch, [.. records], Cancel));
+        var a = await StoreAsync(team.Team, team.Person, 'd', "1 hour");
+        var b = await StoreAsync(team.Team, team.Person, 'e', "1 hour");
+        var c = await StoreAsync(other.Team, other.Person, 'a', "1 hour");
+        await HandAsync("update team.recording set replay_at = clock_timestamp()-interval '42 minutes' where replay_batch = @batch", ("batch", batch));
+        var turn = await runner.OverdueImportsAsync(3, Cancel);
+        Assert.Contains((team.Team, a), turn);
+        Assert.Contains((other.Team, c), turn);
+        Assert.Contains((team.Team, files[0]), turn);
+        var rest = await runner.OverdueImportsAsync(20, Cancel);
+        Assert.Contains((team.Team, b), rest);
+        Assert.Equal(3, rest.Count);
+        Assert.Empty(await runner.OverdueImportsAsync(100, Cancel));
+
+        // A task that never arrived is eligible again after its dispatch expires.
+        await HandAsync("update team.raw_file set dispatched_at = now()-interval '16 minutes' where id = @id", ("id", files[0]));
+        Assert.Equal([(team.Team, files[0])], await runner.OverdueImportsAsync(200, Cancel));
+
+        for (int i = 0; i < files.Count; i++)
+        {
+            var file = files[i];
+            var first = Guid.CreateVersion7();
+            var retry = Guid.CreateVersion7();
+            await db.StartAsync(team.Team, file, Cancel, first);
+            await db.StartAsync(team.Team, file, Cancel, retry);
+            Assert.Null(await db.ParsedAsync(team.Team, file, [Recording('x')], Cancel, first));
+            Assert.Equal([records[i]], (await db.ParsedAsync(team.Team, file, [Recording("abc"[i])], Cancel, retry))!);
+            Assert.False(await db.EndAsync(team.Team, file, "loaded", null, Cancel, first));
+            Assert.True(await db.EndAsync(team.Team, file, "loaded", null, Cancel, retry));
+            Assert.False(await db.EndAsync(team.Team, file, "failed", "late", Cancel, retry));
+            using var progress = System.Text.Json.JsonDocument.Parse(await runner.ImportProgressAsync(Cancel));
+            var parent = progress.RootElement[0];
+            Assert.Equal(i + 1, parent.GetProperty("loaded").GetInt32());
+            Assert.True(parent.GetProperty("elapsed_seconds").GetInt32() >= 2520);
+            Assert.Equal(i == 2, parent.GetProperty("complete").GetBoolean());
+        }
+        Assert.Equal(0, await db.ReplayAsync(team.Team, batch, [.. records], Cancel));
+        var again = Guid.CreateVersion7();
+        Assert.Equal(2, await db.ReplayAsync(team.Team, again, [records[0], records[1]], Cancel));
+        await db.StartAsync(team.Team, files[0], Cancel);
+        await db.ParsedAsync(team.Team, files[0], [Recording('a')], Cancel);
+        Assert.True(await db.EndAsync(team.Team, files[0], "loaded", null, Cancel));
+        Assert.Equal(1, await db.ReplayAsync(team.Team, Guid.CreateVersion7(), [records[0]], Cancel));
+        Assert.Equal(2L, await Look<long>("select count(*) from team.recording where replay_batch = @batch and replay_done is null", ("batch", again)));
+        Assert.True(await Look<bool>("select bool_and(stored_at<=parsed_at and parsed_at<=loaded_at) from team.raw_file where import_state = 'loaded'"));
+    }
 }
