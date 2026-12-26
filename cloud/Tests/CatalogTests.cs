@@ -99,6 +99,8 @@ public sealed class CatalogTests(TestCluster cluster)
                 "each role runs the functions of guard_owner's that name it: grant execute on function guard.team_id() to team_role",
                 "each role runs the functions of guard_owner's that name it: grant execute on function "
                     + "guard.enter(hash bytea, OUT person_id uuid, OUT role text, OUT scoped boolean, OUT fresh boolean) to team_role",
+                "each role runs the functions of guard_owner's that name it: grant execute on function "
+                    + "guard.enter_client(hash bytea, OUT person_id uuid, OUT role text, OUT scoped boolean, OUT fresh boolean) to team_role",
                 "each role runs the functions of guard_owner's that name it: grant execute on function guard.team_name() to team_role",
                 "each role runs the functions of guard_owner's that name it: grant execute on function "
                     + "guard.support_enter(team uuid, reason text) to support_role",
@@ -106,7 +108,7 @@ public sealed class CatalogTests(TestCluster cluster)
                 "each role runs the functions of guard_owner's that name it: grant execute on function guard.operator_forget() to system_role",
                 "each role runs the functions of guard_owner's that name it: grant execute on function guard.support_forget() to system_role",
                 .. DevicePolicyExpectations.EntryGrants,
-                "The policy script made 120 change(s).",
+                "The policy script made 122 change(s).",
                 "The catalog test passed.",
                 "The database is at version 0, as the files are.",
             ],
