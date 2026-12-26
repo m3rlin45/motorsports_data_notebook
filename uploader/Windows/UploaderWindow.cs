@@ -16,7 +16,7 @@ internal sealed class UploaderWindow : Form
     private readonly CancellationTokenSource lifetime = new();
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 30_000 };
     private readonly NotifyIcon tray;
-    private readonly Label team = new() { AutoSize = true, MaximumSize = new(570, 0) };
+    private readonly Label team = new() { AutoSize = true, MaximumSize = new(570, 0), UseMnemonic = false };
     private readonly Button pair = new() { Text = "Link…", AutoSize = true };
     private readonly Button forget = new() { Text = "Unlink…", AutoSize = true };
     private readonly Label status = new() { AutoSize = true, MaximumSize = new(570, 0) };
@@ -148,10 +148,10 @@ internal sealed class UploaderWindow : Form
         revoked = false;
         offeredPreviousQueue = false;
         folder.Clear();
-        teamName = $"team {value?.Team}";
+        teamName = $"team {value?.TeamName ?? $"{value?.Team}"}";
         statePath = value is null ? null : QueueFile.Of(dataPath, value);
         hasSavedQueue = statePath is not null && File.Exists(statePath);
-        team.Text = value is null ? $"No {UploaderEnvironment.TeamDescription} linked" : $"Linked {UploaderEnvironment.TeamDescription}: {value.Team}";
+        team.Text = value is null ? $"No {UploaderEnvironment.TeamDescription} linked" : $"Linked {UploaderEnvironment.TeamDescription}: {value.TeamName ?? $"{value.Team}"}";
         tray.Text = UploaderEnvironment.Title;
         counts.Text = value is null ? "Local preview only" : "No upload status yet";
         status.Text = value is null
