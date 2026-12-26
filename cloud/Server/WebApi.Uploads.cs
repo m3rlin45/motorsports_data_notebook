@@ -11,9 +11,8 @@ public static partial class WebApi
     private const long MaxUploadBytes = 256L << 20;
     private const long TeamStorageBytes = 50L << 30;
 
-    private static void MapUploads(RouteGroupBuilder api, TeamDatabase teams, DeviceDatabase devices, IUploadStorage storage, IImportQueue? imports, ILogger logger)
+    private static void MapUploads(RouteGroupBuilder api, TeamDatabase teams, IUploadStorage storage, IImportQueue? imports, ILogger logger)
     {
-        api.MapPost("/upload/device", ContactAsync).WithMetadata(Permissions.UploadDevice);
         api.MapPost("/upload/init", (HttpContext http, CancellationToken cancel) => HandleAsync(http, true, cancel)).WithMetadata(Permissions.UploadInit);
         api.MapPost("/upload/commit", (HttpContext http, CancellationToken cancel) => HandleAsync(http, false, cancel)).WithMetadata(Permissions.UploadCommit);
         api.MapPost("/files/list", ListFilesAsync).WithMetadata(Permissions.FilesList);
@@ -21,29 +20,6 @@ public static partial class WebApi
         api.MapPost("/files/restore", (HttpContext http, CancellationToken cancel) => ChangeFileAsync(http, "restore", cancel)).WithMetadata(Permissions.FilesRestore);
         api.MapPost("/files/purge", (HttpContext http, CancellationToken cancel) => ChangeFileAsync(http, "purge", cancel)).WithMetadata(Permissions.FilesPurge);
         api.MapPost("/files/retry", (HttpContext http, CancellationToken cancel) => ChangeFileAsync(http, "retry", cancel)).WithMetadata(Permissions.FilesRetry);
-
-        async Task<IResult> ContactAsync(HttpContext http, CancellationToken cancel)
-        {
-            if (ApiRoutes.BearerHash(http.Request) is not { } hash || http.Request.Headers.ContainsKey(ApiRoutes.DeviceUpload.IdHeader))
-            {
-                return Error(401);
-            }
-
-            if (await StrictJson.ReadAsync(http.Request, ApiJson.Strict.Nothing, cancel) is null)
-            {
-                return Refused;
-            }
-
-            try
-            {
-                var grant = await devices.ContactAsync(hash, cancel);
-                return grant is null ? Error(401) : Results.Json(grant, WebJson.Strict.DeviceGrant);
-            }
-            catch (DatabaseException failed)
-            {
-                return Unavailable(logger, failed);
-            }
-        }
 
         Task<IResult> ListFilesAsync(HttpContext http, CancellationToken cancel) =>
             ForTeamAsync(teams, logger, http, "files/list", () => StrictJson.ReadAsync(http.Request, WebJson.Strict.FileListRequest, cancel),
@@ -74,28 +50,10 @@ public static partial class WebApi
         async Task<IResult> HandleAsync(HttpContext http, bool start, CancellationToken cancel)
         {
             var route = start ? "upload/init" : "upload/commit";
-            byte[] hash;
-            var client = false;
-            Guid device = Guid.Empty;
-            // The grant's id beside a bearer is what tells the uploader's from a linked client's.
-            if (http.Request.Headers.ContainsKey(ApiRoutes.DeviceUpload.IdHeader))
+            var (hash, client, stranger) = CallerOf(http, logger, route);
+            if (stranger is not null)
             {
-                if (ApiRoutes.BearerHash(http.Request) is not { } credential ||
-                    http.Request.Headers[ApiRoutes.DeviceUpload.IdHeader] is not [{ } id] ||
-                    !Guid.TryParseExact(id, "D", out device) || device == Guid.Empty)
-                {
-                    return Error(401);
-                }
-
-                hash = credential;
-            }
-            else
-            {
-                (hash, client, var stranger) = CallerOf(http, logger, route);
-                if (stranger is not null)
-                {
-                    return stranger;
-                }
+                return stranger;
             }
 
             try
@@ -103,14 +61,12 @@ public static partial class WebApi
                 if (start)
                 {
                     var file = await StrictJson.ReadAsync(http.Request, WebJson.Strict.UploadFile, cancel);
-                    if (file is null || !Valid(file) || device != Guid.Empty && file.Reimport)
+                    if (file is null || !Valid(file))
                     {
                         return Refused;
                     }
 
-                    return device == Guid.Empty
-                        ? await StartAsync(file)
-                        : await DeviceStartAsync(devices, storage, hash, device, file, cancel);
+                    return await StartAsync(file);
                 }
 
                 var commit = await StrictJson.ReadAsync(http.Request, WebJson.Strict.UploadCommit, cancel);
@@ -119,9 +75,7 @@ public static partial class WebApi
                     return Refused;
                 }
 
-                return device == Guid.Empty
-                    ? await CommitAsync(commit.Id)
-                    : await DeviceCommitAsync(devices, storage, QueueAsync, hash, device, commit.Id, cancel);
+                return await CommitAsync(commit.Id);
             }
             catch (DatabaseException failed)
             {
@@ -280,7 +234,6 @@ internal sealed record UploadAnswer(Guid Id, string Status, [property: JsonIgnor
 internal sealed record UploadCondition(string Status, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason = null);
 internal sealed record FileListRequest(Guid? Before, bool Deleted = false);
 
-[JsonSerializable(typeof(DeviceGrant))]
 [JsonSerializable(typeof(UploadFile))]
 [JsonSerializable(typeof(UploadCommit))]
 [JsonSerializable(typeof(UploadAnswer))]

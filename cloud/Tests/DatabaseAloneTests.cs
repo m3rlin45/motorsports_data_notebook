@@ -82,13 +82,13 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
     // is closed to a client: one opened to it and not named here fails.
     private static readonly string[] OpenToAClient =
     [
-        "team.audit_outbox insert", "team.device_upload read", "team.person read", "team.raw_file insert", "team.raw_file lock", "team.raw_file read",
+        "team.audit_outbox insert", "team.person read", "team.raw_file insert", "team.raw_file lock", "team.raw_file read",
         "team.raw_file update", "team.raw_purge delete", "team.raw_purge read", "team.recording read", "team.recording_source read", "team.team lock", "team.team read",
     ];
 
     private static readonly string[] OpenToAnUploader =
     [
-        "team.device_upload read", "team.raw_file insert", "team.raw_file lock", "team.raw_file read", "team.raw_file update", "team.raw_purge read",
+        "team.raw_file insert", "team.raw_file lock", "team.raw_file read", "team.raw_file update", "team.raw_purge read",
         "team.team lock", "team.team read",
     ];
 

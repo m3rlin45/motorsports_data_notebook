@@ -44,17 +44,28 @@ public static partial class SignInApi
             }
         ).WithMetadata(Permissions.CliLink);
 
-        MapEndById(withPass, Permissions.CliEnd, EndClientRoute, "cli end", signIn.EndClientAsync);
+        withPass.Map(
+            Permissions.CliEnd, EndClientRoute, "cli end", SignInJson.Strict.EndClientRequest,
+            async (call, request, pass, cancel) =>
+                request.Id == Guid.Empty
+                    ? call.Refused(NotTheRoutes)
+                    : call.Answered(await signIn.EndClientAsync(call.Asks, pass, request.Id, cancel), _ => Results.Json(new ClientEndedAnswer(true), SignInJson.Strict.ClientEndedAnswer)),
+            badPass: NotTheRoutes
+        );
     }
 }
 
 internal sealed record LinkClientRequest(string Pass, string Challenge, string Name, bool ReadOnly, string Kind = "cli");
 internal sealed record LinkClientAnswer(string Paste);
+internal sealed record EndClientRequest(string Pass, Guid Id) : IWithPass;
+internal sealed record ClientEndedAnswer(bool Done);
 
 // The web server sends the first two alone (TokenRequest); a linked program of either kind adds `"cli":true`.
 internal sealed record RedeemRequest(string Code, string Verifier, [property: JsonPropertyName("cli")] bool Client = false);
 
 [JsonSerializable(typeof(LinkClientRequest))]
 [JsonSerializable(typeof(LinkClientAnswer))]
+[JsonSerializable(typeof(EndClientRequest))]
+[JsonSerializable(typeof(ClientEndedAnswer))]
 [JsonSerializable(typeof(RedeemRequest))]
 internal sealed partial class SignInJson;

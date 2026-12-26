@@ -58,12 +58,12 @@ public sealed class PolicyTests(TestCluster cluster)
         "team.person has the policy race_purge, as written: create policy race_purge on team.person for update to guard_owner using (true) with check (true)",
         "team.person has the policy race_remove, as written: create policy race_remove on team.person for delete to guard_owner using (true)",
         .. UploadTables.Concat(RaceTables).Concat(SheetTables).Concat(RecordingTables).Concat(EnteredTables).Order().Select(table => $"every team table has the policy support_p, as written: create policy support_p on team.{table} for select to support_role using (team_id = (select guard.support_team_id()))"),
-        .. new[] { "raw_file", "raw_purge", "device_upload", "recording", "recording_source" }.Select(table =>
+        .. new[] { "raw_file", "raw_purge", "recording", "recording_source" }.Select(table =>
             $"team.{table} has the policy cli_read, as written: create policy cli_read on team.{table} for select to team_role using (team_id = (select guard.cli_team_id(false)))"),
         "team.raw_file has the policy cli_insert, as written: create policy cli_insert on team.raw_file for insert to team_role with check (team_id = (select guard.cli_team_id(true)))",
         "team.raw_file has the policy cli_update, as written: create policy cli_update on team.raw_file for update to team_role using (team_id = (select guard.cli_team_id(true))) with check (team_id = (select guard.cli_team_id(true)))",
         "team.raw_purge has the policy cli_delete, as written: create policy cli_delete on team.raw_purge for delete to team_role using (team_id = (select guard.cli_team_id(true)))",
-        .. new[] { "raw_file", "raw_purge", "device_upload" }.Select(table =>
+        .. new[] { "raw_file", "raw_purge" }.Select(table =>
             $"team.{table} has the policy uploader_read, as written: create policy uploader_read on team.{table} for select to team_role using (team_id = (select guard.uploader_team_id()))"),
         "team.raw_file has the policy uploader_insert, as written: create policy uploader_insert on team.raw_file for insert to team_role with check (team_id = (select guard.uploader_team_id()))",
         "team.raw_file has the policy uploader_update, as written: create policy uploader_update on team.raw_file for update to team_role "
@@ -1342,7 +1342,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. RawStatsTaken,
                 .. LaterTriggersGiven,
                 .. LedgerTriggers,
-                "The policy script made 943 change(s).",
+                "The policy script made 941 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -1571,7 +1571,7 @@ public sealed class PolicyTests(TestCluster cluster)
         .. RawStatsTaken,
         .. LaterTriggersGiven,
         .. LedgerTriggers,
-        "The policy script made 917 change(s).",
+        "The policy script made 915 change(s).",
         "The catalog test passed.",
         CurrentVersionReached,
     ];
@@ -2260,7 +2260,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. RawStatsTaken,
                 .. LaterTriggersGiven,
                 .. LedgerTriggers,
-                "The policy script made 921 change(s).",
+                "The policy script made 919 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -2498,7 +2498,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. RawStatsTaken,
                 .. LaterTriggersGiven,
                 .. LedgerTriggers,
-                "The policy script made 920 change(s).",
+                "The policy script made 918 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],

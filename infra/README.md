@@ -202,7 +202,7 @@ Resolving it requires a new operation ID and the version the member reviewed.
 modification time, size, uploader and reservation and storage times. Two people can reserve the
 same file independently. The first verified commit closes the other browser reservations for
 that hash in the team. A pending reservation lasts 24 hours. The web server locks the team's
-anchor while admitting an upload. Browser and device admissions count each stored original,
+anchor while admitting an upload. Every admission counts each stored original,
 live reservation and retained incoming upload once against the team's quota. A parser
 rejection releases the original's charge after the 24-hour quarantine.
 Only the uploader receives a pending resumable session. Scoped members and viewers
@@ -220,34 +220,21 @@ A delete and a restore each write an audit entry, `file deleted` or `file restor
 detail is `file NAME`, or `by cli CLIENT: file NAME` when a linked client made the change.
 Deleted files still count against quota. Owners and admins may purge immediately. The hourly
 job purges expired entries. Purge releases the original's quota and leaves the team digest
-to block automatic resends (HTTP 410). It retires open transfers for cancellation and
-forgets device receipts.
+to block automatic resends. It retires open transfers for cancellation.
 Only an explicit browser re-import can replace a purged file. The digest stays blocked until
 that upload commits. Physical deletion follows when the storage scan reaches the object.
 
-### Device upload catalog
-
-The sign-in service owns `team.device`. Its rows bind a credential hash to one membership.
-Deleting the membership cascades to its devices, and losing an upload-approval role or
-acquiring a scope revokes them in the membership transaction. Recovery of the account leaves
-the team's devices linked. The device guard admits only unrevoked grants in active teams
-whose qualifying membership remains live, within 180 days of contact. Contact requires an unambiguous pairing hash. Later requests also name the grant ID.
-
-The server login takes `device_role` for a device request, with rights only on its guarded
-entry functions. Every call checks the hash and grant ID and locks the grant for the duration
-of its database transaction. A new per-device reservation in `team.device_upload` uploads
-and verifies the bytes independently of other uploads. Commit records the helper ID on a
-new original, deduplicates the team's stored digest and retains that helper's own stored
-acknowledgement. Browser and device reservations share the anchor lock and quota.
-The browser role can read only the device upload's team, size, state, expiry and retention deadline.
+### Cancelled uploads
 
 After expiry a retry gets a new incoming object ID. An attached session stays charged until
-cleanup checks for [retained incoming bytes](#raw-upload-storage), even if the grant has
-been revoked or deleted. An expired reservation that never received a URL costs nothing.
-The system role lists at most 100 cleanup candidates a run, browser and device reservations
-together, never tried first, then least recently tried. Each reservation listed is stamped with
+cleanup checks for [retained incoming bytes](#raw-upload-storage). An expired reservation that
+never received a URL costs nothing. The system role lists at most 100 cleanup candidates a run
+(`guard.device_cancel_candidates`), never tried first, then least recently tried. Each is stamped with
 the attempt (`cancel_tried_at`), so one that keeps failing moves behind the others and cannot
-hold back another team.
+hold back another team. The session URL itself authorizes cancellation. An ended sign-in cannot commit,
+and its open session is cancelled when the reservation expires; a storage URL can accept incoming bytes until then.
+
+`team.device`, `team.device_upload` and `device_role` are unused.
 
 ### The additive gate
 
@@ -453,12 +440,12 @@ where `Deployment.LinksClients` is on. Everywhere else a client's form is `403`
 
 **The client's form**, on both hosts: `POST` with `Content-Type: application/json`, exactly one
 `Authorization: Bearer TOKEN`, and none of `Origin`, `Cookie`, `Sec-Fetch-Site`, `X-Inferno`,
-`X-Inferno-Session` or `X-Inferno-Device`. The body is the page's.
+or `X-Inferno-Session`. The body is the page's.
 
 | Host | Routes | Body |
 |---|---|---|
 | Web app | `session/read`, `files/list`, `files/delete`, `files/restore`, `files/retry`, `upload/init`, `upload/commit` | As [the page sends it](#browser-uploads-436-milestone-1) |
-| Sign-in | `view/team`, `view/audit`, `view/devices` | `view`, the `VIEW` half of the pasted text, and `binding`; `view/audit` also takes `before` |
+| Sign-in | `view/team`, `view/audit` | `view`, the `VIEW` half of the pasted text, and `binding`; `view/audit` also takes `before` |
 
 `binding` is [the page's proof](#reading-account-login-history-and-team-from-an-existing-sign-in),
 which the client computes from its token: the mark is base64url of
@@ -467,12 +454,9 @@ which the client computes from its token: the mark is base64url of
 and the bearer must all be of one live client, so the pasted text alone reads nothing.
 
 The form only chooses the way in: the database admits a client's token in the client's form and a
-browser's in the page's, and refuses each in the other. On `upload/init` and `upload/commit` a bearer
-beside `X-Inferno-Device` is the older uploader's and one without it a linked program's: a client's, or else a
-linked uploader's, which these two routes alone admit. `upload/device` is the older uploader's alone, so any
-bearer there is looked up as its grant. A client whose link has ended, and
-any token that is not a client's, gets `401` `{"error":"signed-out"}` from the web app and `400` from
-the views.
+browser's in the page's, and refuses each in the other. `upload/init` and `upload/commit` alone also admit a
+linked uploader's. A client whose link has ended, and any token that is not a client's, gets `401`
+`{"error":"signed-out"}` from the web app and `400` from the views.
 
 A client linked read-only reads what its person's session reads. Any change answers `403`
 `{"error":"refused"}`, the answer to a role that may not make it, and the link goes on. The route refuses
@@ -520,22 +504,8 @@ passes and sign-ins. A later invitation creates a new membership, without revivi
 Ownership handover changes both roles in one transaction and writes audit rows. A scoped
 membership and the scope of an invitation constrain access independently of its role.
 
-When staging uploads are enabled, unscoped owners, admins and engineers can also manage **Upload helpers**.
-The Windows uploader generates its credential locally. The Team page accepts the corresponding
-43-character base64url SHA-256 approval digest in `/team#uploader=…` or as a pasted code.
-The page clears the fragment on entry. It carries a pending approval through sign-in for at
-most five minutes in the sign-in origin's tab storage, removes it on return and asks for a
-device name and explicit confirmation.
-
-Approval and revocation (`/api/members/device/approve` and `/api/members/device/revoke`)
-require a team pass less than two minutes old and check current unscoped authority under the
-members-page locks. The approval writes only the digest, a new device id, its team and the
-approver's membership. Repeating a digest within a team cannot revive the grant. The read-only
-`/api/view/devices` route returns active upload helpers of the current view's team by id, name,
-created time and last contact time. It returns no digests. Explicit approval and revocation
-write the team's audit outbox in the same transaction. Removing the approving membership ends
-its upload helper access. The operator's recovery and deployment acceptance, provider-session
-cancellation, and Windows release checks remain required before distribution.
+**Linked programs** lists the team's [clients](#linked-clients), or an engineer's own alone, each with its kind (**Uploader** or
+**Command line**), its person, when it was linked and its last use. **Unlink** ends one.
 
 Under **Inferno Racing support**, an owner or admin selects a staff member, a reason and
 a duration (24 hours by default) and confirms the person, team and end time. The grant gives
@@ -604,7 +574,7 @@ marks must not clear a newer session. The server calls the configured sign-in ho
 | `whoami` | `session/read` |
 | `files list [--deleted] [--before ID]`, `files delete ID`, `files restore ID`, `files retry ID` | `files/…` |
 | `upload FILE` | `upload/init`, the bytes to storage from where they stopped, `upload/commit` |
-| `team`, `audit [--before ID]`, `uploaders` | `view/team`, `view/audit`, `view/devices` |
+| `team`, `audit [--before ID]` | `view/team`, `view/audit` |
 
 `--json` prints the answer byte for byte, and without it one printer makes text of any answer. `link` and `upload`,
 whose answers are credentials, print `{"linked":true}` and `{"id":"…","status":"stored"}` of their own. Errors go to
@@ -619,11 +589,11 @@ Linux and Windows as Actions artifacts for 30 days, and no release carries them.
 ### What each customer route accepts
 
 Every customer route of the web server and the sign-in host is mapped with its one declaration, a line of
-`cloud/Data/Permissions.cs`: who may ask (browser, CLI, linked uploader, the older uploader's device), what the request shows (nothing, a
+`cloud/Data/Permissions.cs`: who may ask (browser, CLI, linked uploader), what the request shows (nothing, a
 session or a pass), the roles that may and whether a scoped member may, whether it changes anything, and why it is for
 the browser alone (one of four reasons) or the issue that will give it a command. Four things follow from it:
 
-- The request's form: a linked program's and a device's are taken only where it names them.
+- The request's form: a linked program's is taken only where it names one.
 - A client linked read-only is refused a route that changes something.
 - A member whose role or scope it does not admit gets `403` `{"error":"refused"}`, on the web app as soon as the guard has
   answered, and on the sign-in host when the acting member is read. A rule that depends on a row or on the request's body
@@ -635,12 +605,12 @@ the browser alone (one of four reasons) or the issue that will give it a command
 the CLI, and fails when a page, the race desk's sources included, calls a path its service does not map.
 A sign-in route that takes a pass is mapped by `PassRoutes` (`cloud/SignIn/SignInApi.cs`), which checks the pass;
 `/api/account/address/ask` and `/api/cli/link`, which refuse before they read the body, do that themselves.
-`/api/upload/device` is the older uploader's alone. The master tool's routes carry no declaration.
+The master tool's routes carry no declaration.
 
 ### Browser uploads (#436, milestone 1)
 
 The first transfer path ends at verified storage. The deployment pipeline gives the web and
-sign-in services the staging raw bucket name as `INFERNO_RAW_BUCKET`. The upload and device
+sign-in services the staging raw bucket name as `INFERNO_RAW_BUCKET`. The upload
 routes require staging, a database and a nonempty bucket setting.
 The home page shows the transfer controls only when `/api/session/read` returns
 `uploadsEnabled: true` for an unscoped owner, admin, engineer or driver. The session checks
@@ -675,8 +645,8 @@ Staging activation follows the live checks described in [raw upload storage](#ra
 including the runtime identity's storage calls, the browser's cross-origin PUT, Range visibility
 and server-requested length against Cloud Storage. The bucket retains incoming bytes through
 the retry window under its incoming-only lifecycle rule. The hourly job cancels
-attached browser sessions after expiry or loss of upload eligibility, sharing the 100-entry batch with device
-sessions, least recently tried first. Until the next run or provider expiry, the URL may
+attached sessions after expiry or loss of upload eligibility, at most 100 a run,
+least recently tried first. Until the next run or provider expiry, the URL may
 still accept incoming bytes.
 In staging, cancellation of an incomplete session and a subsequent PUT probe both returned
 HTTP 499. Cancellation of a finished session returned HTTP 200. The server treats 200,
@@ -974,9 +944,9 @@ the reservation. A failed or ambiguous lookup leaves it charged for another atte
 For completed uploads that failed verification or expired, cleanup clears the session URL
 and keeps the closed row until the retention deadline. For a live object this is 16 days
 after upload completion, with at least 14 days left if lifecycle deletion is late. For a
-soft-deleted object the job uses Cloud Storage's `hardDeleteTime`. Both quota checks stop
+soft-deleted object the job uses Cloud Storage's `hardDeleteTime`. The quota check stops
 counting the row at that deadline, even before the hourly job removes it. A successful
-upload counts as a stored original. A device receipt adds no second charge.
+upload counts as a stored original.
 
 The hourly job has a separate `rawCleanup` role with list and delete permissions
 on this bucket. It expires at most 100 catalog files past their 14-day restore window and
@@ -984,7 +954,7 @@ scans at most 20 original objects and 20 stored catalog rows per run. A normal o
 eligible for orphan removal after 48 hours, well past the 24-hour reservation lifetime.
 An explicitly purged hash is eligible at any age, when the rotating scan next reaches it.
 The database rechecks stored rows,
-deleted files within their restore period and live browser and device reservations for
+deleted files within their restore period and live reservations for
 the hash while holding the same team lock used for reservation and publication. The job
 issues DELETE for the checked generation with a matching generation precondition and a
 three-second deadline while it holds that lock. A provider failure or an ambiguous
@@ -1433,27 +1403,12 @@ just cloud-infra-check   # OpenTofu plans, shell checks and deploy tests
 
 ## Windows uploader (#436, milestone 2)
 
-Start in staging. The [Windows app](../uploader/README.md) uses the same upload endpoints,
-storage verifier and original namespace as the browser. For a device, the staging server
-also maps `POST /api/upload/device` with an empty JSON object. Its bearer token is the
-base64url encoding of a random 32-byte secret. Contact returns only the grant ID and the
-team's ID and display name. Both upload calls require the same token and the approved
-grant ID in `X-Inferno-Device`. Only these three endpoints accept the device credentials.
-A device must omit browser session headers, cookies and Origin. A browser request with
-mixed credentials is refused. File history remains browser-only.
-
-A device can retry its own reservation. A matching original uploaded by anyone else still
-requires the device to send its bytes. The server checks the device at reservation, when
-attaching storage, before verification and at catalog publication. A dead storage session is committed for
-verification just as in the browser. The same [retention rules](#raw-upload-storage)
-apply to failed or expired transfers. A 401 pauses the helper.
-The hourly job asks the guard for up to 100 inactive device and browser sessions
-in total, least recently tried first, issues a bounded DELETE to each validated storage URL
-and acknowledges successful cancellations. An inactive reservation with no attached URL is
-released without a provider call.
-The session URL itself authorizes cancellation. A provider
-failure leaves that entry for another attempt. Revocation prevents commits immediately,
-although a storage URL can still accept incoming bytes until cancellation or provider expiry.
+Start in staging. The [Windows app](../uploader/README.md) is a [linked program](#linked-clients) of kind
+`uploader`: it links on the link page and sends [the client's form](#a-client-on-the-data-routes) to
+`upload/init` and `upload/commit`, the two routes that admit it. It uses the same storage verifier, original
+namespace, quota and [retention rules](#raw-upload-storage) as the browser. A file the team already has is
+answered as stored without its bytes, and one deleted, purged or refused is skipped. The app takes a `401` or `403` as its
+access ended and pauses its queue.
 
 ## The test tool
 

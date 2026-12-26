@@ -1,4 +1,3 @@
-using System.Buffers.Text;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -156,15 +155,12 @@ public sealed partial class WebApiTests
     public async Task EachFormAdmitsItsOwnCredentialAlone()
     {
         await World.DeployAsync(cluster, Cancel);
-        await using var site = new SignInSite(cluster, uploadsEnabled: true);
+        await using var site = new SignInSite(cluster);
         var storage = new TestStorage();
         await using var web = new WebSite(cluster, WebSite.Calling(site), services => services.AddSingleton<IUploadStorage>(storage));
         var owner = await EnrolAsync(site);
         var session = await SignInAsync(web, site, owner);
         var client = await LinkedAsync(owner);
-        var uploader = Secret.New();
-        await ApproveAsync(site, owner, Base64Url.EncodeToString(uploader.Hash));
-        var device = (await DevicePostAsync(web, uploader, null, Contact)).Json.GetProperty("id").GetGuid();
         var file = FileBody("one.xrk");
 
         // The database's answer to a kind of sign-in in the other's form, which clears a cookie only where a page sent one.
@@ -173,7 +169,7 @@ public sealed partial class WebApiTests
         {
             var asPage = await web.PostAsync(path, body, cookie: posing.Cookie, mark: posing.Mark);
             Assert.Equal((HttpStatusCode.Unauthorized, SignedOut), (asPage.Status, asPage.Body));
-            foreach (var token in new[] { session.Token, uploader.Text, "no-token" })
+            foreach (var token in new[] { session.Token, Secret.New().Text, "no-token" })
             {
                 var asClient = await ClientPostAsync(web, token, path, body);
                 Assert.Equal((HttpStatusCode.Unauthorized, SignedOut, 0), (asClient.Status, asClient.Body, asClient.SetCookies.Length));
@@ -191,17 +187,35 @@ public sealed partial class WebApiTests
         }
 
         // On a route for the browser alone, a client's bearer beside a page's headers is no way in.
-        var purge = await web.PostAsync("/api/files/purge", JsonSerializer.Serialize(new { id = device }), dress: request => request.Headers.Add("Authorization", "Bearer " + client));
+        var purge = await web.PostAsync("/api/files/purge", JsonSerializer.Serialize(new { id = Guid.CreateVersion7() }), dress: request => request.Headers.Add("Authorization", "Bearer " + client));
         Assert.Equal((HttpStatusCode.Unauthorized, SignedOut), (purge.Status, purge.Body));
-
-        // The uploader's three routes, in its own form.
-        var grant = (ApiRoutes.DeviceUpload.IdHeader, device.ToString("D"));
-        Assert.Equal(HttpStatusCode.Unauthorized, (await ClientPostAsync(web, client, Contact)).Status);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await ClientPostAsync(web, client, Init, file, grant)).Status);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await ClientPostAsync(web, client, Commit, JsonSerializer.Serialize(new { id = device }), grant)).Status);
-        Assert.Equal(HttpStatusCode.Forbidden, (await ClientPostAsync(web, client, ListFiles, FirstPage, grant)).Status);
         Assert.Empty(storage.Starts);
         Assert.Equal(HttpStatusCode.OK, (await ClientPostAsync(web, client, "/api/session/read")).Status);
+    }
+
+    // An uploader never updated sends its grant's secret beside a header of its own, which nothing reads. It takes either
+    // refusal as its access ended and pauses its queue.
+    [Theory]
+    [InlineData(true, HttpStatusCode.Unauthorized, SignedOut)]
+    [InlineData(false, HttpStatusCode.Forbidden, Forbidden)]
+    public async Task TheOlderUploadersFormIsRefused(bool links, HttpStatusCode status, string said)
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var storage = new TestStorage();
+        await using var web = new WebSite(cluster, PlantedSignIn.Down(), services => services.AddSingleton<IUploadStorage>(storage), here: links ? Deployment.Staging : Deployment.Production);
+        var team = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var (secret, grant) = (Secret.New(), Guid.CreateVersion7());
+        await Hand("insert into team.device (team_id, id, membership_id, token_hash, name) values (@team, @id, @membership, @hash, 'Track laptop')",
+            ("team", team.Team), ("id", grant), ("membership", team.Membership), ("hash", secret.Hash));
+
+        foreach (var (path, body) in new[] { (Init, FileBody("one.xrk")), (Commit, JsonSerializer.Serialize(new { id = Guid.CreateVersion7() })) })
+        {
+            var answer = await ClientPostAsync(web, secret.Text, path, body, ("X-Inferno-Device", grant.ToString("D")));
+            Assert.Equal((status, said, 0), (answer.Status, answer.Body, answer.SetCookies.Length));
+        }
+
+        Assert.Equal(HttpStatusCode.NotFound, (await ClientPostAsync(web, secret.Text, "/api/upload/device")).Status);
+        Assert.Empty(storage.Starts);
     }
 
     // An uploader asks in the client's form, and its sign-in opens the two upload routes and nothing else.
@@ -262,7 +276,7 @@ public sealed partial class WebApiTests
                 request.Headers.Add("Authorization", "Bearer " + token.Text);
                 using var answer = await service.SendAsync(request, Cancel);
                 var (status, body) = (answer.StatusCode, await answer.Content.ReadAsStringAsync(Cancel));
-                if (links && mark is { Why: null, Issue: null, Kinds: not Kinds.Device })
+                if (links && mark is { Why: null, Issue: null })
                 {
                     // Past the check, to the route's own reading of the body.
                     Assert.True(status is HttpStatusCode.OK or HttpStatusCode.BadRequest, $"{path} answered a client {status}.");
@@ -270,8 +284,7 @@ public sealed partial class WebApiTests
                 }
                 else
                 {
-                    var refusal = mark.Kinds == Kinds.Device ? (HttpStatusCode.Unauthorized, Refused) : (HttpStatusCode.Forbidden, Forbidden);
-                    Assert.True(refusal == (status, body), $"{path} answered a client {status} {body}.");
+                    Assert.True((HttpStatusCode.Forbidden, Forbidden) == (status, body), $"{path} answered a client {status} {body}.");
                 }
             }
 
