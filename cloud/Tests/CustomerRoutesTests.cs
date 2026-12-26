@@ -168,13 +168,6 @@ public sealed partial class CustomerRoutesTests
         Assert.Equal(pinned.Count, marked.Count);
     }
 
-    [Fact]
-    public void ARouteSaysItTakesTheUploadersCredentialExactlyWhereItDoes() =>
-        Assert.All(
-            Services.SelectMany(service => service.Routes),
-            route => Assert.Equal(route.Metadata.GetMetadata<ApiRoutes.DeviceUpload>() is not null, MarkOf(route)?.Accepts.HasFlag(Accepts.Uploader) ?? false)
-        );
-
     [GeneratedRegex("""["'`](/api/[^"'`]*)["'`]""")]
     private static partial Regex Called();
 

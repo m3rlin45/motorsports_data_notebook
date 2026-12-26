@@ -40,8 +40,8 @@ public enum BrowserOnly
 }
 
 /// <summary>
-/// A customer route's mark (#970): what it accepts, and whether it has a command. A linked client is
-/// admitted by it alone; anything else is checked by the marks of <see cref="ApiRoutes"/> and by the route.
+/// A customer route's mark (#970): what it accepts, and whether it has a command. It alone says where a linked client's
+/// form and the uploader's are taken; anything else is checked by the marks of <see cref="ApiRoutes"/> and by the route.
 /// </summary>
 /// <param name="Accepts">The credential forms.</param>
 /// <param name="Why">The reason of a route for the browser alone.</param>
@@ -65,7 +65,7 @@ public sealed record CustomerRoute(Accepts Accepts, BrowserOnly? Why = null, int
 /// origin, ours included, reaches it. Either is refused with 403, <c>{"error":"forbidden"}</c>.
 /// </para>
 /// <para>
-/// Endpoints carrying <see cref="DeviceUpload"/> also accept the uploader's bearer-only
+/// Endpoints whose mark takes <see cref="Accepts.Uploader"/> also accept the uploader's bearer-only
 /// request without an origin, session or cookie, and those with a command a linked client's, which
 /// is the same without <see cref="DeviceUpload.IdHeader"/>. No other page route accepts either form.
 /// The check belongs to the route, not to a path: it runs on every request whose route carries a
@@ -101,7 +101,7 @@ public static class ApiRoutes
 
     // Only the upload endpoints may accept a non-browser device credential. Never allow a
     // bearer request to fall back to a browser session, or a browser to reach the device path.
-    public sealed class DeviceUpload
+    public static class DeviceUpload
     {
         public const string IdHeader = "X-Inferno-Device";
     }
@@ -115,9 +115,9 @@ public static class ApiRoutes
     // The hash of a linked client's token, or null for a page's request: any on a route whose mark admits no client,
     // where a page's bearer is passed over. One that is no token is empty, which no row's hash is, so it never reads as a page's.
     public static byte[]? ClientHash(HttpRequest request) =>
-        TakesClients(request.HttpContext.GetEndpoint()?.Metadata) && request.Headers.ContainsKey("Authorization") ? BearerHash(request) ?? [] : null;
+        Takes(request.HttpContext.GetEndpoint()?.Metadata, Accepts.Client) && request.Headers.ContainsKey("Authorization") ? BearerHash(request) ?? [] : null;
 
-    private static bool TakesClients(EndpointMetadataCollection? marks) => marks?.GetMetadata<CustomerRoute>()?.Accepts.HasFlag(Accepts.Client) == true;
+    private static bool Takes(EndpointMetadataCollection? marks, Accepts form) => marks?.GetMetadata<CustomerRoute>()?.Accepts.HasFlag(form) == true;
 
     public sealed class ServerChecked
     {
@@ -160,8 +160,8 @@ public static class ApiRoutes
 
     private static bool Admits(EndpointMetadataCollection marks, HttpRequest request, string pageOrigin, bool linksClients)
     {
-        var uploader = marks.GetMetadata<DeviceUpload>() is not null;
-        var client = TakesClients(marks);
+        var uploader = Takes(marks, Accepts.Uploader);
+        var client = Takes(marks, Accepts.Client);
         var headers = request.Headers;
         if (!uploader && !client || !headers.ContainsKey("Authorization"))
         {

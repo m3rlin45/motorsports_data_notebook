@@ -11,21 +11,10 @@ public static partial class WebApi
     private static void MapRace(RouteGroupBuilder api, TeamDatabase teams, ILogger logger, EnteredCopy? copy)
     {
         // Waits for a ruling on a fifth browser-only reason, browser notifications (#969): give it none of the four until then.
-        api.MapPost("/race/push-key", async (HttpContext http, CancellationToken cancel) =>
-        {
-            var hold = Session.Read(http.Request);
-            if (hold is Session.Held.None none) return HoldsNone(http, logger, "race", none);
-            var session = (Session.Held.Token)hold;
-            if (await StrictJson.ReadAsync(http.Request, ApiJson.Strict.Nothing, cancel) == null) return Refused;
-            try
-            {
-                var entry = await teams.InRequestAsync(SHA256.HashData(session.Bytes), request => Task.FromResult(request.Person), cancel);
-                if (entry is not Entry<Guid>.Admitted) return SignedOut(http, logger, "race", "session ended", clear: true);
-                var key = await http.RequestServices.GetRequiredService<RacePush>().PublicKeyAsync(cancel);
-                return Results.Json(new RacePushKey(key), RaceJson.Strict.RacePushKey);
-            }
-            catch (DatabaseException failed) { return Unavailable(logger, failed); }
-        }).HasNoCommandYet(969, Accepts.Session);
+        api.MapPost("/race/push-key", (HttpContext http, CancellationToken cancel) =>
+            ForTeamAsync(teams, logger, http, "race", () => StrictJson.ReadAsync(http.Request, ApiJson.Strict.Nothing, cancel), (request, _) => Task.FromResult(request.Person),
+                async _ => Results.Json(new RacePushKey(await http.RequestServices.GetRequiredService<RacePush>().PublicKeyAsync(cancel)), RaceJson.Strict.RacePushKey),
+                cancel)).HasNoCommandYet(969, Accepts.Session);
         api.MapPost("/race/read", (HttpContext http, CancellationToken cancel) => RaceAsync(http, false, cancel)).HasNoCommandYet(1167, Accepts.Session);
         api.MapPost("/race/write", (HttpContext http, CancellationToken cancel) => RaceAsync(http, true, cancel)).HasNoCommandYet(1167, Accepts.Session);
 
