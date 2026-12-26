@@ -134,6 +134,18 @@ key = train.fingerprint()
 The memory budget limits concurrent sessions based on a 128 MB working
 estimate per session. The returned Arrow table must fit in memory.
 
+## Querying a service selection
+
+Use `tel.only(ids).report("full_laps")` to get complete laps from BigQuery.
+The server handles team membership, time windows and channel selection.
+The reader sends session keys and report names, and receives results over
+the authenticated connection. It has no storage credentials or download links.
+
+`sql()` still queries the four metadata tables locally with DuckDB. An online
+selection checks its revision first. Arbitrary SQL execution in BigQuery
+is unavailable. Use `frame()` for the authorized readings. It batches up
+to 64 sessions and 32 channels, including correction inputs, per request.
+
 ## Running a fit from a service selection
 
 An authenticated caller supplies `post(payload)` yielding decompressed NDJSON lines

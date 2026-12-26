@@ -439,6 +439,10 @@ def test_service_batch_matches_local_motion_and_respects_selection(
     train = remote.only(["a"])
     query = "SELECT session_id, lap_num FROM laps ORDER BY session_id"
     assert train.sql(query).to_pylist() == [{"session_id": "a", "lap_num": 1}]
+    assert train.report("full_laps")["session_id"].to_pylist() == ["a"]
+    assert sent[-1] == {"relation": "full_laps", "sessions": ["a"]}
+    with pytest.raises(ValueError, match="report"):
+        train.report("files")
     with pytest.raises(Exception, match="read_parquet"):
         train.sql("SELECT * FROM read_parquet('https://example.invalid/telemetry.parquet')")
     with pytest.raises(ValueError, match="selection"):

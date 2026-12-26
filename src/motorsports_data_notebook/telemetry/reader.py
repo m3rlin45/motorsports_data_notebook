@@ -300,6 +300,24 @@ class Telemetry:
     def catalog(self) -> pa.Table:
         return _select(self._catalog, "session_id", self._sessions)
 
+    def report(self, name: str) -> pa.Table:
+        """Read a fixed service report for the selected sessions."""
+        if not isinstance(self._service, service.Selection) or name not in (
+            "full_laps",
+            "stints",
+            "pit_events",
+            "crossings",
+        ):
+            raise ValueError("Expected a named telemetry service report")
+        ids = sorted(self._sessions)
+        limit = 512
+        return pa.concat_tables(
+            [
+                self._service.query(name, ids[i : i + limit])
+                for i in range(0, max(1, len(ids)), limit)
+            ]
+        )
+
     def sql(self, query: str, parameters: Any = None) -> pa.Table:
         """Run one SELECT over this selection's recordings, laps, verdicts and catalog."""
         import duckdb
