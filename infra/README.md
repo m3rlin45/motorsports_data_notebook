@@ -585,7 +585,8 @@ marks must not clear a newer session. The server calls the configured sign-in ho
 
 ### The command line: inferno (#974)
 
-`cloud/Cli` is `inferno`, a linked client. It sends exactly the client's form above. Its table of commands
+`cloud/Cli` is `inferno`, a linked client. Linking, the kept token and the upload are `uploader/Transport`'s
+(`Inferno.Client`), which the Windows uploader is to use too. It sends exactly the client's form above. Its table of commands
 (`CommandLine.Commands`) names the customer routes each calls, and `CustomerRoutesTests` holds them to the routes' declarations.
 
 | Command | Calls |

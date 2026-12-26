@@ -10,7 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="11.0.1" />
+    <ProjectReference Include="..\..\uploader\Transport\Transport.csproj" />
   </ItemGroup>
 
   <Target Name="ValidateCliEnvironment" BeforeTargets="PrepareForBuild">
