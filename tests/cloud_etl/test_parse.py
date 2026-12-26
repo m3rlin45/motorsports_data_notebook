@@ -73,6 +73,10 @@ def test_a_real_file_round_trips_and_its_typed_in_text_does_not_identify_it(tmp_
     facts = _facts(tmp_path / "a")
     assert facts["t0_utc"].timestamp() * 1000 == recording["clock"]["t0_utc_ms"]
     assert [lap["num"] for lap in facts["laps"]] == aim_xrk(str(SAMPLE)).laps["num"].to_pylist()
+    assert "intervals" not in facts
+    facts = pq.read_table(tmp_path / "a" / "0.structure.parquet").to_pylist()[0]
+    assert facts["fingerprint"] == recording["fingerprint"]
+    assert facts["revision"] == 2
     assert facts["layout_id"] == "fuji_gp"
     assert facts["intervals"][:2] == [
         dict(num=0, kind="out", start_ms=0, end_ms=150454),
@@ -183,5 +187,5 @@ def test_no_motion_solution_still_preserves_the_samples(monkeypatch, tmp_path):
 
     monkeypatch.setattr(parser, "structure", fail)
     _parse_log(monkeypatch, tmp_path, _log({"custom": ([0], pa.array([3]))}))
-    assert _facts(tmp_path)["verdict"] is None
+    assert pq.read_table(tmp_path / "0.structure.parquet")["verdict"].null_count == 1
     assert _restore(tmp_path)["custom"]["value"].to_pylist() == [3]

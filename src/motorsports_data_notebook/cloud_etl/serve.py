@@ -4,7 +4,7 @@
 
 GET /health and GET /version answer the release that deploys it, as the other services do.
 
-The reply is the result document on one line, then the two Parquet files where there is a recording.
+The reply is the result document on one line, then the requested Parquet files where there is a recording.
 It is streamed, and nothing is kept. Any status but 200 is a failed attempt.
 
 One container sees many teams' files, and the decoders read bytes nobody vouches for. Each file is
@@ -95,7 +95,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             work.chmod(0o755)
             length = int(self.headers.get("Content-Length") or 0)
-            url = json.loads(self.rfile.read(min(length, 16384)))["url"]
+            request = json.loads(self.rfile.read(min(length, 16384)))
+            url = request["url"]
             if not url.startswith(STORAGE):
                 raise ValueError("the link is not to Cloud Storage")
             output = work / "out"
@@ -106,10 +107,16 @@ class Handler(BaseHTTPRequestHandler):
             if any(file.is_symlink() for file in output.iterdir()):
                 raise ValueError("the parser left a link")
             result = json.loads((output / "result.json").read_text())
+            # A worker still draining its queue during rollout expects the original two files.
+            revision = request.get("structure")
+            if revision is None:
+                for row in result["recordings"]:
+                    row["files"] = row["files"][:2]
+            elif revision != 2:
+                raise ValueError("unknown structure revision")
+            kinds = ("recording.parquet", "parquet") + (("structure.parquet",) if revision else ())
             files = [
-                output / f"{n}.{kind}"
-                for n in range(len(result["recordings"]))
-                for kind in ("recording.parquet", "parquet")
+                output / f"{n}.{kind}" for n in range(len(result["recordings"])) for kind in kinds
             ]
             if not all(file.is_file() for file in files):
                 raise ValueError("the parser left a file out")
