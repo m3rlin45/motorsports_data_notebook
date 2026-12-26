@@ -463,38 +463,87 @@ def test_frame_masks_gps_speed_gap_without_changing_alignment(dataset):
 
 
 @pytest.fixture
-def telemetry_service(dataset):
+def telemetry_service(dataset, monkeypatch):
     local = Telemetry(dataset)
     sent: list[dict] = []
     version = {"revision": "v1"}
 
+    from motorsports_data_notebook.telemetry import service
+
+    files = {}
+    catalog = []
+    for sid in ["a", "b"]:
+        pieces = []
+        for path in local._paths(sid):
+            table = pq.read_table(path)
+            for channel in local.registry:
+                if channel not in table.column_names:
+                    continue
+                series = table.select(["t_session_s", channel]).drop_null()
+                ticks = np.rint(series["t_session_s"].to_numpy() * 1000).astype(int)
+                pieces.append(
+                    pa.table(
+                        dict(
+                            channel=[channel] * len(series),
+                            tick_ms=ticks,
+                            f=series[channel].cast(pa.float64()),
+                            i=pa.nulls(len(series), pa.int64()),
+                        )
+                    )
+                )
+        table = pa.concat_tables(pieces)
+        table = table.append_column("ord", pa.array(np.arange(len(table))))
+        for channel in table["channel"].unique().to_pylist():
+            catalog.append(
+                dict(
+                    session_id=sid,
+                    recording_id=sid,
+                    channel=channel,
+                    key=channel,
+                    units="raw",
+                    unit="standard",
+                    interpolate=True,
+                    factor=2 if channel == "gear" else 1,
+                    bias=1 if channel == "gear" else 0,
+                )
+            )
+        if sid == "b":
+            for col in ("session_id", "recording_id", "stint_uuid"):
+                table = table.append_column(col, [sid] * len(table))
+        buf = pa.BufferOutputStream()
+        pq.write_table(table, buf)
+        files[sid] = buf.getvalue()
+    monkeypatch.setattr(service, "download", lambda url: pa.BufferReader(files[url]))
+
     def post(request):
         sent.append(request)
-        sql = request["sql"]
-        if sql == "SELECT * FROM samples":
-            yield json.dumps(
-                {
-                    **version,
-                    "columns": ["session_id", "channel", "t_session_ms", "readings"],
-                }
-            )
-            for sid in request["sessions"]:
-                for path in local._paths(sid):
-                    table = pq.read_table(path)
-                    for channel in request["channels"]:
-                        if channel not in table.column_names:
-                            continue
-                        series = table.select(["t_session_s", channel]).drop_null()
-                        ticks = np.rint(series["t_session_s"].to_numpy() * 1000).astype(int)
-                        yield json.dumps(
-                            [sid, channel, ticks.tolist(), series[channel].to_pylist()]
-                        )
+        name = request["relation"]
+        assert set(request) == {"relation", "sessions"}
+        tel = local if request["sessions"] is None else local.only(request["sessions"])
+        if name == "files":
+            rows = [
+                dict(recording_id=sid if sid == "a" else None, url=sid)
+                for sid in sorted(tel._sessions)
+            ]
+        elif name == "catalog":
+            rows = catalog
+        elif name == "recordings":
+            rows = [
+                dict(r, low=0, high=5000, stint_uuid=r["session_id"], zero_utc="1700000000")
+                for r in tel.recordings.to_pylist()
+            ]
+        elif name == "laps":
+            rows = [
+                dict(r, recording_id=r["session_id"], stint_uuid=r["session_id"])
+                for r in tel.sql("select * from laps").to_pylist()
+            ]
         else:
-            tel = local if request["sessions"] is None else local.only(request["sessions"])
-            table = tel.sql(sql)
-            yield json.dumps({**version, "columns": table.column_names})
-            for row in table.to_pylist():
-                yield json.dumps([None if v is None else str(v) for v in row.values()])
+            rows = getattr(tel, name).to_pylist()
+        columns = list(rows[0]) if rows else tel.recordings.column_names
+        types = ["TIMESTAMP" if k == "zero_utc" else "STRING" for k in columns]
+        yield json.dumps({**version, "columns": columns, "types": types})
+        for row in rows:
+            yield json.dumps([None if v is None else str(v) for v in row.values()])
         yield '{"complete":true}'
 
     return local, post, sent, version
@@ -517,15 +566,114 @@ def test_service_batch_matches_local_motion_and_respects_selection(dataset, tele
         expected.select(["session_id", "lap_num", "t_ms"])
     )
     for name in names:
-        np.testing.assert_array_equal(got[name].to_numpy(), expected[name].to_numpy())
-    assert [req["sessions"] for req in sent if req["channels"]] == [["a", "b"]]
-    assert "gps_lat" in sent[-1]["channels"]
+        values = expected[name].to_numpy()
+        if name == "gear":
+            values = 2 * values + 1
+        np.testing.assert_array_equal(got[name].to_numpy(), values)
+    assert [req["sessions"] for req in sent if req["relation"] == "files"] == [["a", "b"]]
+
     with pytest.raises(ValueError, match="Incomplete"):
         Telemetry(dataset, post=lambda req: list(post(req))[:-1])
 
     version["revision"] = "v2"
     with pytest.raises(ValueError, match="changed"):
         train.sql(query)
+
+
+def test_service_parquet_relations_and_reports(dataset, telemetry_service):
+    _, post, sent, _ = telemetry_service
+    tel = Telemetry(dataset, post=post)
+    assert tel.only([]).sql("SELECT * FROM samples").num_rows == 0
+    assert all(r["relation"] != "files" for r in sent)
+    result = tel.sql(
+        """
+        WITH visible AS (
+            SELECT session_id, recording_id, lap_num, count(*) AS n,
+                   max(value) AS v, max(unit) AS u
+            FROM samples WHERE channel = ? AND t_session_ms = 500 GROUP BY ALL
+        )
+        SELECT session_id,n,v,u, r.f, r.units,r.ord
+        FROM visible JOIN samples_raw r USING(session_id,recording_id,lap_num)
+        WHERE r.channel='gear' AND r.tick_ms=500 ORDER BY session_id,r.ord
+    """,
+        ["gear"],
+    )
+    assert result["session_id"].to_pylist() == ["a", "a", "b", "b"]
+    assert result["n"].to_pylist() == [2] * 4
+    assert result["v"].to_pylist() == [5.0] * 4
+    assert result["f"].to_pylist() == [2.0] * 4
+    assert result["units"].to_pylist() == ["raw"] * 4
+    assert result["u"].to_pylist() == ["standard"] * 4
+    assert result["ord"][1].as_py() == result["ord"][0].as_py() + 1
+    assert not any(r["relation"] in ("lap_figures", "corner_figures") for r in sent)
+
+
+def test_manifest_batches_and_incomplete_grants(monkeypatch):
+    from motorsports_data_notebook.telemetry import service
+
+    requests = []
+    fetched: list[str] = []
+
+    def post(payload):
+        requests.append(payload)
+        yield '{"columns":["recording_id","url"],"revision":"r"}'
+        yield '[null,"fixture"]'
+        if len(requests) == 1:
+            yield '{"complete":true}'
+
+    monkeypatch.setattr(service, "download", fetched.append)
+    selection = Selection(post)
+    sessions = [str(n) for n in range(65)]
+    with pytest.raises(ValueError, match="Incomplete"):
+        list(selection.files(sessions))
+    assert requests == [
+        dict(relation="files", sessions=sorted(sessions)[:64]),
+        dict(relation="files", sessions=sorted(sessions)[64:]),
+    ]
+    assert fetched == ["fixture"]
+
+
+def test_service_signed_transport(monkeypatch):
+    from motorsports_data_notebook.telemetry import service
+
+    calls = []
+
+    class Connection:
+        def __init__(self, host, timeout):
+            assert host == "storage.googleapis.com"
+
+        def request(self, *args):
+            calls.append(args)
+
+        def close(self):
+            pass
+
+        def getresponse(self):
+            return self
+
+        status = 302
+        length = 0
+
+        def read(self, limit):
+            return b"data"
+
+    monkeypatch.setattr(service, "HTTPSConnection", Connection)
+    for url in [
+        "http://storage.googleapis.com/object",
+        "https://storage.googleapis.com@other/object",
+        "file:///tmp/file",
+        "https://storage.googleapis.com:80/object",
+    ]:
+        with pytest.raises(ValueError):
+            service.download(url)
+    assert calls == []
+    url = "https://storage.googleapis.com/bucket/one%20file?signature=secret"
+    with pytest.raises(ValueError) as err:
+        service.download(url)
+    assert "secret" not in str(err.value)
+    assert calls == [("GET", "/bucket/one%20file?signature=secret")]
+    Connection.status = 200
+    assert service.download(url).read() == b"data"
 
 
 def test_pin_freezes_clock_dependencies_and_selection(
@@ -542,8 +690,8 @@ def test_pin_freezes_clock_dependencies_and_selection(
     destination = tmp_path / "training"
     destination.mkdir()
     digest = train.pin(destination, ["speed_ms"])
-    assert sent[-1]["sessions"] == ["a"] and "gps_lat" in sent[-1]["channels"]
-    assert "gear" not in sent[-1]["channels"]
+    assert sent[-1]["sessions"] == ["a"] and sent[-1]["relation"] == "files"
+
     n = len(sent)
     with monkeypatch.context() as patch:
         patch.setattr(
@@ -590,7 +738,7 @@ def test_service_typed_sql_clocks_and_missing_values():
         yield '["s","1.700000000000001E9",null,"false"]'
         yield '{"complete":true}'
 
-    result = Selection(post).query("SELECT * FROM samples")
+    result = Selection(post).query("pit_events")
     assert result["utc"].cast(pa.int64()).to_pylist() == [1700000000000001]
     assert result["value"].type == pa.float64() and result["value"].null_count == 1
     assert result["discard"].to_pylist() == [False]

@@ -111,9 +111,10 @@ class Snapshot:
                 block = pa.table({"t_ms": t[0].values, "value": values[0].values})
                 self.blocks[sid[0].as_py()].append((name[0].as_py(), block))
 
-    def query(self, sql, sessions=None, channels=None):
-        if channels is None:
-            return self.tables[sql.split()[-1]]
+    def query(self, relation, sessions=None):
+        return self.tables[relation]
+
+    def samples(self, sessions, channels):
         if not set(channels) <= set(self.info["channels"]):
             raise ValueError("Channel outside telemetry pin")
         return {sid: [b for b in self.blocks[sid] if b[0] in channels] for sid in sessions}

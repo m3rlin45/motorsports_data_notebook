@@ -220,7 +220,7 @@ class Telemetry:
 
         def read(name):
             if self._service is not None:
-                return self._service.query(f"SELECT * FROM {name}")
+                return self._service.query(name)
             return pq.read_table(self.root / f"{name}.parquet")
 
         self._recordings, self._laps, self._verdicts, self._catalog = map(
@@ -310,7 +310,7 @@ class Telemetry:
         """One row per authorized session and layout, including unsurveyed gates."""
         if self._service is not None:
             return _select(
-                self._service.query("SELECT * FROM circuits", sorted(self._sessions)),
+                self._service.query("circuits", sorted(self._sessions)),
                 "session_id",
                 self._sessions,
             )
@@ -329,11 +329,6 @@ class Telemetry:
 
     def sql(self, query: str, parameters: Any = None) -> pa.Table:
         """Run a single SELECT over this selection's metadata, clocks, samples or figures."""
-        if isinstance(self._service, service.Selection):
-            if parameters is not None:
-                raise ValueError("Service SQL does not take parameters")
-            return self._service.query(query, sorted(self._sessions))
-
         import duckdb
 
         config: dict[str, Any] = {
@@ -344,8 +339,11 @@ class Telemetry:
         with duckdb.connect(config=config) as con:
             for name in ("recordings", "verdicts", "catalog"):
                 con.register(name, getattr(self, name))
-            con.register("circuits", self.circuits)
-            if self._pin is not None:
+            if isinstance(self._service, service.Selection):
+                self._service.query("recordings", sorted(self._sessions))
+            else:
+                con.register("circuits", self.circuits)
+            if self._service is not None:
                 con.register("laps", self.laps)
             else:
                 con.register("lap_intervals", self.laps)
@@ -359,7 +357,10 @@ class Telemetry:
             if [s.type for s in statements] != [duckdb.StatementType.SELECT]:
                 raise ValueError("sql() takes a single SELECT")
             with ExitStack() as scans:
-                relations.register(con, self, scans)
+                if isinstance(self._service, service.Selection):
+                    service.register(con, self, scans)
+                else:
+                    relations.register(con, self, scans)
                 return con.execute(statements[0], parameters).to_arrow_table()
 
     def only(self, sessions: Iterable[str]) -> Telemetry:
@@ -422,15 +423,10 @@ class Telemetry:
     def _batch(self, sessions, names):
         if self._service is None or not sessions:
             return None
-        wanted = sorted(self._wanted(sessions, names))
-        blocks: dict[str, list] = {sid: [] for sid in sessions}
-        for start in range(0, len(wanted), 32):
-            page = self._service.query(
-                "SELECT * FROM samples", sorted(sessions), wanted[start : start + 32]
-            )
-            for sid, rows in page.items():
-                blocks[sid].extend(rows)
-        return blocks
+        wanted = self._wanted(sessions, names)
+        if self._pin is not None:
+            return self._pin.samples(sessions, wanted)
+        return service.samples(self.only(sessions), wanted)
 
     def _wanted(self, sessions, names):
         wanted = set()

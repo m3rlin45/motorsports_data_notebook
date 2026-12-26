@@ -2,11 +2,6 @@ namespace InfernoCloud.Service;
 
 public sealed partial record TelemetryQuery
 {
-    private const string DynamicsFields = "speed_kmh_mean speed_kmh_max speed_kmh_first brake_mean brake_max throttle_mean on_track_s moving_s distance_m "
-        + "lat_g_peak long_g_peak_brake heat_proxy heat_proxy_fl heat_proxy_fr heat_proxy_rl heat_proxy_rr";
-    private const string TireFields = "press_start press_end press_min press_max press_mean press_rise_bar_per_min press_first_valid_s "
-        + "temp_start temp_end temp_min temp_max temp_mean temp_first_valid_s surf_min surf_max surf_mean";
-
     // tire_etl.kinematics.session_kinematics: GPS-channel acceleration goes on the speed
     // clock, the other IMU axis on the selected lateral_axis clock. Keep invalid anchor rows
     // for dt, and restrict interpolation support to authorized laps in this recording.

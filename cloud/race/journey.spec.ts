@@ -652,10 +652,10 @@ test("The active schedule reads full laps once and drops partial or revoked repl
     expect(req.headers()["x-inferno"]).toBe("1");
     expect(req.headers()["x-inferno-session"]).toBe(mark);
     expect(req.headers().origin).toBe(new URL(req.url()).origin);
-    expect(data.sessions).toEqual([session + "_" + car]);
-    expect(data.channels).toBeNull();
-    expect(data.sql).toContain("WHERE lap_type = 'full'");
-    expect(data.sql).toMatch(/LIMIT 2001$/);
+    expect(data).toEqual({
+      relation: "schedule",
+      sessions: [session + "_" + car],
+    });
     calls.push(state.review!.digest);
     const n = calls.length;
     const header = {

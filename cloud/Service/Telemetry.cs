@@ -1,38 +1,62 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
+using System.Runtime.CompilerServices;
 using InfernoCloud.Data;
 
 namespace InfernoCloud.Service;
 
-public sealed partial record TelemetryQuery(string Sql, string[]? Sessions, string[]? Channels)
+public sealed partial record TelemetryQuery(string Relation, string[]? Sessions)
 {
-    // The packed reader has an explicit channel array. SQL samples use the
-    // same endpoint with null channels and return one row per native tick.
-    private string Compact => Regex.Replace(Sql.Trim(), @"'[^']*'|\s+", m => m.Value.StartsWith('\'') ? m.Value : " ");
-    public string[] Terms => Projection.Match(Compact).Groups["text"].Captures.Select(c => c.Value).ToArray();
-
-    public string? Plan() => Sql is null or { Length: > 4096 } || Sessions is { Length: > 512 } ? null : Compact switch
+    // Names are exact. Only the server selects statements, columns and destinations.
+    public bool Valid() => Sessions is not { Length: > 512 } && Relation switch
     {
-        "SELECT * FROM samples" when Channels is { Length: > 0 and <= 32 } => Samples,
-        "SELECT * FROM samples" => null,
-        var sql when Channels == null => Select(sql),
+        "files" => Sessions is { Length: > 0 and <= 64 },
+        "lap_figures" or "corner_figures" => Sessions is { Length: <= 64 },
+        _ => Plan() != null
+    };
+
+    public string? Plan() => Relation switch
+    {
+        "schedule" => """
+            SELECT stint_uuid, lap_num, start_ms, end_ms FROM laps
+            WHERE lap_type = 'full' ORDER BY start_ms LIMIT 2001
+            """,
+        "laps" => "SELECT * FROM laps",
+        "recordings" or "verdicts" or "stints" or "pit_events" or "crossings" => $", {Metadata} SELECT * FROM {Relation}",
+        "setups" or "measurements" or "conditions" => $", {Engineering} SELECT * FROM {Relation}",
+        "circuits" => $", {Circuits} SELECT * FROM circuits",
+        "catalog" => $", {Relations} SELECT * FROM catalog",
+        "lap_figures" => $", {Relations}, {Dynamics} SELECT * FROM lap_figures",
+        "corner_figures" => $", {Relations}, {Tires} SELECT * FROM corner_figures",
         _ => null
     };
 
-    internal const string Samples = """
-        SELECT session_id, channel,
-            TO_JSON_STRING(ARRAY_AGG(offset_ms + tick_ms ORDER BY offset_ms, ord)) AS t_session_ms,
-            CONCAT('[', STRING_AGG(COALESCE(TO_JSON_STRING(reading), 'null') ORDER BY offset_ms, ord), ']') AS readings
-        FROM (
-            SELECT v.session_id, c.canonical AS channel, v.offset_ms, s.tick_ms, s.ord,
-                COALESCE(s.f,s.i) * c.factor + c.bias AS reading
-            FROM visible v JOIN `{team}.sample_file` s USING (recording_id)
-            CROSS JOIN UNNEST(v.channels) c
-            WHERE s.tick_ms >= low AND s.tick_ms < high AND c.name=s.channel
-              AND c.canonical IN UNNEST(JSON_VALUE_ARRAY(@channels))
-        ) GROUP BY session_id, channel ORDER BY session_id, channel
+    // These windows come from live membership and accepted fragments, never from the request.
+    private const string Files = """
+        WITH windows AS (
+            SELECT JSON_VALUE(w,'$.session') AS session_id, JSON_VALUE(w,'$.stint') AS stint_uuid,
+                JSON_VALUE(w,'$.recording') AS recording_id, JSON_VALUE(w,'$.fingerprint') AS fingerprint,
+                INT64(w['first']) AS low, INT64(w['stop']) AS high
+            FROM UNNEST(JSON_QUERY_ARRAY(PARSE_JSON(@windows))) w
+        )
+        """;
+
+    // Check every physical tick, including negative ticks, before granting the original.
+    internal const string Whole = Files + """
+
+        SELECT recording_id FROM windows w JOIN `{team}.sample_file` s USING (recording_id)
+        WHERE w.fingerprint IS NOT NULL
+        GROUP BY recording_id, low, high
+        HAVING COUNTIF(s.tick_ms IS NULL OR s.tick_ms < low OR s.tick_ms >= high) = 0
+        """;
+
+    internal const string Export = Files + """
+
+        SELECT session_id, stint_uuid, recording_id, channel, tick_ms,
+            ROW_NUMBER() OVER (PARTITION BY session_id, recording_id, channel ORDER BY s.ord) - 1 AS ord, f, i
+        FROM windows w JOIN `{team}.sample_file` s USING (recording_id)
+        WHERE s.tick_ms >= low AND s.tick_ms < high
         """;
 }
 
@@ -78,38 +102,87 @@ public sealed partial class EnteredCopy
             WHERE end_ms - start_ms >= median_ms * 0.75
                OR ((part=1 OR num!=head) AND (reverse_part=1 OR num!=tail))
             WINDOW timeline AS (PARTITION BY session_id ORDER BY offset_ms + start_ms, recording_id, num)
-        ), laps AS (SELECT * EXCEPT(recording_id) FROM selected_laps)
+        ), laps AS (SELECT * FROM selected_laps)
         """;
 
-    public async Task QueryTelemetryAsync(Guid team, TelemetryWindow[] windows, TelemetryQuery question,
-        string revision, Func<Task<bool>> current, Stream output, CancellationToken cancel)
+    private async IAsyncEnumerable<JsonNode> PagesAsync(Guid team, TelemetryWindow[] windows, string plan,
+        [EnumeratorCancellation] CancellationToken cancel, string? prefix = null)
     {
-        var plan = question.Plan() ?? throw new RaceRefused("invalid");
-        var samples = plan == TelemetryQuery.Samples;
-        JsonObject Parameter(string name, object? value) => new()
-        {
-            ["name"] = name,
-            ["parameterType"] = new JsonObject { ["type"] = "STRING" },
-            ["parameterValue"] = new JsonObject { ["value"] = JsonSerializer.Serialize(value) }
-        };
-        var ids = question.Sessions?.ToHashSet(StringComparer.Ordinal);
-        var selected = windows.Where(w => ids == null || ids.Contains(w.session)).ToArray();
-        if (selected.Length > 1024) throw new RaceRefused("invalid");
-        var parameters = new JsonArray(Parameter("windows", selected));
-        if (question.Terms.Length > 0) parameters.Add(Parameter("terms", question.Terms));
-        if (samples) parameters.Add(Parameter("channels", question.Channels));
+        var sql = plan.Replace("{team}", Dataset(team), StringComparison.Ordinal);
+        if (prefix != null)
+            sql = $"EXPORT DATA OPTIONS(uri='gs://{project}-selections/{prefix}part-*.parquet',format='PARQUET') AS\n" + sql;
         var page = await api.JsonAsync(HttpMethod.Post, $"{root}/queries", new JsonObject
         {
-            ["query"] = (Scope + "\n" + plan).Replace("{team}", Dataset(team), StringComparison.Ordinal),
+            ["query"] = sql,
             ["useLegacySql"] = false,
             ["location"] = Location,
             ["useQueryCache"] = false,
             ["parameterMode"] = "NAMED",
-            ["queryParameters"] = parameters,
+            ["queryParameters"] = new JsonArray(new JsonObject
+            {
+                ["name"] = "windows",
+                ["parameterType"] = new JsonObject { ["type"] = "STRING" },
+                ["parameterValue"] = new JsonObject { ["value"] = JsonSerializer.Serialize(windows) }
+            }),
             ["jobTimeoutMs"] = "50000",
             ["timeoutMs"] = 15000,
             ["maximumBytesBilled"] = plan.Contains("sample_file", StringComparison.Ordinal) ? "34359738368" : "1073741824"
         }, "reading telemetry", cancel);
+        while (true)
+        {
+            if (page["errors"] is JsonArray { Count: > 0 }) throw new AttemptFailed("Telemetry query failed.");
+            var token = (string?)page["pageToken"];
+            if ((bool?)page["jobComplete"] == true)
+            {
+                yield return page;
+                if (string.IsNullOrEmpty(token)) yield break;
+            }
+            else await Task.Delay(500, cancel);
+            var id = (string?)page["jobReference"]?["jobId"] ?? throw new AttemptFailed("No telemetry job.");
+            page = await api.JsonAsync(HttpMethod.Get, $"{root}/queries/{Uri.EscapeDataString(id)}?location={Location}&pageToken={Uri.EscapeDataString(token ?? "")}", null, "paging telemetry", cancel);
+        }
+    }
+
+    private async Task<string[]> FilesAsync(Guid team, TelemetryWindow[] selected, Func<Task<bool>> current, CancellationToken cancel)
+    {
+        var grants = new ParquetGrants(api, project);
+        var candidates = selected.GroupBy(w => w.recording)
+            .Where(group => group.Count() == 1 && group.First().fingerprint != null)
+            .Select(group => group.Single()).ToArray();
+        var whole = new HashSet<Guid>();
+        if (candidates.Length > 0)
+        {
+            await foreach (var page in PagesAsync(team, candidates, TelemetryQuery.Whole, cancel))
+                foreach (var row in page["rows"]?.AsArray() ?? [])
+                    whole.Add(Guid.Parse((string)row!["f"]![0]!["v"]!));
+            if (!whole.IsSubsetOf(candidates.Select(w => w.recording))) throw new RaceRefused("denied");
+        }
+
+        var rows = new List<string>();
+        var clipped = selected.Where(w => !whole.Contains(w.recording)).ToArray();
+        if (clipped.Length > 0)
+        {
+            if (!await current()) throw new RaceRefused("denied");
+            var prefix = $"t/{team:D}/selections/{Guid.NewGuid():N}/";
+            await foreach (var page in PagesAsync(team, clipped, TelemetryQuery.Export, cancel, prefix)) { }
+            foreach (var url in await grants.ExportAsync(prefix, cancel))
+                rows.Add(JsonSerializer.Serialize(new string?[] { null, url }));
+        }
+        foreach (var id in whole)
+            rows.Add(JsonSerializer.Serialize(new[] { id.ToString("D"), await grants.SampleAsync(team, id, cancel) }));
+        // Buffer all signatures until after the last membership and window check.
+        if (!await current()) throw new RaceRefused("denied");
+        return rows.ToArray();
+    }
+
+    public async Task QueryTelemetryAsync(Guid team, TelemetryWindow[] windows, TelemetryQuery question,
+        string revision, Func<Task<bool>> current, Stream output, CancellationToken cancel)
+    {
+        if (!question.Valid()) throw new RaceRefused("invalid");
+        var ids = question.Sessions?.ToHashSet(StringComparer.Ordinal);
+        var selected = windows.Where(w => ids == null || ids.Contains(w.session)).ToArray();
+        if (selected.Length > 1024 || ids != null && !ids.SetEquals(selected.Select(w => w.session)))
+            throw new RaceRefused("denied");
         bool started = false;
         long bytes = 0;
         async Task Send(string line)
@@ -119,11 +192,15 @@ public sealed partial class EnteredCopy
             if (bytes > 768L * 1024 * 1024) throw new AttemptFailed("Telemetry result limit.");
             await output.WriteAsync(data, cancel);
         }
-        while (true)
+        if (question.Relation == "files")
         {
-            if (page["errors"] is JsonArray { Count: > 0 }) throw new AttemptFailed("Telemetry query failed.");
-            var token = (string?)page["pageToken"];
-            if ((bool?)page["jobComplete"] == true)
+            var rows = await FilesAsync(team, selected, current, cancel);
+            await Send(JsonSerializer.Serialize(new { columns = new[] { "recording_id", "url" }, types = new[] { "STRING", "STRING" }, revision }));
+            foreach (var row in rows) await Send(row);
+        }
+        else
+        {
+            await foreach (var page in PagesAsync(team, selected, Scope + "\n" + question.Plan(), cancel))
             {
                 if (!await current()) throw new RaceRefused("denied");
                 if (!started)
@@ -134,15 +211,8 @@ public sealed partial class EnteredCopy
                     started = true;
                 }
                 foreach (var row in page["rows"]?.AsArray() ?? [])
-                {
-                    var cells = row!["f"]!.AsArray().Select((f, i) => samples && i >= 2 ? (string)f!["v"]! : f!["v"]?.ToJsonString() ?? "null");
-                    await Send("[" + string.Join(",", cells) + "]");
-                }
-                if (string.IsNullOrEmpty(token)) break;
+                    await Send(JsonSerializer.Serialize(row!["f"]!.AsArray().Select(f => f!["v"])));
             }
-            else await Task.Delay(500, cancel);
-            var id = (string?)page["jobReference"]?["jobId"] ?? throw new AttemptFailed("No telemetry job.");
-            page = await api.JsonAsync(HttpMethod.Get, $"{root}/queries/{Uri.EscapeDataString(id)}?location={Location}&pageToken={Uri.EscapeDataString(token ?? "")}", null, "paging telemetry", cancel);
         }
         await Send("""{"complete":true}""");
     }

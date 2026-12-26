@@ -11,12 +11,12 @@ with M0 session IDs and numeric lap_num, stint_id, start_ms and end_ms fields.
 
 This is a migration comparison. Use M0 IDs and recording offsets (even when a
 new GPS origin disagrees), full recording visibility and the parser's bindings.
-Only the interval SQL runs remotely. The local transport simulates the packed
-sample query from D3. Elapsed time includes Parquet reads and wire encoding.
+Only the interval SQL runs remotely. The fixture replaces the signed download
+with its D3 file. Elapsed time includes Parquet reads and wire encoding.
 """
 
 import argparse
-from collections import defaultdict
+from unittest.mock import patch
 import json
 from pathlib import Path
 import resource
@@ -24,8 +24,6 @@ import subprocess
 import time
 
 import numpy as np
-import pyarrow as pa
-import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from motorsports_data_notebook.telemetry import SIM, Telemetry
@@ -90,31 +88,11 @@ def intervals(project, recordings, facts):
     laps = json.loads(subprocess.check_output([*cmd, sql]))
     for row in laps:
         row["session_id"] = ids[int(row["session_id"])]
+        row["recording_id"] = recordings[int(row["recording_id"])]["recording_id"]
+        row["stint_uuid"] = row["recording_id"]
         for key in ("lap_num", "stint_id", "start_ms", "end_ms"):
             row[key] = int(row[key])
     return laps
-
-
-def samples(root, recordings, facts, request):
-    for sid in request["sessions"]:
-        channels = defaultdict(list)
-        for rec in sorted(
-            (r for r in recordings if r["session_id"] == sid), key=lambda r: r["offset_ms"]
-        ):
-            rid = rec["recording_id"]
-            mapping = {b["name"]: b["canonical"] for b in facts[rid]["bindings"]}
-            source = pq.ParquetFile(root / rid / "0.parquet")
-            for i in range(source.num_row_groups):
-                name = mapping.get(source.metadata.row_group(i).column(0).statistics.min)
-                if name in request["channels"]:
-                    table = source.read_row_group(i)
-                    values = pc.coalesce(table["f"], pc.cast(table["i"], pa.float64()))
-                    channels[name].append(
-                        (table["tick_ms"].to_numpy() + rec["offset_ms"], values.to_numpy())
-                    )
-        for name, parts in channels.items():
-            ticks, values = map(np.concatenate, zip(*parts))
-            yield [sid, name, ticks.tolist(), values.tolist()]
 
 
 def main():
@@ -150,12 +128,22 @@ def main():
     catalog: list[dict] = []
     verdicts = []
     for r in records:
+        r.update(stint_uuid=r["recording_id"], low=-1000000, high=100000000, zero_utc="0")
         f = facts[r["recording_id"]]
         ids = {k: r[k] for k in ("session_id", "recording_id")}
         verdicts.append(dict(**ids, verdict=f["verdict"], outside_windows=f["outside_windows"]))
         mapping = {b["name"]: b["canonical"] for b in f["bindings"]}
         catalog.extend(
-            dict(**ids, channel=c["name"], key=mapping.get(c["name"]), interpolate=c["interpolate"])
+            dict(
+                **ids,
+                channel=c["name"],
+                key=mapping.get(c["name"]),
+                interpolate=c["interpolate"],
+                factor=1,
+                bias=0,
+                unit=c["units"],
+                units=c["units"],
+            )
             for c in f["channels"]
         )
     relations = {"recordings": records, "laps": laps, "verdicts": verdicts, "catalog": catalog}
@@ -165,58 +153,64 @@ def main():
     def post(request):
         nonlocal requests, wire
         requests += 1
-        name = request["sql"].split()[-1]
-        if name == "samples":
-            columns = ["session_id", "channel", "t_session_ms", "readings"]
-            data = samples(args.d3, records, facts, request)
+        name = request["relation"]
+        sessions = request["sessions"]
+        if name == "files":
+            assert sessions and len(sessions) <= 64
+            rows = [
+                dict(recording_id=r["recording_id"], url=r["recording_id"])
+                for r in records
+                if r["session_id"] in sessions
+            ]
         else:
-            if request["sql"] == QUERY:
-                rows = [
-                    dict(session_id=r["session_id"], lap_num=r["lap_num"])
-                    for r in laps
-                    if r["lap_type"] == "full"
-                ]
-            else:
-                rows = relations[name]
-            columns = list(rows[0])
-            data = ([None if x is None else str(x) for x in r.values()] for r in rows)
-        yield json.dumps(dict(columns=columns, revision="fixture"))
+            rows = relations[name]
+        columns = list(rows[0])
+        types = ["TIMESTAMP" if k == "zero_utc" else "STRING" for k in columns]
+        data = ([None if x is None else str(x) for x in r.values()] for r in rows)
+        yield json.dumps(dict(columns=columns, types=types, revision="fixture"))
         for row in data:
             line = json.dumps(row, separators=(",", ":"))
             wire += len(line) + 1
             yield line
         yield '{"complete":true}'
 
-    start = time.perf_counter()
-    cloud = Telemetry(post=post)
-    selected = cloud.sql(QUERY)
-    assert len(keys) == 467 and selected.to_pylist() == keys.to_pylist()
-    actual = cloud.using(SIM).frame(CHANNELS, selected, hz=20)
-    print(
-        f"{len(selected)} laps, {len(actual)} rows, {requests} requests, {wire} row bytes, {time.perf_counter()-start:.2f}s, peak RSS {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss} KiB (Linux)"
-    )
-    expected = local.using(SIM).frame(CHANNELS, keys, hz=20)
-    assert len(actual) == 623427
-    for name in ["session_id", "lap_num", "t_ms", *CHANNELS]:
-        assert actual[name].is_null().equals(expected[name].is_null()), name
-        np.testing.assert_array_equal(
-            actual[name].to_numpy(), expected[name].to_numpy(), err_msg=name
+    def download(rid):
+        nonlocal wire
+        path = args.d3 / rid / "0.parquet"
+        wire += path.stat().st_size
+        return path
+
+    with patch("motorsports_data_notebook.telemetry.service.download", download):
+        start = time.perf_counter()
+        cloud = Telemetry(post=post)
+        selected = cloud.sql(QUERY)
+        assert len(keys) == 467 and selected.to_pylist() == keys.to_pylist()
+        actual = cloud.using(SIM).frame(CHANNELS, selected, hz=20)
+        print(
+            f"{len(selected)} laps, {len(actual)} rows, {requests} requests, {wire} bytes, {time.perf_counter()-start:.2f}s, peak RSS {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss} KiB (Linux)"
         )
-    print("Identical keys, times, validity masks and seven channels")
-    if args.pin:
-        train = cloud.only(selected["session_id"].to_pylist()).using(SIM)
-        digest = train.pin(args.pin, CHANNELS)
-        before = requests
-        offline = Telemetry.pinned(args.pin, digest, corrections=SIM)
-        assert offline.sql(QUERY).to_pylist() == keys.to_pylist()
-        replay = offline.frame(CHANNELS, selected, hz=20)
-        assert requests == before
+        expected = local.using(SIM).frame(CHANNELS, keys, hz=20)
+        assert len(actual) == 623427
         for name in ["session_id", "lap_num", "t_ms", *CHANNELS]:
-            assert replay[name].is_null().equals(expected[name].is_null()), name
+            assert actual[name].is_null().equals(expected[name].is_null()), name
             np.testing.assert_array_equal(
-                replay[name].to_numpy(), expected[name].to_numpy(), err_msg=name
+                actual[name].to_numpy(), expected[name].to_numpy(), err_msg=name
             )
-        print("Verified pinned replay with zero requests")
+        print("Identical keys, times, validity masks and seven channels")
+        if args.pin:
+            train = cloud.only(selected["session_id"].to_pylist()).using(SIM)
+            digest = train.pin(args.pin, CHANNELS)
+            before = requests
+            offline = Telemetry.pinned(args.pin, digest, corrections=SIM)
+            assert offline.sql(QUERY).to_pylist() == keys.to_pylist()
+            replay = offline.frame(CHANNELS, selected, hz=20)
+            assert requests == before
+            for name in ["session_id", "lap_num", "t_ms", *CHANNELS]:
+                assert replay[name].is_null().equals(expected[name].is_null()), name
+                np.testing.assert_array_equal(
+                    replay[name].to_numpy(), expected[name].to_numpy(), err_msg=name
+                )
+            print("Verified pinned replay with zero requests")
 
 
 if __name__ == "__main__":

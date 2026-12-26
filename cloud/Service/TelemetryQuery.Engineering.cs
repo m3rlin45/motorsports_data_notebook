@@ -2,13 +2,6 @@ namespace InfernoCloud.Service;
 
 public sealed partial record TelemetryQuery
 {
-    internal static readonly Dictionary<string, string> EngineeringFields = new(StringComparer.Ordinal)
-    {
-        ["setups"] = "session_id stint_uuid setup_version_id field_key field_position target units",
-        ["measurements"] = "session_id stint_uuid field_key field_position reading units source measured_at group_id phase reading_id",
-        ["conditions"] = "session_id stint_uuid field_key field_position reading units source measured_at group_id phase"
-    };
-
     // The source is the entered snapshot inside @windows, including its authorization revision.
     // An approved stint spanning three files still contributes each measurement just once.
     internal const string Engineering = """

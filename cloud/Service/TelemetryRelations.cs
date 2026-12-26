@@ -7,7 +7,8 @@ public sealed partial record TelemetryQuery
     // an unfiltered external table. The CTEs are pruned when unreferenced.
     private const string Metadata = """
         recordings AS (
-            SELECT DISTINCT session_id, recording_id, vehicle, car, layout_id, offset_ms, fingerprint FROM visible
+            SELECT DISTINCT session_id, recording_id, vehicle, car, layout_id, offset_ms, fingerprint,
+                zero_utc, stint_id AS stint_uuid, low, high FROM visible
         ), verdicts AS (
             SELECT DISTINCT session_id, recording_id, IF(fingerprint IS NULL OR mapped, NULL, verdict) AS verdict,
                 IF(fingerprint IS NULL OR mapped, NULL, outside_windows) AS outside_windows FROM visible
@@ -31,16 +32,12 @@ public sealed partial record TelemetryQuery
             FROM visible v JOIN `{team}.sample_file` s USING (recording_id)
             WHERE s.tick_ms >= low AND s.tick_ms < high
         ), catalog AS (
-            SELECT DISTINCT session_id, recording_id, c.name AS channel, c.canonical AS `key`, c.interpolate, c.units, c.type
+            SELECT DISTINCT session_id, recording_id, c.name AS channel, c.canonical AS `key`, c.interpolate, c.units, c.type, c.factor, c.bias, c.unit
             FROM authorized a CROSS JOIN UNNEST(a.channels) c WHERE a.channel=c.name
         ), ticks AS (
             SELECT a.*, l.lap_num FROM authorized a LEFT JOIN selected_laps l
               ON a.session_id=l.session_id AND a.recording_id=l.recording_id
               AND a.t_session_ms >= l.start_ms AND a.t_session_ms < l.end_ms
-        ), samples_raw AS (
-            SELECT t.* EXCEPT(channels, offset_ms),
-                (SELECT ANY_VALUE(c.units) FROM UNNEST(channels) c WHERE c.name=t.channel) AS units
-            FROM ticks t
         ), samples AS (
             SELECT t.* EXCEPT(channels, offset_ms, channel, f, i), t.channel AS raw_name, c.canonical AS channel,
                 IF(invalid, NULL, COALESCE(t.f,t.i) * c.factor + c.bias) AS value, c.unit

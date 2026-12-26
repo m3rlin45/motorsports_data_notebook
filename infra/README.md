@@ -1026,6 +1026,7 @@ whole team (#734) and of a test team (#980).
 | `incoming` | Not shown to anyone | The bucket drops it after two days | The bucket's own rule |
 | `raw` | Kept for 14 days, to be restored | The hourly job removes it, and Cloud Storage forgets it 14 days later | The hourly job lists the bucket, a page an hour |
 | `parsed` | The worker removes it with the last file seen | Gone already, and the recording's row goes | The worker compares each team once a day |
+| `selections` | A signed link expires after five minutes | The private selections bucket drops every shard after a day with soft delete disabled | The bucket’s own rule covers failed exports and deleted teams |
 | `unchecked` | Not shown to anyone | The bucket drops it after a day | The bucket's own rule |
 
 ## The master tool
@@ -1546,47 +1547,64 @@ from an earlier backup. Keep access closed if independent evidence is missing.
 ### Scoped telemetry proof (#437)
 
 On staging, POST `/api/telemetry` with the same signed-in cookie, origin, session
-mark and write header as `/api/race/read`. All three JSON properties are required.
-For example, `{"sql":"SELECT session_id, lap_num FROM laps ORDER BY session_id, lap_num","sessions":null,"channels":null}`.
-The version 2 reader uses the same approved rows for its metadata, SQL and
-packed sample batches. A session key joins the event session and car UUIDs
-with an underscore. Pass a subset of those keys in `sessions` for a restricted
-selection. `channels` is null for SQL. The reader alone supplies one to 32
-standard channels with `SELECT * FROM samples` for packed arrays on the wire.
+mark and write header as `/api/race/read`. Both properties are required, for
+example `{"relation":"laps","sessions":null}`. A session key joins the event
+session and car UUIDs with an underscore. Use `null` for all visible sessions
+on metadata reads or pass a list of permitted keys to narrow the selection.
+An empty selection gives no access. Unknown keys fail the request.
 
-#### SQL grammar and bounds
+The API accepts a fixed report name. The schedule requests `schedule` for
+complete full laps. The Python reader requests metadata and reports by name
+and executes the engineer's SELECT in DuckDB. SQL text, bucket names, object
+names and export destinations are never accepted as request parameters.
 
-Use one uppercase SELECT with lowercase field names, an optional JOIN, WHERE,
-GROUP BY, ORDER BY and LIMIT in that order. Project named fields, `*`, `COUNT(*)`,
-or COUNT, MIN, MAX, AVG or SUM of a field. An optional AS gives a simple
-lowercase alias. Join one row per lap with `JOIN laps USING (session_id,lap_num)`
-or a reviewed stint with `JOIN stints USING (session_id,stint_uuid)`. Compare
-fields to single-quoted strings or numeric constants with =, !=, <, >, <=, >=
-and AND. Group by the projected nonaggregate fields. Sort by projected names
-or aliases with optional ASC or DESC. The server generates all statements and
-binds literals separately. It resolves team and allowed sessions before forming
-any source, including both sides of joins.
+#### Granting file access
 
-Specify LIMIT 1 through 10000. The reader's existing whole metadata requests
-(`recordings`, `catalog`, `verdicts`, `laps`) and projected lap selections
-also accept an omitted limit. Sample and lap figure SQL requires one to
-64 selected sessions. Each read accepts 4096 SQL characters, 12 predicates,
-24 output fields, eight grouping and four ordering keys. A request contains
-at most 512 session keys and 1024 selected recording fragments. A missing or
-revoked session contributes no rows.
+The reader requests `files` with one to 64 session keys. The service uses
+live PostgreSQL approvals to choose the files. It rechecks that scope after
+signing and before sending any links.
+
+- A single unscoped window that covers a whole recording can use its
+  published sample Parquet directly. A fixed BigQuery check verifies that
+  every physical tick fits the window, including any negative ticks.
+- For other windows, BigQuery writes only authorized samples to a fresh
+  `t/{team}/selections/{selection}/` prefix. Filtering precedes ordinal
+  numbering so gaps cannot reveal the number of excluded readings.
+  The service checks the completed shard list before signing it.
+- Each manifest row contains `recording_id` and `url`. A null recording ID
+  identifies a shard with session, recording and stint keys in the file.
+  Clients send no application cookie or Google credential to storage.
+  A reader must discard an incomplete response, an expired grant or a
+  changed revision and request fresh authorization.
+
+The server still needs direct access to the external tables for fixed
+reports. End users receive no bucket role, listing permission, service
+account token or ability to sign arbitrary requests. Signed links are
+transferable bearer credentials. Keep them out of caches, logs and pins.
+
+For example, run this query through `Telemetry.sql()` on the selected sessions.
 
 ```sql
-SELECT session_id, lap_num, MAX(value) AS peak, COUNT(*) FROM samples
+WITH peaks AS (
+  SELECT session_id, lap_num, MAX(value) AS peak
+  FROM samples
+  WHERE channel = 'speed_ms'
+  GROUP BY session_id, lap_num
+)
+SELECT session_id, lap_num, peak FROM peaks
 JOIN laps USING (session_id, lap_num)
-WHERE channel = 'speed_ms' AND lap_type = 'full'
-GROUP BY session_id, lap_num ORDER BY peak DESC LIMIT 50
+WHERE lap_type = 'full'
+ORDER BY peak DESC LIMIT 50
 ```
+
 
 #### Relations and clocks
 
-- `recordings` identifies each session's logger files with their corrected
-  `offset_ms`. `catalog` shows raw channels with samples inside the window,
-  logged units, storage type, interpolation and their resolved standard key
+- `recordings` identifies each approved window by session, recording and
+  stint with `low` and exclusive `high` in logger milliseconds, corrected
+  `offset_ms` and recording origin `zero_utc`. `catalog` shows raw channels with samples inside the window,
+  logged units, storage type, interpolation, conversion factor, bias,
+  resolved unit and standard key
   where available. `verdicts` holds the in-lap and outside-window motion choices.
 - `samples_raw` keys a reading by session, recording, raw channel and `ord`
   (zero-based logger order within those visible samples). `tick_ms` is the
@@ -1619,7 +1637,7 @@ GROUP BY session_id, lap_num ORDER BY peak DESC LIMIT 50
   valid time in lap seconds. Pressure rise is the least-squares slope
   in bar/min over at least one second. Surface temperature statistics
   use the per-tick mean of up to eight zones on the longest zone clock.
-  Both figure queries require an explicit session selection and LIMIT.
+  Both figure queries require an explicit selection of at most 64 sessions.
 
 The server builds half-open recording windows from current PostgreSQL membership,
 scopes, accepted fragments, live files, logger assignments and clock revisions.
@@ -1641,12 +1659,27 @@ for plans reading the sample files. It allows 50 seconds of
 job time, 55 seconds overall and 768 MiB of uncompressed output. It checks the
 session and the live windows again for each returned page.
 
-The gzip NDJSON response starts with column names, ordered BigQuery types, bytes processed and an opaque
-revision of all visible windows. Metadata cells use BigQuery strings and nulls.
-Each sample row contains the session, channel, millisecond clock array and value
-array in logger order. Reject missing `{"complete":true}` or a different revision
-across requests. Deployment and a two-team staging replay are required to verify
-the external tables, grants and transport limits together.
+In staging the server has `bigquery.tables.export` only on team `sample_file` tables.
+It can create, delete and list selection shards in the private
+`<project>-selections` export bucket for partial recordings. The server can call
+`signBlob` on `parquet-reader`. That account has only `storage.objects.get`
+for published sample objects and exported Parquet shards. Each V4 link allows
+a GET of one object for five minutes. Anyone holding the link can read it until
+expiry or object removal, including after a membership or scope change. Keep
+the links out of logs.
+
+The compressed NDJSON response starts with column names, ordered types and
+a revision of the visible windows. BigQuery reports include processed bytes.
+A final `{"complete":true}` marks success. Sample bytes travel directly from
+Cloud Storage to the reader. The HTTP response limit above applies to
+metadata and manifests. Check file sizes separately.
+
+During staging acceptance, use two teams and a scoped member. Verify that
+changing an object path fails in storage, a shared recording yields only
+the approved ticks and a revoked membership cannot request new grants.
+Check that the previous link stops working at expiry and that an abandoned
+export is eligible for lifecycle deletion. Never paste a signed URL into
+a test report.
 
 ### Entered facts beside the recordings (#438 F9)
 

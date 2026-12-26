@@ -6,7 +6,8 @@ from contextlib import ExitStack
 from dataclasses import asdict, dataclass
 from math import isfinite
 from threading import Lock
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
+from functools import partial
 
 import numpy as np
 import pyarrow as pa
@@ -141,25 +142,13 @@ def _samples(reader, sid):
 class _Relation:
     """DuckDB binds the schema and opens an independent stream for each scan."""
 
-    reader: Telemetry
-    name: str
     schema: pa.Schema
     scans: ExitStack
+    name: str
+    batches: Callable
 
     def _batches(self):
-        for sid in sorted(self.reader._sessions):
-            if self.name == "samples":
-                for chunk in _samples(self.reader, sid):
-                    yield from chunk.select(self.schema.names).to_batches()
-            else:
-                rows = [
-                    {
-                        k: None if isinstance(v, float) and not isfinite(v) else v
-                        for k, v in row.items()
-                    }
-                    for row in _figures(self.reader, sid, self.name == "corner_figures")
-                ]
-                yield from pa.Table.from_pylist(rows, schema=self.schema).to_batches()
+        yield from self.batches()
 
     def __arrow_c_stream__(self, requested_schema=None):
         batches = self._batches()
@@ -182,6 +171,19 @@ class _Relation:
 
         stream = pa.RecordBatchReader.from_batches(self.schema, read())
         return stream.__arrow_c_stream__(requested_schema)
+
+
+def _batches(reader, name, schema):
+    for sid in sorted(reader._sessions):
+        if name == "samples":
+            for chunk in _samples(reader, sid):
+                yield from chunk.select(schema.names).to_batches()
+        else:
+            rows = [
+                {k: None if isinstance(v, float) and not isfinite(v) else v for k, v in row.items()}
+                for row in _figures(reader, sid, name == "corner_figures")
+            ]
+            yield from pa.Table.from_pylist(rows, schema=schema).to_batches()
 
 
 def register(con, reader, scans):
@@ -219,4 +221,9 @@ def register(con, reader, scans):
     tire = asdict(compute_corner_aggregates(empty, CORNERS[0]))
     corner = dict(keys, corner=pa.string(), **dict.fromkeys(tire, pa.float64()))
     for name, fields in (("samples", samples), ("lap_figures", lap), ("corner_figures", corner)):
-        con.register(name, _Relation(reader, name, pa.schema(fields), scans))
+        con.register(
+            name,
+            _Relation(
+                pa.schema(fields), scans, name, partial(_batches, reader, name, pa.schema(fields))
+            ),
+        )

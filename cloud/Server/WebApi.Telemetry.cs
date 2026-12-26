@@ -18,7 +18,7 @@ public static partial class WebApi
             if (hold is Session.Held.None none) return HoldsNone(http, logger, "telemetry", none);
             var hash = SHA256.HashData(((Session.Held.Token)hold).Bytes);
             var query = await StrictJson.ReadAsync(http.Request, TelemetryJson.Strict.TelemetryQuery, cancel, 65536);
-            if (query?.Plan() == null) return Refused;
+            if (query?.Valid() != true) return Refused;
             if (http.RequestServices.GetService<EnteredCopy>() is not { } copy) return Error(503);
             async Task<(Guid Team, TelemetryWindow[] Windows)?> Read(TeamRequest request) =>
                 await new RaceStore(request).WindowsAsync() is { } list ? (request.Team, list) : null;
@@ -31,7 +31,7 @@ public static partial class WebApi
                 if (entry is not Entry<(Guid, TelemetryWindow[])?>.Admitted admitted)
                     return SignedOut(http, logger, "telemetry", "session ended", clear: true);
                 if (admitted.Answer is not { } scope) return Error(403);
-                var revision = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { version = 2, scope.Item1, scope.Item2 })));
+                var revision = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { version = 3, scope.Item1, scope.Item2 })));
                 async Task<bool> Current() =>
                     await teams.InRequestAsync(hash, Read, token) is Entry<(Guid, TelemetryWindow[])?>.Admitted { Answer: { } now }
                     && now.Item1 == scope.Item1 && now.Item2.SequenceEqual(scope.Item2);

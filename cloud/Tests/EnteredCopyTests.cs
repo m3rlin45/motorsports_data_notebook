@@ -84,26 +84,25 @@ public sealed class EnteredCopyTests(TestCluster cluster)
     }
 
     [Fact]
-    public async Task RejectsForeignSqlAndChecksAuthorityAgainBeforeEachPage()
+    public async Task FixedReadsRejectUnknownSelectorsAndCheckAuthorityBeforeEachPage()
     {
-        foreach (var sql in new[] { "SELECT * FROM laps; DROP TABLE laps", "EXPORT DATA", "SELECT * FROM other.laps",
-            "SELECT * FROM samples", "SELECT session_id FROM laps WHERE car = 'X' OR true", "SELECT session_id FROM laps -- comment" })
-            Assert.Null(new TelemetryQuery(sql, null, null).Plan());
-        foreach (var table in new[] { "setups", "measurements", "conditions" })
+        foreach (var relation in new[] { "SELECT * FROM laps", "samples", "samples_raw", "authorized", "other.laps", "files/../../x", "laps LIMIT 1" })
+            Assert.False(new TelemetryQuery(relation, ["one"]).Valid());
+        foreach (var sessions in new string[]?[] { null, [], new string[65] })
+            Assert.False(new TelemetryQuery("files", sessions).Valid());
+        foreach (var relation in new[] { "setups", "measurements", "conditions" })
         {
-            var plan = new TelemetryQuery($"SELECT * FROM {table}", null, null).Plan();
+            var plan = new TelemetryQuery(relation, null).Plan();
             Assert.Contains("stint_id AS stint_uuid, context FROM visible", plan, StringComparison.Ordinal);
-            Assert.EndsWith($"FROM {table}", plan, StringComparison.Ordinal);
+            Assert.EndsWith($"FROM {relation}", plan, StringComparison.Ordinal);
         }
-        Assert.Null(new TelemetryQuery("SELECT * FROM engineering_context", null, null).Plan());
-        var query = new TelemetryQuery("SELECT session_id, lap_num FROM laps WHERE car = 'Car  A' AND layout_id = 'Road' ORDER BY session_id, lap_num", null, null);
-        Assert.Equal(["Car  A", "Road"], query.Terms);
+        var query = new TelemetryQuery("schedule", ["active"]);
         var team = Guid.NewGuid();
         using var http = new HttpClient(new TwoPages(team));
         var copy = new EnteredCopy(new GoogleApi(http, new Account()), "test");
         using var result = new MemoryStream();
         int checks = 0;
-        await Assert.ThrowsAsync<RaceRefused>(() => copy.QueryTelemetryAsync(team, [], query, "approved",
+        await Assert.ThrowsAsync<RaceRefused>(() => copy.QueryTelemetryAsync(team, [Window("active")], query, "approved",
             () => Task.FromResult(++checks == 1), result, TestContext.Current.CancellationToken));
         var lines = System.Text.Encoding.UTF8.GetString(result.ToArray());
         Assert.Contains("permitted", lines);
@@ -113,36 +112,96 @@ public sealed class EnteredCopyTests(TestCluster cluster)
     }
 
     [Fact]
-    public void ComputesOnlyFromAuthorizedTicksAndCompleteLaps()
+    public void FiguresAndCatalogUseOnlyAuthorizedTicks()
     {
-        var selected = new[] { "allowed" };
-        var request = new TelemetryQuery("""
-            SELECT session_id, lap_num, MAX(value) AS peak, COUNT(*) FROM samples
-            JOIN laps USING (session_id, lap_num)
-            WHERE channel='speed_ms' AND t_session_ms >= 13 GROUP BY session_id, lap_num ORDER BY peak DESC LIMIT 40
-            """, selected, null);
-        var plan = Assert.IsType<string>(request.Plan());
-        Assert.Equal(["speed_ms", "13"], request.Terms);
-        Assert.Contains("WHERE s.tick_ms >= low AND s.tick_ms < high", plan);
-        Assert.Contains("JOIN laps USING (session_id,lap_num)", plan);
-        Assert.Contains("GROUP BY session_id, lap_num ORDER BY peak DESC LIMIT 40", plan);
-        Assert.Contains("CAST(JSON_VALUE(@terms, '$[1]') AS FLOAT64)", plan);
-        Assert.Contains("ROW_NUMBER() OVER (PARTITION BY v.session_id, v.recording_id, s.channel ORDER BY s.ord)", plan);
-        foreach (var rejected in new[] { "SELECT channel FROM samples_raw", "SELECT channel FROM samples_raw LIMIT 10001",
-            "SELECT COUNT(*) FROM sample_file LIMIT 1", "SELECT * FROM samples JOIN laps USING (session_id) LIMIT 10",
-            "SELECT session_id, AVG(value) FROM samples LIMIT 1", "SELECT fingerprint FROM samples_raw LIMIT 5",
-            "SELECT session_id FROM laps JOIN stints USING (session_id,stint_uuid) JOIN laps USING (session_id,lap_num)",
-            "SELECT * FROM samples_raw WHERE tick_ms >= 0 LIMIT 3; EXPORT DATA" })
-            Assert.Null(new TelemetryQuery(rejected, selected, null).Plan());
-        const string raw = "SELECT channel, ord, f, i, invalid FROM samples_raw ORDER BY ord LIMIT 10";
-        Assert.Null(new TelemetryQuery(raw, null, null).Plan());
-        Assert.Null(new TelemetryQuery(raw, new string[65], null).Plan());
-        Assert.Contains("FROM samples_raw ORDER BY ord LIMIT 10", new TelemetryQuery(raw, selected, null).Plan());
-        const string pressure = "SELECT corner, AVG(press_rise_bar_per_min) FROM corner_figures GROUP BY corner LIMIT 4";
-        Assert.Null(new TelemetryQuery(pressure, null, null).Plan());
-        Assert.Contains("FROM samples", new TelemetryQuery(pressure, selected, null).Plan());
-        Assert.Contains("selected_motion", new TelemetryQuery("SELECT heat_proxy_fl FROM lap_figures LIMIT 5", selected, null).Plan());
-        Assert.Contains("lap_ms", new TelemetryQuery("SELECT * FROM lap_figures LIMIT 50", selected, null).Plan());
+        foreach (var relation in new[] { "corner_figures", "lap_figures", "catalog" })
+        {
+            var plan = new TelemetryQuery(relation, ["active"]).Plan();
+            Assert.Contains("WHERE s.tick_ms >= low AND s.tick_ms < high", plan);
+            Assert.EndsWith($"SELECT * FROM {relation}", plan);
+        }
+        Assert.Contains("c.factor, c.bias, c.unit", new TelemetryQuery("catalog", null).Plan());
+        Assert.Contains("selected_motion", new TelemetryQuery("lap_figures", ["active"]).Plan());
+        Assert.False(new TelemetryQuery("lap_figures", null).Valid());
+        Assert.False(new TelemetryQuery("corner_figures", new string[65]).Valid());
+    }
+
+    private static TelemetryWindow Window(string session, string? fingerprint = null) =>
+        new(session, Guid.NewGuid(), Guid.NewGuid(), "car", "vehicle", 0, 0, 101, fingerprint, null, null, 0, null,
+            DateTime.UnixEpoch, DateTime.UnixEpoch.AddSeconds(1), 0, 1000, DateTime.UnixEpoch);
+
+    [Fact]
+    public async Task OnlyCoveredOriginalsAreSignedAndRevocationWithholdsAllLinks()
+    {
+        var team = Guid.NewGuid();
+        var original = Window("active", "whole");
+        var outside = Window("active", "negative-tick");
+        var scoped = Window("active") with { first = 15 };
+        var hidden = Window("hidden", "other");
+        var transport = new Selections(team, original.recording);
+        using var http = new HttpClient(transport);
+        var copy = new EnteredCopy(new GoogleApi(http, new Account()), "test");
+        using var result = new MemoryStream();
+        Task Read(string[] ids, Func<Task<bool>> current) => copy.QueryTelemetryAsync(team, [original, outside, scoped, hidden],
+            new("files", ids), "approved", current, result, TestContext.Current.CancellationToken);
+
+        await Assert.ThrowsAsync<RaceRefused>(() => Read(["active", "missing"], () => Task.FromResult(true)));
+        Assert.Empty(transport.Queries);
+        int checks = 0;
+        await Assert.ThrowsAsync<RaceRefused>(() => Read(["active"], () => Task.FromResult(++checks == 1)));
+        Assert.Equal(0, result.Length);
+        Assert.Equal(2, transport.Signatures);
+
+        await Read(["active"], () => Task.FromResult(true));
+        var (bounds, candidates) = transport.Queries[0];
+        Assert.Contains("s.tick_ms < low OR s.tick_ms >= high", bounds);
+        Assert.Equal([original, outside], candidates);
+        var (export, clipped) = transport.Queries[1];
+        Assert.StartsWith($"EXPORT DATA OPTIONS(uri='gs://test-selections/t/{team:D}/selections/", export);
+        Assert.Contains("WHERE s.tick_ms >= low AND s.tick_ms < high", export);
+        Assert.Contains("ROW_NUMBER()", export);
+        Assert.Equal([outside, scoped], clipped);
+        Assert.NotEqual(export, transport.Queries[3].Sql);
+        var lines = System.Text.Encoding.UTF8.GetString(result.ToArray()).Trim().Split('\n');
+        Assert.Equal(4, lines.Length);
+        Assert.Contains("[null,", lines[1]);
+        Assert.Contains("test-selections", lines[1]);
+        Assert.Contains($"recording_id%3D{original.recording:D}/samples.parquet", lines[2]);
+        Assert.Contains("X-Goog-Expires=300", lines[2]);
+        Assert.DoesNotContain(outside.recording.ToString(), lines[2]);
+        Assert.Contains("complete", lines[3]);
+    }
+
+    private sealed class Selections(Guid team, Guid original) : HttpMessageHandler
+    {
+        public List<(string Sql, TelemetryWindow[] Windows)> Queries { get; } = [];
+        public int Signatures { get; private set; }
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
+        {
+            string answer;
+            if (request.RequestUri!.Host == "storage.googleapis.com")
+            {
+                var prefix = System.Web.HttpUtility.ParseQueryString(request.RequestUri.Query)["prefix"];
+                Assert.StartsWith($"t/{team:D}/selections/", prefix);
+                answer = JsonSerializer.Serialize(new { items = new[] { new { name = prefix + "part-000000000000.parquet" } } });
+            }
+            else if (request.RequestUri.Host == "iamcredentials.googleapis.com")
+            {
+                Signatures++;
+                answer = """{"signedBlob":"AQ=="}""";
+            }
+            else
+            {
+                var body = JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancel))!;
+                var sql = (string)body["query"]!;
+                var windows = (string)body["queryParameters"]![0]!["parameterValue"]!["value"]!;
+                Queries.Add((sql, JsonSerializer.Deserialize<TelemetryWindow[]>(windows)!));
+                answer = sql.StartsWith("EXPORT DATA", StringComparison.Ordinal)
+                    ? """{"jobComplete":true}"""
+                    : JsonSerializer.Serialize(new { jobComplete = true, rows = new[] { new { f = new[] { new { v = original } } } } });
+            }
+            return new(HttpStatusCode.OK) { Content = new StringContent(answer) };
+        }
     }
 
     private sealed class TwoPages(Guid team) : HttpMessageHandler
@@ -155,8 +214,7 @@ public sealed class EnteredCopyTests(TestCluster cluster)
                 var sql = (string)body["query"]!;
                 Assert.Contains($"`team_{team:N}.structure`", sql);
                 Assert.Contains("WHERE l.start_ms >= low AND l.end_ms <= high", sql);
-                Assert.Contains("WHERE car = JSON_VALUE(@terms, '$[0]')", sql);
-                Assert.DoesNotContain("Car  A", sql);
+                Assert.Contains("WHERE lap_type = 'full' ORDER BY start_ms LIMIT 2001", sql);
                 Assert.Equal("1073741824", (string?)body["maximumBytesBilled"]);
                 return new(HttpStatusCode.OK) { Content = new StringContent("""
                     {"jobComplete":true,"jobReference":{"jobId":"read"},"totalBytesProcessed":"100","schema":{"fields":[{"name":"session_id","type":"STRING"},{"name":"lap_num","type":"INTEGER"}]},

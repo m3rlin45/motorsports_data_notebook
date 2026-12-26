@@ -6,10 +6,6 @@ type Lap = { stintId: string; number: number; durationMs: number };
 type Result = { rows?: Lap[]; status?: string; retry?: () => void };
 export const LapTimes = createContext<Result>({});
 const columns = ["stint_uuid", "lap_num", "start_ms", "end_ms"];
-const sql =
-  "SELECT stint_uuid, lap_num, start_ms, end_ms FROM laps " +
-  "WHERE lap_type = 'full' ORDER BY start_ms LIMIT 2001";
-
 // Require the final line: a revoked grant can end the stream between pages.
 function decode(text: string, allowed: Set<string>): Lap[] {
   const lines = text.trim().split("\n");
@@ -99,7 +95,7 @@ export function EventLaps({
       request.signal,
       AbortSignal.timeout(55000),
     ]);
-    lapQuery({ sql, sessions: selection, channels: null }, signal)
+    lapQuery({ relation: "schedule", sessions: selection }, signal)
       .then((text) => (text === null ? null : decode(text, new Set(ids))))
       .then((rows) => {
         if (!request.signal.aborted) set({ key, rows });
