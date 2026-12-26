@@ -12,7 +12,7 @@ public sealed class TokenStoreTests
         var folder = Directory.CreateTempSubdirectory("inferno-link-test-");
         try
         {
-            var linked = new Linked(new string('A', 43), new string('B', 43), Hosts.Built.Web, Guid.NewGuid());
+            var linked = new Linked(new string('A', 43), new string('B', 43), Hosts.Built.Web, Guid.NewGuid(), "A team");
             new TokenStore(folder.FullName, Hosts.Built).Save(linked);
             var kept = File.ReadAllBytes(Assert.Single(folder.GetFiles()).FullName);
             Assert.Equal(-1, kept.AsSpan().IndexOf(Encoding.UTF8.GetBytes(linked.Token)));

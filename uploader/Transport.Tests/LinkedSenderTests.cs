@@ -207,8 +207,8 @@ public sealed class LinkedSenderTests : HttpMessageHandler
         var linking = new Linking(new ServiceClient(Hosts.Built, this), "A computer");
         Assert.Null(await linking.RedeemAsync(Secret, TestContext.Current.CancellationToken));
         Assert.Empty(asked);
-        Answers(200, $$"""{"token":"{{Secret}}","team":"{{Team}}"}""");
-        Assert.Equal(new Linked(Secret, Secret, Web, Guid.Parse(Team)), await linking.RedeemAsync($" {Secret}.{Secret}\n", TestContext.Current.CancellationToken));
+        Answers(200, $$"""{"token":"{{Secret}}","team":"{{Team}}","teamName":"A team"}""");
+        Assert.Equal(new Linked(Secret, Secret, Web, Guid.Parse(Team), "A team"), await linking.RedeemAsync($" {Secret}.{Secret}\n", TestContext.Current.CancellationToken));
         Assert.Equal([$"{SignIn}/server/token"], asked);
         var verifier = JsonElement.Parse(sent[0]).GetProperty("verifier").GetString()!;
         Assert.Equal($"{SignIn}/link#challenge={Base64Url.EncodeToString(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)))}&name=A%20computer", linking.Address);
