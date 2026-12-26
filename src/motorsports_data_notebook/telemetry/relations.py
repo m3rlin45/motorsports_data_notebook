@@ -1,0 +1,201 @@
+"""Query-time relations for archive and offline telemetry selections."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from math import isfinite
+from typing import TYPE_CHECKING
+
+import numpy as np
+import pyarrow as pa
+import pyarrow.compute as pc
+
+from ..tire_etl.aggregates import CORNERS, compute_corner_aggregates, compute_lap_dynamics
+from ..tire_etl.kinematics import KinematicsVerdict, session_kinematics
+from . import service
+from .corrections import RAW, assign_laps
+
+if TYPE_CHECKING:
+    from .reader import Telemetry
+
+
+def _native(reader, sid, names, motion):
+    laps = reader._rows(reader._laps, sid)
+    if reader._pin is None:
+        base, _, imu, _ = reader._local_parts(sid, names, motion, False)
+        return base, imu, reader._verdict(sid)[0]
+    blocks = reader._pin.blocks[sid]
+    base, _, imu, outside = service.parts(sid, blocks, names, motion, laps, reader.registry)
+    verdicts = (
+        service.verdicts(reader._rows(reader._verdicts, sid), imu, outside, laps)
+        if motion
+        else ({}, {})
+    )
+    return base, imu, verdicts[0]
+
+
+def _figures(reader, sid, corners):
+    laps = reader._rows(reader._laps, sid)
+    if not len(laps):
+        return
+    names = {k for k, v in reader.registry.items() if v.get("family")}
+    if corners:
+        names = {k for k in names if k.startswith(("tpms_", "surf_temp_"))}
+    raw, imu, verdict = _native(reader, sid, names, not corners)
+    # Keep duplicate ticks and null padding distinct. Aggregate kernels read each
+    # channel on its own clock. All channels contribute to elapsed time.
+    ticks = assign_laps(raw, laps, inside=True)
+    cols = {"t_lap_s": ticks["t_lap_s"], "lap_num": ticks["lap_num"]}
+    needed = (
+        ticks["channel"].unique().to_pylist()
+        if corners
+        else ("speed_ms", "brake_bar", "throttle_pct", "distance_m")
+    )
+    for name in needed:
+        cols[name] = pc.if_else(pc.equal(ticks["channel"], name), ticks["value"], None)
+    ts = pa.table(cols)
+    kin = None
+    if imu is not None and not corners:
+        native = assign_laps(
+            imu.append_column("t_ms", pc.round(pc.multiply(imu["t_session_s"], 1000), 9)),
+            laps,
+            inside=True,
+        )
+        kin = session_kinematics(native, KinematicsVerdict.from_json(verdict))
+    for lap in laps.to_pylist():
+        num = lap["lap_num"]
+        row = dict(session_id=sid, lap_num=num, stint_uuid=lap.get("stint_uuid"))
+        data = ts.filter(pc.equal(ts["lap_num"], num))
+        if corners:
+            for corner in CORNERS:
+                yield dict(row, corner=corner, **asdict(compute_corner_aggregates(data, corner)))
+            continue
+        aligned = kin.filter(pc.equal(kin["lap_num"], num)) if kin is not None else None
+        stats = compute_lap_dynamics(data, aligned)
+        speed = data["speed_ms"].to_numpy()
+        valid = speed[np.isfinite(speed)]
+        status = "valid" if np.isfinite(stats["heat_proxy"]) else "missing"
+        if aligned is not None and pc.any(pc.equal(aligned["lat_source"], "discard")).as_py():
+            status = "discard"
+        if status != "valid":
+            stats["lat_g_peak"] = stats["long_g_peak_brake"] = float("nan")
+        yield dict(
+            row,
+            lap_ms=lap["end_ms"] - lap["start_ms"],
+            speed_count=len(valid),
+            speed_min_ms=float(valid.min()) if len(valid) else None,
+            speed_max_ms=float(valid.max()) if len(valid) else None,
+            speed_mean_ms=float(valid.mean()) if len(valid) else None,
+            motion_status=status,
+            **stats,
+        )
+
+
+def _samples(reader, sid):
+    # Local wide files and pins retain canonical readings. Recording and
+    # recording-relative clocks are recoverable only if the source is unambiguous.
+    channels = [
+        k
+        for k, v in reader.registry.items()
+        if v.get("family") or reader._pin or (reader.root / "channels" / k).is_dir()
+    ]
+    raw = reader.using(RAW)
+    rows = reader._rows(reader._recordings, sid)
+    source = rows.to_pylist()[0] if len(rows) == 1 else {}
+    # M0 stacks transfers by channel. Merge each channel's base and
+    # supplemental clocks before assigning ordinals, retaining duplicate order.
+    groups: dict[str, list] = {}
+    for batch in raw._samples(sid, channels, True).to_batches():
+        name = batch.column("channel")[0].as_py()
+        groups.setdefault(name, []).append(batch)
+    for k, pieces in groups.items():
+        series = pa.Table.from_batches(pieces).sort_by("t_ms")
+        sub = assign_laps(series, reader._rows(reader._laps, sid))
+        unit = reader.registry[k].get("units")
+        t = sub["t_ms"]
+        bad = pc.invert(pc.is_finite(sub["value"]))
+        yield pa.table(
+            dict(
+                session_id=sub["session_id"],
+                stint_uuid=pa.nulls(len(t), pa.string()),
+                channel=sub["channel"],
+                t_session_ms=t,
+                lap_num=sub["lap_num"],
+                recording_id=pa.repeat(pa.scalar(source.get("recording_id"), pa.string()), len(t)),
+                tick_ms=(
+                    pc.subtract(t, source["offset_ms"])
+                    if source.get("offset_ms") is not None
+                    else pa.nulls(len(t), pa.float64())
+                ),
+                ord=np.arange(len(t), dtype=np.int64),
+                unit=pa.repeat(pa.scalar(unit, pa.string()), len(t)),
+                invalid=bad,
+                value=pc.if_else(bad, None, sub["value"]),
+            )
+        )
+
+
+@dataclass
+class _Relation:
+    """DuckDB binds the schema and opens an independent stream for each scan."""
+
+    reader: Telemetry
+    name: str
+    schema: pa.Schema
+
+    def _batches(self):
+        for sid in sorted(self.reader._sessions):
+            if self.name == "samples":
+                for chunk in _samples(self.reader, sid):
+                    yield from chunk.select(self.schema.names).to_batches()
+            else:
+                rows = [
+                    {
+                        k: None if isinstance(v, float) and not isfinite(v) else v
+                        for k, v in row.items()
+                    }
+                    for row in _figures(self.reader, sid, self.name == "corner_figures")
+                ]
+                yield from pa.Table.from_pylist(rows, schema=self.schema).to_batches()
+
+    def __arrow_c_stream__(self, requested_schema=None):
+        stream = pa.RecordBatchReader.from_batches(self.schema, self._batches())
+        return stream.__arrow_c_stream__(requested_schema)
+
+
+def register(con, reader):
+    # SQL binding needs relation schemas. Do not touch telemetry until DuckDB
+    # scans the view. A LIMIT or a second reference gets its own cursor.
+    uuid = (
+        "stint_uuid" if "stint_uuid" in reader.laps.column_names else "NULL::VARCHAR AS stint_uuid"
+    )
+    con.execute(
+        f"""CREATE VIEW crossings AS SELECT session_id,{uuid},lap_num,start_ms AS t_session_ms
+                       FROM laps WHERE lap_type IN ('full','in')"""
+    )
+    keys = dict(session_id=pa.string(), stint_uuid=pa.string(), lap_num=pa.int32())
+    samples = dict(
+        keys,
+        channel=pa.string(),
+        t_session_ms=pa.float64(),
+        recording_id=pa.string(),
+        tick_ms=pa.float64(),
+        ord=pa.int64(),
+        unit=pa.string(),
+        invalid=pa.bool_(),
+        value=pa.float64(),
+    )
+    empty = pa.table({})
+    dynamics = compute_lap_dynamics(empty)
+    dynamics.update(speed_min_ms=0.0, speed_max_ms=0.0, speed_mean_ms=0.0)
+    lap = dict(
+        keys,
+        lap_ms=pa.int64(),
+        speed_count=pa.int64(),
+        motion_status=pa.string(),
+        **dict.fromkeys(dynamics, pa.float64()),
+    )
+    tire = asdict(compute_corner_aggregates(empty, CORNERS[0]))
+    corner = dict(keys, corner=pa.string(), **dict.fromkeys(tire, pa.float64()))
+    for name, fields in (("samples", samples), ("lap_figures", lap), ("corner_figures", corner)):
+        con.register(name, _Relation(reader, name, pa.schema(fields)))

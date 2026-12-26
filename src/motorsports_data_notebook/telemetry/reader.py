@@ -27,7 +27,7 @@ from .. import profiles
 from ..tire_etl.dataset import validate_timeseries_schema
 from ..tire_etl.kinematics import KINEMATICS_COLUMNS, KinematicsVerdict
 from ..tire_etl.paths import default_dataset_root
-from . import pins, service, surveys
+from . import pins, relations, service, surveys
 from .corrections import (
     DEFAULT,
     RAW,
@@ -327,7 +327,7 @@ class Telemetry:
         return surveys.handoff(self, layout_id, authorize)
 
     def sql(self, query: str, parameters: Any = None) -> pa.Table:
-        """Run one SELECT over this selection's recordings, laps, verdicts and catalog."""
+        """Run a single SELECT over this selection's metadata, clocks, samples or figures."""
         if isinstance(self._service, service.Selection):
             if parameters is not None:
                 raise ValueError("Service SQL does not take parameters")
@@ -357,6 +357,7 @@ class Telemetry:
             statements = con.extract_statements(query)
             if [s.type for s in statements] != [duckdb.StatementType.SELECT]:
                 raise ValueError("sql() takes a single SELECT")
+            relations.register(con, self)
             return con.execute(statements[0], parameters).to_arrow_table()
 
     def only(self, sessions: Iterable[str]) -> Telemetry:
