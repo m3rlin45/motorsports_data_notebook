@@ -196,7 +196,58 @@ internal static class SignInSql
         """
         update account.auth_code set used_at = now()
         where code_hash = @CodeHash and client = 'web' and used_at is null and expires_at > now()
-        returning user_id, team_id, pkce_challenge, view_hash
+        returning user_id, team_id, pkce_challenge, view_hash, device_name, read_only
+        """
+    );
+
+    /// <summary>A linked client's code (#971): a support membership's account makes none.</summary>
+    internal static readonly Statement<NewClientCode, None> MakeClientCode = Statement<NewClientCode, None>.Of(
+        """
+        insert into account.auth_code (id, user_id, team_id, client, code_hash, pkce_challenge, expires_at, view_hash, device_name, read_only)
+        select @Id, m.user_id, m.team_id, 'cli', @CodeHash, @Challenge, @ExpiresAt, @ViewHash, @Name, @ReadOnly
+        from team.membership m where m.team_id = @team and m.user_id = @User and m.support_reason is null
+        """
+    );
+
+    internal static readonly Statement<CodeAt, SpentCode> SpendClientCode = Statement<CodeAt, SpentCode>.Of(
+        """
+        update account.auth_code set used_at = now()
+        where code_hash = @CodeHash and client = 'cli' and used_at is null and expires_at > now()
+        returning user_id, team_id, pkce_challenge, view_hash, device_name, read_only
+        """
+    );
+
+    internal static readonly Statement<NewClientSignIn, None> MakeClientSignIn = Statement<NewClientSignIn, None>.Of(
+        """
+        insert into account.sign_in (id, user_id, team_id, kind, credential_hash, expires_at, view_hash, view_binding_hash, device_name, read_only)
+        values (@Id, @User, @Team, 'cli', @CredentialHash, @ExpiresAt, @ViewHash, @ViewBindingHash, @Name, @ReadOnly)
+        """
+    );
+
+    internal static readonly Statement<SecurityEvent, None> RecordClientLinked = Statement<SecurityEvent, None>.Of(
+        "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'cli linked', @Detail)"
+    );
+
+    /// <summary>The live linked clients of an account in every team, or of one team, each with its person's name in the team asked from.</summary>
+    internal static readonly Statement<ClientsOf, ClientRow> LinkedClients = Statement<ClientsOf, ClientRow>.Of(
+        """
+        select s.id, s.team_id, s.device_name, s.read_only, p.name as person, s.created_at, u.last_seen_at
+        from account.sign_in s
+        join account.sign_in_use u on u.sign_in_id = s.id
+        join operator.team t on t.id = s.team_id and t.status = 'active'
+        left join team.membership m on m.team_id = @team and m.user_id = s.user_id
+        left join team.person p on p.team_id = @team and p.id = m.person_id
+        where s.kind = 'cli' and s.revoked_at is null and s.expires_at > now()
+          and now() - u.last_seen_at < interval '30 days' and (s.user_id = @User or s.team_id = @InTeam)
+        order by s.created_at, s.id
+        """
+    );
+
+    internal static readonly Statement<ClientToEnd, EndedClient> EndClient = Statement<ClientToEnd, EndedClient>.Of(
+        """
+        update account.sign_in set revoked_at = now()
+        where id = @Id and kind = 'cli' and revoked_at is null and (user_id = @User or team_id = @InTeam)
+        returning user_id, team_id, device_name
         """
     );
 
@@ -233,7 +284,7 @@ internal static class SignInSql
         """
         update account.sign_in set revoked_at = now()
         where credential_hash = @CredentialHash and revoked_at is null
-        returning id, user_id, team_id
+        returning id, user_id, team_id, kind
         """
     );
 
@@ -325,8 +376,8 @@ internal static class SignInSql
         "update account.auth_code set used_at = now() where user_id = @Id and used_at is null returning id"
     );
 
-    internal static readonly Statement<AccountId, RowId> EndSignIns = Statement<AccountId, RowId>.Of(
-        "update account.sign_in set revoked_at = now() where user_id = @Id and revoked_at is null returning id"
+    internal static readonly Statement<AccountId, SignInEnded> EndSignIns = Statement<AccountId, SignInEnded>.Of(
+        "update account.sign_in set revoked_at = now() where user_id = @Id and revoked_at is null returning id, kind"
     );
 
     internal static readonly Statement<SecurityEvent, None> RecordRecovery = Statement<SecurityEvent, None>.Of(
@@ -454,7 +505,7 @@ internal static class SignInSql
                 select max(s_use.last_seen_at)
                 from account.sign_in s
                 join account.sign_in_use s_use on s_use.sign_in_id = s.id
-                where s.team_id = @team and s.user_id = m.user_id
+                where s.team_id = @team and s.user_id = m.user_id and s.kind = 'browser'
             ) as last_seen_at,
             (
                 select max(e.at) from account.user_security_event e where e.user_id = m.user_id and e.kind = 'recovered'
@@ -642,8 +693,8 @@ internal static class SignInSql
         "update account.auth_code set used_at = now() where team_id = @team and user_id = @User and used_at is null returning id"
     );
 
-    internal static readonly Statement<AccountInTeam, RowId> EndTeamSignIns = Statement<AccountInTeam, RowId>.Of(
-        "update account.sign_in set revoked_at = now() where team_id = @team and user_id = @User and revoked_at is null returning id"
+    internal static readonly Statement<AccountInTeam, SignInEnded> EndTeamSignIns = Statement<AccountInTeam, SignInEnded>.Of(
+        "update account.sign_in set revoked_at = now() where team_id = @team and user_id = @User and revoked_at is null returning id, kind"
     );
 
     internal static readonly Statement<MemberInvitations, RevokedInvitation> RevokeInvitationsOfMember = Statement<MemberInvitations, RevokedInvitation>.Of(
@@ -812,10 +863,10 @@ internal static class SignInSql
         """
     );
 
-    internal static readonly Statement<UploadDeviceAudit, None> AuditUploadDevice = Statement<UploadDeviceAudit, None>.Of(
+    internal static readonly Statement<PersonAudit, None> AuditByPerson = Statement<PersonAudit, None>.Of(
         $"""
         insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail)
-        values (@team, @Id, @Person, '{Actor.PersonKind}', @Action, @Device, 'device', @Detail)
+        values (@team, @Id, @Person, '{Actor.PersonKind}', @Action, @Target, @TargetKind, @Detail)
         """
     );
 
@@ -1290,7 +1341,24 @@ internal sealed record NewCode(Guid Id, Guid User, Guid Team, byte[] CodeHash, b
 internal sealed record CodeAt(byte[] CodeHash);
 
 /// <summary>A code as it was when it was used.</summary>
-internal sealed record SpentCode(Guid UserId, Guid TeamId, byte[] PkceChallenge, byte[]? ViewHash);
+internal sealed record SpentCode(Guid UserId, Guid TeamId, byte[] PkceChallenge, byte[]? ViewHash, string? DeviceName, bool? ReadOnly);
+
+internal sealed record NewClientCode(
+    Guid Id, Guid User, Guid Team, byte[] CodeHash, byte[] Challenge, DateTimeOffset ExpiresAt, byte[] ViewHash, string Name, bool ReadOnly
+);
+
+internal sealed record NewClientSignIn(
+    Guid Id, Guid User, Guid Team, byte[] CredentialHash, DateTimeOffset ExpiresAt, byte[]? ViewHash, byte[]? ViewBindingHash, string Name, bool ReadOnly
+);
+
+/// <summary>Whose clients: an account's, or every one of a team. The other is null.</summary>
+internal sealed record ClientsOf(Guid Team, Guid? User, Guid? InTeam);
+
+internal sealed record ClientRow(Guid Id, Guid TeamId, string DeviceName, bool ReadOnly, string? Person, DateTime CreatedAt, DateTime LastSeenAt);
+
+internal sealed record ClientToEnd(Guid Id, Guid User, Guid? InTeam);
+
+internal sealed record EndedClient(Guid UserId, Guid TeamId, string DeviceName);
 
 /// <summary>A sign-in to make.</summary>
 internal sealed record NewSignIn(
@@ -1305,7 +1373,9 @@ internal sealed record SignInId(Guid SignIn);
 
 internal sealed record TokenAt(byte[] CredentialHash);
 
-internal sealed record EndedSignIn(Guid Id, Guid UserId, Guid TeamId);
+internal sealed record EndedSignIn(Guid Id, Guid UserId, Guid TeamId, string Kind);
+
+internal sealed record SignInEnded(Guid Id, string Kind);
 
 internal sealed record AccountRow(Guid Id);
 
@@ -1454,7 +1524,7 @@ internal sealed record NewUploadDevice(Guid Team, Guid Id, Guid Membership, byte
 
 internal sealed record UploadDeviceAt(Guid Team, Guid Id);
 
-internal sealed record UploadDeviceAudit(Guid Team, Guid Id, Guid Person, Guid Device, string Action, string Detail);
+internal sealed record PersonAudit(Guid Team, Guid Id, Guid Person, Guid Target, string TargetKind, string Action, string Detail);
 
 internal sealed record PassFreshness(byte[] PassHash, int LeftSeconds)
 {

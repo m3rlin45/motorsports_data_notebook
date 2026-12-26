@@ -165,6 +165,7 @@ public sealed class DeleteAccountApiTests(TestCluster cluster)
         await PlantAccountsRowsAsync(dee.User, alpha.Team, bravo.Team);
         await PlantAccountsRowsAsync(eve.User, alpha.Team, bravo.Team);
         var deesSignIn = await World.SignInAsync(cluster, alpha.Team, dee.User, Cancel);
+        await World.SignInAsync(cluster, alpha.Team, dee.User, Cancel, kind: "cli");
         var (deeAlpha, deeBravo) = (await PersonOfAsync(dee.Membership), await PersonOfAsync(deeInBravo));
         var pending = await InvitationAsync(bravo.Team, deeBravo);
         await InvitationAsync(bravo.Team, deeBravo, "accepted");
@@ -219,6 +220,8 @@ public sealed class DeleteAccountApiTests(TestCluster cluster)
                 "account.sign_in",
                 "account.sign_in",
                 "account.sign_in",
+                "account.sign_in",
+                "account.sign_in_use",
                 "account.sign_in_use",
                 "account.sign_in_use",
                 "account.sign_in_use",

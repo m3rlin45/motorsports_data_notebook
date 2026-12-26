@@ -13,8 +13,8 @@ internal sealed class UploadDeviceSamples : SampleFile
         Writes(SignInSql.ApproveUploadDevice,
             new NewUploadDevice(world.A.Team, Guid.CreateVersion7(), world.OwnerMembership, World.MadeUp(), "New uploader"), 1),
         Writes(SignInSql.RevokeUploadDevice, new UploadDeviceAt(world.A.Team, world.Device), 1),
-        Writes(SignInSql.AuditUploadDevice,
-            new UploadDeviceAudit(world.A.Team, Guid.CreateVersion7(), world.OwnerPerson, world.Device, "uploader approved", $"Uploader id {world.Device:D}"),
+        Writes(SignInSql.AuditByPerson,
+            new PersonAudit(world.A.Team, Guid.CreateVersion7(), world.OwnerPerson, world.Device, "device", "uploader approved", $"Uploader id {world.Device:D}"),
             1)
     ];
 }
