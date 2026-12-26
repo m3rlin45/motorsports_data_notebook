@@ -18,8 +18,8 @@ public sealed class PolicyTests(TestCluster cluster)
     private const string PoliciesChanged = "The policy script has changed since the last run: the migrate step applies it.";
     private const string PutBack = "The grants and policies were not as the last run left them, and the policy script has not changed: ";
     private const string DisableTeamRowSecurity = "alter table team.person disable row level security";
-    private const string CurrentVersionReached = "The database is at version 28.";
-    private const string CurrentVersionUnchanged = "The database is at version 28, as the files are.";
+    private const string CurrentVersionReached = "The database is at version 29.";
+    private const string CurrentVersionUnchanged = "The database is at version 29, as the files are.";
     private const string ApplyingSessionViews = "Applying 0013_session_views.";
     private const string ApplyingOperatorIap = "Applying 0014_operator_iap.";
     private const string ApplyingRawUploads = "Applying 0015_raw_uploads.";
@@ -32,6 +32,7 @@ public sealed class PolicyTests(TestCluster cluster)
     private const string ApplyingIncomingQuota = "Applying 0026_incoming_quota.";
     private const string ApplyingCancelAttempts = "Applying 0027_cancel_attempts.";
     private const string ApplyingSessionPlans = "Applying 0028_session_plans.";
+    private const string ApplyingPitEvidence = "Applying 0029_pit_evidence.";
 
     private const string ApplyingRace = "Applying 0022_race_day.";
     private static readonly string[] RecordingTables = ["logger", "channel_profile", "channel_profile_version", "channel_preference", "car_profile", "recording_mapping", "recording_channel_override", "recording_clock_correction", "stint_logger", "pit_period", "pit_fragment", "pit_review", "pit_approval"];
@@ -208,7 +209,7 @@ public sealed class PolicyTests(TestCluster cluster)
         .. new[] { "team_id", "id", "recording_id", "standard", "raw_name", "revision", "entered_by", "received_at" }.Select(column => $"no statistics are gathered on a column of a team table: alter table team.recording_channel_override alter column {column} set statistics 0"),
         .. new[] { "team_id", "id", "recording_id", "offset_ms", "revision", "explanation", "entered_by", "received_at" }.Select(column => $"no statistics are gathered on a column of a team table: alter table team.recording_clock_correction alter column {column} set statistics 0"),
         .. new[] { "team_id", "id", "recording_id", "version_id", "revision", "entered_by", "received_at" }.Select(column => $"no statistics are gathered on a column of a team table: alter table team.recording_mapping alter column {column} set statistics 0"),
-        .. new[] { "team_id", "id", "raw_file_id", "ord", "recording_id", "driver", "vehicle", "venue", "series", "session", "comment" }
+        .. new[] { "team_id", "id", "raw_file_id", "ord", "recording_id", "driver", "vehicle", "venue", "series", "session", "comment", "pit_starts", "pit_limits", "pit_proof" }
             .Select(column => $"no statistics are gathered on a column of a team table: alter table team.recording_source alter column {column} set statistics 0"),
         .. new[] { "team_id", "id", "event_id", "name", "kind", "ord", "venue_day", "track_condition", "planned_start", "planned_end", "actual_start", "actual_end", "deleted_at", "row_version", "source", "received_at", "plans" }.Select(column => $"no statistics are gathered on a column of a team table: alter table team.session alter column {column} set statistics 0"),
         .. new[] { "team_id", "id", "template_id", "key", "label_en", "section", "display_order", "field_position", "type", "scope", "canonical_unit", "default_unit", "custom_unit_label", "minimum", "maximum", "step", "codes", "labels_en", "client_at", "client_clock_offset_ms", "entered_by", "row_version", "received_at" }.Select(column => $"no statistics are gathered on a column of a team table: alter table team.setup_field alter column {column} set statistics 0"),
@@ -1266,6 +1267,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingIncomingQuota,
                 ApplyingCancelAttempts,
                 ApplyingSessionPlans,
+                ApplyingPitEvidence,
                 .. RawPoliciesTaken,
                 "team.invitation has the policy system_read, as written: create policy system_read on team.invitation for select to system_role "
                     + "using (accepted_at is null and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours')",
@@ -1324,7 +1326,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. RawStatsTaken,
                 .. LaterTriggersGiven,
                 .. LedgerTriggers,
-                "The policy script made 930 change(s).",
+                "The policy script made 933 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -1512,6 +1514,7 @@ public sealed class PolicyTests(TestCluster cluster)
         ApplyingIncomingQuota,
         ApplyingCancelAttempts,
         ApplyingSessionPlans,
+        ApplyingPitEvidence,
         .. RawPoliciesTaken,
         .. EnteredGrants,
         .. LedgerGrants,
@@ -1550,7 +1553,7 @@ public sealed class PolicyTests(TestCluster cluster)
         .. RawStatsTaken,
         .. LaterTriggersGiven,
         .. LedgerTriggers,
-        "The policy script made 904 change(s).",
+        "The policy script made 907 change(s).",
         "The catalog test passed.",
         CurrentVersionReached,
     ];
@@ -2205,6 +2208,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingIncomingQuota,
                 ApplyingCancelAttempts,
                 ApplyingSessionPlans,
+                ApplyingPitEvidence,
                 .. RawPoliciesTaken,
                 .. EnteredGrants,
                 .. LedgerGrants,
@@ -2238,7 +2242,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. RawStatsTaken,
                 .. LaterTriggersGiven,
                 .. LedgerTriggers,
-                "The policy script made 908 change(s).",
+                "The policy script made 911 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -2443,6 +2447,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingIncomingQuota,
                 ApplyingCancelAttempts,
                 ApplyingSessionPlans,
+                ApplyingPitEvidence,
                 .. RawPoliciesTaken,
                 .. EnteredGrants,
                 .. LedgerGrants,
@@ -2475,7 +2480,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. RawStatsTaken,
                 .. LaterTriggersGiven,
                 .. LedgerTriggers,
-                "The policy script made 907 change(s).",
+                "The policy script made 910 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
