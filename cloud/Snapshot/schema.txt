@@ -964,6 +964,9 @@ team.recording_source
   column series text
   column session text
   column comment text
+  column pit_starts bigint[] not null default '{}'::bigint[]
+  column pit_limits bigint[] not null default '{}'::bigint[]
+  column pit_proof integer[] not null default '{}'::integer[]
   constraint recording_source_file_fkey FOREIGN KEY (team_id, raw_file_id) REFERENCES team.raw_file(team_id, id) ON DELETE CASCADE
   constraint recording_source_ord_key UNIQUE (team_id, raw_file_id, ord)
   constraint recording_source_pkey PRIMARY KEY (team_id, id)
