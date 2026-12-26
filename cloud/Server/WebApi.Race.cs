@@ -26,8 +26,8 @@ public static partial class WebApi
             }
             catch (DatabaseException failed) { return Unavailable(logger, failed); }
         }).HasNoCommandYet(969, Accepts.Session);
-        api.MapPost("/race/read", (HttpContext http, CancellationToken cancel) => RaceAsync(http, false, cancel)).HasNoCommandYet(974, Accepts.Session);
-        api.MapPost("/race/write", (HttpContext http, CancellationToken cancel) => RaceAsync(http, true, cancel)).HasNoCommandYet(974, Accepts.Session);
+        api.MapPost("/race/read", (HttpContext http, CancellationToken cancel) => RaceAsync(http, false, cancel)).HasNoCommandYet(1167, Accepts.Session);
+        api.MapPost("/race/write", (HttpContext http, CancellationToken cancel) => RaceAsync(http, true, cancel)).HasNoCommandYet(1167, Accepts.Session);
 
         async Task<IResult> RaceAsync(HttpContext http, bool writing, CancellationToken cancel)
         {

@@ -7,6 +7,7 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Playwright" Version="1.66.1" />
+    <ProjectReference Include="..\Cli\InfernoCloud.Cli.csproj" />
     <ProjectReference Include="..\..\uploader\Transport\Transport.csproj" />
     <Compile Include="..\Tests\SoftAuthenticator.cs" />
   </ItemGroup>

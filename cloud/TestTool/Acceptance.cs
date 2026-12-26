@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Cryptography;
 using Inferno.Uploader;
+using InfernoCloud.Cli;
 
 namespace InfernoCloud.TestTool;
 
@@ -9,7 +10,12 @@ public sealed class Acceptance(Services services, Func<Services, TestUser, strin
 {
     private readonly List<TestUser> owners = [];
     private readonly List<Guid> files = [];
+    private readonly DirectoryInfo computers = Directory.CreateTempSubdirectory("inferno-acceptance-");
     private string? uploader;
+    private TestUser member = null!;
+    private Guid membership;
+    private TestCli client = null!;
+    private TestCli reader = null!;
 
     public async Task<bool> RunAsync()
     {
@@ -18,7 +24,12 @@ public sealed class Acceptance(Services services, Func<Services, TestUser, strin
             && await StepAsync("page-upload", UploadFromThePageAsync)
             && await StepAsync("uploader", UploadFromAnUploaderAsync)
             && (services.Site != Site.Staging || await StepAsync("import", AwaitImportsAsync))
-            && await StepAsync("other-team", TryFromTheOtherTeamAsync);
+            && await StepAsync("other-team", TryFromTheOtherTeamAsync)
+            && await StepAsync("client", UseAClientAsync)
+            && await StepAsync("client-read-only", UseAReadOnlyClientAsync)
+            && await StepAsync("client-unlinked", UnlinkTheClientAsync)
+            && await StepAsync("client-removed", RemoveTheClientsMemberAsync);
+        computers.Delete(recursive: true);
         return await CleanUpAsync() && passed;
     }
 
@@ -26,7 +37,9 @@ public sealed class Acceptance(Services services, Func<Services, TestUser, strin
 
     private async Task<string> MakeTeamsAsync()
     {
-        owners.Add(await services.NewTeamAsync("Acceptance first"));
+        var (first, second) = await services.NewTeamAsync("Acceptance first", withMember: true);
+        owners.Add(first);
+        member = second!;
         owners.Add(await services.NewTeamAsync("Acceptance second"));
         return $"{owners[0].Team} and {owners[1].Team}";
     }
@@ -110,6 +123,75 @@ public sealed class Acceptance(Services services, Func<Services, TestUser, strin
         }
 
         return $"team {owners[1].Team} reaches none of {files.Count} files";
+    }
+
+    // The second member's client. They enrol as an engineer, and the audit log opens for owners and admins alone.
+    private async Task<string> UseAClientAsync()
+    {
+        const string name = "Acceptance client";
+        var pass = (await services.SignInAsync(owners[0])).Pass;
+        var read = await services.PostAsync(services.Site.SignIn, "/api/members/read", new { pass });
+        membership = read.GetProperty("members").EnumerateArray().Single(each => each.GetProperty("role").GetString() == "engineer").GetProperty("membership").GetGuid();
+        await services.PostAsync(services.Site.SignIn, "/api/members/role", new { pass, membership, role = "admin" });
+
+        client = new TestCli(services, member, Path.Combine(computers.FullName, "client"));
+        await client.RunAsync(Exit.Done, "link", "--name", name);
+        var who = await client.ReadAsync("whoami");
+        if (who.GetProperty("team").GetProperty("id").GetGuid() != owners[0].Team || who.GetProperty("role").GetString() != "admin")
+        {
+            throw new Failure("the client is not its member in their team");
+        }
+
+        var linked = (await client.ReadAsync("team")).GetProperty("clients").EnumerateArray().Any(each => each.GetProperty("name").GetString() == name);
+        var uploaders = (await client.ReadAsync("uploaders")).GetProperty("devices").GetArrayLength();
+        var log = Path.Combine(computers.FullName, $"client-{Guid.NewGuid()}.xrk");
+        await File.WriteAllBytesAsync(log, RandomNumberGenerator.GetBytes(4096));
+        var id = (await client.ReadAsync("upload", log)).GetProperty("id").GetString()!;
+        var stored = await ListsAsync(id);
+        await client.RunAsync(Exit.Done, "files", "delete", id);
+        var deleted = !await ListsAsync(id) && await ListsAsync(id, "--deleted");
+        var audited = (await client.ReadAsync("audit")).GetProperty("entries").EnumerateArray()
+            .Any(entry => entry.GetProperty("action").GetString() == "file deleted" && entry.GetRawText().Contains(name, StringComparison.Ordinal));
+        await client.RunAsync(Exit.Done, "files", "restore", id);
+        return linked && uploaders == 1 && stored && deleted && audited && await ListsAsync(id)
+            ? $"file {id} was uploaded, deleted in the client's name and restored"
+            : throw new Failure($"linked {linked}, uploaders {uploaders}, stored {stored}, deleted {deleted}, audited {audited}, or not restored");
+    }
+
+    private async Task<bool> ListsAsync(string id, params string[] deleted) =>
+        (await client.ReadAsync(["files", "list", .. deleted])).GetProperty("files").EnumerateArray().Any(file => file.GetProperty("id").GetString() == id);
+
+    private async Task<string> UseAReadOnlyClientAsync()
+    {
+        reader = new TestCli(services, member, Path.Combine(computers.FullName, "reader"), readOnly: true);
+        await reader.RunAsync(Exit.Done, "link");
+        await reader.RunAsync(Exit.Refused, "files", "delete", $"{files[0]}");
+        await reader.RunAsync(Exit.Done, "whoami");
+        return $"its delete of file {files[0]} is refused, and it still reads";
+    }
+
+    private async Task<string> UnlinkTheClientAsync()
+    {
+        var ended = client.Store.Load()!;
+        await client.RunAsync(Exit.Done, "unlink");
+        await client.RunAsync(Exit.SignedOut, "whoami");
+
+        // The service refuses the token too, not only a computer that forgot it.
+        client.Store.Save(ended);
+        await client.RunAsync(Exit.SignedOut, "whoami");
+        await client.RunAsync(Exit.Done, "unlink");
+        return "the client is signed out, and so is its old token";
+    }
+
+    private async Task<string> RemoveTheClientsMemberAsync()
+    {
+        await client.RunAsync(Exit.Done, "link");
+        await client.RunAsync(Exit.Done, "whoami");
+        await services.PostAsync(services.Site.SignIn, "/api/members/remove", new { pass = (await services.SignInAsync(owners[0])).Pass, membership });
+        await client.RunAsync(Exit.SignedOut, "whoami");
+        await client.RunAsync(Exit.Refused, "team");
+        await reader.RunAsync(Exit.SignedOut, "whoami");
+        return $"membership {membership} is removed, and both its clients are refused";
     }
 
     private async Task<bool> CleanUpAsync()
