@@ -11,12 +11,14 @@ locals {
   import_settings = local.raw_store_enabled ? {
     server = { INFERNO_IMPORTS = google_cloud_tasks_queue.imports[0].id, INFERNO_ENTERED_PROJECT = var.project_id }
     jobs   = { INFERNO_IMPORTS = google_cloud_tasks_queue.imports[0].id, INFERNO_ENTERED_PROJECT = var.project_id }
-    worker = {
+    worker = merge({
       INFERNO_PARSER     = google_cloud_run_v2_service.parser[0].uri
       INFERNO_PROJECT    = var.project_id
       INFERNO_RAW_BUCKET = google_storage_bucket.raw[0].name
       INFERNO_SAMPLES    = google_storage_bucket.samples[0].name
-    }
+      }, local.telemetry ? {
+      INFERNO_TELEMETRY_CONNECTION = "${var.project_id}.${var.region}.${google_bigquery_connection.telemetry[0].connection_id}"
+    } : {})
   } : {}
 }
 

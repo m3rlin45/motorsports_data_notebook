@@ -47,6 +47,9 @@ public sealed class ImportTests(TestCluster cluster)
         public int TableFailures { get; set; }
         public bool HasDataset { get; set; } = true;
         public bool OldView { get; set; }
+        public string? Published { get; set; }
+        public JsonArray Grants { get; set; } = [JsonNode.Parse("""{"role":"READER","groupByEmail":"group.example","condition":{"expression":"true"}}""")];
+        public int Patches { get; private set; }
         public bool FailPublication { get; set; }
         public string? Link { get; private set; }
         public string? Queued { get; private set; }
@@ -148,6 +151,31 @@ public sealed class ImportTests(TestCluster cluster)
                 return Answer(OldView ? """{"view":{"query":"FROM x.recording_v2_file"}}""" : """{"view":{"query":"FROM x.structure_v2_file"}}""");
             }
 
+            if (address.EndsWith("/tables/laps", StringComparison.Ordinal))
+            {
+                return Published is null ? Answer("{}", HttpStatusCode.NotFound)
+                    : Answer(new JsonObject { ["description"] = Published }.ToJsonString());
+            }
+
+            if (address.EndsWith("?accessPolicyVersion=3", StringComparison.Ordinal))
+            {
+                if (request.Method == HttpMethod.Get)
+                {
+                    return Answer(new JsonObject { ["access"] = Grants.DeepClone(), ["etag"] = $"etag{Patches}" }.ToJsonString());
+                }
+
+                Assert.Equal(HttpMethod.Patch, request.Method);
+                Assert.Equal($"etag{Patches}", request.Headers.GetValues("If-Match").Single());
+                if (++Patches == 1)
+                {
+                    Grants.Add(new JsonObject { ["specialGroup"] = "projectOwners", ["role"] = "OWNER" });
+                    return Answer("{}", HttpStatusCode.PreconditionFailed);
+                }
+
+                Grants = Json()["access"]!.AsArray();
+                return Answer("{}");
+            }
+
             if (address.EndsWith("/datasets", StringComparison.Ordinal))
             {
                 return Answer("{}", HttpStatusCode.Conflict); // another load made it first
@@ -170,7 +198,13 @@ public sealed class ImportTests(TestCluster cluster)
                         OldView = false;
                     }
 
-                    Tables.Add((string)query["query"]!);
+                    var ddl = (string)query["query"]!;
+                    if (ddl.Contains("ALTER VIEW", StringComparison.Ordinal))
+                    {
+                        Published = ddl.Split("description='")[1].Split('\'')[0];
+                    }
+
+                    Tables.Add(ddl);
                 }
                 else
                 {
@@ -188,12 +222,12 @@ public sealed class ImportTests(TestCluster cluster)
         }
     }
 
-    private static Import Of(MainDatabase main, Outside outside)
+    private static Import Of(MainDatabase main, Outside outside, string? connection = null)
     {
         var http = new HttpClient(outside);
         var api = new GoogleApi(http, outside);
         return new Import(new WorkerDatabase(main), new RawLinks(api, outside, "example-raw", new ManualClock(new DateTimeOffset(2026, 5, 1, 2, 3, 4, TimeSpan.Zero))),
-            new InfernoCloud.Worker.Parser(http, outside, ParserAddress), new Warehouse(api, "example", "asia-northeast1", "example-samples") { Pause = TimeSpan.FromMilliseconds(1) });
+            new InfernoCloud.Worker.Parser(http, outside, ParserAddress), new Warehouse(api, "example", "asia-northeast1", "example-samples", connection) { Pause = TimeSpan.FromMilliseconds(1) });
     }
 
     private async Task<(Guid Team, Guid File)> StoreAsync()
@@ -219,6 +253,39 @@ public sealed class ImportTests(TestCluster cluster)
     {
         await using var look = cluster.AsSuperuser();
         return await look.ScalarAsync<string>("select coalesce(import_state, 'waiting') || coalesce(':' || import_reason, '') from team.raw_file where id = @id", Cancel, ("id", file));
+    }
+
+    [Fact]
+    public async Task OnlyAConfiguredConnectionPublishesScopedViewsAndRepairsThem()
+    {
+        var (team, file) = await StoreAsync();
+        await using var main = cluster.Service(TestCluster.Logins.Worker, pool: ConnectionBudget.WorkerPool);
+        using var outside = new Outside { HasDataset = false };
+        outside.Parser.Enqueue((HttpStatusCode.OK, Reply()));
+        var import = Of(main, outside, "example.asia-northeast1.telemetry");
+        Assert.Equal("loaded", await import.RunAsync(team, file, Cancel));
+
+        var sql = outside.Tables[^1];
+        var source = Warehouse.DatasetOf(team);
+        var dataset = TelemetryQuery.Dataset(team);
+        Assert.Equal(3, Regex.Count(sql, "WITH CONNECTION `example.asia-northeast1.telemetry` WITH PARTITION COLUMNS"));
+        Assert.Contains($"JOIN {source}.scoped_structure_v2_file", sql, StringComparison.Ordinal);
+        Assert.Contains(TelemetryQuery.Views(team), sql, StringComparison.Ordinal);
+        Assert.DoesNotContain($"TABLE IF NOT EXISTS {dataset}.", sql, StringComparison.Ordinal);
+        Assert.Equal(2, outside.Patches);
+        Assert.Equal("true", (string?)outside.Grants[0]!["condition"]!["expression"]);
+        Assert.Equal("projectOwners", (string?)outside.Grants[1]!["specialGroup"]);
+        var grant = outside.Grants[2]!["dataset"]!;
+        Assert.Equal(dataset, (string?)grant["dataset"]!["datasetId"]);
+        Assert.Equal("VIEWS", (string?)grant["targetTypes"]!.AsArray().Single());
+
+        var count = outside.Tables.Count;
+        await import.CheckAsync(team, Cancel);
+        Assert.Equal(count, outside.Tables.Count);
+        outside.Published = "older";
+        await import.CheckAsync(team, Cancel);
+        Assert.Equal(count + 1, outside.Tables.Count);
+        Assert.Equal(2, outside.Patches);
     }
 
     [Fact]

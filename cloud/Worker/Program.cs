@@ -9,6 +9,7 @@ public sealed class WorkerService
 {
     public const string ParserVariable = "INFERNO_PARSER";
     public const string ProjectVariable = "INFERNO_PROJECT";
+    public const string TelemetryConnectionVariable = "INFERNO_TELEMETRY_CONNECTION";
     public const string SamplesVariable = "INFERNO_SAMPLES";
     private const string Location = "asia-northeast1";
 
@@ -36,7 +37,7 @@ public sealed class WorkerService
             var identity = new MetadataIdentity(http);
             var api = new GoogleApi(http, identity);
             Map(app, new Import(new WorkerDatabase(database), new RawLinks(api, identity, bucket, TimeProvider.System),
-                new Parser(http, identity, parser), new Warehouse(api, project, Location, samples)));
+                new Parser(http, identity, parser), new Warehouse(api, project, Location, samples, app.Configuration[TelemetryConnectionVariable])));
         }
 
         app.Run();

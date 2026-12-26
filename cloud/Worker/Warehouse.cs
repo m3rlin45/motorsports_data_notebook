@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Nodes;
 using InfernoCloud.Data;
 using InfernoCloud.Service;
@@ -13,7 +15,7 @@ namespace InfernoCloud.Worker;
 /// from the moment that second file is there, whole. A recording is known by its readings, so a file
 /// already there holds the same ones and is never replaced.
 /// </summary>
-public sealed class Warehouse(GoogleApi api, string project, string location, string bucket)
+public sealed class Warehouse(GoogleApi api, string project, string location, string bucket, string? connection = null)
 {
     private const string Host = "https://bigquery.googleapis.com/";
 
@@ -21,7 +23,7 @@ public sealed class Warehouse(GoogleApi api, string project, string location, st
     private const string Files = """
         CREATE EXTERNAL TABLE IF NOT EXISTS {dataset}.sample_{which} (
             channel STRING, ord INT64, tick_ms INT64, f FLOAT64, i INT64
-        ) WITH PARTITION COLUMNS (recording_id STRING)
+        ) {connection}WITH PARTITION COLUMNS (recording_id STRING)
         OPTIONS (format = 'PARQUET', uris = ['{files}/samples/*'], hive_partition_uri_prefix = '{files}/samples');
         CREATE EXTERNAL TABLE IF NOT EXISTS {dataset}.recording_{which} (
             fingerprint STRING, decoder STRING, device_serial STRING, t0_utc TIMESTAMP, clock_source STRING,
@@ -30,14 +32,14 @@ public sealed class Warehouse(GoogleApi api, string project, string location, st
                 invalid INT64, not_a_number INT64, first_ms INT64, last_ms INT64, rate_hz FLOAT64,
                 gaps INT64, ties INT64, backward INT64, logged STRING>>,
             laps ARRAY<STRUCT<num INT64, kind STRING, start_ms INT64, end_ms INT64>>
-        ) WITH PARTITION COLUMNS (recording_id STRING)
+        ) {connection}WITH PARTITION COLUMNS (recording_id STRING)
         OPTIONS (format = 'PARQUET', enable_list_inference = true, uris = ['{files}/recordings/*'],
             hive_partition_uri_prefix = '{files}/recordings');
         CREATE EXTERNAL TABLE IF NOT EXISTS {dataset}.structure_v2_{which} (
             fingerprint STRING, revision INT64, layout_id STRING, verdict STRING, outside_windows STRING,
             bindings ARRAY<STRUCT<name STRING, canonical STRING, family STRING>>,
             intervals ARRAY<STRUCT<num INT64, kind STRING, start_ms INT64, end_ms INT64>>
-        ) WITH PARTITION COLUMNS (recording_id STRING)
+        ) {connection}WITH PARTITION COLUMNS (recording_id STRING)
         OPTIONS (format = 'PARQUET', enable_list_inference = true, uris = ['{files}/structure-v2/*'],
             hive_partition_uri_prefix = '{files}/structure-v2');
         """;
@@ -55,6 +57,9 @@ public sealed class Warehouse(GoogleApi api, string project, string location, st
         SELECT s.recording_id, s.channel, s.ord, s.tick_ms, s.f, s.i,
             TIMESTAMP_ADD(r.t0_utc, INTERVAL s.tick_ms MILLISECOND) AS utc
         FROM {dataset}.sample_file s JOIN {dataset}.recording_file r ON r.recording_id = s.recording_id;
+        """;
+
+    private const string Structure = """
         CREATE OR REPLACE VIEW {dataset}.structure AS
         SELECT recording_id, layout_id, intervals, verdict, outside_windows,
             ARRAY(SELECT AS STRUCT c.name, b.canonical, b.family, c.interpolate, c.units, c.type
@@ -142,10 +147,67 @@ public sealed class Warehouse(GoogleApi api, string project, string location, st
     }
 
     // The worker can stop after the final create-only write. The daily check repairs the views too.
-    public Task PublishViewsAsync(Guid team, CancellationToken cancel) =>
-        MakeAsync(DatasetOf(team), "structure", FilesIn("file", FilesOf(team)) + Views, cancel);
+    public async Task PublishViewsAsync(Guid team, CancellationToken cancel)
+    {
+        var source = DatasetOf(team);
+        await MakeAsync(source, "structure", FilesIn("file", FilesOf(team)) + Views + "\n" + Structure, cancel);
+        if (string.IsNullOrWhiteSpace(connection))
+        {
+            return;
+        }
 
-    private string FilesIn(string which, string under) => Files.Replace("{which}", which, StringComparison.Ordinal)
+        var dataset = TelemetryQuery.Dataset(team);
+        var sources = (FilesIn("file", FilesOf(team), $"WITH CONNECTION `{connection}` ") + "\n" + Structure)
+            .Replace("{dataset}.", "{dataset}.scoped_", StringComparison.Ordinal);
+        var sql = sources + "\n" + TelemetryQuery.Views(team);
+        // Mark the last successful script on an existing view. A partial run never advances the version.
+        var version = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(sql)));
+        if (!await HasAsync(dataset, "laps", cancel, version))
+        {
+            await MakeDatasetAsync(dataset, cancel);
+            await MakeAsync(dataset, "laps", sql.Replace("{dataset}", source, StringComparison.Ordinal)
+                + $"\nALTER VIEW `{dataset}.laps` SET OPTIONS(description='{version}');", cancel, version);
+        }
+        await AuthorizeAsync(source, dataset, cancel);
+    }
+
+    private async Task AuthorizeAsync(string source, string dataset, CancellationToken cancel)
+    {
+        // A dataset patch replaces the entire ACL. Read conditional grants intact and never overwrite a concurrent edit.
+        var address = $"{datasets}/{source}?accessPolicyVersion=3";
+        var grant = new JsonObject
+        {
+            ["dataset"] = new JsonObject { ["projectId"] = project, ["datasetId"] = dataset },
+            ["targetTypes"] = new JsonArray("VIEWS"),
+        };
+        for (var tries = 1; ; tries++)
+        {
+            var current = await api.JsonAsync(HttpMethod.Get, address, null, "reading dataset access", cancel);
+            var access = current["access"]?.AsArray() ?? throw new AttemptFailed("Missing dataset access list.");
+            if (access.Any(entry => JsonNode.DeepEquals(entry?["dataset"], grant)))
+            {
+                return;
+            }
+
+            var etag = (string?)current["etag"];
+            if (string.IsNullOrWhiteSpace(etag))
+            {
+                throw new AttemptFailed("Missing dataset ETag.");
+            }
+
+            access.Add(new JsonObject { ["dataset"] = grant.DeepClone() });
+            var patch = new JsonObject { ["access"] = access.DeepClone() };
+            using var reply = await api.SendAsync(HttpMethod.Patch, address, GoogleApi.Json(patch), cancel, etag);
+            if (reply.StatusCode != HttpStatusCode.PreconditionFailed || tries == 3)
+            {
+                await GoogleApi.ReadAsync(reply, "authorizing telemetry views", cancel);
+                return;
+            }
+        }
+    }
+
+    private string FilesIn(string which, string under, string clause = "") => Files.Replace("{which}", which, StringComparison.Ordinal)
+        .Replace("{connection}", clause, StringComparison.Ordinal)
         .Replace("{files}", $"gs://{bucket}/{under}", StringComparison.Ordinal);
 
     private static (string Samples, string Facts, string Structure) NamesOf(string under, Guid id) =>
@@ -219,9 +281,9 @@ public sealed class Warehouse(GoogleApi api, string project, string location, st
     }
 
     // A new team's first files come together, and BigQuery refuses many of those who make one table at once.
-    private async Task MakeAsync(string dataset, string last, string tables, CancellationToken cancel)
+    private async Task MakeAsync(string dataset, string last, string tables, CancellationToken cancel, string? version = null)
     {
-        for (var tries = 1; !await HasAsync(dataset, last, cancel); tries++)
+        for (var tries = 1; !await HasAsync(dataset, last, cancel, version); tries++)
         {
             if (await QueryAsync(dataset, tables, cancel) is not { } error)
             {
@@ -237,7 +299,7 @@ public sealed class Warehouse(GoogleApi api, string project, string location, st
         }
     }
 
-    private async Task<bool> HasAsync(string dataset, string table, CancellationToken cancel)
+    private async Task<bool> HasAsync(string dataset, string table, CancellationToken cancel, string? version = null)
     {
         using var last = await api.SendAsync(HttpMethod.Get, $"{datasets}/{dataset}/tables/{table}", null, cancel);
         if (last.StatusCode == HttpStatusCode.NotFound)
@@ -246,6 +308,11 @@ public sealed class Warehouse(GoogleApi api, string project, string location, st
         }
 
         var found = await GoogleApi.ReadAsync(last, "looking for the tables", cancel);
+        if (version != null)
+        {
+            return (string?)found["description"] == version;
+        }
+
         // A team may already have the first structure view over recording_v2_file.
         return table != "structure" || ((string?)found["view"]?["query"])?.Contains(".structure_v2_file", StringComparison.Ordinal) == true;
     }

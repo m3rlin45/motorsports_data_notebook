@@ -157,3 +157,148 @@ resource "google_project_iam_member" "jobs_read_window_inputs" {
     expression = "resource.type == 'bigquery.googleapis.com/Table' && resource.name.startsWith('projects/${var.project_id}/datasets/team_') && resource.name.extract('/tables/{table}') in ${jsonencode(local.entered_window_inputs)}"
   }
 }
+
+# #437. The server can read only the authorized views. BigLake reads the
+# samples through its own connection, so the server needs no bucket grant.
+locals {
+  telemetry = local.raw_store_enabled && var.environment == "staging"
+  telemetry_views = [
+    "recordings", "laps", "verdicts", "catalog", "stints", "pit_events", "crossings",
+    "setups", "measurements", "conditions", "circuits", "samples_raw", "samples", "lap_figures", "corner_figures",
+  ]
+}
+
+resource "google_project_iam_custom_role" "telemetry_job" {
+  count = local.telemetry ? 1 : 0
+
+  project     = var.project_id
+  role_id     = "telemetryQuery"
+  title       = "Run telemetry selections"
+  permissions = ["bigquery.jobs.create"]
+  depends_on  = [google_project_service.imports]
+}
+
+resource "google_project_iam_member" "server_queries" {
+  count = local.telemetry ? 1 : 0
+
+  project = var.project_id
+  role    = google_project_iam_custom_role.telemetry_job[0].name
+  member  = "serviceAccount:${google_service_account.server.email}"
+}
+
+resource "google_project_iam_custom_role" "telemetry_read" {
+  count = local.telemetry ? 1 : 0
+
+  project     = var.project_id
+  role_id     = "telemetryRead"
+  title       = "Read authorized telemetry views"
+  permissions = ["bigquery.tables.get", "bigquery.tables.getData"]
+  depends_on  = [google_project_service.imports]
+}
+
+resource "google_project_iam_member" "server_telemetry" {
+  count = local.telemetry ? 1 : 0
+
+  project = var.project_id
+  role    = google_project_iam_custom_role.telemetry_read[0].name
+  member  = "serviceAccount:${google_service_account.server.email}"
+  condition {
+    title      = "telemetry_views_only"
+    expression = "resource.type == 'bigquery.googleapis.com/Table' && resource.name.startsWith('projects/${var.project_id}/datasets/telemetry_') && resource.name.extract('/tables/{table}') in ${jsonencode(local.telemetry_views)}"
+  }
+}
+
+resource "google_project_service" "bigquery_connection" {
+  count = local.telemetry ? 1 : 0
+
+  project            = var.project_id
+  service            = "bigqueryconnection.googleapis.com"
+  disable_on_destroy = false
+}
+
+resource "google_bigquery_connection" "telemetry" {
+  count = local.telemetry ? 1 : 0
+
+  project       = var.project_id
+  location      = var.region
+  connection_id = "telemetry"
+  cloud_resource {}
+  depends_on = [google_project_service.bigquery_connection, google_project_service.imports]
+}
+
+resource "google_storage_bucket_iam_member" "connection_reads_samples" {
+  count = local.telemetry ? 1 : 0
+
+  bucket = google_storage_bucket.samples[0].name
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${google_bigquery_connection.telemetry[0].cloud_resource[0].service_account_id}"
+}
+
+resource "google_project_iam_custom_role" "delegate_samples" {
+  count = local.telemetry ? 1 : 0
+
+  project     = var.project_id
+  role_id     = "delegateSamples"
+  title       = "Delegate sample reads to BigLake"
+  permissions = ["bigquery.connections.delegate", "bigquery.connections.use"]
+  depends_on  = [google_project_service.bigquery_connection]
+}
+
+resource "google_bigquery_connection_iam_member" "worker_delegates" {
+  count = local.telemetry ? 1 : 0
+
+  project       = var.project_id
+  location      = var.region
+  connection_id = google_bigquery_connection.telemetry[0].connection_id
+  role          = google_project_iam_custom_role.delegate_samples[0].name
+  member        = "serviceAccount:${google_service_account.worker[0].email}"
+}
+
+# The worker owns the telemetry dataset it creates. The job runner may own
+# the source dataset, so grant the worker the ACL patch there explicitly.
+# Include getIamPolicy and setIamPolicy for fine-grained dataset ACLs.
+resource "google_project_iam_custom_role" "authorize_telemetry" {
+  count = local.telemetry ? 1 : 0
+
+  project     = var.project_id
+  role_id     = "authorizeTelemetry"
+  title       = "Authorize telemetry views on team datasets"
+  permissions = ["bigquery.datasets.update", "bigquery.datasets.getIamPolicy", "bigquery.datasets.setIamPolicy"]
+  depends_on  = [google_project_service.imports]
+}
+
+resource "google_project_iam_member" "worker_builds_views" {
+  count = local.telemetry ? 1 : 0
+
+  project = var.project_id
+  role    = google_project_iam_custom_role.entered_repair[0].name
+  member  = "serviceAccount:${google_service_account.worker[0].email}"
+  condition {
+    title      = "telemetry_datasets_only"
+    expression = "resource.name.startsWith('projects/${var.project_id}/datasets/telemetry_')"
+  }
+}
+
+resource "google_project_iam_member" "worker_authorizes" {
+  count = local.telemetry ? 1 : 0
+
+  project = var.project_id
+  role    = google_project_iam_custom_role.authorize_telemetry[0].name
+  member  = "serviceAccount:${google_service_account.worker[0].email}"
+  condition {
+    title      = "source_datasets_only"
+    expression = "resource.type == 'bigquery.googleapis.com/Dataset' && resource.name.startsWith('projects/${var.project_id}/datasets/team_')"
+  }
+}
+
+resource "google_project_iam_member" "worker_reads_scoped" {
+  count = local.telemetry ? 1 : 0
+
+  project = var.project_id
+  role    = google_project_iam_custom_role.telemetry_read[0].name
+  member  = "serviceAccount:${google_service_account.worker[0].email}"
+  condition {
+    title      = "scoped_inputs_only"
+    expression = "resource.type == 'bigquery.googleapis.com/Table' && resource.name.startsWith('projects/${var.project_id}/datasets/team_') && resource.name.extract('/tables/{table}') in ['scoped_structure', 'scoped_sample_file', 'scoped_recording_file', 'scoped_structure_v2_file']"
+  }
+}

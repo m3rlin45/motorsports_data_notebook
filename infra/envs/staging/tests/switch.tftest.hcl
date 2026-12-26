@@ -616,7 +616,7 @@ run "the_database_is_as_declared" {
       "server=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENTERED_PROJECT=example,INFERNO_ENVIRONMENT=staging,INFERNO_IMPORTS=${google_cloud_tasks_queue.imports[0].id},INFERNO_RAW_BUCKET=example-raw",
       "signin=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging,INFERNO_RAW_BUCKET=example-raw,MAIL_KEY_SECRET=projects/example/secrets/resend-api-key",
       "master=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging,OPERATOR_ACTION_JOB=projects/example/locations/asia-northeast1/jobs/operator-action",
-      "worker=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging,INFERNO_PARSER=${google_cloud_run_v2_service.parser[0].uri},INFERNO_PROJECT=example,INFERNO_RAW_BUCKET=example-raw,INFERNO_SAMPLES=example-samples",
+      "worker=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging,INFERNO_PARSER=${google_cloud_run_v2_service.parser[0].uri},INFERNO_PROJECT=example,INFERNO_RAW_BUCKET=example-raw,INFERNO_SAMPLES=example-samples,INFERNO_TELEMETRY_CONNECTION=example.asia-northeast1.telemetry",
     ])
     error_message = "The services' settings are not the database's instance, its name, each one's login and the environment's name, the shared raw bucket and the sign-in service's mail key reference."
   }
@@ -861,6 +861,11 @@ run "an_import_gives_each_account_its_part_alone" {
   }
 
   override_resource {
+    target = google_bigquery_connection.telemetry[0]
+    values = { cloud_resource = { service_account_id = "reader@example.iam.gserviceaccount.com" } }
+  }
+
+  override_resource {
     target = google_service_account.parser[0]
     values = { email = "parser@example.iam.gserviceaccount.com" }
   }
@@ -956,6 +961,33 @@ run "an_import_gives_each_account_its_part_alone" {
       && google_project_iam_member.jobs_read_window_inputs[0].member == "serviceAccount:jobrunner@example.iam.gserviceaccount.com"
     )
     error_message = "Check the server's metadata and append rights and the job's read access to the stint window inputs."
+  }
+
+  assert {
+    condition = (
+      google_project_iam_member.server_queries[0].member == "serviceAccount:server@example.iam.gserviceaccount.com"
+      && toset(google_project_iam_custom_role.telemetry_job[0].permissions) == toset(["bigquery.jobs.create"])
+      && toset(google_project_iam_custom_role.telemetry_read[0].permissions) == toset(["bigquery.tables.get", "bigquery.tables.getData"])
+      && google_project_iam_member.server_telemetry[0].condition[0].expression == "resource.type == 'bigquery.googleapis.com/Table' && resource.name.startsWith('projects/example/datasets/telemetry_') && resource.name.extract('/tables/{table}') in ${jsonencode([
+        "recordings", "laps", "verdicts", "catalog", "stints", "pit_events", "crossings",
+        "setups", "measurements", "conditions", "circuits", "samples_raw", "samples", "lap_figures", "corner_figures",
+      ])}"
+    )
+    error_message = "Restrict the telemetry server to creating jobs and reading the published views."
+  }
+
+  assert {
+    condition = (
+      google_bigquery_connection.telemetry[0].location == "asia-northeast1"
+      && google_bigquery_connection_iam_member.worker_delegates[0].connection_id == "telemetry"
+      && google_bigquery_connection_iam_member.worker_delegates[0].member == "serviceAccount:worker@example.iam.gserviceaccount.com"
+      && google_storage_bucket_iam_member.connection_reads_samples[0].role == "roles/storage.objectViewer"
+      && google_storage_bucket_iam_member.connection_reads_samples[0].bucket == "example-samples"
+      && google_storage_bucket_iam_member.connection_reads_samples[0].member == "serviceAccount:reader@example.iam.gserviceaccount.com"
+      && google_project_iam_member.worker_authorizes[0].member == "serviceAccount:worker@example.iam.gserviceaccount.com"
+      && google_project_iam_member.worker_authorizes[0].condition[0].expression == "resource.type == 'bigquery.googleapis.com/Dataset' && resource.name.startsWith('projects/example/datasets/team_')"
+    )
+    error_message = "The worker authorizes views on team datasets and delegates Parquet reads to the sample bucket connection."
   }
 
   assert {

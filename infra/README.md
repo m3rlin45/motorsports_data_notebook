@@ -1475,6 +1475,93 @@ Retain the measured duration, recovery point, missing records and costs with
 the recovery log. PostgreSQL receipts alone cannot recover later deletions
 from an earlier backup. Keep access closed if independent evidence is missing.
 
+### Scoped telemetry proof (#437)
+
+On staging, POST `/api/telemetry` with the same signed-in cookie, origin, session
+mark and write header as `/api/race/read`. The relation and sessions are required, for
+example `{"relation":"laps","sessions":null}`. A session key joins the event
+session and car UUIDs with an underscore. Use `null` for all visible sessions
+on metadata reads or pass a list of permitted keys to narrow the selection.
+An empty selection gives no access. Unknown keys fail the request.
+
+For GoogleSQL, send a list of session keys and a query, for example
+`{"relation":"sql","sessions":["…"],"sql":"SELECT session_id, lap_num FROM laps"}`.
+The server supplies the default dataset, team and selected windows. A BigQuery
+dry run must resolve a SELECT with flat output against the team's published
+views. The server checks the resolved resources, routines and output schema
+before submitting the same SQL with the same identity and context. The browser
+uses the fixed `schedule` query. M0 uses the same views for metadata and frames.
+
+The packed `samples` request takes one to 64 session keys and one to 32
+resolved channels. Each authorized interval is half-open in logger milliseconds.
+It includes approved readings outside complete laps.
+
+#### Relations and clocks
+
+- `recordings` identifies each approved window by session, recording and
+  stint with `low` and exclusive `high` in logger milliseconds, corrected
+  `offset_ms` and recording origin `zero_utc`. `catalog` shows raw channels with samples inside the window,
+  logged units, storage type, interpolation, conversion factor, bias,
+  resolved unit and standard key
+  where available. `verdicts` holds the in-lap and outside-window motion choices.
+- `samples_raw` keeps the original logger channel, tick and validity.
+  `samples` gives M0 the resolved measurements on their own clocks.
+  Conversion happens in BigQuery. Motion corrections and resampling happen
+  in M0. Each channel retains its native order, including tied ticks.
+- `stints` uses session and stint UUID. `pit_events` uses reviewed pit-out
+  and pit-in on both the UTC and session clocks. Those instants can differ
+  from the first and last authorized sample ticks.
+- `laps` keys complete half-open lap intervals by session and lap number.
+  Their clocks are session milliseconds. `crossings` gives the start of
+  each full or in lap. A sample outside a complete interval has null lap
+  number.
+
+The server builds half-open recording windows from current PostgreSQL membership,
+scopes, accepted fragments, live files, logger assignments and clock revisions.
+Those windows constrain samples and complete lap intervals before numbering or
+selection. Clock corrections align fragments to the first approved file. Overlap
+refuses the read. A profile pin replaces the parser's suggestion for each covered
+standard, including unresolved choices. Its resolved bindings include overrides
+and conversion to the pinned unit. Whole-file fingerprints and motion decisions
+are withheld on partial windows or scoped membership. Pinned mappings also
+require fresh motion decisions in the reader.
+
+#### Access and rollout
+
+Staging provisions a BigLake connection. Only its service identity receives
+the new bucket read grant. The worker uses the connection to register the
+same Parquet objects as external tables with a `scoped_` prefix in `team_<id>`.
+These are additional table definitions with no new copies of the data.
+The worker creates `telemetry_<id>`, authorizes that dataset's views on
+the source dataset and publishes them during import or repair. Allow only
+trusted publishers to change those views. The worker can delegate the
+connection and update the source ACL. The server can submit queries and
+read the named telemetry views across teams. It has no direct read grant
+on the source tables or samples bucket. Production keeps this path disabled.
+
+The server supplies the team and live windows through BigQuery's Preview
+[SECURE_CONTEXT](https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/security_functions#secure_context).
+Each view checks its own team and filters on those windows. Keep secrets
+out of context because views can read it. Query timing, failures and bytes
+processed can reveal information about excluded rows. Recheck the session
+and authorization revision on every page. The limits are 1 GiB billed for
+metadata and 32 GiB for SQL or sample scans, 50 seconds of job time,
+55 seconds overall and 768 MiB of uncompressed output.
+
+The compressed NDJSON response starts with column names, ordered types,
+a revision of the approved windows and BigQuery bytes processed. Each sample
+row carries the session key, channel and parallel arrays of session times
+in milliseconds and values. Equal ticks retain logger order. A missing
+reading keeps its time and a null value. A final `{"complete":true}` marks
+success. Discard partial results or a change of revision.
+
+Verify the server identity and two teams on staging. Check a recording shared
+between drivers, a membership change between pages and an unauthorized
+session key. Check that the server cannot read a source table or object,
+that a different team's view returns no rows, and that a caller cannot
+supply the context. Verify missing context fails and a repair preserves
+unrelated dataset grants. Repeat after changing membership.
+
 ### Entered facts beside the recordings (#438 F9)
 
 PostgreSQL is authoritative. A successful race write advances the team's
@@ -1488,7 +1575,7 @@ explanations, feedback, open drafts and private text cells have no export path.
 
 **Environments.** The staging raw store enables `INFERNO_ENTERED_PROJECT` on
 the server and hourly job. A deployment without that setting streams nothing.
-The server can look up dataset and log metadata and stream to team logs only.
+For entered facts the server can look up dataset and log metadata and stream to team logs only.
 The job can make a dataset, maintain views, read the inputs to the approved
 window view and compare and repair the entered log.
 The import worker can still install the external views if the job made the
