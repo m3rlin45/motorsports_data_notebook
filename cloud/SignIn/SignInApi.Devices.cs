@@ -15,40 +15,22 @@ public static partial class SignInApi
     public const string RevokeDevicePath = ApiRoutes.PagesPrefix + RevokeDeviceRoute;
     public const string DeviceViewPath = ApiRoutes.PagesPrefix + DeviceViewRoute;
 
-    private static void MapDevices(RouteGroupBuilder api, SignInDatabase signIn, ILogger logger)
+    private static void MapDevices(RouteGroupBuilder api, PassRoutes withPass, SignInDatabase signIn, ILogger logger)
     {
-        api.MapPost(
-            ApproveDeviceRoute,
-            async (HttpContext http, CancellationToken cancel) =>
-            {
-                const string route = "uploader approve";
-                if (await StrictJson.ReadAsync(http.Request, SignInJson.Strict.ApproveDeviceRequest, cancel) is not { } request ||
-                    Secret.HashOf(request.Pass) is not { } pass ||
-                    Secret.ThirtyTwoBytes(request.Code) is not { } hash ||
-                    Base64Url.EncodeToString(hash) != request.Code ||
-                    PasskeyNames.Kept(request.Name) is not { } name)
-                {
-                    return RefusedFor(logger, route, NotTheRoutes);
-                }
-
-                try
-                {
-                    return Answered(
+        withPass.Map(
+            ApproveDeviceRoute, "uploader approve", SignInJson.Strict.ApproveDeviceRequest,
+            async (call, request, pass, cancel) =>
+                Secret.ThirtyTwoBytes(request.Code) is not { } hash ||
+                Base64Url.EncodeToString(hash) != request.Code ||
+                PasskeyNames.Kept(request.Name) is not { } name
+                    ? call.Refused(NotTheRoutes)
+                    : call.Answered(
                         await signIn.ApproveUploadDeviceAsync(pass, hash, name, cancel),
-                        route, logger, _ => Results.Json(new DeviceChangedAnswer(true), SignInJson.Strict.DeviceChangedAnswer));
-                }
-                catch (DatabaseException failed)
-                {
-                    return Unavailable(logger, failed);
-                }
-            }
-        ).HasNoCommandYet(973, Accepts.Pass);
+                        _ => Results.Json(new DeviceChangedAnswer(true), SignInJson.Strict.DeviceChangedAnswer)),
+            badPass: NotTheRoutes
+        ).HasNoCommandYet(973);
 
-        api.MapPost(
-            RevokeDeviceRoute,
-            (HttpContext http, CancellationToken cancel) =>
-                EndByIdAsync(http, "uploader revoke", logger, (pass, id) => signIn.RevokeUploadDeviceAsync(pass, id, cancel), cancel)
-        ).HasNoCommandYet(973, Accepts.Pass);
+        MapEndById(withPass, RevokeDeviceRoute, "uploader revoke", signIn.RevokeUploadDeviceAsync).HasNoCommandYet(973);
 
         api.MapPost(
             DeviceViewRoute,
@@ -61,29 +43,19 @@ public static partial class SignInApi
         ).HasCommand(Accepts.Session);
     }
 
-    private static async Task<IResult> EndByIdAsync(
-        HttpContext http, string route, ILogger logger, Func<byte[], Guid, Task<SignInStep<Guid>>> end, CancellationToken cancel)
-    {
-        if (await StrictJson.ReadAsync(http.Request, SignInJson.Strict.EndByIdRequest, cancel) is not { } request ||
-            Secret.HashOf(request.Pass) is not { } pass || request.Id == Guid.Empty)
-        {
-            return RefusedFor(logger, route, NotTheRoutes);
-        }
-
-        try
-        {
-            return Answered(
-                await end(pass, request.Id), route, logger, _ => Results.Json(new DeviceChangedAnswer(true), SignInJson.Strict.DeviceChangedAnswer));
-        }
-        catch (DatabaseException failed)
-        {
-            return Unavailable(logger, failed);
-        }
-    }
+    private static PassRoute MapEndById(PassRoutes withPass, string route, string step, Func<byte[], Guid, CancellationToken, Task<SignInStep<Guid>>> end) =>
+        withPass.Map(
+            route, step, SignInJson.Strict.EndByIdRequest,
+            async (call, request, pass, cancel) =>
+                request.Id == Guid.Empty
+                    ? call.Refused(NotTheRoutes)
+                    : call.Answered(await end(pass, request.Id, cancel), _ => Results.Json(new DeviceChangedAnswer(true), SignInJson.Strict.DeviceChangedAnswer)),
+            badPass: NotTheRoutes
+        );
 }
 
-internal sealed record ApproveDeviceRequest(string Pass, string Code, string Name);
-internal sealed record EndByIdRequest(string Pass, Guid Id);
+internal sealed record ApproveDeviceRequest(string Pass, string Code, string Name) : IWithPass;
+internal sealed record EndByIdRequest(string Pass, Guid Id) : IWithPass;
 internal sealed record DeviceChangedAnswer(bool Done);
 internal sealed record DeviceViewAnswer(UploadDevice[] Devices);
 
