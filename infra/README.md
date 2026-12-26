@@ -612,8 +612,8 @@ it is mapped (`cloud/Service/ApiRoutes.cs`): the credential forms it accepts, an
 command, is for the browser alone (with one of four reasons), or has no command yet (with the
 issue that will give it one). `cloud/Tests/CustomerRoutesTests.cs` reads the first list from the CLI's commands and pins the other two, and also
 fails when a page, the race desk's sources included, calls a path its service does not map. The
-mark alone admits a [linked client](#a-client-on-the-data-routes), where it gives a command. It admits nobody
-else: the checks above and the route's own reading of the credential do.
+mark alone admits a [linked client](#a-client-on-the-data-routes), where it gives a command, and says where the
+uploader's form is taken. It admits nobody else: the checks above and the route's own reading of the credential do.
 `/api/upload/device` is the uploader's alone. The master tool's routes carry no such mark.
 
 ### Browser uploads (#436, milestone 1)
