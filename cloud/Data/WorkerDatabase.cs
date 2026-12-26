@@ -7,8 +7,10 @@ public sealed record ImportFile(string? Status, string? Sha256, long? Size);
 
 public sealed record ParsedRecording(
     string Fingerprint, string? DeviceSerial, long? T0UtcMs, string ClockSource, long DurationMs, long Samples,
-    DeclaredDetails Declared, string[]? ChannelNames = null, string[]? ChannelUnits = null
+    DeclaredDetails Declared, string[]? ChannelNames = null, string[]? ChannelUnits = null, RecordedPeriod[]? Periods = null
 );
+
+public sealed record RecordedPeriod(long StartMs, long LimitMs, int Proof);
 
 /// <summary>What someone typed into the logger or RaceStudio. Null where they typed nothing.</summary>
 public sealed record DeclaredDetails(string? Driver, string? Vehicle, string? Venue, string? Series, string? Session, string? Comment);

@@ -8,7 +8,7 @@ public sealed class WorkerDatabaseTests(TestCluster cluster)
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
     private static ParsedRecording Recording(char print, string? comment = null) =>
-        new(new string(print, 64), "1234", 1_777_600_984_123, "gps", 60_000, 1_000, new DeclaredDetails("A. Driver", null, "Fuji", null, null, comment));
+        new(new string(print, 64), "1234", 1_777_600_984_123, "gps", 60_000, 1_000, new DeclaredDetails("A. Driver", null, "Fuji", null, null, comment), Periods: [new(5000, 25000, 15)]);
 
     private async Task<Guid> StoreAsync(Guid team, Guid person, char digest, string age = "1 minute")
     {
@@ -59,6 +59,7 @@ public sealed class WorkerDatabaseTests(TestCluster cluster)
         Assert.Equal("-, typed later", await Look<string>("select string_agg(coalesce(comment, '-'), ', ' order by raw_file_id) from team.recording_source where driver = 'A. Driver' and vehicle is null"));
         Assert.Equal(1L, await Look<long>("select count(*) from team.recording where t0_utc = '2026-05-01 02:03:04.123Z'"));
 
+        Assert.Equal(2L, await Look<long>("select count(*) from team.recording_source where pit_starts=array[5000]::bigint[] and pit_limits=array[25000]::bigint[] and pit_proof=array[15]"));
         Assert.True(await worker.EndAsync(team.Team, xrk, "loaded", null, Cancel));
         Assert.False(await worker.EndAsync(team.Team, xrk, "failed", "late", Cancel));
         Assert.Null(await worker.ParsedAsync(team.Team, xrk, [Recording('2')], Cancel));
