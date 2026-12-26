@@ -387,6 +387,25 @@ async function sync() {
       } else throw Error();
       await read();
     }
+    // Only a current, unscoped planner can reconcile imported evidence.
+    // A failed automatic write is recomputed from the next authoritative
+    // snapshot. It never leaves a stale command in the offline queue.
+    const evidence = current().review;
+    if (!pending().length && evidence?.nextDetection) {
+      const { teamId, membershipId, personId } = current();
+      const result = await request("write", {
+        teamId,
+        membershipId,
+        personId,
+        operationId: crypto.randomUUID(),
+        kind: "review.detect",
+        id: evidence.nextDetection,
+        expectedVersion: 0,
+        data: { digest: evidence.digest },
+      });
+      if (result.status === "stored" || result.status === "conflict")
+        await read();
+    }
   } catch {
     if (active() && view.state && !view.status.includes("expired"))
       publish({

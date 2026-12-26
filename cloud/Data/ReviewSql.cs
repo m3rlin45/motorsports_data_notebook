@@ -18,8 +18,18 @@ public sealed record PitApproval(Guid Id, Guid ReviewId, Guid FragmentId, long C
 public sealed record LoggedData(Guid Id, string Fingerprint, string? DeviceSerial, DateTime? T0Utc, string ClockSource, long DurationMs, long Samples, string[] ChannelNames, string[] ChannelUnits);
 public sealed record LoggedRow(Guid Id, string Fingerprint, string? DeviceSerial, DateTime? T0Utc, string ClockSource, long DurationMs, long Samples, Array ChannelNames, Array ChannelUnits);
 public sealed record RecordingClaim(Guid Id, Guid RecordingId, Guid RawFileId, string? Vehicle);
+public sealed record RecordedWindow(Guid RecordingId, int Part, long StartMs, long LimitMs, int Proof);
 public static class ReviewSql
 {
+    public static readonly Statement<None, RecordedWindow> Periods = Statement<None, RecordedWindow>.Of(
+        """
+        select distinct s.recording_id, n as part, s.pit_starts[n] as start_ms, s.pit_limits[n] as limit_ms, s.pit_proof[n] as proof
+        from team.recording_source s join team.raw_file f on f.team_id=@team and f.id=s.raw_file_id
+        cross join lateral generate_subscripts(s.pit_starts, 1) n
+        where s.team_id=@team and f.deleted_at is null and f.state='stored' and f.import_state='loaded'
+        order by recording_id, part, start_ms, limit_ms, proof
+        """);
+
 
     public static readonly Statement<None, RaceLogger> ReadRaceLogger = Statement<None, RaceLogger>.Of(
         "select id, serial, entered_by from team.logger where team_id = @team order by id");

@@ -255,5 +255,93 @@ public sealed class ReviewTests(TestCluster cluster)
         Assert.Equal(119000, Assert.Single(linked.Windows, x => x.RecordingId == left).FirstMs);
         Assert.Equal(240000, Assert.Single(linked.Windows, x => x.RecordingId == right).LimitMs);
         Assert.Equal("Driver confirmed", linked.Decision(link)!.Explanation);
+
+        async Task<Guid> Detect(char stamp, DateTime zero, int proof, string serial = "L7")
+        {
+            var id = await File(stamp, zero, serial);
+            await using var hand = cluster.AsSuperuser();
+            await hand.RunAsync(
+                """
+                update team.raw_file set import_state='loaded', import_at=now() where team_id=@team and id=@id;
+                update team.recording_source set pit_starts=array[0], pit_limits=array[120000], pit_proof=array[@proof]
+                where team_id=@team and recording_id=@id;
+                """, cancel, ("team", team.Team), ("id", id), ("proof", proof));
+            return id;
+        }
+        async Task<RaceWrite> Next()
+        {
+            var data = await View();
+            return Write("review.detect", data.NextDetection!.Value, new { digest = data.Digest }, 0);
+        }
+        var slot = noon.AddHours(12);
+        var target = Guid.NewGuid();
+        await Save("stint", target, new { sessionId, carId, ord = 5, state = "planned", plannedStart = slot, plannedEnd = slot.AddMinutes(10) });
+        var opening = await Detect('0', slot, 13);
+        var stalePart = await Next();
+        var scopedWrite = stalePart with { PersonId = reader.User, MembershipId = reader.Membership };
+        var restricted = await new TeamDatabase(db).InRequestAsync(hash, r => new RaceStore(r).WriteAsync(scopedWrite), cancel);
+        Assert.Equal("denied", Assert.IsType<Entry<string>.Admitted>(restricted).Answer);
+        Assert.Equal("stored", await Submit(stalePart));
+        var posted = await View();
+        Assert.Null(posted.Decision(stalePart.Id));
+        Assert.Null(posted.NextDetection);
+        var staleDigest = Write("review.detect", stalePart.Id, new { digest = posted.Digest }, 0);
+        var closing = await Detect('1', slot.AddMinutes(2), 14);
+        Assert.Equal("conflict", await Submit(staleDigest));
+        var complete = await Next();
+        Assert.Equal(stalePart.Id, complete.Id);
+        Assert.Equal("stored", await Submit(complete));
+        Assert.Equal("stored", await Submit(complete));
+        var detected = await View();
+        Assert.Null(detected.NextDetection);
+        Assert.Equal(target, detected.Decision(complete.Id)!.StintId);
+        Assert.Equal(new[] { opening, closing }, detected.Evidence(complete.Id).OrderBy(f => f.RecordingId == opening ? 0 : 1).Select(f => f.RecordingId));
+        var actual = (await Read()).Stints.Single(t => t.Id == target);
+        Assert.Equal(slot, actual.PitOutAt);
+        Assert.Equal(slot.AddMinutes(4), actual.PitInAt);
+
+        await Detect('2', slot.AddMinutes(5), 9);
+        var partial = await Next();
+        Assert.Equal("stored", await Submit(partial));
+        var pending = await View();
+        Assert.Null(pending.Decision(partial.Id));
+        await Save("review.decide", partial.Id, new { digest = pending.Digest, decision = "held", explanation = "Missing pit return" });
+        await Detect('3', slot.AddMinutes(7), 15, "unknown");
+        var unknown = await Next();
+        Assert.Equal("stored", await Submit(unknown));
+        var reviewed = await View();
+        Assert.Equal("held", reviewed.Decision(partial.Id)!.Decision);
+        Assert.Null(reviewed.Decision(unknown.Id));
+        Assert.Null(reviewed.NextDetection);
+
+        var tied = Guid.NewGuid();
+        var nextSlot = slot.AddHours(1);
+        await Save("stint", tied, new { sessionId, carId, ord = 6, state = "planned", plannedStart = nextSlot, plannedEnd = nextSlot.AddMinutes(10) });
+        await Detect('4', nextSlot, 15);
+        await Detect('5', nextSlot.AddMinutes(5), 15);
+        var rival = await Next();
+        Assert.Equal("stored", await Submit(rival));
+        Assert.Null((await View()).Decision(rival.Id));
+        await Save("review.decide", rival.Id, new { digest = (await View()).Digest, decision = "held", explanation = "Crew checking logger" });
+        var otherPart = await Next();
+        Assert.Equal("stored", await Submit(otherPart));
+        Assert.Null((await View()).Decision(otherPart.Id));
+        Assert.Null((await View()).NextDetection);
+
+        var unverified = Guid.NewGuid();
+        var laterSlot = slot.AddHours(2);
+        await Save("stint", unverified, new { sessionId, carId, ord = 7, state = "planned", plannedStart = laterSlot, plannedEnd = laterSlot.AddMinutes(10) });
+        var noClaim = await Detect('6', laterSlot, 15);
+        var outdated = await Next();
+        await using (var hand = cluster.AsSuperuser())
+        {
+            await hand.RunAsync("update team.recording_source set vehicle=null where team_id=@team and recording_id=@id",
+                cancel, ("team", team.Team), ("id", noClaim));
+        }
+        Assert.Equal("conflict", await Submit(outdated));
+        var missing = await Next();
+        Assert.Equal("stored", await Submit(missing));
+        Assert.Null((await View()).Decision(missing.Id));
+        Assert.Null((await View()).NextDetection);
     }
 }
