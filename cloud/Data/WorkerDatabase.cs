@@ -24,18 +24,18 @@ public sealed class WorkerDatabase(MainDatabase database)
 {
     internal const string Role = "worker_role";
 
-    public Task<ImportFile> StartAsync(Guid team, Guid file, CancellationToken cancel) =>
+    public Task<ImportFile> StartAsync(Guid team, Guid file, CancellationToken cancel, Guid? ticket = null) =>
         database.InTransactionAsync(Role, tx => tx.WayInAsync<ImportFile>(
-            "select * from guard.import_start(@Team, @File)", new { Team = team, File = file }), cancel);
+            "select * from guard.import_start(guard.import_scope(@Team, @Ticket), @File)", new { Team = team, Ticket = ticket, File = file }), cancel);
 
-    public Task<Guid[]?> ParsedAsync(Guid team, Guid file, IReadOnlyList<ParsedRecording> recordings, CancellationToken cancel) =>
+    public Task<Guid[]?> ParsedAsync(Guid team, Guid file, IReadOnlyList<ParsedRecording> recordings, CancellationToken cancel, Guid? ticket = null) =>
         database.InTransactionAsync(Role, tx => tx.WayInAsync<Guid[]?>(
-            "select guard.import_parsed(@Team, @File, @Parsed::jsonb)",
-            new { Team = team, File = file, Parsed = JsonSerializer.Serialize(recordings, ParsedJson.Default.IReadOnlyListParsedRecording) }), cancel);
+            "select guard.import_parsed(guard.import_scope(@Team, @Ticket), @File, @Parsed::jsonb)",
+            new { Team = team, Ticket = ticket, File = file, Parsed = JsonSerializer.Serialize(recordings, ParsedJson.Default.IReadOnlyListParsedRecording) }), cancel);
 
-    public Task<bool> EndAsync(Guid team, Guid file, string outcome, string? reason, CancellationToken cancel) =>
+    public Task<bool> EndAsync(Guid team, Guid file, string outcome, string? reason, CancellationToken cancel, Guid? ticket = null) =>
         database.InTransactionAsync(Role, tx => tx.WayInAsync<bool>(
-            "select guard.import_end(@Team, @File, @Outcome, @Reason)", new { Team = team, File = file, Outcome = outcome, Reason = reason }), cancel);
+            "select guard.import_end(guard.import_scope(@Team, @Ticket), @File, @Outcome, @Reason)", new { Team = team, Ticket = ticket, File = file, Outcome = outcome, Reason = reason }), cancel);
 
     /// <summary>The recordings with no file left to see, which are to be removed.</summary>
     public Task<Guid[]> LeavingAsync(Guid team, int limit, CancellationToken cancel) =>
@@ -45,6 +45,10 @@ public sealed class WorkerDatabase(MainDatabase database)
     /// <summary>The recordings whose Parquet has to be in storage.</summary>
     public Task<Guid[]> StoredAsync(Guid team, CancellationToken cancel) =>
         database.InTransactionAsync(Role, tx => tx.WayInAsync<Guid[]>("select guard.recording_stored(@Team)", new { Team = team }), cancel);
+
+    public Task<int> ReplayAsync(Guid team, Guid batch, Guid[] children, CancellationToken cancel) =>
+        database.InTransactionAsync(Role, tx => tx.WayInAsync<int>("select guard.import_replay(@Team, @Batch, @Children)",
+            new { Team = team, Batch = batch, Children = children }), cancel);
 
     public Task<bool> MissingAsync(Guid team, Guid recording, CancellationToken cancel) =>
         database.InTransactionAsync(Role, tx => tx.WayInAsync<bool>(

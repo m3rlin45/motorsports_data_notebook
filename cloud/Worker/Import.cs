@@ -11,7 +11,8 @@ public sealed class Import(WorkerDatabase database, RawLinks links, Parser parse
 {
     public async Task<string> RunAsync(Guid team, Guid file, CancellationToken cancel)
     {
-        var start = await database.StartAsync(team, file, cancel);
+        var ticket = Guid.CreateVersion7();
+        var start = await database.StartAsync(team, file, cancel, ticket);
         if (start is not { Status: "parsing" or "parsed", Sha256: { } sha256 })
         {
             await RemoveLeavingAsync(team, cancel);
@@ -21,18 +22,18 @@ public sealed class Import(WorkerDatabase database, RawLinks links, Parser parse
         var reply = await parser.ParseAsync(await links.ToAsync(team, sha256, cancel), cancel);
         if (reply is ParserReply.Rejected rejected)
         {
-            await database.EndAsync(team, file, "rejected", rejected.Reason, cancel);
+            await database.EndAsync(team, file, "rejected", rejected.Reason, cancel, ticket);
             return "rejected";
         }
 
         var parsed = (ParserReply.Parsed)reply;
-        if (await database.ParsedAsync(team, file, [parsed.Row], cancel) is not [var recording])
+        if (await database.ParsedAsync(team, file, [parsed.Row], cancel, ticket) is not [var recording])
         {
             return "gone";
         }
 
         await warehouse.LoadAsync(team, recording, parsed, cancel);
-        if (await database.EndAsync(team, file, "loaded", null, cancel))
+        if (await database.EndAsync(team, file, "loaded", null, cancel, ticket))
         {
             return "loaded";
         }
@@ -57,9 +58,10 @@ public sealed class Import(WorkerDatabase database, RawLinks links, Parser parse
         }
 
         // Use the restore queue for older imports missing the current revision, one batch per pass.
-        foreach (var recording in expected.Where(recording => stored.GetValueOrDefault(recording) != Warehouse.FilesEach).Take(100))
+        var children = expected.Where(key => stored.GetValueOrDefault(key) != Warehouse.FilesEach).Order().Take(100).ToArray();
+        if (children.Length > 0)
         {
-            missing += await database.MissingAsync(team, recording, cancel) ? 1 : 0;
+            missing = await database.ReplayAsync(team, Guid.CreateVersion7(), children, cancel);
         }
 
         if (expected.Any(recording => stored.GetValueOrDefault(recording) == Warehouse.FilesEach))
