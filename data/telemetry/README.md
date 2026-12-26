@@ -176,3 +176,44 @@ sample archive. `offline.using(RAW).native(sid, "gps")` retains tied readings on
 their own clocks. Use `offline.fingerprint()` in fit caches to include the
 selection, saved input and correction code. Allocate a new job directory and
 digest after a scope, input, channel or calibration change.
+
+## Layouts, timing gates and the M1 survey
+
+`circuits` has one row per selected `(session_id, layout_id)`. `gates` is
+ordered JSON with timing gate names and latitude and longitude in degrees,
+start/finish first. A registered layout such as `fuji_short` keeps its gate
+when `surveyed` is false. Unregistered layouts have null gates. Lap timing
+and raw GPS clocks still work. `tel.circuit(layout_id)` returns `None` for
+an unsurveyed layout in the selection. A different or damaged version fails
+the digest check.
+
+For a surveyed layout, `ver` is M1 and `fingerprint` is the SHA-256 of its
+numeric survey file. `stations`, `ds_m` (map metres), `length_m` (reference
+line metres) and `scale` (ground/map) describe its grid. Keep `provenance`
+and `licence` with derived assets. The reviewed index in
+[cloud/Service/M1.json](../../cloud/Service/M1.json) uses the gates in
+`tire_etl.layouts` and the credits on the first line of the corresponding
+[survey tables](../lapsim/survey/README.md).
+
+~~~python
+circuit = tel.circuit(layout_id)
+if circuit is not None:
+    from motorsports_data_notebook.tire_model.lapsim.circuit import at, to_circuit
+    s, d, angle = to_circuit(circuit, lat, lon, course_rad)
+    road = at(circuit, s, d, angle)
+~~~
+
+Keep the original GPS fixes and course in logged order. Course disambiguates
+the two roads at Suzuka's crossing. `at` and `along` use the existing M1
+surface, bank, grade, vertical curvature and legal limits. A job's pin carries
+its survey arrays and provenance, so later runs reuse the same surface with
+no checkout or network. Learn the driven line from the training fold only.
+
+For a local operator handoff, the trusted job host supplies
+`metadata, npz = tel.geometry_copy(layout_id, authorize=verify_grant)`.
+The verifier must confirm a current explicit team grant for that layout and
+source fingerprint. Record the decision separately. Store the public credit,
+licence and both source and output digests with the independent geometry copy.
+Only the four M1 arrays enter the file. The operator copy survives deletion
+of the originating team. This helper prepares the copy in memory. The host
+owns grant verification, persistence and publication.

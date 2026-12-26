@@ -5,6 +5,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="M1.json" LogicalName="M1.json" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 
