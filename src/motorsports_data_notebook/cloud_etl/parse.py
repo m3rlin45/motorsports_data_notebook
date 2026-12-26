@@ -210,6 +210,75 @@ def _clock(log: Any) -> dict:
     }
 
 
+def _periods(log: Any, derived: dict, clock: dict, duration: int) -> list[dict]:
+    """Prefer clipped logger laps after gate correction. Never infer a missing edge."""
+    laps = derived.get("intervals", [])
+    if not laps:
+        return []
+    speed = log.channels.get("GPS Speed")
+    if speed is None:
+        tick = velocity = np.array([])
+    else:
+        tick = speed["timecodes"].to_numpy()
+        velocity = speed["GPS Speed"].to_numpy()
+    verified = bool(
+        derived.get("layout_id")
+        and clock["source"] == "gps"
+        and clock["fixes"] >= 3
+        and not clock["fixes_rejected"]
+        and clock["spread_ms"] <= 100
+        and speed is not None
+        and (speed.schema.field("GPS Speed").metadata or {}).get(b"units") == b"m/s"
+        and np.all(np.diff(tick) > 0)
+    )
+    groups: list[list[dict]] = []
+    for lap in laps:
+        if (
+            not groups
+            or lap["kind"] == "out"
+            or groups[-1][-1]["kind"] == "in"
+            or lap["start_ms"] != groups[-1][-1]["end_ms"]
+        ):
+            groups.append([])
+        groups[-1].append(lap)
+    periods: list[dict] = []
+    for rows in groups:
+        left = max(0, int(rows[0]["start_ms"]))
+        right = min(duration + 1, int(rows[-1]["end_ms"]))
+        if not 0 <= left < right or (periods and left < periods[-1]["limit_ms"]):
+            return []
+        proof = 0
+        if verified:
+            lo, hi = np.searchsorted(tick, [left, right])
+            fragment = velocity[lo:hi]
+            if (
+                len(fragment) >= 3
+                and np.isfinite(fragment).all()
+                and np.max(np.diff(tick[lo:hi])) <= 1000
+                and tick[lo] - left <= 1000
+                and right - tick[hi - 1] <= 1000
+            ):
+                proof |= 8
+                # M0's 30 km/h pit-exit gate. A logger started at speed
+                # cannot supply that edge, even if the decoder says "out".
+                if (
+                    rows[0]["kind"] == "out"
+                    and left == rows[0]["start_ms"]
+                    and 0 <= fragment[0] * 3.6 < 30
+                ):
+                    proof |= 1
+                if (
+                    rows[-1]["kind"] == "in"
+                    and right == rows[-1]["end_ms"]
+                    and 0 <= fragment[-1] * 3.6 < 30
+                ):
+                    proof |= 2
+                if any(row["kind"] == "full" for row in rows) and max(fragment) * 3.6 >= 30:
+                    proof |= 4
+        periods.append(dict(start_ms=left, limit_ms=right, proof=proof))
+    return periods if len(periods) <= 256 else []
+
+
 def parse(data: bytes, output: Path) -> dict:
     """Write the recordings of one file under ``output`` and return the result document."""
     try:
@@ -273,6 +342,7 @@ def parse(data: bytes, output: Path) -> dict:
     declared = {ours: str(log.metadata.get(theirs) or "") for theirs, ours in DECLARED.items()}
     recording = {
         "ord": 0,
+        "periods": _periods(log, derived, clock, told["duration_ms"]),
         "channel_catalogue": [{"name": c["name"], "units": c["units"]} for c in channels],
         **told,
         "clock": clock,
