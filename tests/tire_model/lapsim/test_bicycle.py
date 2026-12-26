@@ -128,3 +128,16 @@ def test_limits(braking):
             atol=1e-9,
             rtol=0,
         )
+
+
+def test_stable_starts_share_front_parameters_across_periods():
+    from motorsports_data_notebook.tire_model.lapsim.turns import MU
+
+    starts = list(b._starts(np.random.default_rng(814), 3, NAME, "stable"))
+    expected = [
+        [ratio, 0.075, rear, stiffness] + [MU[NAME], front] * 3
+        for ratio in (12, 16)
+        for rear in (1.6, 1.9)
+        for stiffness, front in ((25, 18.75), (40, 30))
+    ]
+    np.testing.assert_array_equal(starts, expected)
