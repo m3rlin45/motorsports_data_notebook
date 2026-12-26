@@ -83,6 +83,52 @@ public sealed class EnteredCopyTests(TestCluster cluster)
         await Assert.ThrowsAsync<AttemptFailed>(() => copy.AppendAsync(team, source, TestContext.Current.CancellationToken));
     }
 
+    [Fact]
+    public async Task RejectsForeignSqlAndChecksAuthorityAgainBeforeEachPage()
+    {
+        foreach (var sql in new[] { "SELECT * FROM laps; DROP TABLE laps", "EXPORT DATA", "SELECT * FROM other.laps",
+            "SELECT * FROM samples", "SELECT session_id FROM laps WHERE car = 'X' OR true", "SELECT session_id FROM laps -- comment" })
+            Assert.Null(new TelemetryQuery(sql, null, null).Plan());
+        var query = new TelemetryQuery("SELECT session_id, lap_num FROM laps WHERE car = 'Car  A' AND layout_id = 'Road' ORDER BY session_id, lap_num", null, null);
+        Assert.Equal(["Car  A", "Road"], query.Terms);
+        var team = Guid.NewGuid();
+        using var http = new HttpClient(new TwoPages(team));
+        var copy = new EnteredCopy(new GoogleApi(http, new Account()), "test");
+        using var result = new MemoryStream();
+        int checks = 0;
+        await Assert.ThrowsAsync<RaceRefused>(() => copy.QueryTelemetryAsync(team, [], query, "approved",
+            () => Task.FromResult(++checks == 1), result, TestContext.Current.CancellationToken));
+        var lines = System.Text.Encoding.UTF8.GetString(result.ToArray());
+        Assert.Contains("permitted", lines);
+        Assert.DoesNotContain("revoked", lines);
+        Assert.DoesNotContain("complete", lines);
+    }
+
+    private sealed class TwoPages(Guid team) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                var body = JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancel))!;
+                var sql = (string)body["query"]!;
+                Assert.Contains($"`team_{team:N}.structure`", sql);
+                Assert.Contains("WHERE l.start_ms >= low AND l.end_ms <= high", sql);
+                Assert.Contains("WHERE car = JSON_VALUE(@terms, '$[0]')", sql);
+                Assert.DoesNotContain("Car  A", sql);
+                Assert.Equal("34359738368", (string?)body["maximumBytesBilled"]);
+                return new(HttpStatusCode.OK) { Content = new StringContent("""
+                    {"jobComplete":true,"jobReference":{"jobId":"read"},"totalBytesProcessed":"100","schema":{"fields":[{"name":"session_id"},{"name":"lap_num"}]},
+                     "rows":[{"f":[{"v":"permitted"},{"v":"0"}]}],"pageToken":"next"}
+                    """) };
+            }
+            Assert.EndsWith("/queries/read?location=asia-northeast1&pageToken=next", request.RequestUri!.AbsoluteUri);
+            return new(HttpStatusCode.OK) { Content = new StringContent("""
+                {"jobComplete":true,"rows":[{"f":[{"v":"revoked"},{"v":"1"}]}]}
+                """) };
+        }
+    }
+
     private sealed class Account : IGoogleIdentity
     {
         public Task<string> AccessTokenAsync(CancellationToken cancel) => Task.FromResult("access");

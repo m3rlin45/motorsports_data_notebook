@@ -1465,6 +1465,43 @@ Retain the measured duration, recovery point, missing records and costs with
 the recovery log. PostgreSQL receipts alone cannot recover later deletions
 from an earlier backup. Keep access closed if independent evidence is missing.
 
+### Scoped telemetry proof (#437)
+
+On staging, POST `/api/telemetry` with the same signed-in cookie, origin, session
+mark and write header as `/api/race/read`. All three JSON properties are required.
+For example, `{"sql":"SELECT session_id, lap_num FROM laps ORDER BY session_id, lap_num","sessions":null,"channels":null}`.
+Use uppercase keywords, the listed lap fields, optional string equalities joined
+with AND, and optional ordering by session, lap number or start time. The server
+also accepts `SELECT *` from `recordings`, `catalog`, `verdicts`, `laps` and
+`samples`. Sessions may be narrowed to an array of keys. Samples require one to
+32 standard channels. A session key combines the event session and car UUIDs.
+
+The server builds half-open recording windows from current PostgreSQL membership,
+scopes, accepted fragments, live files, logger assignments and clock revisions.
+Those windows constrain samples and complete lap intervals before numbering or
+selection. Clock corrections align fragments to the first approved file. Overlap
+refuses the read. A profile pin replaces the parser's suggestion for each covered
+standard, including unresolved choices. Its resolved bindings include overrides
+and conversion to the pinned unit. Whole-file fingerprints and motion decisions
+are withheld on partial windows or scoped membership. Pinned mappings also
+require fresh motion decisions in the reader.
+
+The service account can submit jobs, read the structure view and its
+`recording_v2_file` input, and read `sample_file`. External Parquet wildcards
+require object listing and reading across the samples bucket. These permissions
+span teams in staging. Only the service selects the dataset, using the team
+authenticated by PostgreSQL. The new grants and endpoint are disabled in
+production. The service limits each query to 32 GiB billed, 50 seconds of
+job time, 55 seconds overall and 768 MiB of uncompressed output. It checks the
+session and the live windows again for each returned page.
+
+The gzip NDJSON response starts with column names, bytes processed and an opaque
+revision of all visible windows. Metadata cells use BigQuery strings and nulls.
+Each sample row contains the session, channel, millisecond clock array and value
+array in logger order. Reject missing `{"complete":true}` or a different revision
+across requests. Deployment and a two-team staging replay are required to verify
+the external tables, grants and transport limits together.
+
 ### Entered facts beside the recordings (#438 F9)
 
 PostgreSQL is authoritative. A successful race write advances the team's
@@ -1478,7 +1515,7 @@ explanations, feedback, open drafts and private text cells have no export path.
 
 **Environments.** The staging raw store enables `INFERNO_ENTERED_PROJECT` on
 the server and hourly job. A deployment without that setting streams nothing.
-The server can look up dataset and log metadata and stream to team logs only.
+For entered facts the server can look up dataset and log metadata and stream to team logs only.
 The job can make a dataset, maintain views, read the inputs to the approved
 window view and compare and repair the entered log.
 The import worker can still install the external views if the job made the
