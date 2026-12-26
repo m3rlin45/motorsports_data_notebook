@@ -2081,3 +2081,15 @@ test("an expired approval digest is discarded and never shown for an ineligible 
   assert.equal(scoped.found.get("device-code").value, "");
   assert.equal(scoped.paths().includes("/api/view/devices"), false);
 });
+
+test("Team lists linked programs and ends one with a fresh team pass", async () => {
+  const clients = [{ id: "c-9", name: "Pit laptop", readOnly: false, person: "Ada", linkedAt: "2026-12-10T09:00:00+00:00", lastUsedAt: "2026-12-12T09:00:00+00:00" }];
+  const page = await opened({ "/api/view/team": answer(200, { ...own, clis: clients }), "/api/cli/end": answer(200, { done: true }) });
+  const [item] = page.found.get("clients").children;
+  assert.match(textOf(item), /Full role, acts as Ada\. Linked /);
+  item.children.at(-1).fire("click");
+  await settle();
+  item.children.at(-1).children[1].fire("click"); // the question's "Unlink program"
+  await settle();
+  assert.deepEqual(page.sent.find((request) => request.path === "/api/cli/end").body, { pass: teamPass, id: "c-9" });
+});
