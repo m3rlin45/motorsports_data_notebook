@@ -3,12 +3,12 @@ namespace InfernoCloud.Data;
 // Linked clients (#971): the CLI's sign-ins, each a row of account.sign_in of kind 'cli'.
 public sealed partial class SignInDatabase
 {
-    public Task<SignInStep<Guid>> MakeClientCodeAsync(byte[] pass, CodeToMake code, byte[] view, string name, bool readOnly, CancellationToken cancel) =>
+    public Task<SignInStep<Guid>> MakeClientCodeAsync(Permission asks, byte[] pass, CodeToMake code, byte[] view, string name, bool readOnly, CancellationToken cancel) =>
         database.InTransactionAsync(
             Role,
             async transaction =>
             {
-                if (await HoldMembersStepAsync(transaction, pass, []) is not { } actor ||
+                if (await HoldMembersStepAsync(transaction, asks, pass, []) is not { } actor ||
                     !(await transaction.ReadOneAsync(SignInSql.PassIsFresh, PassFreshness.Of(pass))).IsTaken)
                 {
                     return Refuse<Guid>("a fresh team pass of a member is required");
@@ -23,7 +23,7 @@ public sealed partial class SignInDatabase
         );
 
     // An account's pass ends the account's own; a team's pass also any of the team, for its owner and admins.
-    public Task<SignInStep<Guid>> EndClientAsync(byte[] pass, Guid id, CancellationToken cancel) =>
+    public Task<SignInStep<Guid>> EndClientAsync(Permission asks, byte[] pass, Guid id, CancellationToken cancel) =>
         database.InTransactionAsync(
             Role,
             async transaction =>
@@ -33,7 +33,7 @@ public sealed partial class SignInDatabase
                     return Refuse<Guid>("the pass is not open");
                 }
 
-                var actor = held.TeamId is null ? null : await HoldMembersStepAsync(transaction, pass, []);
+                var actor = held.TeamId is null ? null : await HoldMembersStepAsync(transaction, asks, pass, []);
                 var ending = new ClientToEnd(id, held.UserId, actor is { Role: "owner" or "admin" } ? actor.Team : null);
                 if (await transaction.ReadOptionalAsync(SignInSql.EndClient, ending) is not { } ended)
                 {

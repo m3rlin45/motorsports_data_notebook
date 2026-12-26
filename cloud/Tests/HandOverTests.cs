@@ -202,15 +202,10 @@ public sealed class HandOverTests(TestCluster cluster)
         var mark = site.Log.Lines.Count;
         var again = await site.PostAsync(SignInApi.HandOverPath, Body(second, crew.Engineer.Membership));
         var fresh = await site.PostAsync(SignInApi.HandOverPath, Body(await PlantedPassAsync(crew.Alpha.User, crew.Alpha.Team), crew.Admin.Membership));
-        Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), (again.Status, again.Body));
-        Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), (fresh.Status, fresh.Body));
-        Assert.Equal(
-            [
-                "Warning: A sign-in step was refused at hand-over: the account is admin in the pass's team, and the owner alone hands the team over.",
-                "Warning: A sign-in step was refused at hand-over: the account is admin in the pass's team, and the owner alone hands the team over.",
-            ],
-            site.Log.Since(mark)
-        );
+        Assert.Equal((HttpStatusCode.Forbidden, Answer.RefusedBody), (again.Status, again.Body));
+        Assert.Equal((HttpStatusCode.Forbidden, Answer.RefusedBody), (fresh.Status, fresh.Body));
+        var why = $"Warning: A sign-in step was refused at hand-over: {Answer.NotAdmitted("admin")}.";
+        Assert.Equal([why, why], site.Log.Since(mark));
 
         var back = await site.PostAsync(SignInApi.HandOverPath, Body(await PlantedPassAsync(crew.Admin.User, crew.Alpha.Team), crew.Alpha.Membership));
         Assert.Equal(Done, back.Body);
@@ -290,7 +285,7 @@ public sealed class HandOverTests(TestCluster cluster)
             var accountPass = await World.AccountPassAsync(cluster, crew.Alpha.User, crew.Alpha.Credential, Cancel, left);
             var teamPass = World.MadeUp();
             Assert.IsType<SignInStep<PassOfTeam>.Done>(await signIn.PickTeamAsync(accountPass, crew.Alpha.Team, teamPass, Cancel));
-            return await signIn.HandOverAsync(teamPass, crew.Driver.Membership, Today, Cancel);
+            return await signIn.HandOverAsync(Permissions.MembersHandOver, teamPass, crew.Driver.Membership, Today, Cancel);
         }
 
         Assert.Equal(
@@ -328,10 +323,10 @@ public sealed class HandOverTests(TestCluster cluster)
             var mark = site.Log.Lines.Count;
             var answer = await site.PostAsync(SignInApi.HandOverPath, body);
             Assert.Equal([$"Warning: A sign-in step was refused at hand-over: {why}."], site.Log.Since(mark));
+            Assert.Equal(Answer.StatusFor(why), answer.Status);
             return answer;
         }
 
-        static string Is(string role) => $"the account is {role} in the pass's team, and the owner alone hands the team over";
         const string NoMember = "no live membership of the pass's team has the id";
         const string Locks = "the locks found no live team pass, an account gone, or no live membership of the account";
         List<Answer> refused =
@@ -343,10 +338,10 @@ public sealed class HandOverTests(TestCluster cluster)
             await RefusedAsync(Body(owners, crew.DriverInBravo), NoMember),
             await RefusedAsync(Body(owners, Guid.CreateVersion7()), NoMember),
             await RefusedAsync(Body(owners, gone.Membership), Locks),
-            await RefusedAsync(Body(admins, crew.Driver.Membership), Is("admin")),
-            await RefusedAsync(Body(admins, crew.Alpha.Membership), Is("admin")),
-            await RefusedAsync(Body(drivers, crew.Viewer.Membership), Is("driver")),
-            await RefusedAsync(Body(supports, crew.Driver.Membership), Is("viewer")),
+            await RefusedAsync(Body(admins, crew.Driver.Membership), Answer.NotAdmitted("admin")),
+            await RefusedAsync(Body(admins, crew.Alpha.Membership), Answer.NotAdmitted("admin")),
+            await RefusedAsync(Body(drivers, crew.Viewer.Membership), Answer.NotAdmitted("driver")),
+            await RefusedAsync(Body(supports, crew.Driver.Membership), Answer.NotAdmitted("viewer")),
             await RefusedAsync(Body(bravos, crew.Driver.Membership), NoMember),
             await RefusedAsync(Body(account, crew.Driver.Membership), "the pass is not a team's pass"),
             await RefusedAsync(Body(expired, crew.Driver.Membership), Locks),
@@ -355,7 +350,7 @@ public sealed class HandOverTests(TestCluster cluster)
             await RefusedAsync($$"""{"pass":"{{owners}}","membership":"{{crew.Driver.Membership}}","role":"owner"}""", "the body is not the route's JSON"),
         ];
 
-        Assert.All(refused, answer => Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody, true), (answer.Status, answer.Body, answer.NoStore)));
+        Assert.All(refused, answer => Assert.Equal((Answer.RefusedBody, true), (answer.Body, answer.NoStore)));
         Assert.Equal(before, await Look<string>(Changes));
         Assert.Equal(["owner", "admin", "engineer", "driver", "viewer", "viewer", "driver", "viewer", "driver"], await RolesOfAsync(crew.Alpha.Team));
     }

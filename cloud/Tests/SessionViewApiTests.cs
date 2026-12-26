@@ -292,7 +292,7 @@ public sealed class SessionViewApiTests(TestCluster cluster)
         async Task<Answer> Revoke(string pass, Guid id) =>
             await site.PostAsync(SignInApi.RevokeDevicePath, JsonSerializer.Serialize(new { pass, id }));
 
-        Assert.Equal(HttpStatusCode.BadRequest, (await Approve(viewerPass, pairing)).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Approve(viewerPass, pairing)).Status);
         Assert.Equal(HttpStatusCode.BadRequest, (await Approve(stalePass, pairing)).Status);
         Assert.Equal(HttpStatusCode.BadRequest, (await Approve(engineerPass, pairing + "=")).Status);
         Assert.Equal(HttpStatusCode.BadRequest, (await Approve(engineerPass, pairing[..^1] + "B")).Status);
@@ -313,7 +313,7 @@ public sealed class SessionViewApiTests(TestCluster cluster)
         Assert.Equal("Track laptop", device.GetProperty("name").GetString());
         Assert.Equal(new[] { "createdAt", "id", "lastSeenAt", "name" }, device.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
         Assert.Equal(HttpStatusCode.BadRequest, (await Revoke(bravoPass, id)).Status);
-        Assert.Equal(HttpStatusCode.BadRequest, (await Revoke(viewerPass, id)).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Revoke(viewerPass, id)).Status);
         Assert.Equal(HttpStatusCode.OK, (await Revoke(engineerPass, id)).Status);
         Assert.Equal(HttpStatusCode.BadRequest, (await Approve(ownerPass, pairing)).Status);
         Assert.Empty((await ReadAsync(site, SignInApi.DeviceViewPath, view, binding)).Json.GetProperty("devices").EnumerateArray());
@@ -327,11 +327,11 @@ public sealed class SessionViewApiTests(TestCluster cluster)
         await look.RunAsync("update team.membership set scoped = true where team_id = @team and id = @id",
             Cancel, ("team", alpha.Team), ("id", membership));
         Assert.Equal(HttpStatusCode.Forbidden, (await ReadAsync(site, SignInApi.DeviceViewPath, view, binding)).Status);
-        Assert.Equal(HttpStatusCode.BadRequest, (await Approve(engineerPass, Base64Url.EncodeToString(Secret.New().Hash))).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Approve(engineerPass, Base64Url.EncodeToString(Secret.New().Hash))).Status);
 
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
         Assert.IsType<SignInStep<MemberRemoved>.Done>(
-            await new SignInDatabase(database).RemoveMemberAsync(Secret.HashOf(ownerPass)!, membership, Cancel));
+            await new SignInDatabase(database).RemoveMemberAsync(Permissions.MembersRemove, Secret.HashOf(ownerPass)!, membership, Cancel));
         await World.JoinAsync(cluster, alpha.Team, engineer, "Returned engineer", "engineer", Cancel);
         Assert.Equal(0L, await look.ScalarAsync<long>(
             "select count(*) from team.device where team_id = @team and token_hash = @hash",

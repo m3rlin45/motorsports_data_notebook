@@ -424,12 +424,12 @@ public sealed class RemoveMemberApiTests(TestCluster cluster)
             var mark = site.Log.Lines.Count;
             var answer = await site.PostAsync(SignInApi.RemoveMemberPath, body);
             Assert.Equal([$"Warning: A sign-in step was refused at member remove: {why}."], site.Log.Since(mark));
+            Assert.Equal(Answer.StatusFor(why), answer.Status);
             return answer;
         }
 
         static string May(string actor, string target) => $"the actor is {actor} and the membership {target}, which that role may not remove";
         const string Own = "the actor named their own membership";
-        const string NoRemover = "the pass's account is no live owner or admin of its team";
         const string NotFound = "the pass's team has no membership of the id";
         const string NotATeamPass = "the pass is not a team's pass that is unexpired";
         const string BreakGlass = "the membership is a break-glass, which only the operator ends";
@@ -441,9 +441,9 @@ public sealed class RemoveMemberApiTests(TestCluster cluster)
             await RefusedAsync(Body(admins, admin.Membership), Own),
             await RefusedAsync(Body(owner, glass.Membership), BreakGlass),
             await RefusedAsync(Body(admins, glass.Membership), BreakGlass),
-            await RefusedAsync(Body(engineers, driver.Membership), NoRemover),
-            await RefusedAsync(Body(drivers, viewer.Membership), NoRemover),
-            await RefusedAsync(Body(drivers, Guid.CreateVersion7()), NoRemover),
+            await RefusedAsync(Body(engineers, driver.Membership), Answer.NotAdmitted("engineer")),
+            await RefusedAsync(Body(drivers, viewer.Membership), Answer.NotAdmitted("driver")),
+            await RefusedAsync(Body(drivers, Guid.CreateVersion7()), Answer.NotAdmitted("driver")),
             await RefusedAsync(Body(owner, bravos.Membership), NotFound),
             await RefusedAsync(Body(owner, Guid.CreateVersion7()), NotFound),
             await RefusedAsync(Body(account, driver.Membership), NotATeamPass),
@@ -454,7 +454,7 @@ public sealed class RemoveMemberApiTests(TestCluster cluster)
             await RefusedAsync($$"""{"pass":"{{owner}}"}""", "the body is not the route's JSON"),
         ];
 
-        Assert.All(refused, answer => Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody, true), (answer.Status, answer.Body, answer.NoStore)));
+        Assert.All(refused, answer => Assert.Equal((Answer.RefusedBody, true), (answer.Body, answer.NoStore)));
         Assert.Equal(before, await Look<long>("select count(*) from team.membership"));
         Assert.Equal(0L, await Look<long>("select count(*) from account.user_security_event where kind = 'removed from team'"));
 
@@ -462,7 +462,7 @@ public sealed class RemoveMemberApiTests(TestCluster cluster)
         Assert.Equal(HttpStatusCode.OK, (await site.PostAsync(SignInApi.RemoveMemberPath, Body(owner, driver.Membership))).Status);
         await RefusedAsync(Body(owner, driver.Membership), NotFound);
         await HandAsync("update team.person set removed_at = now() where id = @person", ("person", await PersonOfAsync(admin.Membership)));
-        await RefusedAsync(Body(admins, viewer.Membership), NoRemover);
+        await RefusedAsync(Body(admins, viewer.Membership), "the account has no live membership of the pass's team");
     }
 
     [Fact]

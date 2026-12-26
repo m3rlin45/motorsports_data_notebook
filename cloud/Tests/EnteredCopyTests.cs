@@ -25,7 +25,7 @@ public sealed class EnteredCopyTests(TestCluster cluster)
         {
             var request = new RaceWrite(team.Team, team.Person, team.Membership, Guid.NewGuid(), kind, id,
                 JsonSerializer.SerializeToElement(data), rowVersion);
-            var admitted = await api.InRequestAsync(team.Hash, async transaction =>
+            var admitted = await api.InRequestAsync(team.Hash, Permissions.RaceWrite, async transaction =>
             {
                 var store = new RaceStore(transaction);
                 Assert.Equal("stored", await store.WriteAsync(request));

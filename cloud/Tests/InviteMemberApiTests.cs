@@ -723,10 +723,14 @@ public sealed partial class InviteMemberApiTests(TestCluster cluster)
             return body;
         }
 
+        foreach (var member in new[] { driver, viewer })
+        {
+            var refused = await site.PostAsync(SignInApi.InviteMemberPath, Body(await PlantedPassAsync(member.User, alpha.Team), "viewer", "dee@example.com", name: "Dee Driver"));
+            Assert.Equal((HttpStatusCode.Forbidden, Answer.RefusedBody, true), (refused.Status, refused.Body, refused.NoStore));
+        }
+
         string[] bodies =
         [
-            Body(await PlantedPassAsync(driver.User, alpha.Team), "viewer", "dee@example.com", name: "Dee Driver"),
-            Body(await PlantedPassAsync(viewer.User, alpha.Team), "viewer", "dee@example.com", name: "Dee Driver"),
             Body(await PlantedPassAsync(alpha.User, null), "viewer", "dee@example.com", name: "Dee Driver"),
             Body(pass, "driver", "dee@example.com", name: "Dee Driver", person: fay),
             Body(pass, "driver", "dee@example.com"),

@@ -81,7 +81,7 @@ public sealed class RevokeInvitationLockTests(TestCluster cluster)
     private async Task<SignInStep<Guid>> RevokeAsync(byte[] pass, Guid invitation)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
-        return await new SignInDatabase(database).RevokeInvitationAsync(pass, invitation, Cancel);
+        return await new SignInDatabase(database).RevokeInvitationAsync(Permissions.InvitationRevoke, pass, invitation, Cancel);
     }
 
     private Task<string> StateAsync(Guid invitation, Guid account, Guid ceremony) =>

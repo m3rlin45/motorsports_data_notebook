@@ -28,7 +28,7 @@ namespace InfernoCloud.SignIn;
 /// <para>
 /// A request is JSON, at most <see cref="StrictJson.MaxBodyBytes"/>, with exactly the properties
 /// its route reads (<see cref="StrictJson"/>). Anything else, and every refusal, is one answer
-/// that says nothing of why (400, <c>{"error":"refused"}</c>); the reason of a sign-in's refusal
+/// that says nothing of why (400, <c>{"error":"refused"}</c>; 403 where it is the member's role); the reason of a sign-in's refusal
 /// goes to the service's log, without a token or an address. Every answer is <c>no-store</c> (the pipeline's middleware,
 /// <see cref="ServiceApp.MapPipelineRoutes"/>). No route reads a cookie or sets one (#433, ruling
 /// 67).
@@ -242,7 +242,7 @@ public static partial class SignInApi
                     SignInJson.Strict.OpenAnswer
                 );
             }
-        ).IsBrowserOnly(BrowserOnly.MailedLink, Accepts.None);
+        ).WithMetadata(Permissions.InvitationOpen);
 
         api.MapPost(
             AcceptRoute,
@@ -297,7 +297,7 @@ public static partial class SignInApi
                     _ => Refused,
                 };
             }
-        ).IsBrowserOnly(BrowserOnly.MailedLink, Accepts.None);
+        ).WithMetadata(Permissions.InvitationAccept);
 
         // The web app's origin, where signing in starts: a page cannot know it from its own address.
         api.MapPost(
@@ -306,7 +306,7 @@ public static partial class SignInApi
                 await StrictJson.ReadAsync(http.Request, ApiJson.Strict.Nothing, cancel) is null
                     ? RefusedFor(logger, "web-app", NotTheRoutes)
                     : Results.Json(new WebAppAnswer(deployment.WebOrigin), SignInJson.Strict.WebAppAnswer)
-        ).IsBrowserOnly(BrowserOnly.SignIn, Accepts.None);
+        ).WithMetadata(Permissions.WebApp);
 
         api.MapPost(
             BeginRoute,
@@ -341,7 +341,7 @@ public static partial class SignInApi
                 using var options = JsonDocument.Parse(opened.OptionsJson);
                 return Results.Json(new BeginAnswer(opened.Ceremony, options.RootElement.Clone()), SignInJson.Strict.BeginAnswer);
             }
-        ).IsBrowserOnly(BrowserOnly.SignIn, Accepts.None);
+        ).WithMetadata(Permissions.SignInBegin);
 
         api.MapPost(
             FinishRoute,
@@ -379,20 +379,20 @@ public static partial class SignInApi
                         )
                 );
             }
-        ).IsBrowserOnly(BrowserOnly.SignIn, Accepts.None);
+        ).WithMetadata(Permissions.SignInFinish);
 
         withPass.Map(
-            TeamRoute, "team", SignInJson.Strict.TeamRequest,
+            Permissions.SignInTeam, TeamRoute, "team", SignInJson.Strict.TeamRequest,
             async (call, request, pass, cancel) =>
             {
                 var teamPass = Secret.New();
                 var picked = await signIn.PickTeamAsync(pass, request.Team, teamPass.Hash, cancel);
                 return call.Answered(picked, _ => Results.Json(new PassAnswer(teamPass.Text), SignInJson.Strict.PassAnswer));
             }
-        ).IsBrowserOnly(BrowserOnly.SignIn);
+        );
 
         withPass.Map(
-            CodeRoute, "code", SignInJson.Strict.CodeRequest,
+            Permissions.SignInCode, CodeRoute, "code", SignInJson.Strict.CodeRequest,
             async (call, request, pass, cancel) =>
             {
                 if (Pkce.Challenge(request.Challenge) is not { } challenge)
@@ -408,13 +408,13 @@ public static partial class SignInApi
                     _ => Results.Json(new CodeAnswer(code.Text, deployment.WebOrigin + SignedInPath, view.Text), SignInJson.Strict.CodeAnswer)
                 );
             }
-        ).IsBrowserOnly(BrowserOnly.SignIn);
+        );
 
         api.MapPost(
             AskRecoveryRoute,
             (HttpContext http, CancellationToken cancel) =>
                 InHandAsync(asks, AskKind.Recovery, logger, () => AskRecoveryAsync(http, signIn, mail, deployment, clock, logger, cancel))
-        ).IsBrowserOnly(BrowserOnly.MailedLink, Accepts.None);
+        ).WithMetadata(Permissions.RecoveryAsk);
 
         api.MapPost(
             OpenRecoveryRoute,
@@ -447,7 +447,7 @@ public static partial class SignInApi
                     SignInJson.Strict.OpenRecoveryAnswer
                 );
             }
-        ).IsBrowserOnly(BrowserOnly.MailedLink, Accepts.None);
+        ).WithMetadata(Permissions.RecoveryOpen);
 
         api.MapPost(
             FinishRecoveryRoute,
@@ -490,12 +490,12 @@ public static partial class SignInApi
 
                 return Answered(finished, "recovery finish", logger, _ => Results.Json(new RecoveredAnswer(true), SignInJson.Strict.RecoveredAnswer));
             }
-        ).IsBrowserOnly(BrowserOnly.MailedLink, Accepts.None);
+        ).WithMetadata(Permissions.RecoveryFinish);
 
         // The account's page (#434 B2, slice 5): signed in with a passkey, its pass shows the
         // account's address and its latest security events. No team is picked or named.
         withPass.Map(
-            ReadAccountRoute, "account read", SignInJson.Strict.AccountRequest,
+            Permissions.AccountRead, ReadAccountRoute, "account read", SignInJson.Strict.AccountRequest,
             async (call, request, pass, cancel) =>
             {
                 var page = await signIn.ReadAccountAsync(pass, EventsShown, cancel);
@@ -513,24 +513,24 @@ public static partial class SignInApi
                         )
                 );
             }
-        ).IsBrowserOnly(BrowserOnly.OwnAccount);
+        );
 
         // The account's events a page at a time, given its pass and the id of the last event shown (null for
         // the newest). The account is the pass's; no request names one.
         withPass.Map(
-            ReadAccountEventsRoute, "account events", SignInJson.Strict.AccountEventsRequest,
+            Permissions.AccountEvents, ReadAccountEventsRoute, "account events", SignInJson.Strict.AccountEventsRequest,
             async (call, request, pass, cancel) =>
                 call.Answered(await signIn.ReadAccountEventsAsync(pass, request.Before, EventsAtATime, cancel), AccountEventsAnswered)
-        ).IsBrowserOnly(BrowserOnly.OwnAccount);
+        );
 
         api.MapPost(
             AskAddressRoute,
             (HttpContext http, CancellationToken cancel) =>
                 InHandAsync(asks, AskKind.AddressChange, logger, () => AskAddressChangeAsync(http, signIn, mail, deployment, clock, logger, cancel))
-        ).IsBrowserOnly(BrowserOnly.OwnAccount, Accepts.Pass);
+        ).WithMetadata(Permissions.AddressAsk);
 
         withPass.Map(
-            ConfirmAddressRoute, "address confirm", SignInJson.Strict.ConfirmAddressRequest,
+            Permissions.AddressConfirm, ConfirmAddressRoute, "address confirm", SignInJson.Strict.ConfirmAddressRequest,
             async (call, request, pass, cancel) =>
             {
                 if (Secret.HashOf(request.Token) is not { } link)
@@ -597,46 +597,46 @@ public static partial class SignInApi
                     return Results.Json(Refusal.Unavailable, ApiJson.Strict.Refusal, statusCode: 503);
                 }
             }
-        ).IsBrowserOnly(BrowserOnly.MailedLink);
+        );
 
         withPass.Map(
-            ReadMembersRoute, "members read", SignInJson.Strict.MembersRequest,
+            Permissions.MembersRead, ReadMembersRoute, "members read", SignInJson.Strict.MembersRequest,
             async (call, _, pass, cancel) =>
-                call.Answered(await signIn.ReadMembersAsync(pass, cancel), MembersAnswered)
-        ).HasNoCommandYet(973);
+                call.Answered(await signIn.ReadMembersAsync(call.Asks, pass, cancel), MembersAnswered)
+        );
 
         // The team's audit log on the members page (#434 B9): a page of it, newest first, given
         // the team's pass and the id of the last entry of the page before (null for the first), to
         // an owner or an admin, the role read again here; built without a ruling. The team is the
         // pass's; no request names one.
         withPass.Map(
-            ReadAuditLogRoute, "audit log read", SignInJson.Strict.AuditLogRequest,
+            Permissions.MembersAudit, ReadAuditLogRoute, "audit log read", SignInJson.Strict.AuditLogRequest,
             async (call, request, pass, cancel) =>
             {
-                var page = await signIn.ReadAuditLogAsync(pass, request.Before, cancel);
+                var page = await signIn.ReadAuditLogAsync(call.Asks, pass, request.Before, cancel);
                 return call.Answered(
                     page,
                     log => Results.Json(new AuditLogAnswer([.. log.Entries.Select(AuditEntryAnswer.Of)], log.More), SignInJson.Strict.AuditLogAnswer)
                 );
             }
-        ).HasNoCommandYet(973);
+        );
 
         // Revoking a pending invitation of the team (#434, slice 6), given the team's pass, as the
         // reader's role, read again here, lets them; the team is the pass's.
         withPass.Map(
-            RevokeInvitationRoute, "invitation revoke", SignInJson.Strict.RevokeInvitationRequest,
+            Permissions.InvitationRevoke, RevokeInvitationRoute, "invitation revoke", SignInJson.Strict.RevokeInvitationRequest,
             async (call, request, pass, cancel) =>
             {
-                var revoked = await signIn.RevokeInvitationAsync(pass, request.Invitation, cancel);
+                var revoked = await signIn.RevokeInvitationAsync(call.Asks, pass, request.Invitation, cancel);
                 return call.Answered(revoked, _ => Results.Json(new RevokedAnswer(true), SignInJson.Strict.RevokedAnswer));
             }
-        ).HasNoCommandYet(973);
+        );
 
         withPass.Map(
-            RemoveMemberRoute, "member remove", SignInJson.Strict.RemoveMemberRequest,
+            Permissions.MembersRemove, RemoveMemberRoute, "member remove", SignInJson.Strict.RemoveMemberRequest,
             async (call, request, pass, cancel) =>
             {
-                var removed = await signIn.RemoveMemberAsync(pass, request.Membership, cancel);
+                var removed = await signIn.RemoveMemberAsync(call.Asks, pass, request.Membership, cancel);
                 if (removed is SignInStep<MemberRemoved>.Done { Made: var made })
                 {
                     logger.LogInformation(
@@ -652,15 +652,15 @@ public static partial class SignInApi
 
                 return call.Answered(removed, _ => Results.Json(new MemberRemovedAnswer(true), SignInJson.Strict.MemberRemovedAnswer));
             }
-        ).HasNoCommandYet(973);
+        );
 
         // Support let in to the team from the members page (#434 B9), given the team's pass: by the
         // owner or an admin, as their role, read again under the step's locks, lets them, picking a
         // person on the operator's support list by the list's id, with a reason and the hours. The
-        // team is the pass's. Every refusal is the one answer, the reason in the log alone; the
+        // team is the pass's. Every refusal's reason is in the log alone; the
         // reason the team wrote goes in neither the log nor the answer.
         withPass.Map(
-            GrantSupportRoute, "support grant", SignInJson.Strict.GrantSupportRequest,
+            Permissions.SupportGrant, GrantSupportRoute, "support grant", SignInJson.Strict.GrantSupportRequest,
             async (call, request, pass, cancel) =>
             {
                 if (SupportGrants.Refusal(request.Reason, request.Hours) is { } refused)
@@ -668,7 +668,7 @@ public static partial class SignInApi
                     return call.Refused(refused);
                 }
 
-                var granted = await signIn.GrantSupportAsync(pass, request.SupportPerson, request.Reason, request.Hours, cancel);
+                var granted = await signIn.GrantSupportAsync(call.Asks, pass, request.SupportPerson, request.Reason, request.Hours, cancel);
                 if (granted is SignInStep<SupportGranted>.Done { Made: var made })
                 {
                     logger.LogInformation(
@@ -684,13 +684,13 @@ public static partial class SignInApi
 
                 return call.Answered(granted, _ => Results.Json(new SupportGrantedAnswer(true), SignInJson.Strict.SupportGrantedAnswer));
             }
-        ).HasNoCommandYet(973);
+        );
 
         // A member's role changed on the members page (#434 B4; #433, ruling 91; slice 6), given
         // the team's pass: by the owner or an admin, as their role, read again here, lets them.
         // The team is the pass's; the request names the membership and the role alone.
         withPass.Map(
-            ChangeRoleRoute, "role change", SignInJson.Strict.ChangeRoleRequest,
+            Permissions.MembersRole, ChangeRoleRoute, "role change", SignInJson.Strict.ChangeRoleRequest,
             async (call, request, pass, cancel) =>
             {
                 if (!SignInDatabase.RolesToGive.Contains(request.Role))
@@ -698,7 +698,7 @@ public static partial class SignInApi
                     return call.Refused("the role is not one a member is given here");
                 }
 
-                var changed = await signIn.ChangeRoleAsync(pass, request.Membership, request.Role, cancel);
+                var changed = await signIn.ChangeRoleAsync(call.Asks, pass, request.Membership, request.Role, cancel);
                 if (changed is SignInStep<RoleChanged>.Done { Made: var made })
                 {
                     logger.LogInformation(
@@ -714,7 +714,7 @@ public static partial class SignInApi
 
                 return call.Answered(changed, _ => Results.Json(new RoleChangedAnswer(true), SignInJson.Strict.RoleChangedAnswer));
             }
-        ).HasNoCommandYet(973);
+        );
 
         // A member invited by mail from the members page (#434 B1, B4, B9; #433, rulings 93, 98, 101
         // and 102; slice 6), given the team's pass: by the owner, an admin or an engineer, as their
@@ -722,7 +722,7 @@ public static partial class SignInApi
         // commits: a send that fails, or does not end within its budget, leaves nothing. Neither
         // the address nor the link nor its token goes in the log or the answer.
         withPass.Map(
-            InviteMemberRoute, "member invite", SignInJson.Strict.InviteMemberRequest,
+            Permissions.MembersInvite, InviteMemberRoute, "member invite", SignInJson.Strict.InviteMemberRequest,
             async (call, request, pass, cancel) =>
             {
                 if (!SignInDatabase.RolesToGive.Contains(request.Role))
@@ -761,7 +761,7 @@ public static partial class SignInApi
                 try
                 {
                     var inviting = await signIn.InviteMemberAsync(
-                        new MemberToInvite(
+                        call.Asks, new MemberToInvite(
                             pass,
                             request.Role,
                             address,
@@ -865,10 +865,10 @@ public static partial class SignInApi
                     return Results.Json(Refusal.Unavailable, ApiJson.Strict.Refusal, statusCode: 503);
                 }
             }
-        ).HasNoCommandYet(973);
+        );
 
         withPass.Map(
-            DeleteAccountRoute, "account delete", SignInJson.Strict.DeleteAccountRequest,
+            Permissions.AccountDelete, DeleteAccountRoute, "account delete", SignInJson.Strict.DeleteAccountRequest,
             async (call, request, pass, cancel) =>
             {
                 if (MailAddresses.AsKept(request.Address) is not { } address)
@@ -897,10 +897,10 @@ public static partial class SignInApi
                 return call.Answered(deleted, made => Results.Json(new AccountDeletedAnswer(made.Deleted, made.OwnsTeam), SignInJson.Strict.AccountDeletedAnswer));
             },
             first: request => request.Confirmation == AccountDeletionWord ? null : "the word typed is not the one the page asks for"
-        ).IsBrowserOnly(BrowserOnly.OwnAccount);
+        );
 
         withPass.Map(
-            BeginPasskeyRoute, "passkey begin", SignInJson.Strict.BeginPasskeyRequest,
+            Permissions.PasskeysBegin, BeginPasskeyRoute, "passkey begin", SignInJson.Strict.BeginPasskeyRequest,
             async (call, request, pass, cancel) =>
             {
                 if (request.Name is { } typed && typed.Trim().Length > 0 && PasskeyNames.Kept(typed) is null)
@@ -929,10 +929,10 @@ public static partial class SignInApi
                     }
                 );
             }
-        ).IsBrowserOnly(BrowserOnly.SignIn);
+        );
 
         withPass.Map(
-            FinishPasskeyRoute, "passkey finish", SignInJson.Strict.FinishPasskeyRequest,
+            Permissions.PasskeysFinish, FinishPasskeyRoute, "passkey finish", SignInJson.Strict.FinishPasskeyRequest,
             async (call, request, pass, cancel) =>
             {
                 string? label = null;
@@ -957,10 +957,10 @@ public static partial class SignInApi
                 return call.Answered(added, made => Results.Json(new PasskeysAnswer(ListOf(made.Passkeys)), SignInJson.Strict.PasskeysAnswer));
             },
             first: request => request.Credential.ValueKind == JsonValueKind.Object ? null : NotTheRoutes
-        ).IsBrowserOnly(BrowserOnly.SignIn);
+        );
 
         withPass.Map(
-            RenamePasskeyRoute, "passkey rename", SignInJson.Strict.RenamePasskeyRequest,
+            Permissions.PasskeysRename, RenamePasskeyRoute, "passkey rename", SignInJson.Strict.RenamePasskeyRequest,
             async (call, request, pass, cancel) =>
             {
                 if (PasskeyNames.Kept(request.Name) is not { } label)
@@ -971,10 +971,10 @@ public static partial class SignInApi
                 var renamed = await signIn.RenamePasskeyAsync(pass, request.Passkey, label, cancel);
                 return call.Answered(renamed, made => Results.Json(new PasskeysAnswer(ListOf(made.Passkeys)), SignInJson.Strict.PasskeysAnswer));
             }
-        ).IsBrowserOnly(BrowserOnly.OwnAccount);
+        );
 
         withPass.Map(
-            RemovePasskeyRoute, "passkey remove", SignInJson.Strict.RemovePasskeyRequest,
+            Permissions.PasskeysRemove, RemovePasskeyRoute, "passkey remove", SignInJson.Strict.RemovePasskeyRequest,
             async (call, request, pass, cancel) =>
             {
                 var removal = await signIn.RemovePasskeyAsync(pass, request.Passkey, EventsShown, cancel);
@@ -1006,7 +1006,7 @@ public static partial class SignInApi
                         )
                 );
             }
-        ).IsBrowserOnly(BrowserOnly.OwnAccount);
+        );
         MapTeamDeletion(withPass, signIn, logger);
         var uploadsEnabled = app.Configuration[UploadStorage.Variable] is { Length: > 0 };
         MapViews(api, signIn, logger, uploadsEnabled);
@@ -1022,10 +1022,10 @@ public static partial class SignInApi
         // member who may not own a team is answered so, and why goes nowhere: not into the answer,
         // and not into the log.
         withPass.Map(
-            HandOverRoute, "hand-over", SignInJson.Strict.HandOverRequest,
+            Permissions.MembersHandOver, HandOverRoute, "hand-over", SignInJson.Strict.HandOverRequest,
             async (call, request, pass, cancel) =>
             {
-                var handed = await signIn.HandOverAsync(pass, request.Membership, DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime), cancel);
+                var handed = await signIn.HandOverAsync(call.Asks, pass, request.Membership, DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime), cancel);
                 if (handed is SignInStep<HandOver>.Done { Made: var made })
                 {
                     if (made.Made)
@@ -1048,7 +1048,7 @@ public static partial class SignInApi
 
                 return call.Answered(handed, made => Results.Json(new HandedOverAnswer(made.Made, !made.Made), SignInJson.Strict.HandedOverAnswer));
             }
-        ).HasNoCommandYet(973);
+        );
 
         server.MapPost(
             ApiRoutes.TokenRoute,
@@ -1104,18 +1104,19 @@ public static partial class SignInApi
 
     private const string NotAPass = "the pass is not 32 bytes in base64url";
 
-    // How a route that takes a pass is mapped: its handler is given the hash of a pass that is one, and its mark
-    // says Accepts.Pass. The two that refuse before they read the body (AskAddressRoute, LinkClientRoute) do both by hand.
+    // How a route that takes a pass is mapped: its handler is given the hash of a pass that is one, and a member whose role
+    // its declaration does not admit is refused. The two that refuse before they read the body (AskAddressRoute,
+    // LinkClientRoute) are mapped by hand, and any member may ask them.
     private sealed class PassRoutes(RouteGroupBuilder api, ILogger logger)
     {
         /// <param name="first">Why the request is refused before its pass is looked at; null where it is not.</param>
         /// <param name="badPass">The reason logged of a pass that is none.</param>
-        public PassRoute Map<TRequest>(
-            string route, string step, JsonTypeInfo<TRequest> type,
+        public void Map<TRequest>(
+            Permission permission, string route, string step, JsonTypeInfo<TRequest> type,
             Func<PassCall, TRequest, byte[], CancellationToken, Task<IResult>> act,
             Func<TRequest, string?>? first = null, string badPass = NotAPass)
             where TRequest : class, IWithPass =>
-            new(api.MapPost(
+            api.MapPost(
                 route,
                 async (HttpContext http, CancellationToken cancel) =>
                 {
@@ -1130,20 +1131,24 @@ public static partial class SignInApi
                         return call.Refused(why);
                     }
 
-                    return Secret.HashOf(request.Pass) is { } pass ? await act(call, request, pass, cancel) : call.Refused(badPass);
+                    try
+                    {
+                        return Secret.HashOf(request.Pass) is { } pass ? await act(call, request, pass, cancel) : call.Refused(badPass);
+                    }
+                    catch (RoleRefused refused)
+                    {
+                        call.Refused(refused.Message);
+                        return Results.Json(Refusal.Refused, ApiJson.Strict.Refusal, statusCode: StatusCodes.Status403Forbidden);
+                    }
                 }
-            ));
-    }
-
-    private readonly record struct PassRoute(RouteHandlerBuilder Route)
-    {
-        public void IsBrowserOnly(BrowserOnly why) => Route.IsBrowserOnly(why, Accepts.Pass);
-
-        public void HasNoCommandYet(int issue) => Route.HasNoCommandYet(issue, Accepts.Pass);
+            ).WithMetadata(permission.Proof == Proof.Pass ? permission : throw new ArgumentException($"{route} takes a pass, and its declaration does not say so."));
     }
 
     private sealed record PassCall(HttpContext Http, string Step, ILogger Logger)
     {
+        // The declaration the route is mapped with, which the step holds the acting member to: nothing else names it.
+        public Permission Asks => ApiRoutes.PermissionOf(Http);
+
         public IResult Refused(string why) => RefusedFor(Logger, Step, why);
 
         public IResult Answered<T>(SignInStep<T> step, Func<T, IResult> done) => SignInApi.Answered(step, Step, Logger, done);

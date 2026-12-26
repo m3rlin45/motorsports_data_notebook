@@ -17,12 +17,12 @@ public sealed class RaceTests(TestCluster cluster)
         var teams = new TeamDatabase(database);
         async Task<string> Send(RaceWrite write, TeamOf? actor = null)
         {
-            var entry = await teams.InRequestAsync((actor ?? team).Hash, request => new RaceStore(request).WriteAsync(write), cancel);
+            var entry = await teams.InRequestAsync((actor ?? team).Hash, Permissions.RaceWrite, request => new RaceStore(request).WriteAsync(write), cancel);
             return Assert.IsType<Entry<string>.Admitted>(entry).Answer;
         }
         async Task<RaceSnapshot> Read(TeamOf actor)
         {
-            var entry = await teams.InRequestAsync(actor.Hash, request => new RaceStore(request).ReadAsync(), cancel);
+            var entry = await teams.InRequestAsync(actor.Hash, Permissions.RaceRead, request => new RaceStore(request).ReadAsync(), cancel);
             return Assert.IsType<Entry<RaceSnapshot?>.Admitted>(entry).Answer!;
         }
         RaceWrite Add(string kind, object data) => new(team.Team, team.Person, team.Membership, Guid.NewGuid(), kind, Guid.NewGuid(), JsonSerializer.SerializeToElement(data));

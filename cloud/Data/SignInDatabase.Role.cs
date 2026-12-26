@@ -17,7 +17,7 @@ public sealed partial class SignInDatabase
     // Nothing else is ended: the guard reads the member's role afresh as each request of theirs begins. The change
     // made, or a refusal with its reason for the log. DatabaseException: The database refused or could not be
     // reached.
-    public Task<SignInStep<RoleChanged>> ChangeRoleAsync(byte[] pass, Guid membership, string role, CancellationToken cancel) =>
+    public Task<SignInStep<RoleChanged>> ChangeRoleAsync(Permission asks, byte[] pass, Guid membership, string role, CancellationToken cancel) =>
         database.InTransactionAsync(
             Role,
             async transaction =>
@@ -37,7 +37,7 @@ public sealed partial class SignInDatabase
                     return Refuse<RoleChanged>("the membership is the pass's account's own");
                 }
 
-                if (await HoldMembersStepAsync(transaction, pass, [new AccountHold(seen.UserId, SignInSql.ShareAccount)]) is not { } actor)
+                if (await HoldMembersStepAsync(transaction, asks, pass, [new AccountHold(seen.UserId, SignInSql.ShareAccount)]) is not { } actor)
                 {
                     return Refuse<RoleChanged>("the locks found no live team pass, an account gone, or no live membership of the account");
                 }
@@ -96,7 +96,6 @@ public sealed partial class SignInDatabase
     internal static string? WhyNotChangeRole(ActingMember actor, TargetMemberRow target, string role) =>
         (actor.Role, target.Role) switch
         {
-            (not ("owner" or "admin"), _) => $"the account is {actor.Role} in the pass's team, who changes no role",
             _ when target.Id == actor.Membership => "the membership is the acting member's own",
             (_, "owner") => "the membership is the owner's, which a hand-over alone changes",
             _ when target.IsSupport => "the membership is a support membership, whose role is not changed",
