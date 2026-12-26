@@ -15,7 +15,7 @@ public static partial class SignInApi
     // Long enough to paste the text into the client; the table takes 15 minutes at most.
     public static readonly TimeSpan ClientCodeLifetime = TimeSpan.FromMinutes(5);
 
-    private static void MapClients(RouteGroupBuilder api, SignInDatabase signIn, Deployment deployment, TimeProvider clock, ILogger logger)
+    private static void MapClients(RouteGroupBuilder api, PassRoutes withPass, SignInDatabase signIn, Deployment deployment, TimeProvider clock, ILogger logger)
     {
         api.MapPost(
             LinkClientRoute,
@@ -35,26 +35,15 @@ public static partial class SignInApi
                     return RefusedFor(logger, route, NotTheRoutes);
                 }
 
-                try
-                {
-                    var (code, view) = (Secret.New(), Secret.New());
-                    var made = new CodeToMake(code.Hash, challenge, clock.GetUtcNow() + ClientCodeLifetime);
-                    return Answered(
-                        await signIn.MakeClientCodeAsync(pass, made, view.Hash, name, request.ReadOnly, cancel),
-                        route, logger, _ => Results.Json(new LinkClientAnswer($"{code.Text}.{view.Text}"), SignInJson.Strict.LinkClientAnswer));
-                }
-                catch (DatabaseException failed)
-                {
-                    return Unavailable(logger, failed);
-                }
+                var (code, view) = (Secret.New(), Secret.New());
+                var made = new CodeToMake(code.Hash, challenge, clock.GetUtcNow() + ClientCodeLifetime);
+                return Answered(
+                    await signIn.MakeClientCodeAsync(pass, made, view.Hash, name, request.ReadOnly, cancel),
+                    route, logger, _ => Results.Json(new LinkClientAnswer($"{code.Text}.{view.Text}"), SignInJson.Strict.LinkClientAnswer));
             }
         ).IsBrowserOnly(BrowserOnly.SignIn, Accepts.Pass);
 
-        api.MapPost(
-            EndClientRoute,
-            (HttpContext http, CancellationToken cancel) =>
-                EndByIdAsync(http, "client end", logger, (pass, id) => signIn.EndClientAsync(pass, id, cancel), cancel)
-        ).HasNoCommandYet(973, Accepts.Pass);
+        MapEndById(withPass, EndClientRoute, "client end", signIn.EndClientAsync).HasNoCommandYet(973);
     }
 }
 
