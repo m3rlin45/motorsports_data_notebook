@@ -782,10 +782,17 @@ engine reads the original samples, with their validity and ordering, from the
 existing recording dataset. Resolve each standard key independently using
 `review.bindings`. Only a resolved binding permits `raw * factor + offset`.
 The web review reads the catalogue and approved windows. Rendering sample traces
-and inferring pit times from them belong to #437. The schedule can show
-numbered lap times and the best lap when the review supplies them. The
-current API supplies windows only. The browser test uses sample laps to
-exercise that display without inferring lap times from the pit interval.
+and inferring pit times from them belong to #437.
+
+On **Schedule**, one signed-in telemetry read covers all linked stints in the
+selected event. The server selects complete full laps inside approved windows,
+ordered by their start. Each stint shows the timeline lap numbers and fastest
+time. Missing crossings leave the list empty. The display never estimates a lap
+from pit times. An incomplete or oversized reply (over 2,000 laps) is discarded.
+The viewer clears times on a changed review, pending link edit, loss of online
+access or expired membership. It cancels the old read when the selection changes.
+An environment with the route disabled omits the panel. Responses stay in this
+view's memory and never enter the offline snapshot or operation queue.
 
 To reproduce the review journey on both desktop and phone after the app build,
 run `npm test -- -g 'Review a proposed'` under `cloud/race`. Set
