@@ -67,7 +67,7 @@ public sealed class SupportGrantTests(TestCluster cluster)
     )
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
-        return await new SignInDatabase(database).GrantSupportAsync(pass, supportPerson, reason, hours, cancel);
+        return await new SignInDatabase(database).GrantSupportAsync(Permissions.SupportGrant, pass, supportPerson, reason, hours, cancel);
     }
 
     private Task<SignInStep<SupportGranted>> GrantAsync(byte[] pass, Guid supportPerson, string reason = Reason, int hours = 24) =>
@@ -143,7 +143,7 @@ public sealed class SupportGrantTests(TestCluster cluster)
 
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
         var page = Assert.IsType<MembersPage.Whole>(
-            Assert.IsType<SignInStep<MembersPage>.Done>(await new SignInDatabase(database).ReadMembersAsync(ownersPass, Cancel)).Made
+            Assert.IsType<SignInStep<MembersPage>.Done>(await new SignInDatabase(database).ReadMembersAsync(Permissions.MembersRead, ownersPass, Cancel)).Made
         );
         Assert.Equal([new SupportPerson(bo.Id, "Bo"), new SupportPerson(sam.Id, "Sam")], page.SupportPeople);
         var shown = page.Members.Single(member => member.Membership == bySam.Membership);
@@ -226,7 +226,12 @@ public sealed class SupportGrantTests(TestCluster cluster)
         var before = await Look<string>(Written);
 
         var refused = new List<SignInStep<SupportGranted>>();
-        foreach (var pass in readers.Append(accountsPass).Append(expired))
+        foreach (var pass in readers)
+        {
+            await Assert.ThrowsAsync<RoleRefused>(() => GrantAsync(pass, sam.Id));
+        }
+
+        foreach (var pass in new[] { accountsPass, expired })
         {
             refused.Add(await GrantAsync(pass, sam.Id));
         }
@@ -257,7 +262,7 @@ public sealed class SupportGrantTests(TestCluster cluster)
             refused.Add(await GrantAsync(ownersPass, sam.Id, reason, hours));
         }
 
-        Assert.Equal(18, refused.Count);
+        Assert.Equal(15, refused.Count);
         Assert.All(refused, each => Assert.IsType<SignInStep<SupportGranted>.Refused>(each));
         Assert.Equal(before, await Look<string>(Written));
 
@@ -299,7 +304,7 @@ public sealed class SupportGrantTests(TestCluster cluster)
 
         await using (var database = cluster.Service(TestCluster.Logins.SignIn))
         {
-            Assert.IsType<SignInStep<MemberRemoved>.Done>(await new SignInDatabase(database).RemoveMemberAsync(pass, second.Membership, Cancel));
+            Assert.IsType<SignInStep<MemberRemoved>.Done>(await new SignInDatabase(database).RemoveMemberAsync(Permissions.MembersRemove, pass, second.Membership, Cancel));
         }
 
         var third = Assert.IsType<SignInStep<SupportGranted>.Done>(await GrantAsync(pass, sam.Id)).Made;
@@ -348,7 +353,7 @@ public sealed class SupportGrantTests(TestCluster cluster)
 
         await using (var database = cluster.Service(TestCluster.Logins.SignIn))
         {
-            Assert.IsType<SignInStep<MemberRemoved>.Done>(await new SignInDatabase(database).RemoveMemberAsync(pass, first.Membership, Cancel));
+            Assert.IsType<SignInStep<MemberRemoved>.Done>(await new SignInDatabase(database).RemoveMemberAsync(Permissions.MembersRemove, pass, first.Membership, Cancel));
         }
 
         await HandAsync("update team.person set support_person_id = null where team_id = @team and id = @id", ("team", alpha.Team), ("id", made));
@@ -372,12 +377,12 @@ public sealed class SupportGrantTests(TestCluster cluster)
         var granted = Assert.IsType<SignInStep<SupportGranted>.Done>(await GrantAsync(pass, sam.Id)).Made;
         var person = await PersonOfAsync(granted.Membership);
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
-        Assert.IsType<SignInStep<MemberRemoved>.Done>(await new SignInDatabase(database).RemoveMemberAsync(pass, granted.Membership, Cancel));
+        Assert.IsType<SignInStep<MemberRemoved>.Done>(await new SignInDatabase(database).RemoveMemberAsync(Permissions.MembersRemove, pass, granted.Membership, Cancel));
         var ordinary = Guid.CreateVersion7();
         await HandAsync("insert into team.person (team_id, id, name) values (@team, @id, 'Dee Driver')", ("team", alpha.Team), ("id", ordinary));
 
         var page = Assert.IsType<MembersPage.Whole>(
-            Assert.IsType<SignInStep<MembersPage>.Done>(await new SignInDatabase(database).ReadMembersAsync(pass, Cancel)).Made
+            Assert.IsType<SignInStep<MembersPage>.Done>(await new SignInDatabase(database).ReadMembersAsync(Permissions.MembersRead, pass, Cancel)).Made
         );
         Assert.Equal([new InvitablePerson(ordinary, "Dee Driver")], page.People);
 
@@ -386,7 +391,7 @@ public sealed class SupportGrantTests(TestCluster cluster)
             var now = DateTimeOffset.UtcNow;
             return Assert.IsType<SignInStep<Inviting>.Done>(
                     await new SignInDatabase(database).InviteMemberAsync(
-                        new MemberToInvite(
+                        Permissions.MembersInvite, new MemberToInvite(
                             pass,
                             "viewer",
                             address,
@@ -483,8 +488,8 @@ public sealed class SupportGrantTests(TestCluster cluster)
         Assert.False(await Look<bool>("select by_operator from team.membership where id = @id", ("id", bySam.Membership)));
 
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
-        var removed = Assert.IsType<SignInStep<MemberRemoved>.Done>(await new SignInDatabase(database).RemoveMemberAsync(adminsPass, bySam.Membership, Cancel));
-        Assert.IsType<SignInStep<MemberRemoved>.Done>(await new SignInDatabase(database).RemoveMemberAsync(adminsPass, byBo.Membership, Cancel));
+        var removed = Assert.IsType<SignInStep<MemberRemoved>.Done>(await new SignInDatabase(database).RemoveMemberAsync(Permissions.MembersRemove, adminsPass, bySam.Membership, Cancel));
+        Assert.IsType<SignInStep<MemberRemoved>.Done>(await new SignInDatabase(database).RemoveMemberAsync(Permissions.MembersRemove, adminsPass, byBo.Membership, Cancel));
 
         Assert.Equal(1, removed.Made.SignIns);
         Assert.False(await AdmittedAsync(signIn));

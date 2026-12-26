@@ -237,7 +237,7 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
     private async Task<SignInStep<MemberRemoved>> RemoveAsync(Scene scene, byte[] ownersPass)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
-        return await new SignInDatabase(database).RemoveMemberAsync(ownersPass, scene.InAlpha, Cancel);
+        return await new SignInDatabase(database).RemoveMemberAsync(Permissions.MembersRemove, ownersPass, scene.InAlpha, Cancel);
     }
 
     private async Task<byte[]> OwnersPassAsync(TeamOf team)
@@ -306,7 +306,7 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
     private async Task<SignInStep<RoleChanged>> ChangeRoleAsync(Scene scene, byte[] ownersPass)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
-        return await new SignInDatabase(database).ChangeRoleAsync(ownersPass, scene.InAlpha, "viewer", Cancel);
+        return await new SignInDatabase(database).ChangeRoleAsync(Permissions.MembersRole, ownersPass, scene.InAlpha, "viewer", Cancel);
     }
 
     [Fact]
@@ -492,7 +492,7 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
         var now = DateTimeOffset.UtcNow;
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
         return await new SignInDatabase(database).InviteMemberAsync(
-            new MemberToInvite(
+            Permissions.MembersInvite, new MemberToInvite(
                 pass,
                 "driver",
                 "new-driver@example.com",
@@ -666,7 +666,7 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
     private async Task<SignInStep<Guid>> RevokeAsync(byte[] ownersPass, Guid invitation)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
-        return await new SignInDatabase(database).RevokeInvitationAsync(ownersPass, invitation, Cancel);
+        return await new SignInDatabase(database).RevokeInvitationAsync(Permissions.InvitationRevoke, ownersPass, invitation, Cancel);
     }
 
     private async Task<InvitationAcceptance> AcceptAsync(InvitationKey key, Guid ceremony)

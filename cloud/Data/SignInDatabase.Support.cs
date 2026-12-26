@@ -44,7 +44,7 @@ public sealed partial class SignInDatabase
     /// <param name="hours">How many hours it lasts, 1 to 72.</param>
     /// <returns>The membership made and when it ends, or a refusal with its reason for the log; nothing is written then.</returns>
     /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
-    public Task<SignInStep<SupportGranted>> GrantSupportAsync(byte[] pass, Guid supportPerson, string reason, int hours, CancellationToken cancel) =>
+    public Task<SignInStep<SupportGranted>> GrantSupportAsync(Permission asks, byte[] pass, Guid supportPerson, string reason, int hours, CancellationToken cancel) =>
         database.InTransactionAsync(
             Role,
             async transaction =>
@@ -59,9 +59,9 @@ public sealed partial class SignInDatabase
                     return Refuse<SupportGranted>("the pass is not a team's pass that is unexpired");
                 }
 
-                if (await transaction.ReadOptionalAsync(SignInSql.ActingMember, new MemberAt(team, reader)) is not { Role: "owner" or "admin" })
+                if (await ActingAsync(transaction, asks, team, reader) is null)
                 {
-                    return Refuse<SupportGranted>("the pass's account is no live owner or admin of its team");
+                    return Refuse<SupportGranted>("the account has no live membership of the pass's team");
                 }
 
                 // Without a lock as well: the list's row is shared only once the account is held,
@@ -81,14 +81,9 @@ public sealed partial class SignInDatabase
                     return Refuse<SupportGranted>(TestTeamsApart);
                 }
 
-                if (await HoldMembersStepAsync(transaction, pass, [new AccountHold(listed.UserId, SignInSql.HoldAccount)]) is not { } actor)
+                if (await HoldMembersStepAsync(transaction, asks, pass, [new AccountHold(listed.UserId, SignInSql.HoldAccount)]) is not { } actor)
                 {
                     return Refuse<SupportGranted>("the pass, the support account or the actor's live membership did not hold under the step's locks");
-                }
-
-                if (actor.Role is not ("owner" or "admin"))
-                {
-                    return Refuse<SupportGranted>($"the actor is {actor.Role}, who may let nobody in");
                 }
 
                 if (await transaction.ReadOptionalAsync(SignInSql.HoldSupportPerson, new SupportPersonOf(supportPerson, listed.UserId)) is null)

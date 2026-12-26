@@ -1,17 +1,25 @@
 using System.Text;
+using Inferno.Client;
 
 namespace InfernoCloud.Cli;
 
 internal static class Program
 {
+    private static readonly Hosts Built =
+#if INFERNO_LOCAL
+        Hosts.Local;
+#else
+        Hosts.Staging;
+#endif
+
     public static async Task<int> Main(string[] args)
     {
         try
         {
             Console.OutputEncoding = Encoding.UTF8;
-            using var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false };
+            using var handler = ServiceClient.CreateHandler();
             await using var output = Console.OpenStandardOutput();
-            return await new CommandLine(Hosts.Built, handler, new TokenStore(TokenStore.UserFolder, Hosts.Built), PasteAsync, output, Console.Error).RunAsync(args);
+            return await new CommandLine(Built, handler, new TokenStore(TokenStore.UserFolder, Built), PasteAsync, output, Console.Error).RunAsync(args);
         }
         catch (Exception failed)
         {

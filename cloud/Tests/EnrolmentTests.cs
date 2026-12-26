@@ -207,6 +207,13 @@ internal sealed record Answer(HttpStatusCode Status, string Body, bool NoStore, 
 {
     public const string RefusedBody = """{"error":"refused"}""";
 
+    // The log's reason for a member the route's declaration does not admit, the one refusal of a pass that is a 403.
+    public static string NotAdmitted(string role) => $"the account is {role}{Elsewhere}";
+
+    private const string Elsewhere = " in the pass's team, whom the route does not admit";
+
+    public static HttpStatusCode StatusFor(string why) => why.EndsWith(Elsewhere, StringComparison.Ordinal) ? HttpStatusCode.Forbidden : HttpStatusCode.BadRequest;
+
     public JsonElement Json => JsonDocument.Parse(Body).RootElement.Clone();
 
     public Guid Ceremony => Json.GetProperty("ceremony").GetGuid();

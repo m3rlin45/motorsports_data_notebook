@@ -35,23 +35,12 @@ public static class UploadCatalog
 {
     private const int FilePageSize = 25;
 
-    public static bool CanReadFiles(TeamRequest request) => !request.Scoped;
-
-    public static bool CanDelete(TeamRequest request) =>
-        !request.Scoped && request.Role is "owner" or "admin" or "engineer";
-
-    // Nothing a linked client does is past undoing: a purge, and a purged file's re-import, are the browser's (#969).
-    public static bool CanPurge(TeamRequest request) =>
-        request.Client is null && !request.Scoped && request.Role is "owner" or "admin";
-
-    public static bool CanUpload(TeamRequest request) =>
-        !request.Scoped && request.Role is "owner" or "admin" or "engineer" or "driver";
-
     public static async Task<UploadReservation> ReserveAsync(
         TeamRequest request, string sha256, long size, string name, long? modifiedMs, long quotaBytes, bool reimport = false
     )
     {
-        if (!CanUpload(request) || reimport && request.Client is not null)
+        // Nothing a linked client does is past undoing: a purged file's re-import is the browser's, as a purge is (#969).
+        if (reimport && request.Client is not null)
         {
             return new("forbidden");
         }
@@ -98,13 +87,11 @@ public static class UploadCatalog
     }
 
     public static Task<RawUpload?> ReadAsync(TeamRequest request, Guid id) =>
-        CanUpload(request)
-            ? request.ReadOptionalAsync(TeamSql.ReadRawUpload, new RawAccess(id, request.Person))
-            : Task.FromResult<RawUpload?>(null);
+        request.ReadOptionalAsync(TeamSql.ReadRawUpload, new RawAccess(id, request.Person));
 
     public static async Task<RawFilePage?> ListAsync(TeamRequest request, Guid? before, bool deleted = false)
     {
-        if (!CanReadFiles(request) || deleted && !CanDelete(request))
+        if (deleted && !request.May(Permissions.FilesDelete))
         {
             return null;
         }
@@ -116,11 +103,6 @@ public static class UploadCatalog
 
     public static async Task<string> ChangeFileAsync(TeamRequest request, Guid id, string action)
     {
-        if (!CanDelete(request) || action == "purge" && !CanPurge(request))
-        {
-            return "forbidden";
-        }
-
         await request.ReadOneAsync(TeamSql.LockUploads, None.Value);
         var at = new RawFileAt(id);
         var changed = action switch
@@ -156,11 +138,6 @@ public static class UploadCatalog
 
     public static async Task<RawUpload?> AttachSessionAsync(TeamRequest request, Guid id, string sessionUrl)
     {
-        if (!CanUpload(request))
-        {
-            return null;
-        }
-
         await request.ReadOneAsync(TeamSql.LockUploads, None.Value);
         await request.RunAsync(TeamSql.AttachRawSession, new RawSession(id, request.Person, sessionUrl));
         return await ReadAsync(request, id);
@@ -168,11 +145,6 @@ public static class UploadCatalog
 
     public static async Task<RawUpload?> RetireAsync(TeamRequest request, Guid id, bool empty = false)
     {
-        if (!CanUpload(request))
-        {
-            return null;
-        }
-
         await request.ReadOneAsync(TeamSql.LockUploads, None.Value);
         await request.RunAsync(TeamSql.RetireRawUpload, new RawRetirement(id, request.Person, empty));
         return await ReadAsync(request, id);
@@ -180,11 +152,6 @@ public static class UploadCatalog
 
     public static async Task<RawUpload?> MarkStoredAsync(TeamRequest request, Guid id)
     {
-        if (!CanUpload(request))
-        {
-            return null;
-        }
-
         await request.ReadOneAsync(TeamSql.LockUploads, None.Value);
         var changed = await request.RunAsync(TeamSql.StoreRawUpload, new RawAccess(id, request.Person));
         var file = await ReadAsync(request, id);

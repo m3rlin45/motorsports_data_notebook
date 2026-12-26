@@ -35,7 +35,7 @@ public sealed partial class SignInDatabase
     /// <param name="membership">The membership to remove, in the pass's team.</param>
     /// <returns>What was removed and ended, or a refusal with its reason for the log; nothing is written then.</returns>
     /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
-    public Task<SignInStep<MemberRemoved>> RemoveMemberAsync(byte[] pass, Guid membership, CancellationToken cancel) =>
+    public Task<SignInStep<MemberRemoved>> RemoveMemberAsync(Permission asks, byte[] pass, Guid membership, CancellationToken cancel) =>
         database.InTransactionAsync(
             Role,
             async transaction =>
@@ -45,9 +45,9 @@ public sealed partial class SignInDatabase
                     return Refuse<MemberRemoved>("the pass is not a team's pass that is unexpired");
                 }
 
-                if (await transaction.ReadOptionalAsync(SignInSql.ActingMember, new MemberAt(team, reader)) is not { Role: "owner" or "admin" })
+                if (await ActingAsync(transaction, asks, team, reader) is null)
                 {
-                    return Refuse<MemberRemoved>("the pass's account is no live owner or admin of its team");
+                    return Refuse<MemberRemoved>("the account has no live membership of the pass's team");
                 }
 
                 var at = new MembershipOf(team, membership);
@@ -58,7 +58,7 @@ public sealed partial class SignInDatabase
 
                 var hasAccount = (await transaction.ReadOneAsync(SignInSql.AccountExists, new AccountId(named.UserId))).IsTaken;
                 AccountHold[] held = hasAccount ? [new AccountHold(named.UserId, SignInSql.HoldAccount)] : [];
-                if (await HoldMembersStepAsync(transaction, pass, held) is not { } actor)
+                if (await HoldMembersStepAsync(transaction, asks, pass, held) is not { } actor)
                 {
                     return Refuse<MemberRemoved>("the pass, an account it names or the actor's live membership did not hold under the step's locks");
                 }

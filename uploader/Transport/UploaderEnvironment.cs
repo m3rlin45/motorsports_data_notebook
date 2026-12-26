@@ -5,6 +5,7 @@ public static class UploaderEnvironment
 {
 #if UPLOADER_PRODUCTION
     public const string AppOrigin = "https://inferno.racing";
+    public const string SignInOrigin = "https://auth.inferno.racing";
     public const string TeamPage = "https://auth.inferno.racing/team";
     public const string StorageBucket = "inferno-racing-prod-raw";
     public const string Title = "Inferno Uploader";
@@ -13,6 +14,7 @@ public static class UploaderEnvironment
     public const string StartupEntry = "InfernoUploader-Production";
 #else
     public const string AppOrigin = "https://staging.inferno.racing";
+    public const string SignInOrigin = "https://auth.staging.inferno.racing";
     public const string TeamPage = "https://auth.staging.inferno.racing/team";
     public const string StorageBucket = "inferno-racing-staging-raw";
     public const string Title = "Inferno Uploader (Staging)";

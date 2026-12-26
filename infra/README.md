@@ -113,8 +113,8 @@ the kind the entry kept to the row's. A client linked read-only has its last use
 its transaction made read-only. The choice is fixed when the client is [linked](#linked-clients), and the
 [data routes](#a-client-on-the-data-routes) choose the entry by the request's form.
 The database holds what a client may do whatever the web server does. The policy every team table
-has asks `guard.team_id()`, so a new table is closed to clients until a `cli_` policy in
-`cloud/Schema/Policies.cs` opens it, for the commands of `inferno` that need it. A policy that
+has asks `guard.team_id()`, so a new table is closed to clients until a `cli_` policy opens it. Those
+are generated from what the [declarations](#what-each-customer-route-accepts) of a client's routes touch. A policy that
 writes asks `guard.cli_team_id(true)`, which answers nothing for a client linked read-only,
 whatever the transaction's settings. The database does not enforce a member's role.
 Each statement binds `@team` separately, and RLS is forced on every team table. Team columns
@@ -440,7 +440,7 @@ too, but a client counts in no sign-in or sign-out event, ended sign-ins or last
 ### A client on the data routes
 
 A linked client calls the routes the pages call, and the same handlers answer it (#972). A route
-admits one exactly where its [mark](#what-each-customer-route-accepts) gives it a command, and only
+admits one exactly where its [declaration](#what-each-customer-route-accepts) names the CLI, and only
 where `Deployment.LinksClients` is on. Everywhere else a client's form is `403`
 `{"error":"forbidden"}` before the body is read.
 
@@ -585,8 +585,9 @@ marks must not clear a newer session. The server calls the configured sign-in ho
 
 ### The command line: inferno (#974)
 
-`cloud/Cli` is `inferno`, a linked client. It sends exactly the client's form above. Its table of commands
-(`CommandLine.Commands`) names the customer routes each calls, and `CustomerRoutesTests` holds them to the routes' marks.
+`cloud/Cli` is `inferno`, a linked client. Linking, the kept token and the upload are `uploader/Transport`'s
+(`Inferno.Client`), which the Windows uploader is to use too. It sends exactly the client's form above. Its table of commands
+(`CommandLine.Commands`) names the customer routes each calls, and `CustomerRoutesTests` holds them to the routes' declarations.
 
 | Command | Calls |
 |---|---|
@@ -609,16 +610,23 @@ Linux and Windows as Actions artifacts for 30 days, and no release carries them.
 
 ### What each customer route accepts
 
-Every customer route of the web server and the sign-in host carries a `CustomerRoute` mark where
-it is mapped (`cloud/Service/ApiRoutes.cs`): the credential forms it accepts, and whether it has a
-command, is for the browser alone (with one of four reasons), or has no command yet (with the
-issue that will give it one). `cloud/Tests/CustomerRoutesTests.cs` reads the first list from the CLI's commands and pins the other two, and also
-fails when a page, the race desk's sources included, calls a path its service does not map. The
-mark alone admits a [linked client](#a-client-on-the-data-routes), where it gives a command, and says where the
-uploader's form is taken. It admits nobody else: the checks above and the route's own reading of the credential do. A sign-in route that takes a
-pass is mapped by `PassRoutes` (`cloud/SignIn/SignInApi.cs`), which checks the pass and puts it in the mark;
-`/api/account/address/ask` and `/api/cli/link`, which refuse before they read the body, do both themselves.
-`/api/upload/device` is the uploader's alone. The master tool's routes carry no such mark.
+Every customer route of the web server and the sign-in host is mapped with its one declaration, a line of
+`cloud/Data/Permissions.cs`: which sign-ins may ask (browser, CLI, uploader), what the request shows (nothing, a
+session or a pass), the roles that may and whether a scoped member may, whether it changes anything, and why it is for
+the browser alone (one of four reasons) or the issue that will give it a command. Four things follow from it:
+
+- The request's form: the CLI's and the uploader's are taken only where it names them.
+- A client linked read-only is refused a route that changes something.
+- A member whose role or scope it does not admit gets `403` `{"error":"refused"}`, on the web app as soon as the guard has
+  answered, and on the sign-in host when the acting member is read. A rule that depends on a row or on the request's body
+  stays in the route's code, and on the sign-in host its refusal is a `400`.
+- The `cli_` policies: a CLI's route lists the tables it touches and how. One missing is refused by the database.
+
+`cloud/Tests/CustomerRoutesTests.cs` pins by hand each route's list, roles and changes, takes the routes with a command from
+the CLI, and fails when a page, the race desk's sources included, calls a path its service does not map.
+A sign-in route that takes a pass is mapped by `PassRoutes` (`cloud/SignIn/SignInApi.cs`), which checks the pass;
+`/api/account/address/ask` and `/api/cli/link`, which refuse before they read the body, do that themselves.
+`/api/upload/device` is the uploader's alone. The master tool's routes carry no declaration.
 
 ### Browser uploads (#436, milestone 1)
 

@@ -7,6 +7,7 @@
     <RootNamespace>Inferno.Uploader</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="11.0.1" />
     <ProjectReference Include="../Queue/Queue.csproj" />
   </ItemGroup>
 </Project>

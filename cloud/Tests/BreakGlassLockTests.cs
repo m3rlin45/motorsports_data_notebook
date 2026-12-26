@@ -142,7 +142,7 @@ public sealed class BreakGlassLockTests(TestCluster cluster)
     private async Task<SignInStep<MemberRemoved>> RemoveAsync(byte[] pass, Guid membership)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
-        return await new SignInDatabase(database).RemoveMemberAsync(pass, membership, Cancel);
+        return await new SignInDatabase(database).RemoveMemberAsync(Permissions.MembersRemove, pass, membership, Cancel);
     }
 
     private async Task<SignInStep<PassOfTeam>> PickAsync(byte[] pass, Guid team)

@@ -90,7 +90,7 @@ public static partial class WebApi
                 await StrictJson.ReadAsync(http.Request, ApiJson.Strict.Nothing, cancel) is null
                     ? RefusedFor(logger, "sign-in-host", NotTheRoutes)
                     : Results.Json(new SignInHostAnswer(deployment.SignInOrigin), WebJson.Strict.SignInHostAnswer)
-        ).IsBrowserOnly(BrowserOnly.SignIn, Accepts.None);
+        ).WithMetadata(Permissions.SignInHost);
 
         // The code and the verifier the sign-in page sent back, redeemed for the sign-in's token,
         // which the cookie keeps; the page keeps the mark. No cookie the request holds is read.
@@ -126,7 +126,7 @@ public static partial class WebApi
                         throw new InvalidOperationException($"A call to the sign-in service ended as {other.GetType().Name}.");
                 }
             }
-        ).IsBrowserOnly(BrowserOnly.SignIn, Accepts.None);
+        ).WithMetadata(Permissions.SessionCreate);
 
         api.MapPost(
             ReadRoute,
@@ -139,7 +139,7 @@ public static partial class WebApi
                     : await ForTeamAsync(teams, logger, http, "read", () => Task.FromResult<Nothing?>(body), (request, _) => ReadSessionAsync(request, uploads is not null),
                         answer => Task.FromResult(answer is null ? SignedOut(http, logger, "read", NotAdmitted, clear: true) : Results.Json(answer, WebJson.Strict.SessionAnswer)),
                         cancel, ended: NotAdmitted)
-        ).HasCommand(Accepts.Session);
+        ).WithMetadata(Permissions.SessionRead);
 
         // Signing out: the sign-in ended at the sign-in service, then the cookie cleared. The
         // server writes nothing itself; the guard is not asked.
@@ -171,13 +171,13 @@ public static partial class WebApi
                         throw new InvalidOperationException($"A call to the sign-in service ended as {other.GetType().Name}.");
                 }
             }
-        ).IsBrowserOnly(BrowserOnly.SignIn, Accepts.Session);
+        ).WithMetadata(Permissions.SessionEnd);
     }
 
     private static async Task<SessionAnswer?> ReadSessionAsync(TeamRequest request, bool uploads) =>
         await request.ReadOptionalAsync(TeamSql.PersonName, new PersonAt(request.Person)) is { } person
             ? new SessionAnswer(new TeamAnswer(request.Team, request.TeamName), new PersonAnswer(request.Person, person.Name), request.Role,
-                uploads && UploadCatalog.CanUpload(request), uploads && UploadCatalog.CanReadFiles(request))
+                uploads && request.May(Permissions.UploadInit), uploads && request.May(Permissions.FilesList))
             : null;
 
     private const string NotAdmitted = "the guard admits the token to nothing";
@@ -206,7 +206,7 @@ public static partial class WebApi
     // has committed. `ended`: why the log says a caller the guard admits to nothing was signed out.
     private static async Task<IResult> ForTeamAsync<TBody, T>(
         TeamDatabase teams, ILogger logger, HttpContext http, string route, Func<Task<TBody?>> read, Func<TeamRequest, TBody, Task<T>> work,
-        Func<T, Task<IResult>> answer, CancellationToken cancel, bool changes = false, string ended = "session ended"
+        Func<T, Task<IResult>> answer, CancellationToken cancel, string ended = "session ended"
     )
         where TBody : class
     {
@@ -223,15 +223,18 @@ public static partial class WebApi
 
         try
         {
-            return await teams.InRequestAsync(hash, request => work(request, body), cancel, client, changes) is Entry<T>.Admitted admitted
-                ? await answer(admitted.Answer)
-                : SignedOut(http, logger, route, ended, clear: true);
+            var entry = await teams.InRequestAsync(hash, ApiRoutes.PermissionOf(http), request => work(request, body), cancel, client);
+            return entry is Entry<T>.Admitted admitted ? await answer(admitted.Answer) : NotLetIn(http, logger, route, entry, ended);
         }
         catch (DatabaseException failed)
         {
             return Unavailable(logger, failed, client);
         }
     }
+
+    // A member the route's declaration does not admit is refused and stays signed in.
+    private static IResult NotLetIn<T>(HttpContext http, ILogger logger, string route, Entry<T> entry, string ended = "session ended") =>
+        entry is Entry<T>.Forbidden ? Error(StatusCodes.Status403Forbidden) : SignedOut(http, logger, route, ended, clear: true);
 
     private static IResult SignedOut(HttpContext http, ILogger logger, string route, string why, bool clear)
     {

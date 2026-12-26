@@ -2,6 +2,7 @@ using System.Buffers.Text;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using InfernoCloud.Data;
 using InfernoCloud.Service;
 using InfernoCloud.SignIn;
 using Microsoft.AspNetCore.Routing;
@@ -222,12 +223,12 @@ public sealed partial class WebApiTests
             var admitted = new List<string>();
             foreach (var route in routes.Where(route => route.Metadata.GetMetadata<ApiRoutes.PageChecked>() is not null))
             {
-                var (path, mark) = (route.RoutePattern.RawText!, route.Metadata.GetMetadata<CustomerRoute>()!);
+                var (path, mark) = (route.RoutePattern.RawText!, route.Metadata.GetMetadata<Permission>()!);
                 using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = new StringContent("{}", Encoding.UTF8, "application/json") };
                 request.Headers.Add("Authorization", "Bearer " + token.Text);
                 using var answer = await service.SendAsync(request, Cancel);
                 var (status, body) = (answer.StatusCode, await answer.Content.ReadAsStringAsync(Cancel));
-                if (links && mark is { Why: null, Issue: null, Accepts: not Accepts.Uploader })
+                if (links && mark is { Why: null, Issue: null, Kinds: not Kinds.Uploader })
                 {
                     // Past the check, to the route's own reading of the body.
                     Assert.True(status is HttpStatusCode.OK or HttpStatusCode.BadRequest, $"{path} answered a client {status}.");
@@ -235,7 +236,7 @@ public sealed partial class WebApiTests
                 }
                 else
                 {
-                    var refusal = mark.Accepts == Accepts.Uploader ? (HttpStatusCode.Unauthorized, Refused) : (HttpStatusCode.Forbidden, Forbidden);
+                    var refusal = mark.Kinds == Kinds.Uploader ? (HttpStatusCode.Unauthorized, Refused) : (HttpStatusCode.Forbidden, Forbidden);
                     Assert.True(refusal == (status, body), $"{path} answered a client {status} {body}.");
                 }
             }

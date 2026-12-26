@@ -16,7 +16,7 @@ Before editing files in `desktop_app_cs/`, `tire_pressure_calculator/` or `works
 - Nobody deploys by hand, and nothing in the database is changed by hand.
 - The repository is public: no key, token, password, account id or person's address in it, and no part of a build's log in an Actions log or an issue.
 - When the statement, catalog or reference check fails, satisfy it; do not add an exception.
-- A new customer route ships with its command, or its mark says why it has none (`cloud/Tests/CustomerRoutesTests.cs`). A new browser-only route needs a ruling in #433.
+- A new customer route ships with its command, or its declaration (`cloud/Data/Permissions.cs`) says why it has none. A new browser-only route needs a ruling in #433.
 
 ## Tire dataset and model (tire_etl, tire_model)
 

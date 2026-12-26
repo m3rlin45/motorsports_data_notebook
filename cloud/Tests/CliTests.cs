@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using Inferno.Client;
 using InfernoCloud.Cli;
 
 namespace InfernoCloud.Tests;
@@ -89,10 +90,15 @@ public sealed class CliTests : HttpMessageHandler
         Store.Save(new(Secret, Secret, Hosts.Staging.Web));
         var log = Path.Combine(folder, "one.xrk");
         await File.WriteAllBytesAsync(log, new byte[(8 << 20) + 100], TestContext.Current.CancellationToken);
-        var begun = $$"""{"id":"{{Guid.NewGuid()}}","status":"uploading","url":"{{Hosts.Storage}}upload_id=a-secret","later":1}""";
-        Answers(200, begun.Replace("googleapis", "example", StringComparison.Ordinal));
-        Assert.Equal((Exit.Unavailable, ""), await RunAsync("upload", log));
-        Assert.Single(asked);
+        var id = Guid.NewGuid();
+        var begun = $$"""{"id":"{{id}}","status":"uploading","url":"https://storage.googleapis.com/upload/storage/v1/b/inferno-racing-staging-raw/o?uploadType=resumable&name=incoming/{{Guid.NewGuid()}}/{{id}}&upload_id=a-secret","later":1}""";
+        foreach (var wrong in new[] { begun.Replace("googleapis", "example", StringComparison.Ordinal), begun.Replace($"/{id}&", $"/{Guid.NewGuid()}&", StringComparison.Ordinal) })
+        {
+            Answers(200, wrong);
+            Assert.Equal((Exit.Unavailable, ""), await RunAsync("upload", log));
+        }
+
+        Assert.All(asked, each => Assert.Equal("/api/upload/init", each.Path));
 
         Answers(200, begun);
         Answers(308, "");
@@ -122,7 +128,9 @@ public sealed class CliTests : HttpMessageHandler
         File.Delete(file);
         File.WriteAllText(file, "{}"); // with the usual mode, which others can read
         Assert.Null(Store.Load());
-        var linked = new Linked(Secret, Secret, Hosts.Staging.Web);
+        File.WriteAllText(file, $$"""{"Token":"{{Secret}}","View":"old","Host":"{{Hosts.Staging.Web}}"}"""); // as inferno wrote it before a link had a team
+        Assert.Equal(new(Secret, "old", Hosts.Staging.Web), Store.Load());
+        var linked = new Linked(Secret, Secret, Hosts.Staging.Web, Guid.NewGuid());
         Store.Save(linked);
         Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, new FileInfo(Assert.Single(Directory.GetFiles(folder))).UnixFileMode);
         Assert.Equal(linked, Store.Load());

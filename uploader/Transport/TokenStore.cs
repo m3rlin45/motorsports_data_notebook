@@ -1,16 +1,18 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 
-namespace InfernoCloud.Cli;
+namespace Inferno.Client;
 
 /// <summary>What a link leaves on this computer. The token and the view are credentials.</summary>
-public sealed record Linked(string Token, string View, string Host);
+/// <param name="Team">The link's team, where the program that keeps the link learned it. inferno does not.</param>
+public sealed record Linked(string Token, string View, string Host, Guid? Team = null);
 
 /// <summary>Keeps the link to one host: protected by the user's data protection on Windows, elsewhere in a file only the user can read.</summary>
 public sealed class TokenStore(string folder, Hosts hosts)
 {
     private readonly string path = Path.Combine(folder, $"{new Uri(hosts.Web).Host}.link");
 
+    /// <summary>inferno's folder. Another program keeps its own link in its own.</summary>
     public static string UserFolder =>
         Path.Combine(
             Environment.GetFolderPath(
