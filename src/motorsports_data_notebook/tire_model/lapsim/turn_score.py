@@ -17,6 +17,12 @@ from .gates import GateReport, md_table
 from .replay import Unsupported
 from .tyres_frame import under_fixes
 
+_MEASURED = (
+    f"Measured turn classes. A slide holds the steering past {turns.STEER_DEG} deg against a yaw "
+    f"rate past {turns.YAW_DPS} deg/s for {turns.HOLD_S} s: scored as its own class, not fitted, "
+    "not gated. A direction change also needs the yaw rate held both ways, or takes its grip class."
+)
+
 
 def _windows(root, cache, extra):
     ratios = mw.day_gears(root, cache)
@@ -48,6 +54,7 @@ def _windows(root, cache, extra):
                 sid=sid,
                 circuit=row.layout_id,
                 kind=kind,
+                grip=turns.grip_kind(np.percentile(abs(sig.lat_g[span]), 95) / sig.info["mu"]),
                 turn=turn,
                 installation=turns.installation(car, day),
                 slope=slope,
@@ -55,7 +62,7 @@ def _windows(root, cache, extra):
             )
 
 
-def _split(data, fold):
+def _split(data, fold, classes=None):
     train = data[data.fold != fold].drop_duplicates("sid")
     calibration = train.groupby("installation")[["slope", "delay"]].median().T.to_dict("list")
     rows = data.copy()
@@ -65,7 +72,14 @@ def _split(data, fold):
         yaw = np.interp(r.turn.t + lag, r.clock, r.raw) / scale
         windows.append(replace(r.turn, yaw=yaw))
     rows["turn"] = windows
-    return rows[rows.fold != fold], rows[rows.fold == fold]
+    if not classes:
+        return rows[rows.fold != fold], rows[rows.fold == fold]
+    # Measured classes need this fold's yaw. A slide is scored but never fitted.
+    rows["kind"] = [
+        turns.measured_kind(r.kind, r.grip, r.turn.t, r.turn.steer, r.turn.yaw)
+        for r in rows.itertuples()
+    ]
+    return rows[(rows.fold != fold) & (rows.kind != "slide")], rows[rows.fold == fold]
 
 
 def _errors(row, tire, formula, pedals):
@@ -82,6 +96,7 @@ def _errors(row, tire, formula, pedals):
         samples=len(yaw),
         yaw=error @ error,
         simple=np.sum((np.degrees(guess) - w.yaw) ** 2),
+        rate=w.yaw @ w.yaw,
         heading=abs(np.trapezoid(error, w.t)),
     )
     out.update(speed=np.nan, predicted=np.nan, lat=np.nan, fixes=0)
@@ -105,10 +120,10 @@ def _errors(row, tire, formula, pedals):
     return out
 
 
-def _score(data, fold, controls, experiment=None):
+def _score(data, fold, controls, experiment=None, classes=None):
     started = monotonic()
     family = data.car.iloc[0]
-    train, held = _split(data, fold)
+    train, held = _split(data, fold, classes)
     tires, losses = bicycle.fit(list(train.turn), family, experiment)
     params = {}
     for period in tires:
@@ -133,22 +148,28 @@ def _daily(group, metrics, weight="samples"):
     return np.sqrt(sums[metrics].div(sums[weight], axis=0)).mean()
 
 
-def _report(data, fits):
+def _report(data, fits, classes=None):
     rows, checks = [], []
     wrong = []
     for family, group in data.groupby("car"):
 
         def add(label, g, metrics, weight="samples", gate=False):
             scores = _daily(g, metrics, weight)
+            # Descriptive: both errors as a percentage of the measured turn rate on these turns.
+            yaw, simple, rate = _daily(g, ["yaw", "simple", "rate"])
+            share = {"yaw %": 100 * yaw / rate, "simple %": 100 * simple / rate}
             result = ""
             if gate and family == "Inferno 86":
                 checks.append(scores.yaw <= scores.simple + 0.25)
                 result = "passed" if checks[-1] else "failed"
             row = dict(car=family, group=label, turns=len(g), dates=g.date.nunique())
-            rows.append(dict(**row, **scores, result=result))
+            rows.append(dict(**row, **scores, **share, result=result))
 
         for kind, g in group.groupby("kind"):
-            add(kind, g, ["yaw", "simple"], gate=True)
+            add(kind, g, ["yaw", "simple"], gate=kind != "slide")
+        add("all", group, ["yaw", "simple"])
+        if classes:
+            add("all without slides", group[group.kind != "slide"], ["yaw", "simple"])
         for circuit, g in group.groupby("circuit"):
             add(circuit, g, ["yaw", "simple"])
         add("braking", group[group.braking], ["yaw", "simple"])
@@ -195,7 +216,15 @@ def _part(root, cache, tracks, extra, part, workers, frame):
     return controls
 
 
-def check_turns(root, workspace, tracks, workers, experiment=None):
+def _names(experiment=None, classes=None):
+    """The report's tag and the fits file: an experiment or measured classes keep their own."""
+    suffix = "_".join(part for part in (experiment, classes) if part)
+    return (f"__{suffix}", f"turn_fits_{suffix}.csv") if suffix else ("", "turn_fits.csv")
+
+
+def check_turns(root, workspace, tracks, workers, experiment=None, classes=None):
+    if classes not in (None, "measured"):
+        raise ValueError(f"unknown turn classes: {classes}")
     cache = workspace / "cache"
     extra: list[dict] = []
     with track.keeping_traces(store=cache / "traces"):
@@ -212,16 +241,18 @@ def check_turns(root, workspace, tracks, workers, experiment=None):
         ]
         controls = {sid: model for task in tasks for sid, model in task.result().items()}
         jobs = [
-            pool.submit(_score, group, fold, controls, experiment)
+            pool.submit(_score, group, fold, controls, experiment, classes)
             for _, group in data.groupby("car")
             for fold in group.fold.unique()
         ]
         scores, fits = zip(*(job.result() for job in jobs))
     results = pd.DataFrame(fits)
-    filename = f"turn_fits_{experiment}.csv" if experiment else "turn_fits.csv"
+    report_tag, filename = _names(experiment, classes)
     results.to_csv(workspace / filename, index=False)
-    report = _report(pd.DataFrame(sum(scores, [])), results)
+    report = _report(pd.DataFrame(sum(scores, [])), results, classes)
+    report.tag = report_tag
+    if classes:
+        report.notes.insert(0, _MEASURED)
     if experiment:
-        report.tag = f"__{experiment}"
         report.notes.insert(0, f"Inferno 86 steering experiment: {experiment}")
     return report

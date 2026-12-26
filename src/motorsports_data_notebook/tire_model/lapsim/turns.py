@@ -11,6 +11,9 @@ from .frame import G_MS2
 from .pressure_gate import SignalStore
 
 MU = {"Inferno 86": 1.283, "KK-SII": 1.541}  # §2.12 C9, fixed before splitting
+STEER_DEG = 30  # the direction-change threshold of windows()
+YAW_DPS = 5  # above gyro noise: 99.9% of sample scatter is within 2.2 deg/s
+HOLD_S = 0.2  # five samples of the 0.04 s position clock
 
 
 def installation(car, date):
@@ -78,6 +81,39 @@ def read(root, sid, sig, report):
     return calibrate(sig, data, report)
 
 
+def grip_kind(g):
+    return "gentle" if g < 0.5 else "near limit" if g >= 0.8 else "medium"
+
+
+def _held(t, cond):
+    """True if ``cond`` lasts HOLD_S in a row; a run lasts its samples times the median step."""
+    if len(t) < 2:
+        return False
+    step = np.median(np.diff(t))
+    return any((b - a + 1) * step >= HOLD_S - 1e-9 for a, b in smp.runs(cond))
+
+
+def slide(t, steer, yaw):
+    """Steering (degrees) held against the yaw rate (deg/s)."""
+    steer, yaw = np.asarray(steer), np.asarray(yaw)
+    return _held(t, (abs(steer) > STEER_DEG) & (abs(yaw) > YAW_DPS) & (steer * yaw < 0))
+
+
+def reverses(t, yaw):
+    """The yaw rate (deg/s) held one way and held the other."""
+    yaw = np.asarray(yaw)
+    return _held(t, yaw > YAW_DPS) and _held(t, yaw < -YAW_DPS)
+
+
+def measured_kind(kind, grip, t, steer, yaw):
+    """The class of a turn of ``windows()`` given its calibrated yaw rate; ``grip`` from grip_kind."""
+    if slide(t, steer, yaw):
+        return "slide"
+    if kind == "direction change" and not reverses(t, yaw):
+        return grip
+    return kind
+
+
 def windows(sig):
     assert sig.raw_yaw is not None
     usable = (sig.geom.speed >= 8) & np.isfinite(sig.raw_yaw)
@@ -98,8 +134,8 @@ def windows(sig):
                 g = np.percentile(abs(block.lat_g[start : b + 1]), 95) / sig.info["mu"]
                 kind = (
                     "direction change"
-                    if s.min() < -30 and s.max() > 30
-                    else "gentle" if g < 0.5 else "near limit" if g >= 0.8 else "medium"
+                    if s.min() < -STEER_DEG and s.max() > STEER_DEG
+                    else grip_kind(g)
                 )
                 yield int(offset + start), int(offset + b), kind
 
