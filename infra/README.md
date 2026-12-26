@@ -1420,6 +1420,17 @@ same transaction. Saving and assigning uses the expected stint version and the s
 operation receipt as the rest of the day's plan. A scoped reader sees versions through
 visible stints, including their fields and notes. A parent outside that view is omitted.
 
+**Car layout.** Open **New setup** from a car or an expanded stint. The
+template controls the order of settings at each position. Front left and
+right sit above the front axle settings. Whole-car settings sit between the
+axles, followed by the rear corners. Only positions used by the template
+appear. The same layout shows saved versions and comparisons.
+
+Matching left and right values start linked for each setting on each axle.
+Unlink a pair to tune just one side. Unequal starting values stay independent.
+Link choices belong to the private draft on this device. A saved setup records
+the individual values. Post-run measurements stay independent.
+
 The measurement group records the observation time and one session or stint. Each populated
 position has one original reading. A correction links to the prior reading in that same
 group, field and position. A unique predecessor and a partial unique index on roots prevent
