@@ -21,6 +21,8 @@ public sealed partial class TeamDatabase(MainDatabase database)
 
     private const string Entered = "select guard.team_id() as team_id, guard.team_name() as team_name";
 
+    private const string EnteredClient = "select guard.cli_team_id(false) as team_id, guard.team_name() as team_name";
+
     // One request of a sign-in's: the transaction, the role, the guard entered with `hash` (who the sign-in is,
     // then the team it resolves to and the team's name), then `work` with what the guard answered. Committed when
     // the work returns (the guard writes the sign-in's last use, at most once a day), rolled back when it throws.
@@ -49,7 +51,10 @@ public sealed partial class TeamDatabase(MainDatabase database)
                     return Entry<T>.SignedOut.Instance;
                 }
 
-                if (await transaction.WayInAsync<EnteredTeam>(Entered, null) is not { TeamId: { } team, TeamName: { } name })
+                var entered = client
+                    ? await transaction.WayInAsync<EnteredTeam>(EnteredClient, null)
+                    : await transaction.WayInAsync<EnteredTeam>(Entered, null);
+                if (entered is not { TeamId: { } team, TeamName: { } name })
                 {
                     transaction.Abandon();
                     return Entry<T>.SignedOut.Instance;

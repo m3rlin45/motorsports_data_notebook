@@ -97,6 +97,7 @@ public sealed class CatalogTests(TestCluster cluster)
                     + "alter default privileges revoke execute on functions from public",
                 .. Function.All.Select(function => $"the function {function.Schema}.{function.Name} is as written: {function.Create}"),
                 "each role runs the functions of guard_owner's that name it: grant execute on function guard.team_id() to team_role",
+                "each role runs the functions of guard_owner's that name it: grant execute on function guard.cli_team_id(writes boolean) to team_role",
                 "each role runs the functions of guard_owner's that name it: grant execute on function "
                     + "guard.enter(hash bytea, OUT person_id uuid, OUT role text, OUT scoped boolean, OUT fresh boolean) to team_role",
                 "each role runs the functions of guard_owner's that name it: grant execute on function "
@@ -108,7 +109,7 @@ public sealed class CatalogTests(TestCluster cluster)
                 "each role runs the functions of guard_owner's that name it: grant execute on function guard.operator_forget() to system_role",
                 "each role runs the functions of guard_owner's that name it: grant execute on function guard.support_forget() to system_role",
                 .. DevicePolicyExpectations.EntryGrants,
-                "The policy script made 122 change(s).",
+                "The policy script made 124 change(s).",
                 "The catalog test passed.",
                 "The database is at version 0, as the files are.",
             ],
@@ -161,6 +162,8 @@ public sealed class CatalogTests(TestCluster cluster)
                     "team",
                     string.Join(
                         '\n',
+                        "cli_lock PERMISSIVE UPDATE {team_role} using (team_id = ( SELECT guard.cli_team_id(true) AS cli_team_id)) check false",
+                        "cli_read PERMISSIVE SELECT {team_role} using (team_id = ( SELECT guard.cli_team_id(false) AS cli_team_id)) check",
                         Migrators,
                         "signin_insert PERMISSIVE INSERT {signin_role} using check true",
                         "signin_read PERMISSIVE SELECT {signin_role} using true check",
