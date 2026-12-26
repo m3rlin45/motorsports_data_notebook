@@ -1,4 +1,4 @@
-"""Parse one uploaded logger file into two Parquet files per recording and a result document.
+"""Parse one uploaded logger file into three Parquet files per recording and a result document.
 
     python -m motorsports_data_notebook.cloud_etl.parse INPUT OUTPUT_DIR
 
@@ -8,8 +8,9 @@ It reads one file and writes one directory, with no network or credentials. Exit
 A sample row is ``channel, ord, tick_ms, f, i``. ``ord`` is the logged order within the channel, whose
 ticks can repeat or run backwards. A float of any width is in ``f`` and an integer or boolean in ``i``,
 both exact, and the channel's ``type`` restores the original. Null in both is an invalid reading.
-What else the file told is one row beside them: the clock, the channels and the logger's laps. The
-result document holds only what the main database keeps.
+What else the file told is one row beside them: the clock, the channels and the logger's laps. The third
+file holds the structure revision and the fingerprint it describes. The result document holds only
+what the main database keeps.
 """
 
 from __future__ import annotations
@@ -79,13 +80,19 @@ RECORDING = pa.schema(
                 }
             )
         ),
+        "laps": LAP_INTERVAL,
+    }
+)
+STRUCTURE = pa.schema(
+    {
+        "fingerprint": pa.string(),
+        "revision": pa.int64(),
         "layout_id": pa.string(),
         "verdict": pa.string(),
         "outside_windows": pa.string(),
         "bindings": pa.list_(
             pa.struct({"name": pa.string(), "canonical": pa.string(), "family": pa.string()})
         ),
-        "laps": LAP_INTERVAL,
         "intervals": LAP_INTERVAL,
     }
 )
@@ -252,14 +259,17 @@ def parse(data: bytes, output: Path) -> dict:
             for lap in log.laps.to_pylist()
         ],
     }
+    derived = {"revision": 2, "fingerprint": told["fingerprint"]}
     if kind == "aim":
         # The raw import stays usable when a logger cannot supply a usable motion trace.
         try:
-            row.update(structure([log], [0]))
+            derived.update(structure([log], [0]))
         except (ArithmeticError, ValueError, TypeError, IndexError, KeyError, pa.ArrowInvalid):
             pass
     facts = output / "0.recording.parquet"
     pq.write_table(pa.Table.from_pylist([row], RECORDING), facts, compression="zstd")
+    analysis = output / "0.structure.parquet"
+    pq.write_table(pa.Table.from_pylist([derived], STRUCTURE), analysis, compression="zstd")
     declared = {ours: str(log.metadata.get(theirs) or "") for theirs, ours in DECLARED.items()}
     recording = {
         "ord": 0,
@@ -273,7 +283,7 @@ def parse(data: bytes, output: Path) -> dict:
                 "bytes": file.stat().st_size,
                 "sha256": hashlib.sha256(file.read_bytes()).hexdigest(),
             }
-            for file in (facts, path)
+            for file in (facts, path, analysis)
         ],
     }
     return {"status": "parsed", "format": kind, "decoder": decoder, "recordings": [recording]}

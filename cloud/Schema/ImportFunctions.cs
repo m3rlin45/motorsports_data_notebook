@@ -50,6 +50,11 @@ internal static class ImportFunctions
                     where f.team_id = which_team and f.id = which_file and f.state = 'stored' and f.deleted_at is null
                         and f.import_state in ('parsing', 'parsed', 'failed');
                 if not found then return null; end if;
+                -- A replay may derive new structure, never switch the source to different samples.
+                if exists (select from team.recording_source s join team.recording r on r.team_id = s.team_id and r.id = s.recording_id
+                    where s.team_id = which_team and s.raw_file_id = which_file
+                        and r.fingerprint is distinct from (parsed->s.ord->>'fingerprint'))
+                then raise exception 'recording changed during replay'; end if;
                 insert into team.recording(team_id, fingerprint, device_serial, t0_utc, clock_source, duration_ms, samples, channel_names, channel_units)
                     select which_team, p.one->>'fingerprint', p.one->>'device_serial', to_timestamp((p.one->>'t0_utc_ms')::bigint / 1000.0),
                         p.one->>'clock_source', (p.one->>'duration_ms')::bigint, (p.one->>'samples')::bigint,
@@ -75,6 +80,11 @@ internal static class ImportFunctions
             begin
                 if outcome not in ('loaded', 'rejected', 'failed') then raise exception 'invalid outcome'; end if;
                 {Lock}
+                -- A decoder downgrade cannot turn an already accepted source into a rejected upload
+                -- (the cleanup job would discard that original).
+                if outcome = 'rejected' and exists (select from team.recording_source s
+                    where s.team_id = which_team and s.raw_file_id = which_file)
+                then raise exception 'refused a previous recording'; end if;
                 update team.raw_file f set import_state = outcome, import_reason = why, import_at = clock_timestamp()
                     where f.team_id = which_team and f.id = which_file and f.state = 'stored'
                         and case outcome when 'loaded' then f.import_state in ('parsed', 'failed') and f.deleted_at is null else f.import_state in ('parsing', 'parsed') end;
