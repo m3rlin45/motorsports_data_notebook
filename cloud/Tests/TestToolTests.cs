@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using InfernoCloud.Cli;
 using InfernoCloud.Data;
 using InfernoCloud.Service;
 using InfernoCloud.SignIn;
@@ -23,6 +24,7 @@ public sealed class TestToolTests(TestCluster cluster) : HttpMessageHandler, IUp
     private SignInSite signIn = null!;
     private WebSite web = null!;
     private Deployment here = Deployment.Staging;
+    private readonly HashSet<(string Name, string Value)> secrets = [];
     private bool refuseUploader;
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
@@ -73,7 +75,20 @@ public sealed class TestToolTests(TestCluster cluster) : HttpMessageHandler, IUp
         await Browser.ForwardAsync(route, this, here.WebOrigin);
     }
 
+    // Keeps every credential that passes, for what must neither print nor log one.
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
+    {
+        var asked = request.Method == HttpMethod.Post ? await request.Content!.ReadAsStringAsync(cancel) : "";
+        var answer = await AnswerAsync(request, cancel);
+        foreach (Match held in Regex.Matches(asked + await answer.Content.ReadAsStringAsync(cancel), """"(token|code|verifier|view|url)":"([^"]+)""""))
+        {
+            secrets.Add((held.Groups[1].Value, Regex.Unescape(held.Groups[2].Value)));
+        }
+
+        return answer;
+    }
+
+    private async Task<HttpResponseMessage> AnswerAsync(HttpRequestMessage request, CancellationToken cancel)
     {
         var url = request.RequestUri!;
         return refuseUploader && url.AbsolutePath == "/api/upload/init" && request.Headers.Authorization is not null ? new(HttpStatusCode.Forbidden)
@@ -193,7 +208,7 @@ public sealed class TestToolTests(TestCluster cluster) : HttpMessageHandler, IUp
         {
             var (exit, said) = await RunAsync([.. option, "acceptance"]);
             Assert.True(exit == 0, said);
-            Assert.Equal($"teams page-upload uploader {(environment == "staging" ? "import " : "")}other-team revoke clean-up purge purge clean-up", string.Join(' ', Regex.Matches(said, "(?m)^passed ([a-z-]+): ").Select(line => line.Groups[1])));
+            Assert.Equal($"teams page-upload uploader {(environment == "staging" ? "import " : "")}other-team client client-read-only client-unlinked client-removed revoke clean-up purge purge purge clean-up", string.Join(' ', Regex.Matches(said, "(?m)^passed ([a-z-]+): ").Select(line => line.Groups[1])));
             await CheckCleanAsync(said);
         }
     }
@@ -238,6 +253,39 @@ public sealed class TestToolTests(TestCluster cluster) : HttpMessageHandler, IUp
                 """,
                 Cancel, ("id", fixture.GetProperty(credential).GetGuid()), ("owner", owner), ("team", owned), ("point", point)));
         }
+    }
+
+    [Fact]
+    public async Task NoCommandPrintsACredentialAndNoServiceLogsOne()
+    {
+        using var log = new EveryLogLine();
+        await using var signInSite = signIn = new SignInSite(cluster, here, log.Add, uploadsEnabled: true);
+        await using var webSite = web = new WebSite(cluster, WebSite.Calling(signIn, here), services => services.AddSingleton<IUploadStorage>(this).AddSingleton<IImportQueue>(this));
+        var tool = new Services(Site.Staging, this, () => Task.FromResult("a-token"), MakeAsync, folder.FullName);
+        var cli = new TestCli(tool, await tool.NewTeamAsync("Alpha"), folder.FullName);
+        secrets.Clear();
+
+        var path = Path.Combine(folder.FullName, "one.xrk");
+        await File.WriteAllBytesAsync(path, RandomNumberGenerator.GetBytes(5000), Cancel);
+        await cli.RunAsync(Exit.Done, "link", "--json");
+        var id = (await cli.ReadAsync("upload", path)).GetProperty("id").GetString()!;
+        string[][] commands = [["upload", path], ["whoami"], ["files", "list"], ["files", "delete", id], ["files", "restore", id], ["team"], ["audit"], ["uploaders"]];
+        foreach (var command in commands)
+        {
+            await cli.RunAsync(Exit.Done, command);
+            await cli.RunAsync(command is [_, "delete" or "restore", ..] ? Exit.Refused : Exit.Done, [.. command, "--json"]);
+        }
+
+        await cli.RunAsync(Exit.Refused, "files", "retry", id);
+        await cli.RunAsync(Exit.Refused, "link", "--json");
+        await cli.RunAsync(Exit.Done, "unlink", "--json");
+        await cli.RunAsync(Exit.Done, "link");
+        await cli.RunAsync(Exit.Done, "unlink");
+
+        Assert.Equal(commands.Length + 3, CommandLine.Commands.Count); // retry, link and unlink
+        Assert.Equal(["code", "token", "url", "verifier", "view"], secrets.Select(each => each.Name).Distinct().Order());
+        var written = string.Join('\n', [cli.Said, .. web.Log.Lines.Concat(log.Lines).Select(line => line.Message)]);
+        Assert.All(secrets, secret => Assert.DoesNotContain(secret.Value, written, StringComparison.Ordinal));
     }
 
     [Fact]
