@@ -800,6 +800,23 @@ ReviewSql.Data
   text
     | select id, fingerprint, device_serial, t0_utc, clock_source, duration_ms, samples, channel_names, channel_units from team.recording where team_id = @team order by id
 
+ReviewSql.Periods
+  file Data/ReviewSql.cs
+  arguments None
+    @team uuid
+  row RecordedWindow
+    recording_id uuid
+    part integer
+    start_ms bigint
+    limit_ms bigint
+    proof integer
+  text
+    | select distinct s.recording_id, n as part, s.pit_starts[n] as start_ms, s.pit_limits[n] as limit_ms, s.pit_proof[n] as proof
+    | from team.recording_source s join team.raw_file f on f.team_id=@team and f.id=s.raw_file_id
+    | cross join lateral generate_subscripts(s.pit_starts, 1) n
+    | where s.team_id=@team and f.deleted_at is null and f.state='stored' and f.import_state='loaded'
+    | order by recording_id, part, start_ms, limit_ms, proof
+
 ReviewSql.ReadCarProfile
   file Data/ReviewSql.cs
   arguments None
