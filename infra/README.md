@@ -107,14 +107,16 @@ The web server opens a read-write READ COMMITTED transaction as `team_role` and 
 guard with the sign-in hash. The guard resolves the account, membership and team. Requests do
 not choose a team. A guard refusal signs the caller out. Other guard failures return 503.
 A sign-in is a browser's or a linked client's (`kind` of `account.sign_in`, #971). `guard.enter`
-admits a browser's alone and `guard.enter_cli` a client's alone, and `guard.team_id()` holds the
-kind the entry kept to the row's at every statement. A client linked read-only has its last use
-recorded and then its transaction made read-only, and the guard answers no team for it in any other
-transaction. The choice is fixed when the client is [linked](#linked-clients), and the
+admits a browser's alone and `guard.enter_cli` a client's alone. At every statement
+`guard.team_id()` answers a browser's team and `guard.cli_team_id(writes)` a client's, each holding
+the kind the entry kept to the row's. A client linked read-only has its last use recorded and then
+its transaction made read-only. The choice is fixed when the client is [linked](#linked-clients), and the
 [data routes](#a-client-on-the-data-routes) choose the entry by the request's form.
-The database does not enforce a member's role, and it holds the read-only choice only on an honest
-web server: that stops a client's own token from writing, but a taken-over web server that holds
-the token's hash can still write with it (#1158).
+The database holds what a client may do whatever the web server does. The policy every team table
+has asks `guard.team_id()`, so a new table is closed to clients until a `cli_` policy in
+`cloud/Schema/Policies.cs` opens it, for the commands of `inferno` that need it. A policy that
+writes asks `guard.cli_team_id(true)`, which answers nothing for a client linked read-only,
+whatever the transaction's settings. The database does not enforce a member's role.
 Each statement binds `@team` separately, and RLS is forced on every team table. Team columns
 and index expressions have no statistics. If unauthorized analysis gathered statistics,
 restoring the statistics target does not erase them. The owner investigates and clears the
