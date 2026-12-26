@@ -2,7 +2,7 @@
 
     uv run --extra tire-etl python tests/tire_etl/replay_telemetry.py D3_DIR --staging-project PROJECT
 
-D3_DIR contains RECORDING_ID/{0.recording.parquet,0.parquet} from cloud_etl.parse
+D3_DIR contains RECORDING_ID/{0.recording.parquet,0.structure.parquet,0.parquet} from cloud_etl.parse
 on each original in the README selection. Use tire_etl.archive.recording_id on
 the original path to name each directory. With an authenticated staging bq CLI
 the script reads only its inline fixture using the service's interval SQL.
@@ -134,6 +134,10 @@ def main():
         ).to_pylist()[0]
         for r in records
     }
+    for rid, row in facts.items():
+        derived = pq.read_table(args.d3 / rid / "0.structure.parquet").to_pylist()[0]
+        assert derived["revision"] == 2 and derived["fingerprint"] == row["fingerprint"]
+        row.update(derived)
     laps = (
         json.loads(args.laps.read_text())
         if args.laps

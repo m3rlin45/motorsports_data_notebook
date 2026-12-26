@@ -200,7 +200,7 @@ resource "google_project_iam_member" "server_telemetry" {
   member  = "serviceAccount:${google_service_account.server.email}"
   condition {
     title      = "telemetry_inputs_only"
-    expression = "resource.type == 'bigquery.googleapis.com/Table' && resource.name.startsWith('projects/${var.project_id}/datasets/team_') && resource.name.extract('/tables/{table}') in ['structure', 'recording_v2_file', 'sample_file']"
+    expression = "resource.type == 'bigquery.googleapis.com/Table' && resource.name.startsWith('projects/${var.project_id}/datasets/team_') && resource.name.extract('/tables/{table}') in ['structure', 'recording_file', 'structure_v2_file', 'sample_file']"
   }
 }
 

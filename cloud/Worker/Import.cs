@@ -56,9 +56,15 @@ public sealed class Import(WorkerDatabase database, RawLinks links, Parser parse
             removed += await RemoveAsync(team, recording, cancel) ? 1 : 0;
         }
 
-        foreach (var recording in expected.Where(recording => stored.GetValueOrDefault(recording) != Warehouse.FilesEach))
+        // Use the restore queue for older imports missing the current revision, one batch per pass.
+        foreach (var recording in expected.Where(recording => stored.GetValueOrDefault(recording) != Warehouse.FilesEach).Take(100))
         {
             missing += await database.MissingAsync(team, recording, cancel) ? 1 : 0;
+        }
+
+        if (expected.Any(recording => stored.GetValueOrDefault(recording) == Warehouse.FilesEach))
+        {
+            await warehouse.PublishViewsAsync(team, cancel);
         }
 
         return (removed, missing);
