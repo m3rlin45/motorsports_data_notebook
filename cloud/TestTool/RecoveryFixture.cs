@@ -1,7 +1,6 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
-using Inferno.Uploader;
 using InfernoCloud.Tests;
 
 namespace InfernoCloud.TestTool;
@@ -31,28 +30,14 @@ internal sealed class RecoveryFixture(Services services)
         await CheckTeamAsync(owner, ownerSession);
         await CheckTeamAsync(control, controlSession);
 
-        var secret = DeviceApproval.CreateSecret();
-        var bearer = DeviceApproval.Bearer(secret);
-        // The DeviceApproval shares the tool's handler.
-        var uploader = new DeviceApproval(services.Handler);
-        await SignInAsync("/api/members/device/approve", new { pass = ownerSession.Pass, code = DeviceApproval.PairingCode(secret), name = "Recovery uploader" });
-        var grant = await uploader.ContactAsync(bearer, CancellationToken.None);
-        if (grant is null || grant.TeamId != owner.Team)
-        {
-            throw new Failure("the uploader could not reach the test team");
-        }
+        var uploader = await TestUploader.LinkAsync(services, owner, "Recovery uploader");
 
         // Give the PostgreSQL host and this host room for clock skew in either direction.
         await Task.Delay(TimeSpan.FromSeconds(2));
         var point = DateTime.UtcNow;
         await Task.Delay(TimeSpan.FromSeconds(2));
 
-        await SignInAsync("/api/members/device/revoke", new { pass = ownerSession.Pass, id = grant.Id });
-        if (await uploader.ContactAsync(bearer, CancellationToken.None) is not null)
-        {
-            throw new Failure("the revoked uploader still has access");
-        }
-
+        var ended = await uploader.EndAsync(ownerSession);
         pass = await services.AccountPassAsync(owner);
         var removed = await SignInAsync("/api/account/passkeys/remove", new { pass, passkey = spareId });
         if (!removed.GetProperty("removed").GetBoolean() || removed.GetProperty("passkeys").GetArrayLength() != 1 ||
@@ -77,7 +62,7 @@ internal sealed class RecoveryFixture(Services services)
             controlAccount = Account(control),
             team = owner.Team,
             controlTeam = control.Team,
-            device = grant.Id,
+            uploader = ended,
         });
     }
 

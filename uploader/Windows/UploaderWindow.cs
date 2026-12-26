@@ -1,10 +1,15 @@
+using Inferno.Client;
+
 namespace Inferno.Uploader;
 
 internal sealed class UploaderWindow : Form
 {
-    private readonly DeviceStore store;
-    private readonly DeviceApproval approval = new();
-    private DeviceLink? link;
+    private readonly string dataPath;
+    private readonly TokenStore store;
+    private readonly SocketsHttpHandler handler = ServiceClient.CreateHandler();
+    private readonly ServiceClient client;
+    private Linked? link;
+    private LinkedSender? sender;
     private string? statePath;
     private string? teamName;
     private readonly bool background;
@@ -12,8 +17,8 @@ internal sealed class UploaderWindow : Form
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 30_000 };
     private readonly NotifyIcon tray;
     private readonly Label team = new() { AutoSize = true, MaximumSize = new(570, 0) };
-    private readonly Button pair = new() { Text = "Link device…", AutoSize = true };
-    private readonly Button forget = new() { Text = "Forget device…", AutoSize = true };
+    private readonly Button pair = new() { Text = "Link…", AutoSize = true };
+    private readonly Button forget = new() { Text = "Unlink…", AutoSize = true };
     private readonly Label status = new() { AutoSize = true, MaximumSize = new(570, 0) };
     private readonly Label counts = new() { AutoSize = true };
     private readonly TextBox folder = new() { ReadOnly = true, Dock = DockStyle.Fill };
@@ -35,7 +40,9 @@ internal sealed class UploaderWindow : Form
 
     public UploaderWindow(string dataPath, bool background)
     {
-        store = new DeviceStore(dataPath);
+        this.dataPath = dataPath;
+        store = new TokenStore(dataPath, Hosts.Built);
+        client = new ServiceClient(Hosts.Built, handler);
         this.background = background;
 
         Text = $"{UploaderEnvironment.Title} v{Application.ProductVersion}";
@@ -105,7 +112,7 @@ internal sealed class UploaderWindow : Form
         tray.DoubleClick += (_, _) => RestoreWindow();
 
         pair.Click += async (_, _) => await PairAsync();
-        forget.Click += (_, _) => Forget();
+        forget.Click += async (_, _) => await UnlinkAsync();
         choose.Click += async (_, _) => await ChooseFolderAsync();
         retry.Click += async (_, _) =>
         {
@@ -125,15 +132,15 @@ internal sealed class UploaderWindow : Form
         catch (Exception)
         {
             SetLink(null);
-            status.Text = "The protected device credential cannot be read. Forget the old device to link again.";
+            status.Text = "The saved link cannot be read. Link again.";
         }
         ReadStartup();
         UpdateControls();
     }
 
-    private void SetLink(DeviceLink? value)
+    private void SetLink(Linked? value)
     {
-        link?.Dispose();
+        sender = value is null ? null : new LinkedSender(client, value);
         link = value;
         queue = null;
         lastStatus = null;
@@ -141,47 +148,40 @@ internal sealed class UploaderWindow : Form
         revoked = false;
         offeredPreviousQueue = false;
         folder.Clear();
-        teamName = value?.Grant.TeamName;
-        statePath = value is null ? null : store.QueuePath(value.Grant);
+        teamName = $"team {value?.Team}";
+        statePath = value is null ? null : QueueFile.Of(dataPath, value);
         hasSavedQueue = statePath is not null && File.Exists(statePath);
-        team.Text = value is null ? $"No {UploaderEnvironment.TeamDescription} linked" : $"Linked {UploaderEnvironment.TeamDescription}: {teamName}";
+        team.Text = value is null ? $"No {UploaderEnvironment.TeamDescription} linked" : $"Linked {UploaderEnvironment.TeamDescription}: {value.Team}";
         tray.Text = UploaderEnvironment.Title;
         counts.Text = value is null ? "Local preview only" : "No upload status yet";
         status.Text = value is null
             ? "Link the uploader to a team or preview a local folder. No data will be sent until a team and folder are confirmed."
-            : "Checking device approval…";
+            : "Linked.";
         UpdateControls();
     }
 
     private async Task PairAsync()
     {
-        if (link is not null || store.Exists || busy || closing)
+        if (link is not null || busy || closing)
             return;
 
-        byte[] secret = DeviceApproval.CreateSecret();
         try
         {
-            using var dialog = new PairingDialog(secret);
-            if (dialog.ShowDialog(this) != DialogResult.OK || dialog.Grant is not { } grant || closing)
+            using var dialog = new LinkDialog(client);
+            if (dialog.ShowDialog(this) != DialogResult.OK || dialog.Linked is not { } linked || closing)
             {
-                status.Text = "Approval cancelled. To link again, generate a new pairing code. " +
-                    "Revoke any unused approval from the Team page.";
+                status.Text = "Linking cancelled.";
                 return;
             }
 
-            store.Save(grant, secret);
-            SetLink(new DeviceLink(grant, secret));
+            SetLink(linked);
+            store.Save(linked);
         }
         catch (Exception)
         {
-            status.Text = "Could not save the protected device credential. Check local storage before retrying. " +
-                "Revoke any unused approval from the Team page.";
-            UpdateControls();
+            SetLink(null);
+            status.Text = "Could not save the link. Check local storage, then link again. End the unused link on your account page.";
             return;
-        }
-        finally
-        {
-            System.Security.Cryptography.CryptographicOperations.ZeroMemory(secret);
         }
 
         await OfferPreviousQueueAsync();
@@ -190,32 +190,45 @@ internal sealed class UploaderWindow : Form
         await PumpAsync(retryNow: false);
     }
 
-    private void Forget()
+    private async Task UnlinkAsync()
     {
-        if (busy || closing)
+        if (link is not { } linked || busy || closing)
             return;
         timer.Stop();
-        string device = link is null ? "" : $"\n\nDevice ID {link.Grant.Id:D}";
-        if (MessageBox.Show(this, "Forget the protected device credential on this PC?" + device +
-                "\n\nTo revoke its server approval, remove the device from the Team page. " +
-                "Link again with a fresh approval. You can resume the previous folder and queue if the new approval is for the same team.", "Forget device", MessageBoxButtons.YesNo,
-                MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+        if (MessageBox.Show(this, "End this computer's link?\n\nYou can resume the folder and queue if you link to the same team again.",
+                "Unlink", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
         {
             if (!revoked && !closing)
                 timer.Start();
             return;
         }
 
-        try
+        await RunOperationAsync("Unlinking…", async () =>
         {
-            store.Forget();
+            var ended = true;
+            try
+            {
+                await client.UnlinkAsync(linked, lifetime.Token);
+            }
+            catch (CallFailed)
+            {
+                ended = false;
+            }
+
+            try
+            {
+                store.Forget();
+            }
+            catch (Exception)
+            {
+                Pause("Could not remove the saved link. Uploads are paused for this session. Select Unlink again.");
+                return;
+            }
+
             SetLink(null);
-        }
-        catch (Exception)
-        {
-            Pause("Could not remove the protected credential. Uploads are paused for this session. Retry Forget device.");
-            UpdateControls();
-        }
+            if (!ended)
+                status.Text = "Unlinked here, but the service could not be reached. End the link on your account page too.";
+        });
     }
 
     private static void AddRow(TableLayoutPanel layout, Control control)
@@ -270,14 +283,14 @@ internal sealed class UploaderWindow : Form
             return;
         await RunOperationAsync("Checking for a previous queue…", async () =>
         {
-            string? previousPath = await Task.Run(() => store.FindPreviousQueue(activeLink.Grant));
+            string? previousPath = await Task.Run(() => QueueFile.Previous(dataPath, activeLink));
             if (previousPath is null)
             {
                 offeredPreviousQueue = true;
                 status.Text = "Choose a dedicated folder used only for this team to enable automatic uploads.";
                 return;
             }
-            var previousQueue = await Task.Run(() => UploadQueue.Open(previousPath, activeLink.Grant.TeamId));
+            var previousQueue = await Task.Run(() => UploadQueue.Open(previousPath, activeLink.Team!.Value));
             if (closing)
                 return;
             if (MessageBox.Show(this, $"Resume uploading to {teamName} from the previous folder?\n\n{previousQueue.Folder}\n\n" +
@@ -359,7 +372,7 @@ internal sealed class UploaderWindow : Form
             queue = await Task.Run(() =>
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(statePath!)!);
-                return UploadQueue.Create(statePath!, activeLink.Grant.TeamId, selected, backlog == DialogResult.Yes);
+                return UploadQueue.Create(statePath!, activeLink.Team!.Value, selected, backlog == DialogResult.Yes);
             });
             hasSavedQueue = true;
             folder.Text = queue.Folder;
@@ -386,60 +399,22 @@ internal sealed class UploaderWindow : Form
 
     private async Task PumpAsync(bool retryNow)
     {
-        var activeLink = link;
-        if (activeLink is null || busy || closing || revoked)
+        if (link is not { } activeLink || sender is not { } activeSender || busy || closing || revoked)
             return;
-
-        await RunOperationAsync("Checking device approval…", async () =>
+        if (!hasSavedQueue)
         {
-            DeviceGrant? contacted;
-            try
-            {
-                contacted = await activeLink.ContactAsync(approval, lifetime.Token);
-            }
-            catch (HttpRequestException)
-            {
-                if (hasSavedQueue)
-                {
-                    var localQueue = await OpenQueueAsync(activeLink);
-                    lastStatus = await Task.Run(() => localQueue.Observe(lifetime.Token));
-                    ShowCounts();
-                    if (lastStatus.Revoked)
-                    {
-                        Pause("Device revoked. Forget and link again with a fresh approval.");
-                        return;
-                    }
-                }
-                status.Text = hasSavedQueue
-                    ? "Approval server unreachable. Files are queued locally and uploads will resume after approval can be verified."
-                    : "Approval server unreachable. Choose a dedicated folder to queue files locally.";
-                return;
-            }
-            if (contacted is null || !activeLink.Grant.Matches(contacted))
-            {
-                Pause("Device revoked or approval changed. Automatic uploads are paused. Forget and link again with a fresh approval.");
-                if (hasSavedQueue)
-                {
-                    var localQueue = await OpenQueueAsync(activeLink);
-                    lastStatus = await Task.Run(localQueue.MarkRevoked);
-                    ShowCounts();
-                }
-                return;
-            }
-            teamName = contacted.TeamName;
-            team.Text = $"Linked {UploaderEnvironment.TeamDescription}: {teamName}";
-            if (!hasSavedQueue)
-            {
-                status.Text = "Choose a dedicated folder used only for this team to enable automatic uploads.";
-                return;
-            }
-            status.Text = "Scanning folder and sending queued files…";
+            status.Text = "Choose a dedicated folder used only for this team to enable automatic uploads.";
+            return;
+        }
+
+        await RunOperationAsync("Scanning folder and sending queued files…", async () =>
+        {
             var activeQueue = await OpenQueueAsync(activeLink);
-            lastStatus = await Task.Run(() => activeQueue.RunOnceAsync(activeLink.Sender, retryNow, lifetime.Token));
+            lastStatus = await Task.Run(() => activeQueue.RunOnceAsync(activeSender, retryNow, lifetime.Token));
             ShowCounts();
             if (lastStatus.Revoked)
             {
-                Pause("Device revoked or unlinked. Automatic uploads are paused. Forget and link again with a fresh approval.");
+                Pause("The link has ended or may not upload. Automatic uploads are paused. Unlink and link again.");
             }
             else
             {
@@ -488,9 +463,9 @@ internal sealed class UploaderWindow : Form
     }
 #endif
 
-    private async Task<UploadQueue> OpenQueueAsync(DeviceLink activeLink)
+    private async Task<UploadQueue> OpenQueueAsync(Linked activeLink)
     {
-        var activeQueue = queue ??= await Task.Run(() => UploadQueue.Open(statePath!, activeLink.Grant.TeamId));
+        var activeQueue = queue ??= await Task.Run(() => UploadQueue.Open(statePath!, activeLink.Team!.Value));
         folder.Text = activeQueue.Folder;
         return activeQueue;
     }
@@ -522,10 +497,6 @@ internal sealed class UploaderWindow : Form
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
         {
-        }
-        catch (HttpRequestException)
-        {
-            ShowFailure("Could not check device approval. Uploads are paused until the next successful check.");
         }
         catch (InvalidDataException)
         {
@@ -566,15 +537,15 @@ internal sealed class UploaderWindow : Form
         }
         else if (revoked)
         {
-            message += " Automatic uploads remain paused. Forget the device to link again.";
+            message += " Automatic uploads remain paused. Unlink to link again.";
         }
         status.Text = message;
     }
 
     private void UpdateControls()
     {
-        pair.Enabled = !busy && !closing && link is null && !store.Exists;
-        forget.Enabled = !busy && !closing && (link is not null || store.Exists);
+        pair.Enabled = !busy && !closing && link is null;
+        forget.Enabled = !busy && !closing && link is not null;
         choose.Enabled = !busy && !closing && !revoked && !hasSavedQueue;
 #if !UPLOADER_PRODUCTION
         resetHistory.Enabled = !busy && !closing && !revoked && link is not null && hasSavedQueue;
@@ -640,8 +611,7 @@ internal sealed class UploaderWindow : Form
             tray.ContextMenuStrip?.Dispose();
             tray.Dispose();
             timer.Dispose();
-            approval.Dispose();
-            link?.Dispose();
+            handler.Dispose();
             lifetime.Dispose();
         }
         base.Dispose(disposing);

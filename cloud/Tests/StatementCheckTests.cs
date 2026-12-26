@@ -102,8 +102,7 @@ public sealed class StatementCheckTests(TestCluster cluster)
                         where u.is_test and t.is_test and t.status = 'active' and m.role = 'owner'
                           and (t.id, u.id, c.id) in ((@team, @account, @retainedCredential),
                                                     (@controlTeam, @controlAccount, @controlCredential))) = 2
-                    and exists (select from team.device where team_id = @team and id = @device
-                        and (revoked_at is not null) = @revoked)
+                    and exists (select from account.sign_in where user_id = @account and id = @uploader and revoked_at is null) <> @revoked
                     and (select count(*) from account.credential where user_id = @account and id = @credential)
                         = case when @revoked then 0 else 1 end
                     and (select count(*) from operator.security_ledger where kind = 'credential-deleted'
