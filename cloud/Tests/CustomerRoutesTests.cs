@@ -140,6 +140,7 @@ public sealed partial class CustomerRoutesTests
                 .HasCommand(Accepts.Session);
                 .HasNoCommandYet(ISSUE, Accepts.Session);
                 .IsBrowserOnly(BrowserOnly.REASON, Accepts.Session);
+            A sign-in route that takes a pass is mapped by withPass.Map(...) instead, which checks the pass; its line leaves the credentials out: .HasNoCommandYet(ISSUE);
             Then give it its command in cloud/Cli/CommandLine.cs, or add it to the list of that name in {Here}: NoCommandYet, or ForTheBrowser (by a ruling in #433).
             """
         );

@@ -113,20 +113,13 @@ public static partial class SignInApi
             return RefusedFor(logger, route, "the view and its browser proof must be 32 bytes in base64url");
         }
 
-        try
+        return (await read(request, view, binding)) switch
         {
-            return (await read(request, view, binding)) switch
-            {
-                ViewResult<TPage>.Done done => answer(done.Data),
-                ViewResult<TPage>.Expired => RefusedFor(logger, route, "the request does not name a live view of its own kind of sign-in"),
-                ViewResult<TPage>.Forbidden => Results.Json(Refusal.Refused, ApiJson.Strict.Refusal, statusCode: 403),
-                _ => throw new InvalidOperationException("No answer for this view result."),
-            };
-        }
-        catch (DatabaseException failed)
-        {
-            return Unavailable(logger, failed);
-        }
+            ViewResult<TPage>.Done done => answer(done.Data),
+            ViewResult<TPage>.Expired => RefusedFor(logger, route, "the request does not name a live view of its own kind of sign-in"),
+            ViewResult<TPage>.Forbidden => Results.Json(Refusal.Refused, ApiJson.Strict.Refusal, statusCode: 403),
+            _ => throw new InvalidOperationException("No answer for this view result."),
+        };
     }
 
     private static TeamAnswer TeamOf(TeamOfAccount team) => new(team.Id, team.Name, team.Role);
