@@ -32,6 +32,9 @@ account.auth_code
   column expires_at timestamp with time zone not null
   column used_at timestamp with time zone
   column view_hash bytea
+  column device_name text
+  column read_only boolean
+  constraint auth_code_client CHECK ((((client <> ALL (ARRAY['cli'::text, 'uploader'::text])) AND (device_name IS NULL) AND (read_only IS NULL)) OR ((client = ANY (ARRAY['cli'::text, 'uploader'::text])) AND ((COALESCE(length(device_name), 0) >= 1) AND (COALESCE(length(device_name), 0) <= 100)) AND (read_only IS NOT NULL) AND (expires_at <= (created_at + '00:15:00'::interval)))))
   constraint auth_code_code_hash_key UNIQUE (code_hash)
   constraint auth_code_code_hash_length CHECK ((octet_length(code_hash) = 32))
   constraint auth_code_pkce_challenge_length CHECK ((octet_length(pkce_challenge) = 32))
@@ -101,8 +104,10 @@ account.sign_in
   column revoked_at timestamp with time zone
   column view_hash bytea
   column view_binding_hash bytea
+  column read_only boolean not null default false
   constraint sign_in_credential_hash_key UNIQUE (credential_hash)
   constraint sign_in_credential_hash_length CHECK ((octet_length(credential_hash) = 32))
+  constraint sign_in_kind CHECK ((((kind = 'browser'::text) AND (NOT read_only)) OR ((kind = ANY (ARRAY['cli'::text, 'uploader'::text])) AND ((COALESCE(length(device_name), 0) >= 1) AND (COALESCE(length(device_name), 0) <= 100)))))
   constraint sign_in_pkey PRIMARY KEY (id)
   constraint sign_in_user_id_fkey FOREIGN KEY (user_id) REFERENCES account.user_account(id) ON DELETE CASCADE
   constraint sign_in_view_binding_hash_length CHECK ((octet_length(view_binding_hash) = 32))

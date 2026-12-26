@@ -18,8 +18,8 @@ public sealed class PolicyTests(TestCluster cluster)
     private const string PoliciesChanged = "The policy script has changed since the last run: the migrate step applies it.";
     private const string PutBack = "The grants and policies were not as the last run left them, and the policy script has not changed: ";
     private const string DisableTeamRowSecurity = "alter table team.person disable row level security";
-    private const string CurrentVersionReached = "The database is at version 28.";
-    private const string CurrentVersionUnchanged = "The database is at version 28, as the files are.";
+    private const string CurrentVersionReached = "The database is at version 29.";
+    private const string CurrentVersionUnchanged = "The database is at version 29, as the files are.";
     private const string ApplyingSessionViews = "Applying 0013_session_views.";
     private const string ApplyingOperatorIap = "Applying 0014_operator_iap.";
     private const string ApplyingRawUploads = "Applying 0015_raw_uploads.";
@@ -32,6 +32,7 @@ public sealed class PolicyTests(TestCluster cluster)
     private const string ApplyingIncomingQuota = "Applying 0026_incoming_quota.";
     private const string ApplyingCancelAttempts = "Applying 0027_cancel_attempts.";
     private const string ApplyingSessionPlans = "Applying 0028_session_plans.";
+    private const string ApplyingLinkedClient = "Applying 0029_linked_client.";
 
     private const string ApplyingRace = "Applying 0022_race_day.";
     private static readonly string[] RecordingTables = ["logger", "channel_profile", "channel_profile_version", "channel_preference", "car_profile", "recording_mapping", "recording_channel_override", "recording_clock_correction", "stint_logger", "pit_period", "pit_fragment", "pit_review", "pit_approval"];
@@ -485,6 +486,8 @@ public sealed class PolicyTests(TestCluster cluster)
         "each role runs the functions of guard_owner's that name it: grant execute on function guard.team_id() to team_role",
         "each role runs the functions of guard_owner's that name it: grant execute on function "
             + "guard.enter(hash bytea, OUT person_id uuid, OUT role text, OUT scoped boolean, OUT fresh boolean) to team_role",
+        "each role runs the functions of guard_owner's that name it: grant execute on function "
+            + "guard.enter_cli(hash bytea, OUT person_id uuid, OUT role text, OUT scoped boolean, OUT fresh boolean) to team_role",
         TeamNameMayRun,
         .. SupportMayRun,
         SystemMayRun,
@@ -929,8 +932,8 @@ public sealed class PolicyTests(TestCluster cluster)
         ["account.user_account"] = ["is_test"],
         ["account.credential"] = ["label"],
         ["account.webauthn_ceremony"] = ["user_id"],
-        ["account.auth_code"] = ["view_hash"],
-        ["account.sign_in"] = ["view_hash", "view_binding_hash"],
+        ["account.auth_code"] = ["view_hash", "device_name", "read_only"],
+        ["account.sign_in"] = ["view_hash", "view_binding_hash", "read_only"],
         ["operator.team"] = ["deleted_at", "purge_after", "deleted_by", "is_test"],
     };
 
@@ -1266,6 +1269,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingIncomingQuota,
                 ApplyingCancelAttempts,
                 ApplyingSessionPlans,
+                ApplyingLinkedClient,
                 .. RawPoliciesTaken,
                 "team.invitation has the policy system_read, as written: create policy system_read on team.invitation for select to system_role "
                     + "using (accepted_at is null and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours')",
@@ -1372,14 +1376,16 @@ public sealed class PolicyTests(TestCluster cluster)
         Assert.Equal("The database is at version 6.", (await Migrate(six))[^1]);
 
         // This release's statements use passkey names (0009), view digests (0013) and test flags
-        // (0018), and its registry trigger reads a team's mark (0010). Provide those columns while seeding the
-        // rows, then remove them so the deployment starts with the schema from 0006.
+        // (0018), its registry trigger reads a team's mark (0010), and its guard a sign-in's read-only
+        // flag (linked_client). Provide those columns while seeding the rows, then remove them so the
+        // deployment starts with the schema from 0006.
         await using (var hand = cluster.AsSuperuser())
         {
             await hand.RunAsync("alter table account.credential add column label text", Cancel);
             await hand.RunAsync("alter table operator.team add column deleted_at timestamptz, add column purge_after timestamptz, add column deleted_by uuid", Cancel);
             await hand.RunAsync(MigrationFile.Shipped().Single(file => file.Name == "session_views").Text, Cancel);
             await hand.RunAsync(MigrationFile.Shipped().Single(file => file.Name == "test_team").Text, Cancel);
+            await hand.RunAsync(MigrationFile.Shipped().Single(file => file.Name == "linked_client").Text, Cancel);
         }
 
         var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
@@ -1512,6 +1518,7 @@ public sealed class PolicyTests(TestCluster cluster)
         ApplyingIncomingQuota,
         ApplyingCancelAttempts,
         ApplyingSessionPlans,
+        ApplyingLinkedClient,
         .. RawPoliciesTaken,
         .. EnteredGrants,
         .. LedgerGrants,
@@ -2205,6 +2212,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingIncomingQuota,
                 ApplyingCancelAttempts,
                 ApplyingSessionPlans,
+                ApplyingLinkedClient,
                 .. RawPoliciesTaken,
                 .. EnteredGrants,
                 .. LedgerGrants,
@@ -2305,8 +2313,8 @@ public sealed class PolicyTests(TestCluster cluster)
         + "drop policy race_purge on team.person; drop policy race_remove on team.person; revoke update (name), delete on team.person from guard_owner; drop policy guard_p on team.team; revoke select (team_id) on team.team from guard_owner;";
 
     private const string SessionViewsTakenAway =
-        "alter table account.auth_code drop column view_hash; "
-        + "alter table account.sign_in drop column view_hash, drop column view_binding_hash;";
+        "alter table account.auth_code drop column view_hash, drop column device_name, drop column read_only; "
+        + "alter table account.sign_in drop column view_hash, drop column view_binding_hash, drop column read_only;";
 
     /// <summary>
     /// What 0010, 0018 and this release's policy script add, taken away by hand: the columns of a team's
@@ -2443,6 +2451,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingIncomingQuota,
                 ApplyingCancelAttempts,
                 ApplyingSessionPlans,
+                ApplyingLinkedClient,
                 .. RawPoliciesTaken,
                 .. EnteredGrants,
                 .. LedgerGrants,
@@ -3012,8 +3021,8 @@ public sealed class PolicyTests(TestCluster cluster)
 
     private static readonly Dictionary<string, string[]> ColumnsAdded = new()
     {
-        ["account.auth_code"] = ["view_hash"],
-        ["account.sign_in"] = ["view_hash", "view_binding_hash"],
+        ["account.auth_code"] = ["view_hash", "device_name", "read_only"],
+        ["account.sign_in"] = ["view_hash", "view_binding_hash", "read_only"],
         ["account.user_account"] = ["birth_date", "country", "is_test"],
         ["team.invitation"] = ["invited_by", "revoked_at", "scoped", "guardian_consent_at"],
         ["team.membership"] = ["guardian_consent_at", "guardian_consent_by"],
