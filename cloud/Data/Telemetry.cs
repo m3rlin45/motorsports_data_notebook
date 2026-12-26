@@ -4,7 +4,10 @@ namespace InfernoCloud.Data;
 
 public sealed partial record TelemetryWindow(string session, Guid recording, Guid stint, string car, string vehicle,
     long shift, long first, long stop, string? fingerprint, string? bindings, Guid? approval, long clock, Guid? pin,
-    DateTime pitOut, DateTime pitIn, long pitOutMs, long pitInMs, DateTime zeroUtc);
+    DateTime pitOut, DateTime pitIn, long pitOutMs, long pitInMs, DateTime zeroUtc)
+{
+    public string? context { get; init; }
+}
 
 public partial class RaceStore
 {
@@ -13,6 +16,7 @@ public partial class RaceStore
     public async Task<TelemetryWindow[]?> WindowsAsync()
     {
         if (await ReadAsync(forTelemetry: true) is not { Review: { } review } state) return null;
+        var contexts = review.Windows.DistinctBy(w => w.StintId).ToDictionary(w => w.StintId, state.Engineering);
         var files = review.Recordings.ToDictionary(f => f.Id);
         var cars = state.Cars.ToDictionary(c => c.Id);
         var result = new List<TelemetryWindow>();
@@ -37,7 +41,8 @@ public partial class RaceStore
                     new { b.Standard, Name = b.Status == "resolved" ? b.RawName : null, b.Factor, b.Offset, b.Unit }));
                 result.Add(new(id, w.RecordingId, w.StintId, car, vehicle, shift, w.FirstMs, w.LimitMs,
                     whole ? files[w.RecordingId].Fingerprint : null, mapping, review.Decision(w.PeriodId)?.Id, review.Clock(w.RecordingId)?.Revision ?? 0, w.ProfileVersionId,
-                    w.Start, w.End, (long)(w.Start - origin).TotalMilliseconds, (long)(w.End - origin).TotalMilliseconds, Zero(w)));
+                    w.Start, w.End, (long)(w.Start - origin).TotalMilliseconds, (long)(w.End - origin).TotalMilliseconds, Zero(w))
+                { context = contexts[w.StintId] });
             }
         }
         return [.. result.OrderBy(w => w.session, StringComparer.Ordinal).ThenBy(w => w.first + w.shift)];
