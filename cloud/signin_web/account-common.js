@@ -24,6 +24,7 @@ const kinds = {
   recovered: "Account recovered by email",
   "address changed": "Email address changed",
   "cli linked": "Program linked",
+  "uploader linked": "Uploader linked",
   "removed from team": "Removed from a team",
   "role changed": "Team role changed",
   "team handed over": "Team ownership transferred",

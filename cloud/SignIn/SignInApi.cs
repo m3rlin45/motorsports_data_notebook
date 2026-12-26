@@ -1076,7 +1076,7 @@ public static partial class SignInApi
                     new SessionToMake(token.Hash, clock.GetUtcNow() + SessionLifetime, SessionSecrets.ViewBindingHashOf(token.Text), request.Client),
                     cancel
                 );
-                return Answered(redeemed, "token", logger, _ => Results.Json(new TokenAnswer(token.Text), ApiJson.Strict.TokenAnswer));
+                return Answered(redeemed, "token", logger, made => Results.Json(new TokenAnswer(token.Text, request.Client ? made.Team : null), ApiJson.Strict.TokenAnswer));
             }
         );
 

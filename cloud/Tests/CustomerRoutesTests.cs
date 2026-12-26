@@ -75,7 +75,7 @@ public sealed partial class CustomerRoutesTests
         ["/api/race/push-key"] = 969,
     };
 
-    // The uploader's own route is in none of the three: nobody else calls it (#969).
+    // The older uploader's own route is in none of the three: nobody else calls it (#969).
     private const string TheUploaders = "/api/upload/device";
 
     // Who may ask, where it is not any member, and whether it changes something, which refuses a read-only client.
@@ -142,7 +142,7 @@ public sealed partial class CustomerRoutesTests
     private static string LineOf(string path, Permission mark) =>
         mark switch
         {
-            { Kinds: Kinds.Uploader } => $"TheUploaders = \"{path}\"",
+            { Kinds: Kinds.Device } => $"TheUploaders = \"{path}\"",
             { Why: { } why } => $"ForTheBrowser: [\"{path}\"] = BrowserOnly.{why},",
             { Issue: { } issue } => $"NoCommandYet: [\"{path}\"] = {issue},",
             _ => $"the routes of a command in cloud/Cli/CommandLine.cs: \"{path}\",",
@@ -178,7 +178,7 @@ public sealed partial class CustomerRoutesTests
             .Select(path => LineOf(path, new(Kinds.Browser | Kinds.Cli)))
             .Concat(ForTheBrowser.Select(pin => LineOf(pin.Key, new(Kinds.Browser, Why: pin.Value))))
             .Concat(NoCommandYet.Select(pin => LineOf(pin.Key, new(Kinds.Browser, Issue: pin.Value))))
-            .Append(LineOf(TheUploaders, new(Kinds.Uploader)))
+            .Append(LineOf(TheUploaders, new(Kinds.Device)))
             .ToList();
         var marked = (
             from service in Services
@@ -207,6 +207,17 @@ public sealed partial class CustomerRoutesTests
             let line = $"{route.RoutePattern.RawText}: {rules}"
             orderby line
             select line
+        );
+
+    [Fact]
+    public void ALinkedUploaderMayAskTheTwoUploadRoutesAlone() =>
+        Assert.Equal(
+            ["/api/upload/commit", "/api/upload/init"],
+            from service in Services
+            from route in service.Routes
+            where MarkOf(route)?.Kinds.HasFlag(Kinds.Uploader) == true
+            orderby route.RoutePattern.RawText
+            select route.RoutePattern.RawText
         );
 
     [GeneratedRegex("""["'`](/api/[^"'`]*)["'`]""")]

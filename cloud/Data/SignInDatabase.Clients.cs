@@ -1,9 +1,11 @@
 namespace InfernoCloud.Data;
 
-// Linked clients (#971): the CLI's sign-ins, each a row of account.sign_in of kind 'cli'.
+// Linked programs: the CLI's sign-ins (#971) and the uploaders' (#969), each a row of account.sign_in of kind 'cli' or 'uploader'.
 public sealed partial class SignInDatabase
 {
-    public Task<SignInStep<Guid>> MakeClientCodeAsync(Permission asks, byte[] pass, CodeToMake code, byte[] view, string name, bool readOnly, CancellationToken cancel) =>
+    public Task<SignInStep<Guid>> MakeClientCodeAsync(
+        Permission asks, byte[] pass, CodeToMake code, byte[] view, string kind, string name, bool readOnly, CancellationToken cancel
+    ) =>
         database.InTransactionAsync(
             Role,
             async transaction =>
@@ -14,7 +16,12 @@ public sealed partial class SignInDatabase
                     return Refuse<Guid>("a fresh team pass of a member is required");
                 }
 
-                var made = new NewClientCode(Guid.CreateVersion7(), actor.Account, actor.Team, code.Hash, code.Challenge, code.ExpiresAt, view, name, readOnly);
+                if (kind == "uploader" && !Permissions.UploadInit.Admits(actor.Role, actor.Scoped, Kinds.Uploader))
+                {
+                    return Refuse<Guid>("the member may not upload");
+                }
+
+                var made = new NewClientCode(Guid.CreateVersion7(), actor.Account, actor.Team, code.Hash, code.Challenge, code.ExpiresAt, view, kind, name, readOnly);
                 return await transaction.RunAsync(SignInSql.MakeClientCode, made) == 1
                     ? new SignInStep<Guid>.Done(made.Id)
                     : Refuse<Guid>("a support membership links no client");
@@ -46,7 +53,7 @@ public sealed partial class SignInDatabase
                     return Refuse<Guid>("the account has no live membership of the client's team");
                 }
 
-                await AuditClientAsync(transaction, ended.TeamId, member.PersonId, id, "cli unlinked", $"linked by {ended.UserId:D}: {ended.DeviceName}");
+                await AuditClientAsync(transaction, ended.TeamId, member.PersonId, id, ended.Kind, "unlinked", $"linked by {ended.UserId:D}: {ended.DeviceName}");
                 return new SignInStep<Guid>.Done(id);
             },
             cancel
@@ -58,22 +65,22 @@ public sealed partial class SignInDatabase
         var (name, readOnly) = (spent.DeviceName!, spent.ReadOnly!.Value);
         await transaction.RunAsync(
             SignInSql.MakeClientSignIn,
-            new NewClientSignIn(made.SignIn, made.Account, made.Team, session.Hash, session.ExpiresAt, spent.ViewHash, session.ViewBindingHash, name, readOnly)
+            new NewClientSignIn(made.SignIn, made.Account, made.Team, session.Hash, session.ExpiresAt, spent.ViewHash, session.ViewBindingHash, spent.Client, name, readOnly)
         );
         await transaction.RunAsync(SignInSql.MakeSignInUse, new SignInId(made.SignIn));
-        var choice = $"{(readOnly ? "read-only" : "full role")}: {name}";
-        await transaction.RunAsync(SignInSql.RecordClientLinked, new SecurityEvent(Guid.CreateVersion7(), made.Account, $"to team {made.Team}, {choice}"));
-        await AuditClientAsync(transaction, made.Team, person, made.SignIn, "cli linked", choice);
+        var choice = $"{(spent.Client == "uploader" ? "uploads only" : readOnly ? "read-only" : "full role")}: {name}";
+        await transaction.RunAsync(SignInSql.RecordClientLinked, new ClientEvent(Guid.CreateVersion7(), made.Account, spent.Client, $"to team {made.Team}, {choice}"));
+        await AuditClientAsync(transaction, made.Team, person, made.SignIn, spent.Client, "linked", choice);
     }
 
-    private static Task<int> AuditClientAsync(Transaction transaction, Guid team, Guid person, Guid client, string action, string detail) =>
-        transaction.RunAsync(SignInSql.AuditByPerson, new PersonAudit(team, Guid.CreateVersion7(), person, client, "cli", action, detail));
+    private static Task<int> AuditClientAsync(Transaction transaction, Guid team, Guid person, Guid client, string kind, string action, string detail) =>
+        transaction.RunAsync(SignInSql.AuditByPerson, new PersonAudit(team, Guid.CreateVersion7(), person, client, kind, $"{kind} {action}", detail));
 
     private static async Task<IReadOnlyList<LinkedClient>> ClientsAsync(Transaction transaction, ClientsOf whose) =>
         [.. (await transaction.ReadAsync(SignInSql.LinkedClients, whose))
-            .Select(row => new LinkedClient(row.Id, row.TeamId, row.DeviceName, row.ReadOnly, row.Person, Utc(row.CreatedAt), Utc(row.LastSeenAt)))];
+            .Select(row => new LinkedClient(row.Id, row.TeamId, row.Kind, row.DeviceName, row.ReadOnly, row.Person, Utc(row.CreatedAt), Utc(row.LastSeenAt)))];
 
     private static int BrowsersOf(IReadOnlyList<SignInEnded> ended) => ended.Count(each => each.Kind == "browser");
 }
 
-public sealed record LinkedClient(Guid Id, Guid Team, string Name, bool ReadOnly, string? Person, DateTimeOffset LinkedAt, DateTimeOffset LastUsedAt);
+public sealed record LinkedClient(Guid Id, Guid Team, string Kind, string Name, bool ReadOnly, string? Person, DateTimeOffset LinkedAt, DateTimeOffset LastUsedAt);

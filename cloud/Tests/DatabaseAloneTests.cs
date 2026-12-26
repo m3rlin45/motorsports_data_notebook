@@ -86,18 +86,32 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
         "team.raw_file update", "team.raw_purge delete", "team.raw_purge read", "team.recording read", "team.recording_source read", "team.team lock", "team.team read",
     ];
 
+    private static readonly string[] OpenToAnUploader =
+    [
+        "team.device_upload read", "team.raw_file insert", "team.raw_file lock", "team.raw_file read", "team.raw_file update", "team.raw_purge read",
+        "team.team lock", "team.team read",
+    ];
+
     // Every command the role holds on every table, by the catalog and by its effect: a closed read, update or delete
     // touches nothing and says nothing. No statement but a read or a lock reads a column, so each meets its own policy
     // alone. The entry is passed over, so no transaction here is read-only. A browser's shows that each would be seen.
+    // Then the rows an open update or delete comes to (#1195): the team's own, and of an uploader's only uploads under way.
     [Theory]
     [InlineData("browser", "", false)]
     [InlineData("cli", "cli|", false)]
     [InlineData("cli", "cli|", true)]
+    [InlineData("uploader", "uploader|", false)]
     public async Task AClientReachesWhatItsCommandsNeedAndOneThatOnlyReadsWritesNothing(string kind, string mark, bool readOnly)
     {
         var (a, b) = await TwoTeams();
         var hash = await World.SignInAsync(cluster, a.Team, a.User, Cancel, kind, readOnly);
         await using var look = cluster.AsSuperuser();
+        await look.RunAsync(
+            """
+            insert into team.raw_file (team_id, id, sha256, size, name, person_id, created_at, expires_at, state, stored_at, deleted_at)
+            select team_id, uuidv7(), repeat(c.digit, 64), size, name, person_id, created_at, expires_at, 'stored', now(), c.deleted_at
+            from team.raw_file cross join (values ('1', null), ('2', now())) c (digit, deleted_at)
+            """, Cancel);
         var held = await look.ScalarAsync<string[]>(
             $"""
             select array_agg(t.name || ' ' || c.command || '|' || c.statement)
@@ -154,8 +168,54 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
                 }, Cancel);
         }
 
-        var expected = kind == "browser" ? held.Select(each => each.Split('|')[0]) : OpenToAClient.Where(what => !readOnly || what.EndsWith(" read", StringComparison.Ordinal));
+        var expected = kind == "browser" ? held.Select(each => each.Split('|')[0]) : kind == "uploader" ? OpenToAnUploader : OpenToAClient.Where(what => !readOnly || what.EndsWith(" read", StringComparison.Ordinal));
         Assert.Equal(expected.Order(StringComparer.Ordinal), open.Order(StringComparer.Ordinal));
+
+        // Before a check or a key can refuse a row, a trigger notes it and passes it over, so every row is seen.
+        await look.RunAsync(
+            """
+            create function public.note_row() returns trigger language plpgsql as $$
+            begin
+                perform set_config('probe.rows', concat(current_setting('probe.rows', true), old.team_id, ' ',
+                    case when to_jsonb(old) ->> 'deleted_at' is not null then 'deleted' else to_jsonb(old) ->> 'state' end, '|'), true);
+                return null;
+            end $$
+            """, Cancel);
+        foreach (var table in await World.TeamTablesAsync(look, Cancel))
+        {
+            await look.RunAsync($"create trigger a_note before update or delete on team.{table} for each row execute function public.note_row()", Cancel);
+        }
+
+        foreach (var (what, statement) in held.Select(each => each.Split('|')).Select(each => (each[0], each[1])))
+        {
+            if (!open.Contains(what) || !(what.EndsWith(" update", StringComparison.Ordinal) || what.EndsWith(" delete", StringComparison.Ordinal)))
+            {
+                continue;
+            }
+
+            var rows = (await World.AsServerAsync(cluster, null, async connection =>
+            {
+                await World.KeepAsync(connection, mark, hash, Cancel);
+                await connection.RunAsync(statement, Cancel);
+                return await connection.ScalarAsync<string>("select current_setting('probe.rows')", Cancel);
+            }, Cancel)).Split('|', StringSplitOptions.RemoveEmptyEntries);
+            Assert.All(rows, row => Assert.True(row.StartsWith($"{a.Team} ", StringComparison.Ordinal), $"{what}: a row of the other team's."));
+            if (what == "team.raw_file update")
+            {
+                Assert.Equal(kind == "uploader" ? ["uploading"] : ["deleted", "stored", "uploading"], rows.Select(row => row.Split(' ')[1]).Order(StringComparer.Ordinal));
+            }
+        }
+    }
+
+    [Fact]
+    public async Task AnUploaderMarksNoFileDeleted()
+    {
+        var (a, _) = await TwoTeams();
+        var uploader = await World.SignInAsync(cluster, a.Team, a.User, Cancel, "uploader");
+        Task<int> Set(string what) => World.AsServerAsync(cluster, uploader, connection => connection.RunAsync($"update team.raw_file set {what}", Cancel), Cancel, "enter_uploader");
+
+        Assert.Equal(1, await Set("state = 'closed'"));
+        Assert.Contains("violates row-level security policy", (await Assert.ThrowsAsync<PostgresException>(() => Set("deleted_at = now()"))).MessageText);
     }
 
     // No policy binds a function that runs with its owner's rights, so each the role may run is named here: the entries
@@ -164,10 +224,10 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
     public async Task NoFunctionTheWebServerMayRunGivesAClientMoreThanItsTeam()
     {
         var (a, _) = await TwoTeams();
-        var client = await World.SignInAsync(cluster, a.Team, a.User, Cancel, "cli");
+        var (client, uploader) = (await World.SignInAsync(cluster, a.Team, a.User, Cancel, "cli"), await World.SignInAsync(cluster, a.Team, a.User, Cancel, "uploader"));
         await using var look = cluster.AsSuperuser();
         Assert.Equal(
-            "cli_team_id, enter, enter_cli, entered_commit, team_id, team_name",
+            "cli_team_id, enter, enter_cli, enter_uploader, entered_commit, team_id, team_name, uploader_team_id",
             await look.ScalarAsync<string>(
                 $"select string_agg(proname, ', ' order by proname) from pg_proc where pronamespace::regnamespace::text !~ '^(pg_|information_schema)' and has_function_privilege('{Roles.Team}', oid, 'execute')",
                 Cancel));
@@ -175,7 +235,7 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
         // The entered records' copy, whole, which a page's write of a race day answers.
         const string Asked = "select concat_ws(' ', guard.team_id() is null, guard.team_name(), guard.entered_commit('all') = '[]')";
         Task<string> Answered(byte[] hash, string entry) => World.AsServerAsync(cluster, hash, connection => connection.ScalarAsync<string>(Asked, Cancel), Cancel, entry);
-        Assert.Equal(("f alpha f", "t alpha t"), (await Answered(a.Hash, "enter"), await Answered(client, "enter_cli")));
+        Assert.Equal(("f alpha f", "t alpha t", "t alpha t"), (await Answered(a.Hash, "enter"), await Answered(client, "enter_cli"), await Answered(uploader, "enter_uploader")));
     }
 
     public static readonly TheoryData<string, string> Toward = new()
@@ -316,6 +376,7 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
                 "select count(*) from team.person",
                 "select * from guard.enter(sha256('x'))",
                 "select * from guard.enter_cli(sha256('x'))",
+                "select * from guard.enter_uploader(sha256('x'))",
                 $"set role {Roles.SignIn}",
                 $"set role {Roles.Migrator}",
                 $"set role {Roles.GuardOwner}",
