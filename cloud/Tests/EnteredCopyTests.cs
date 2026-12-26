@@ -114,7 +114,7 @@ public sealed class EnteredCopyTests(TestCluster cluster)
     {
         var team = Guid.NewGuid();
         var views = TelemetryQuery.Views(team).Split(';', StringSplitOptions.RemoveEmptyEntries);
-        Assert.Equal(9, views.Length);
+        Assert.Equal(12, views.Length);
         foreach (var view in views)
         {
             Assert.Contains($"`telemetry_{team:N}.", view);
@@ -129,6 +129,7 @@ public sealed class EnteredCopyTests(TestCluster cluster)
             }
         }
         Assert.Contains(views, v => v.Contains("c.factor, c.bias, c.unit", StringComparison.Ordinal));
+        Assert.Contains(views, v => v.Contains("stint_id AS stint_uuid, context FROM visible", StringComparison.Ordinal));
         Assert.False(new TelemetryQuery("lap_figures", null).Valid());
         Assert.False(new TelemetryQuery("corner_figures", new string[65]).Valid());
     }
