@@ -46,7 +46,7 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
                     '00000000-0000-7000-8000-0000000000b1', '00000000-0000-7000-8000-0000000000a1', 'owner');
             insert into account.sign_in (id, user_id, team_id, kind, credential_hash, expires_at)
                 values ('00000000-0000-7000-8000-0000000000d1', '00000000-0000-7000-8000-0000000000a1',
-                    '00000000-0000-7000-8000-0000000000e1', 'web', decode(repeat('01', 32), 'hex'), '2026-02-01 00:00+00');
+                    '00000000-0000-7000-8000-0000000000e1', 'browser', decode(repeat('01', 32), 'hex'), '2026-02-01 00:00+00');
             insert into account.sign_in_use (sign_in_id, last_seen_at)
                 values ('00000000-0000-7000-8000-0000000000d1', '2026-01-02 00:00+00');
             insert into team.audit_outbox (team_id, actor_kind, action, target_id, target_kind)
