@@ -102,6 +102,7 @@ function App() {
       queue,
       notify,
       edit: state.canEdit && !state.scoped,
+      online: status === "Online",
       write: state.canEdit,
       admin: state.admin,
     } satisfies Desk | null);
