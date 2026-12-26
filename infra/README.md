@@ -760,8 +760,20 @@ own key. A manual decision needs a reason. The team anchor, row versions and
 operation receipts also cover logger assignment, clock correction and channel
 profiles.
 
-#437 has yet to establish detector completeness, so suggestions require human
-acceptance. Fixture intervals exercise the same placement path as manual entry.
+The parser groups consecutive corrected laps between out and in laps.
+Each source stores half-open recording ticks and proof bits for pit exit,
+pit return, a full lap and the GPS trace (migration 0029). Older imports
+stay available for manual observation. During normal online sync a planner
+with an empty queue submits one outstanding period per refresh through
+`review.detect`. The server rechecks membership, the review digest and all
+evidence. GPS v1 keys use the team, opening recording and period ordinal.
+Exact adjacent boundaries on the same serial can join across files.
+
+Automatic acceptance requires a reliable GPS clock, continuous speed
+coverage, both slow pit edges, a full lap, one containing planned stint,
+a confirmed logger/car assignment and matching vehicle claims for every
+piece. Competing plans or periods, incomplete evidence and clock edits
+require review. Holds and manual placements take precedence.
 A disputed or changed source stays out of a confirmed stint until reviewed.
 Retaining earlier approved fragments depends on each fragment's identity, the
 logger serial on the accepted stint and that recording's absolute clock revision.

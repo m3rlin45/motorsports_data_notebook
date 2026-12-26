@@ -63,9 +63,12 @@ internal static class ImportFunctions
                     from jsonb_array_elements(parsed) p(one)
                     order by p.one->>'fingerprint' on conflict (team_id, fingerprint) do nothing;
                 delete from team.recording_source s where s.team_id = which_team and s.raw_file_id = which_file;
-                insert into team.recording_source(team_id, raw_file_id, ord, recording_id, driver, vehicle, venue, series, session, comment)
+                insert into team.recording_source(team_id, raw_file_id, ord, recording_id, driver, vehicle, venue, series, session, comment, pit_starts, pit_limits, pit_proof)
                     select which_team, which_file, p.ord - 1, r.id, d.said->>'driver', d.said->>'vehicle', d.said->>'venue',
-                        d.said->>'series', d.said->>'session', d.said->>'comment'
+                        d.said->>'series', d.said->>'session', d.said->>'comment',
+                        array(select (a->>'start_ms')::bigint from jsonb_array_elements(nullif(p.one->'periods','null'::jsonb)) a),
+                        array(select (a->>'limit_ms')::bigint from jsonb_array_elements(nullif(p.one->'periods','null'::jsonb)) a),
+                        array(select (a->>'proof')::integer from jsonb_array_elements(nullif(p.one->'periods','null'::jsonb)) a)
                     from jsonb_array_elements(parsed) with ordinality p(one, ord)
                     cross join lateral (select p.one->'declared') d(said)
                     join team.recording r on r.team_id = which_team and r.fingerprint = p.one->>'fingerprint';

@@ -84,6 +84,9 @@ public sealed partial class Parser(HttpClient http, IGoogleIdentity identity, st
             var start = clock.GetProperty("t0_utc_ms");
             var channels = one.TryGetProperty("channel_catalogue", out var catalogue)
                 ? catalogue.EnumerateArray().ToArray() : [];
+            var periods = one.TryGetProperty("periods", out var detected)
+                ? detected.EnumerateArray().Select(p => new RecordedPeriod(p.GetProperty("start_ms").GetInt64(),
+                    p.GetProperty("limit_ms").GetInt64(), p.GetProperty("proof").GetInt32())).ToArray() : [];
             var row = new ParsedRecording(
                 Text(one, "fingerprint") ?? "",
                 Text(one, "device_serial"),
@@ -93,9 +96,17 @@ public sealed partial class Parser(HttpClient http, IGoogleIdentity identity, st
                 one.GetProperty("count").GetInt64(),
                 new DeclaredDetails(Typed("driver"), Typed("vehicle"), Typed("venue"), Typed("series"), Typed("session"), Typed("comment")),
                 channels.Select(c => Text(c, "name") ?? throw Malformed()).ToArray(),
-                channels.Select(c => Text(c, "units") ?? "").ToArray()
+                channels.Select(c => Text(c, "units") ?? "").ToArray(), periods
             );
             // The start is between 2000 and 2100, or the logger's clock was never placed.
+            long last = 0;
+            if (periods.Length > 256) throw Malformed();
+            foreach (var period in periods)
+            {
+                if (period.StartMs < last || period.LimitMs <= period.StartMs || period.LimitMs - 1 > row.DurationMs
+                    || period.LimitMs > 315576000000 || period.Proof is < 0 or > 15) throw Malformed();
+                last = period.LimitMs;
+            }
             if (channels.Length > 10000 || channels.Any(c => Text(c, "name") is not { Length: > 0 and <= 1024 }
                 || Text(c, "units")?.Length > 200)) throw Malformed();
             if (!Digest().IsMatch(row.Fingerprint) || row.DeviceSerial?.Length > 100 || row.ClockSource is not ("gps" or "logger_local")

@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from types import SimpleNamespace
 import zlib
 
 from libxrk.base import ChannelMetadata, LogFile
@@ -189,3 +190,37 @@ def test_no_motion_solution_still_preserves_the_samples(monkeypatch, tmp_path):
     _parse_log(monkeypatch, tmp_path, _log({"custom": ([0], pa.array([3]))}))
     assert pq.read_table(tmp_path / "0.structure.parquet")["verdict"].null_count == 1
     assert _restore(tmp_path)["custom"]["value"].to_pylist() == [3]
+
+
+def test_periods_require_both_slow_edges_and_reliable_clock():
+    schema = pa.schema(
+        [
+            ("timecodes", pa.int64()),
+            pa.field("GPS Speed", pa.float64(), metadata={b"units": b"m/s"}),
+        ]
+    )
+    speed = pa.Table.from_arrays(
+        [pa.array(np.arange(12) * 1000), pa.array([1.0, 20.0, 30.0, 21.0, 7.0, 1.0] * 2)],
+        schema=schema,
+    )
+    log = SimpleNamespace(channels={"GPS Speed": speed})
+    derived = {
+        "layout_id": "verified",
+        "intervals": [
+            dict(kind=kind, start_ms=i * 2000, end_ms=(i + 1) * 2000)
+            for i, kind in enumerate(["out", "full", "in"] * 2)
+        ],
+    }
+    clock = dict(source="gps", fixes=5, fixes_rejected=0, spread_ms=42)
+    assert parser._periods(log, derived, clock, 11999) == [
+        dict(start_ms=0, limit_ms=6000, proof=15),
+        dict(start_ms=6000, limit_ms=12000, proof=15),
+    ]
+    assert parser._periods(log, derived, dict(clock, fixes_rejected=1), 11999)[0]["proof"] == 0
+    assert parser._periods(log, derived, clock, 11200)[1]["proof"] == 13
+    assert (
+        parser._periods(log, dict(derived, intervals=derived["intervals"][1:]), clock, 11999)[0][
+            "proof"
+        ]
+        == 14
+    )
