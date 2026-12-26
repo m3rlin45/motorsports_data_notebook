@@ -865,6 +865,11 @@ team.raw_file
   column import_at timestamp with time zone
   column retain_until timestamp with time zone
   column cancel_tried_at timestamp with time zone
+  column import_token uuid
+  column import_attempts integer not null default 0
+  column dispatched_at timestamp with time zone
+  column parsed_at timestamp with time zone
+  column loaded_at timestamp with time zone
   constraint raw_file_expiry CHECK ((expires_at = (created_at + '24:00:00'::interval)))
   constraint raw_file_hash_shape CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text))
   constraint raw_file_import_shape CHECK (((import_state IS NULL) OR ((state = 'stored'::text) AND (import_at IS NOT NULL) AND (import_state = ANY (ARRAY['parsing'::text, 'parsed'::text, 'loaded'::text, 'rejected'::text, 'failed'::text])))))
@@ -900,11 +905,15 @@ team.recording
   column removed_at timestamp with time zone
   column channel_names text[] not null default '{}'::text[]
   column channel_units text[] not null default '{}'::text[]
+  column replay_batch uuid
+  column replay_at timestamp with time zone
+  column replay_done timestamp with time zone
   constraint recording_counts CHECK (((duration_ms >= 0) AND (samples > 0)))
   constraint recording_fingerprint_key UNIQUE (team_id, fingerprint)
   constraint recording_fingerprint_shape CHECK ((fingerprint ~ '^[0-9a-f]{64}$'::text))
   constraint recording_pkey PRIMARY KEY (team_id, id)
   constraint recording_team_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
+  CREATE INDEX recording_replay ON team.recording USING btree (team_id, replay_batch) WHERE (replay_batch IS NOT NULL)
 
 team.recording_channel_override
   column team_id uuid not null
@@ -964,6 +973,9 @@ team.recording_source
   column series text
   column session text
   column comment text
+  column pit_starts bigint[] not null default '{}'::bigint[]
+  column pit_limits bigint[] not null default '{}'::bigint[]
+  column pit_proof integer[] not null default '{}'::integer[]
   constraint recording_source_file_fkey FOREIGN KEY (team_id, raw_file_id) REFERENCES team.raw_file(team_id, id) ON DELETE CASCADE
   constraint recording_source_ord_key UNIQUE (team_id, raw_file_id, ord)
   constraint recording_source_pkey PRIMARY KEY (team_id, id)

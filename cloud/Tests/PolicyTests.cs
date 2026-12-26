@@ -18,8 +18,8 @@ public sealed class PolicyTests(TestCluster cluster)
     private const string PoliciesChanged = "The policy script has changed since the last run: the migrate step applies it.";
     private const string PutBack = "The grants and policies were not as the last run left them, and the policy script has not changed: ";
     private const string DisableTeamRowSecurity = "alter table team.person disable row level security";
-    private const string CurrentVersionReached = "The database is at version 28.";
-    private const string CurrentVersionUnchanged = "The database is at version 28, as the files are.";
+    private const string CurrentVersionReached = "The database is at version 30.";
+    private const string CurrentVersionUnchanged = "The database is at version 30, as the files are.";
     private const string ApplyingSessionViews = "Applying 0013_session_views.";
     private const string ApplyingOperatorIap = "Applying 0014_operator_iap.";
     private const string ApplyingRawUploads = "Applying 0015_raw_uploads.";
@@ -32,6 +32,8 @@ public sealed class PolicyTests(TestCluster cluster)
     private const string ApplyingIncomingQuota = "Applying 0026_incoming_quota.";
     private const string ApplyingCancelAttempts = "Applying 0027_cancel_attempts.";
     private const string ApplyingSessionPlans = "Applying 0028_session_plans.";
+    private const string ApplyingPitEvidence = "Applying 0029_pit_evidence.";
+    private const string ApplyingLedger = "Applying 0030_import_replay.";
 
     private const string ApplyingRace = "Applying 0022_race_day.";
     private static readonly string[] RecordingTables = ["logger", "channel_profile", "channel_profile_version", "channel_preference", "car_profile", "recording_mapping", "recording_channel_override", "recording_clock_correction", "stint_logger", "pit_period", "pit_fragment", "pit_review", "pit_approval"];
@@ -123,9 +125,9 @@ public sealed class PolicyTests(TestCluster cluster)
         "guard_owner may update the column session_url on team.raw_file: grant update (session_url) on team.raw_file to guard_owner",
         "guard_owner may update the column retain_until on team.raw_file: grant update (retain_until) on team.raw_file to guard_owner",
         "guard_owner may update the column cancel_tried_at on team.raw_file: grant update (cancel_tried_at) on team.raw_file to guard_owner",
-        .. new[] { "import_state", "import_reason", "import_at" }.Select(column => $"guard_owner may update the column {column} on team.raw_file: grant update ({column}) on team.raw_file to guard_owner"),
+        .. new[] { "import_state", "import_reason", "import_at", "import_token", "import_attempts", "dispatched_at", "parsed_at", "loaded_at" }.Select(column => $"guard_owner may update the column {column} on team.raw_file: grant update ({column}) on team.raw_file to guard_owner"),
         .. new[] { "select", "insert", "delete" }.Select(verb => $"guard_owner may {verb} on team.recording: grant {verb} on team.recording to guard_owner"),
-        "guard_owner may update the column removed_at on team.recording: grant update (removed_at) on team.recording to guard_owner",
+        .. new[] { "removed_at", "replay_batch", "replay_at", "replay_done" }.Select(column => $"guard_owner may update the column {column} on team.recording: grant update ({column}) on team.recording to guard_owner"),
         .. new[] { "select", "insert", "delete" }.Select(verb => $"guard_owner may {verb} on team.recording_source: grant {verb} on team.recording_source to guard_owner"),
         "guard_owner may select on team.raw_purge: grant select on team.raw_purge to guard_owner",
         "guard_owner may insert on team.raw_purge: grant insert on team.raw_purge to guard_owner",
@@ -174,7 +176,7 @@ public sealed class PolicyTests(TestCluster cluster)
 
     private const string RawSupportGrantTaken =
         "support_role may select every column but session_url on team.raw_file: "
-        + "grant select (team_id, id, sha256, size, name, modified_ms, person_id, created_at, expires_at, state, stored_at, device_id, deleted_at, import_state, import_reason, import_at, retain_until, cancel_tried_at) on team.raw_file to support_role";
+        + "grant select (team_id, id, sha256, size, name, modified_ms, person_id, created_at, expires_at, state, stored_at, device_id, deleted_at, import_state, import_reason, import_at, retain_until, cancel_tried_at, import_token, import_attempts, dispatched_at, parsed_at, loaded_at) on team.raw_file to support_role";
 
     private static readonly string[] RawPurgeSupportTaken =
     [
@@ -198,17 +200,17 @@ public sealed class PolicyTests(TestCluster cluster)
     [
         .. new[] { "team_id", "id", "membership_id", "author", "subject", "kind", "digest", "status", "client_at", "client_clock_offset_ms", "received_at", "data_version" }.Select(column => $"no statistics are gathered on a column of a team table: alter table team.race_receipt alter column {column} set statistics 0"),
         .. new[] { "team_id", "id", "member_id", "car_id", "event_id", "expires_at" }.Select(column => $"no statistics are gathered on a column of a team table: alter table team.race_scope alter column {column} set statistics 0"),
-        .. new[] { "team_id", "id", "sha256", "size", "name", "modified_ms", "person_id", "created_at", "expires_at", "state", "session_url", "stored_at", "device_id", "deleted_at", "import_state", "import_reason", "import_at", "retain_until", "cancel_tried_at" }
+        .. new[] { "team_id", "id", "sha256", "size", "name", "modified_ms", "person_id", "created_at", "expires_at", "state", "session_url", "stored_at", "device_id", "deleted_at", "import_state", "import_reason", "import_at", "retain_until", "cancel_tried_at", "import_token", "import_attempts", "dispatched_at", "parsed_at", "loaded_at" }
             .Select(column => $"no statistics are gathered on a column of a team table: alter table team.raw_file alter column {column} set statistics 0"),
         .. new[] { "team_id", "id", "sha256" }
             .Select(column => $"no statistics are gathered on a column of a team table: alter table team.raw_purge alter column {column} set statistics 0"),
         .. new[] { "team_id", "id", "fingerprint", "device_serial", "t0_utc", "clock_source", "duration_ms", "samples", "created_at", "removed_at" }
             .Select(column => $"no statistics are gathered on a column of a team table: alter table team.recording alter column {column} set statistics 0"),
-        .. new[] { "channel_names", "channel_units" }.Select(column => $"no statistics are gathered on a column of a team table: alter table team.recording alter column {column} set statistics 0"),
+        .. new[] { "channel_names", "channel_units", "replay_batch", "replay_at", "replay_done" }.Select(column => $"no statistics are gathered on a column of a team table: alter table team.recording alter column {column} set statistics 0"),
         .. new[] { "team_id", "id", "recording_id", "standard", "raw_name", "revision", "entered_by", "received_at" }.Select(column => $"no statistics are gathered on a column of a team table: alter table team.recording_channel_override alter column {column} set statistics 0"),
         .. new[] { "team_id", "id", "recording_id", "offset_ms", "revision", "explanation", "entered_by", "received_at" }.Select(column => $"no statistics are gathered on a column of a team table: alter table team.recording_clock_correction alter column {column} set statistics 0"),
         .. new[] { "team_id", "id", "recording_id", "version_id", "revision", "entered_by", "received_at" }.Select(column => $"no statistics are gathered on a column of a team table: alter table team.recording_mapping alter column {column} set statistics 0"),
-        .. new[] { "team_id", "id", "raw_file_id", "ord", "recording_id", "driver", "vehicle", "venue", "series", "session", "comment" }
+        .. new[] { "team_id", "id", "raw_file_id", "ord", "recording_id", "driver", "vehicle", "venue", "series", "session", "comment", "pit_starts", "pit_limits", "pit_proof" }
             .Select(column => $"no statistics are gathered on a column of a team table: alter table team.recording_source alter column {column} set statistics 0"),
         .. new[] { "team_id", "id", "event_id", "name", "kind", "ord", "venue_day", "track_condition", "planned_start", "planned_end", "actual_start", "actual_end", "deleted_at", "row_version", "source", "received_at", "plans" }.Select(column => $"no statistics are gathered on a column of a team table: alter table team.session alter column {column} set statistics 0"),
         .. new[] { "team_id", "id", "template_id", "key", "label_en", "section", "display_order", "field_position", "type", "scope", "canonical_unit", "default_unit", "custom_unit_label", "minimum", "maximum", "step", "codes", "labels_en", "client_at", "client_clock_offset_ms", "entered_by", "row_version", "received_at" }.Select(column => $"no statistics are gathered on a column of a team table: alter table team.setup_field alter column {column} set statistics 0"),
@@ -1266,6 +1268,8 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingIncomingQuota,
                 ApplyingCancelAttempts,
                 ApplyingSessionPlans,
+                ApplyingPitEvidence,
+                ApplyingLedger,
                 .. RawPoliciesTaken,
                 "team.invitation has the policy system_read, as written: create policy system_read on team.invitation for select to system_role "
                     + "using (accepted_at is null and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours')",
@@ -1324,7 +1328,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. RawStatsTaken,
                 .. LaterTriggersGiven,
                 .. LedgerTriggers,
-                "The policy script made 930 change(s).",
+                "The policy script made 949 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -1512,6 +1516,8 @@ public sealed class PolicyTests(TestCluster cluster)
         ApplyingIncomingQuota,
         ApplyingCancelAttempts,
         ApplyingSessionPlans,
+        ApplyingPitEvidence,
+        ApplyingLedger,
         .. RawPoliciesTaken,
         .. EnteredGrants,
         .. LedgerGrants,
@@ -1550,7 +1556,7 @@ public sealed class PolicyTests(TestCluster cluster)
         .. RawStatsTaken,
         .. LaterTriggersGiven,
         .. LedgerTriggers,
-        "The policy script made 904 change(s).",
+        "The policy script made 923 change(s).",
         "The catalog test passed.",
         CurrentVersionReached,
     ];
@@ -2205,6 +2211,8 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingIncomingQuota,
                 ApplyingCancelAttempts,
                 ApplyingSessionPlans,
+                ApplyingPitEvidence,
+                ApplyingLedger,
                 .. RawPoliciesTaken,
                 .. EnteredGrants,
                 .. LedgerGrants,
@@ -2238,7 +2246,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. RawStatsTaken,
                 .. LaterTriggersGiven,
                 .. LedgerTriggers,
-                "The policy script made 908 change(s).",
+                "The policy script made 927 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -2443,6 +2451,8 @@ public sealed class PolicyTests(TestCluster cluster)
                 ApplyingIncomingQuota,
                 ApplyingCancelAttempts,
                 ApplyingSessionPlans,
+                ApplyingPitEvidence,
+                ApplyingLedger,
                 .. RawPoliciesTaken,
                 .. EnteredGrants,
                 .. LedgerGrants,
@@ -2475,7 +2485,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. RawStatsTaken,
                 .. LaterTriggersGiven,
                 .. LedgerTriggers,
-                "The policy script made 907 change(s).",
+                "The policy script made 926 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
