@@ -128,7 +128,7 @@ public sealed class ImportTests(TestCluster cluster)
                 return Answer(list.ToJsonString());
             }
 
-            if ((address.EndsWith("/tables/recording_unchecked", StringComparison.Ordinal) && Tables.Count < 1) || (address.EndsWith("/tables/sample", StringComparison.Ordinal) && !HasDataset && Tables.Count < 2))
+            if ((address.EndsWith("/tables/recording_v2_unchecked", StringComparison.Ordinal) && Tables.Count < 1) || (address.EndsWith("/tables/structure", StringComparison.Ordinal) && !HasDataset && Tables.Count < 2))
             {
                 return Answer("{}", HttpStatusCode.NotFound);
             }
@@ -214,6 +214,9 @@ public sealed class ImportTests(TestCluster cluster)
 
         Assert.Equal("loaded", await StateAsync(file));
         Assert.Equal(2, outside.Tables.Count);
+        Assert.Contains("recording_v2_unchecked", outside.Tables[0], StringComparison.Ordinal);
+        Assert.Contains(".structure AS", outside.Tables[1], StringComparison.Ordinal);
+        Assert.Contains("UNNEST(bindings)", outside.Tables[1], StringComparison.Ordinal);
         Assert.DoesNotContain("{", string.Concat(outside.Tables), StringComparison.Ordinal);
         Assert.StartsWith(
             $"https://storage.googleapis.com/example-raw/t/{team:D}/raw/{new string('a', 64)}?X-Goog-Algorithm=GOOG4-RSA-SHA256"
