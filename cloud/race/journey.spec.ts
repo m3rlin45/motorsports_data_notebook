@@ -383,25 +383,54 @@ test("Plan a day and reopen offline", async ({ page }, info) => {
   await click("Create sheet");
   await click("Save sheet");
   await input("Label", "Qualifying");
-  const pressure = page
-    .locator("section")
-    .filter({
-      has: page.getByText("Tyres / Target hot pressure", { exact: true }),
-    })
-    .last();
-  await pressure.locator("input[type=number]").first().fill("205");
-  page.once("dialog", (d) => d.accept());
-  await pressure.getByRole("button", { name: /Copy FL to All/ }).click();
+  const pressure = (corner: string) =>
+    page.getByLabel(corner + " Target hot pressure kPa", { exact: true });
+  const link = page.getByRole("button", {
+    name: "Link front Target hot pressure",
+    exact: true,
+  });
+  await expect(link).toHaveAttribute("aria-pressed", "true");
+  await pressure("FL").fill("205");
+  await expect(pressure("FR")).toHaveValue("205");
+  await expect(pressure("RL")).toHaveValue("");
+  await link.click();
+  await pressure("FR").fill("202");
+  await expect(pressure("FL")).toHaveValue("205");
+  await pressure("RR").fill("200");
+  await expect(pressure("RL")).toHaveValue("200");
+
+  // Both sides of each axle fit side by side even on the phone.
+  await fit();
+  for (const [left, right] of [
+    ["FL", "FR"],
+    ["RL", "RR"],
+  ]) {
+    const a = await pressure(left).boundingBox();
+    const b = await pressure(right).boundingBox();
+    expect(a!.x + a!.width).toBeLessThanOrEqual(b!.x);
+    expect(Math.abs(a!.y - b!.y)).toBeLessThan(a!.height);
+  }
   await page.reload();
   await page.locator(".run summary").first().click();
   await click("Resume");
   await expect(page.getByLabel("Label", { exact: true }).first()).toHaveValue(
     "Qualifying",
   );
+  await expect(link).toHaveAttribute("aria-pressed", "false");
+  await expect(pressure("FR")).toHaveValue("202");
+  await link.click();
+  page.once("dialog", (d) => d.dismiss());
+  await pressure("FL").fill("210");
+  await expect(pressure("FR")).toHaveValue("202");
+  await expect(pressure("FL")).toHaveValue("205");
   page.once("dialog", (d) => d.accept());
   await click("Save and assign to S1");
   await expect.poll(() => env.state().versions.length).toBe(1);
-  expect(env.state().values).toHaveLength(4);
+  expect(
+    Object.fromEntries(
+      env.state().values.map((v) => [v.position, v.numberValue]),
+    ),
+  ).toEqual({ fl: 205, fr: 202, rl: 200, rr: 200 });
   expect(env.state().stints.find((s) => s.ord === 1)?.setupVersionId).toBe(
     env.state().versions[0].id,
   );
