@@ -23,60 +23,69 @@ public sealed class Warehouse(GoogleApi api, string project, string location, st
             channel STRING, ord INT64, tick_ms INT64, f FLOAT64, i INT64
         ) WITH PARTITION COLUMNS (recording_id STRING)
         OPTIONS (format = 'PARQUET', uris = ['{files}/samples/*'], hive_partition_uri_prefix = '{files}/samples');
-        CREATE EXTERNAL TABLE IF NOT EXISTS {dataset}.recording_v2_{which} (
+        CREATE EXTERNAL TABLE IF NOT EXISTS {dataset}.recording_{which} (
             fingerprint STRING, decoder STRING, device_serial STRING, t0_utc TIMESTAMP, clock_source STRING,
             clock STRING, duration_ms INT64, count INT64,
             channels ARRAY<STRUCT<name STRING, type STRING, units STRING, interpolate BOOL, count INT64,
                 invalid INT64, not_a_number INT64, first_ms INT64, last_ms INT64, rate_hz FLOAT64,
                 gaps INT64, ties INT64, backward INT64, logged STRING>>,
-            laps ARRAY<STRUCT<num INT64, kind STRING, start_ms INT64, end_ms INT64>>,
-            layout_id STRING, verdict STRING, outside_windows STRING,
-            bindings ARRAY<STRUCT<name STRING, canonical STRING, family STRING>>,
-            intervals ARRAY<STRUCT<num INT64, kind STRING, start_ms INT64, end_ms INT64>>
+            laps ARRAY<STRUCT<num INT64, kind STRING, start_ms INT64, end_ms INT64>>
         ) WITH PARTITION COLUMNS (recording_id STRING)
         OPTIONS (format = 'PARQUET', enable_list_inference = true, uris = ['{files}/recordings/*'],
             hive_partition_uri_prefix = '{files}/recordings');
+        CREATE EXTERNAL TABLE IF NOT EXISTS {dataset}.structure_v2_{which} (
+            fingerprint STRING, revision INT64, layout_id STRING, verdict STRING, outside_windows STRING,
+            bindings ARRAY<STRUCT<name STRING, canonical STRING, family STRING>>,
+            intervals ARRAY<STRUCT<num INT64, kind STRING, start_ms INT64, end_ms INT64>>
+        ) WITH PARTITION COLUMNS (recording_id STRING)
+        OPTIONS (format = 'PARQUET', enable_list_inference = true, uris = ['{files}/structure-v2/*'],
+            hive_partition_uri_prefix = '{files}/structure-v2');
         """;
 
     // Made in this order: the last one there means that all are.
     private const string Views = """
         CREATE VIEW IF NOT EXISTS {dataset}.recording AS
-        SELECT * EXCEPT (channels, laps, bindings, intervals, layout_id, verdict, outside_windows) REPLACE (PARSE_JSON(clock) AS clock) FROM {dataset}.recording_v2_file;
+        SELECT * EXCEPT (channels, laps) REPLACE (PARSE_JSON(clock) AS clock) FROM {dataset}.recording_file;
         CREATE VIEW IF NOT EXISTS {dataset}.channel AS
-        SELECT recording_id, c.* REPLACE (PARSE_JSON(c.logged) AS logged) FROM {dataset}.recording_v2_file, UNNEST(channels) c;
+        SELECT recording_id, c.* REPLACE (PARSE_JSON(c.logged) AS logged) FROM {dataset}.recording_file, UNNEST(channels) c;
         -- The laps as the logger marked them, on the recording's clock. The laps of the analysis are computed.
         CREATE VIEW IF NOT EXISTS {dataset}.logger_lap AS
-        SELECT recording_id, l.* FROM {dataset}.recording_v2_file, UNNEST(laps) l;
+        SELECT recording_id, l.* FROM {dataset}.recording_file, UNNEST(laps) l;
         CREATE VIEW IF NOT EXISTS {dataset}.sample AS
         SELECT s.recording_id, s.channel, s.ord, s.tick_ms, s.f, s.i,
             TIMESTAMP_ADD(r.t0_utc, INTERVAL s.tick_ms MILLISECOND) AS utc
-        FROM {dataset}.sample_file s JOIN {dataset}.recording_v2_file r ON r.recording_id = s.recording_id;
-        CREATE VIEW IF NOT EXISTS {dataset}.structure AS
+        FROM {dataset}.sample_file s JOIN {dataset}.recording_file r ON r.recording_id = s.recording_id;
+        CREATE OR REPLACE VIEW {dataset}.structure AS
         SELECT recording_id, layout_id, intervals, verdict, outside_windows,
             ARRAY(SELECT AS STRUCT c.name, b.canonical, b.family, c.interpolate, c.units, c.type
                   FROM UNNEST(channels) c LEFT JOIN UNNEST(bindings) b ON c.name = b.name) AS channels
-        FROM {dataset}.recording_v2_file WHERE verdict IS NOT NULL;
+        FROM {dataset}.recording_file JOIN {dataset}.structure_v2_file USING (recording_id, fingerprint)
+        WHERE revision = 2 AND verdict IS NOT NULL;
         """;
 
-    // The two files against each other, and against what the main database was told.
+    // The files against each other, and against what the main database was told.
     private const string Check = """
         ASSERT (
             SELECT COUNT(*) = 1 AND LOGICAL_AND(fingerprint = @fingerprint AND decoder = @decoder
                 AND device_serial IS NOT DISTINCT FROM @serial AND t0_utc IS NOT DISTINCT FROM TIMESTAMP_MILLIS(@t0)
                 AND clock_source = @clock_source AND PARSE_JSON(clock) IS NOT NULL
-                AND (verdict IS NULL OR (PARSE_JSON(verdict) IS NOT NULL AND PARSE_JSON(outside_windows) IS NOT NULL))
-                AND NOT EXISTS (SELECT 1 FROM UNNEST(intervals) WHERE num < 0 OR end_ms <= start_ms)
                 AND duration_ms = @duration AND count = @count
                 AND count = (SELECT SUM(c.count) FROM UNNEST(channels) c WHERE PARSE_JSON(c.logged) IS NOT NULL)
                 AND NOT EXISTS (SELECT 1 FROM UNNEST(laps) WHERE num < 0 OR end_ms < start_ms))
-            FROM recording_v2_unchecked WHERE recording_id = @id
+            FROM recording_unchecked WHERE recording_id = @id
         ) AS 'the recording is not whole';
+        ASSERT (
+            SELECT COUNT(*) = 1 AND LOGICAL_AND(fingerprint = @fingerprint AND revision = 2
+                AND (verdict IS NULL OR (PARSE_JSON(verdict) IS NOT NULL AND PARSE_JSON(outside_windows) IS NOT NULL))
+                AND NOT EXISTS (SELECT 1 FROM UNNEST(intervals) WHERE num < 0 OR end_ms <= start_ms))
+            FROM structure_v2_unchecked WHERE recording_id = @id
+        ) AS 'the structure is not whole';
         ASSERT NOT EXISTS (
             SELECT 1 FROM (
                 SELECT channel AS name, COUNT(tick_ms) AS count, MAX(ord) + 1 AS ords, COUNTIF(f IS NULL AND i IS NULL) AS invalid
                 FROM sample_unchecked WHERE recording_id = @id GROUP BY channel
             ) s FULL JOIN (
-                SELECT c.name, c.count, c.invalid FROM recording_v2_unchecked, UNNEST(channels) c
+                SELECT c.name, c.count, c.invalid FROM recording_unchecked, UNNEST(channels) c
                 WHERE recording_id = @id AND c.count > 0
             ) c USING (name)
             WHERE NOT COALESCE(s.count = c.count AND s.ords = c.count AND s.invalid = c.invalid, FALSE)
@@ -97,7 +106,7 @@ public sealed class Warehouse(GoogleApi api, string project, string location, st
     public static string DatasetOf(Guid team) => $"team_{team:N}";
 
     /// <summary>The files of a whole recording.</summary>
-    public const int FilesEach = 2;
+    public const int FilesEach = 3;
 
     private static string FilesOf(Guid team) => $"t/{team:D}/parsed";
 
@@ -107,13 +116,14 @@ public sealed class Warehouse(GoogleApi api, string project, string location, st
     {
         var (dataset, attempt, row) = (DatasetOf(team), Guid.NewGuid(), parsed.Row);
         var ready = await HasAsync(dataset, "structure", cancel);
-        // BigQuery makes no table over a place with no file, so each pair is made once a file is there.
+        // BigQuery makes no table over a place with no file, so each table is made once a file is there.
         await StoreAsync(UncheckedOf(team), attempt, ".unchecked", parsed, cancel);
         if (!ready)
         {
             await MakeDatasetAsync(dataset, cancel);
-            await MakeAsync(dataset, "recording_v2_unchecked", FilesIn("unchecked", UncheckedOf(team)), cancel);
         }
+
+        await MakeAsync(dataset, "structure_v2_unchecked", FilesIn("unchecked", UncheckedOf(team)), cancel);
 
         var wrong = await QueryAsync(dataset, Check, cancel,
             ("id", "STRING", attempt.ToString("D")), ("fingerprint", "STRING", row.Fingerprint), ("decoder", "STRING", parsed.Decoder),
@@ -127,15 +137,20 @@ public sealed class Warehouse(GoogleApi api, string project, string location, st
         await StoreAsync(FilesOf(team), recording, "", parsed, cancel);
         if (!ready)
         {
-            await MakeAsync(dataset, "structure", FilesIn("file", FilesOf(team)) + Views, cancel);
+            await PublishViewsAsync(team, cancel);
         }
-
-        string FilesIn(string which, string under) => Files.Replace("{which}", which, StringComparison.Ordinal)
-            .Replace("{files}", $"gs://{bucket}/{under}", StringComparison.Ordinal);
     }
 
-    private static (string Samples, string Facts) NamesOf(string under, Guid id) =>
-        ($"{under}/samples/recording_id={id:D}/samples.parquet", $"{under}/recordings/recording_id={id:D}/recording.parquet");
+    // The worker can stop after the final create-only write. The daily check repairs the views too.
+    public Task PublishViewsAsync(Guid team, CancellationToken cancel) =>
+        MakeAsync(DatasetOf(team), "structure", FilesIn("file", FilesOf(team)) + Views, cancel);
+
+    private string FilesIn(string which, string under) => Files.Replace("{which}", which, StringComparison.Ordinal)
+        .Replace("{files}", $"gs://{bucket}/{under}", StringComparison.Ordinal);
+
+    private static (string Samples, string Facts, string Structure) NamesOf(string under, Guid id) =>
+        ($"{under}/samples/recording_id={id:D}/samples.parquet", $"{under}/recordings/recording_id={id:D}/recording.parquet",
+            $"{under}/structure-v2/recording_id={id:D}/structure.parquet");
 
     /// <summary>
     /// Removes a recording, first the file that shows it. Nothing deleted is kept (infra/modules/platform/imports.tf).
@@ -145,8 +160,9 @@ public sealed class Warehouse(GoogleApi api, string project, string location, st
     {
         await StoreAsync($"{FilesOf(team)}/samples/recording_id=none/none.parquet", NoRows, cancel);
         await StoreAsync($"{FilesOf(team)}/recordings/recording_id=none/none.parquet", NoRows, cancel);
-        var (samples, facts) = NamesOf(FilesOf(team), recording);
-        foreach (var name in (string[])[facts, samples])
+        await StoreAsync($"{FilesOf(team)}/structure-v2/recording_id=none/none.parquet", NoRows, cancel);
+        var (samples, facts, structure) = NamesOf(FilesOf(team), recording);
+        foreach (var name in (string[])[facts, structure, samples])
         {
             using var gone = await api.SendAsync(HttpMethod.Delete, $"{Objects}/{Uri.EscapeDataString(name)}", null, cancel);
             if (gone.StatusCode is not (HttpStatusCode.NoContent or HttpStatusCode.NotFound))
@@ -167,7 +183,9 @@ public sealed class Warehouse(GoogleApi api, string project, string location, st
             foreach (var item in list["items"]?.AsArray() ?? [])
             {
                 var name = (string?)item?["name"] ?? "";
-                if (Guid.TryParseExact(name.Split("recording_id=")[^1].Split('/')[0], "D", out var id) && NamesOf(FilesOf(team), id) is var (samples, facts) && (name == samples || name == facts))
+                if (Guid.TryParseExact(name.Split("recording_id=")[^1].Split('/')[0], "D", out var id)
+                    && NamesOf(FilesOf(team), id) is var (samples, facts, structure)
+                    && (name == samples || name == facts || name == structure))
                 {
                     found[id] = found.GetValueOrDefault(id) + 1;
                 }
@@ -179,12 +197,13 @@ public sealed class Warehouse(GoogleApi api, string project, string location, st
         return found;
     }
 
-    // The samples first: the other file is what shows them. The bucket drops a name by its ending after a day.
+    // The native pair stays immutable across replays. A structure becomes visible in one create-only write.
     private async Task StoreAsync(string under, Guid id, string ending, ParserReply.Parsed parsed, CancellationToken cancel)
     {
-        var (samples, facts) = NamesOf(under, id);
+        var (samples, facts, structure) = NamesOf(under, id);
         await StoreAsync(samples + ending, parsed.Samples, cancel);
         await StoreAsync(facts + ending, parsed.Facts, cancel);
+        await StoreAsync(structure + ending, parsed.Structure, cancel);
     }
 
     private async Task StoreAsync(string name, ReadOnlyMemory<byte> content, CancellationToken cancel)
@@ -226,8 +245,9 @@ public sealed class Warehouse(GoogleApi api, string project, string location, st
             return false;
         }
 
-        await GoogleApi.ReadAsync(last, "looking for the tables", cancel);
-        return true;
+        var found = await GoogleApi.ReadAsync(last, "looking for the tables", cancel);
+        // A team may already have the first structure view over recording_v2_file.
+        return table != "structure" || ((string?)found["view"]?["query"])?.Contains(".structure_v2_file", StringComparison.Ordinal) == true;
     }
 
     // For the team's first recording. Another load may be making it too.

@@ -40,13 +40,13 @@ def ask(monkeypatch):
 
     idle = []
 
-    def post(link: str, get: bool = False) -> tuple[int, bytes]:
+    def post(link: str, get: bool = False, **options) -> tuple[int, bytes]:
         connection = http.client.HTTPConnection("127.0.0.1", parser, timeout=120)
         url = link if "://" in link else serve.STORAGE + link
         if get:
             connection.request("GET", link)
         else:
-            connection.request("POST", "/", json.dumps({"url": url}))
+            connection.request("POST", "/", json.dumps({"url": url, **options}))
         reply = connection.getresponse()
         idle.append(connection)  # a caller that keeps its connection holds up nobody
         return reply.status, reply.read()
@@ -66,6 +66,17 @@ def test_a_link_answers_the_result_and_then_the_files(ask):
     assert len(files) == first + second
     assert pq.read_table(io.BytesIO(files[:first])).num_rows == 1
     assert pq.read_table(io.BytesIO(files[first:])).num_rows == recording["count"]
+
+    status, body = ask("log", structure=2)
+    assert status == 200
+    line, files = body.split(b"\n", 1)
+    recording = json.loads(line)["recordings"][0]
+    first, second, last = (file["bytes"] for file in recording["files"])
+    assert len(files) == first + second + last
+    assert (
+        pq.read_table(io.BytesIO(files[-last:]))["fingerprint"][0].as_py()
+        == recording["fingerprint"]
+    )
 
     status, body = ask("junk")
     assert (status, json.loads(body)["reason"]) == (200, "no_samples")

@@ -13,7 +13,7 @@ public abstract record ParserReply
     public sealed record Rejected(string Reason) : ParserReply;
 
     /// <summary>One recording: the row the database keeps, and as Parquet what else the file told of it and its samples.</summary>
-    public sealed record Parsed(ParsedRecording Row, string Decoder, ReadOnlyMemory<byte> Facts, ReadOnlyMemory<byte> Samples) : ParserReply;
+    public sealed record Parsed(ParsedRecording Row, string Decoder, ReadOnlyMemory<byte> Facts, ReadOnlyMemory<byte> Samples, ReadOnlyMemory<byte> Structure) : ParserReply;
 }
 
 /// <summary>
@@ -30,7 +30,7 @@ public sealed partial class Parser(HttpClient http, IGoogleIdentity identity, st
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, address)
         {
-            Content = GoogleApi.Json(new JsonObject { ["url"] = link }),
+            Content = GoogleApi.Json(new JsonObject { ["url"] = link, ["structure"] = 2 }),
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await identity.IdentityTokenAsync(address, cancel));
         using var reply = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancel);
@@ -100,14 +100,14 @@ public sealed partial class Parser(HttpClient http, IGoogleIdentity identity, st
                 || Text(c, "units")?.Length > 200)) throw Malformed();
             if (!Digest().IsMatch(row.Fingerprint) || row.DeviceSerial?.Length > 100 || row.ClockSource is not ("gps" or "logger_local")
                 || row.T0UtcMs is < 946_684_800_000 or > 4_102_444_800_000 || row.DurationMs < 0 || row.Samples <= 0
-                || one.GetProperty("files").GetArrayLength() != 2)
+                || one.GetProperty("files").GetArrayLength() != 3)
             {
                 throw Malformed();
             }
 
             var rest = reply[(line + 1)..];
-            var (facts, samples) = (Next(0), Next(1));
-            return rest.IsEmpty ? new ParserReply.Parsed(row, decoder, facts, samples) : throw Malformed();
+            var (facts, samples, structure) = (Next(0), Next(1), Next(2));
+            return rest.IsEmpty ? new ParserReply.Parsed(row, decoder, facts, samples, structure) : throw Malformed();
 
             ReadOnlyMemory<byte> Next(int number)
             {
