@@ -1066,3 +1066,28 @@ __all__ = [
     "validate_session",
     "kinematics_audit",
 ]
+
+
+def session_verdicts(base: pa.Table, supplement: pa.Table, laps: pa.Table) -> tuple[dict, dict]:
+    times = (laps["end_ms"].to_numpy() - laps["start_ms"].to_numpy()) / 1000.0
+    refs = reference_lap_order(
+        laps["lap_num"].to_pylist(), times.tolist(), laps["lap_type"].to_pylist()
+    )
+    verdict = (
+        validate_session(base, refs[0] if refs else None, refs)
+        if len(base)
+        else validate_session(supplement, None)
+    )
+    first, windows, n = score_windows(
+        supplement,
+        verdict.accel_source if verdict.accel_source in IMU_SOURCES else None,
+        verdict.gps_fallback,
+        imu_rot_deg=verdict.imu_rot_deg,
+    )
+    inside = verdict.to_json()
+    # BigQuery requires finite JSON numbers. Missing regression evidence is null.
+    for check in inside["checks"].values():
+        for key, value in check.items():
+            if value != value:
+                check[key] = None
+    return inside, dict(inside, window_first=first, windows=windows, n_mismatch=n)
