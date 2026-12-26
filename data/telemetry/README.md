@@ -217,3 +217,45 @@ licence and both source and output digests with the independent geometry copy.
 Only the four M1 arrays enter the file. The operator copy survives deletion
 of the originating team. This helper prepares the copy in memory. The host
 owns grant verification, persistence and publication.
+
+## Rehearse team 1 migration and recovery (#437 E6, #435)
+
+Use a frozen, authorized copy of the original date directories. Keep the
+crosswalk in private job storage. The command requires the source tree and
+the parser dependencies. The optional second pass reads and compares the
+archived native clocks, values, supplements, added channels and indexes
+using the existing backfill tolerances. It never fills gaps in the archive.
+
+~~~sh
+expected=b9c04afc33333c892094c907b8bdbf175ef2a3a152334afc13ebabd1db691e64
+uv run --extra tire-etl python -m motorsports_data_notebook.tire_etl.inventory \
+  "$ORIGINALS" --expect "$expected" --out "$JOB/inputs.json"
+uv run --extra tire-etl python -m motorsports_data_notebook.tire_etl.inventory \
+  "$ORIGINALS" --expect "$expected" --replay
+~~~
+
+The digest pins M0 at `997c35789dfd`: 899 archive, calibration, correction and
+notes inputs under `data/telemetry` and `data/tire_dataset`. The later tyre
+model and warmup table are derived outputs. Keep them separate. Each source
+key retains both upload digests (435 XRK, 435 XRZ), manifest status, M0
+recording, session, effective profile and clock shift. The extra manifest
+entry resolves to the same recording by D3 clock/value fingerprint, despite
+a byte change. The 434 recordings cover 335 timelines, 99 nonzero offsets,
+333 timelines with laps and 3,756 intervals. The catalog counts 38,784
+channels and 1,009,086,695 readings. Investigate every drift before import.
+
+1. In isolation, restore the ledger, recordings, assignments, profile revisions,
+   signed-off corrections and reasons, M1 surveys, input pins and parser/query
+   versions. Keep traffic, imports and fits stopped. Replay confirmed deletions
+   and revocations through the recovery point. Incomplete coverage keeps access
+   closed. Exclude purged originals from each replay and reject stale attempts.
+2. Recreate the empty team datasets, permissions and caches through the managed
+   provisioning path. Feed surviving originals through normal upload and
+   import jobs. Join the private source hashes to the returned upload and
+   recording keys. Resolve aliases against the observed parser fingerprints.
+   Retain each legacy offset and the reason for a different approved origin.
+3. Verify one known recording's sample counts and native clocks, intervals
+   and motion decisions. Compare the README selection, timestamp and null
+   masks and all seven values. Repeat deletion, surviving-copy, scoped-member
+   and second-team isolation checks. Record elapsed time, recovery point,
+   missing inputs, billed bytes, incremental cost and cleanup before reopening.
