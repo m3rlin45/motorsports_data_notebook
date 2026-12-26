@@ -41,10 +41,15 @@ public sealed class MetadataIdentity(HttpClient http) : IGoogleIdentity
 /// <summary>Google's JSON APIs as the program's own account.</summary>
 public sealed class GoogleApi(HttpClient http, IGoogleIdentity identity)
 {
-    public async Task<HttpResponseMessage> SendAsync(HttpMethod method, string address, HttpContent? body, CancellationToken cancel)
+    public async Task<HttpResponseMessage> SendAsync(HttpMethod method, string address, HttpContent? body, CancellationToken cancel, string? etag = null)
     {
         using var request = new HttpRequestMessage(method, address) { Content = body };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await identity.AccessTokenAsync(cancel));
+        if (etag is not null)
+        {
+            request.Headers.TryAddWithoutValidation("If-Match", etag);
+        }
+
         return await http.SendAsync(request, cancel);
     }
 

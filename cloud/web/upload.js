@@ -15,7 +15,7 @@ class UploadFailure extends Error {
   }
 }
 
-// Why the parser refused a file (cloud_etl/parse.py).
+// Why the parser refused a file (cloud/Parser/src/lib.rs).
 function refusal(reason) {
   return {
     unreadable: "It could not be read as an AiM log. It may be damaged or of another kind.",

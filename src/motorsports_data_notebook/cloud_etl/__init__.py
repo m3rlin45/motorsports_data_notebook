@@ -1,1 +1,1 @@
-"""The team ETL: one uploaded file to recordings (parse), and recordings to BigQuery (load)."""
+"""M0 analysis of decoded channel batches."""
