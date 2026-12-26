@@ -912,18 +912,20 @@ test("an admin who would make someone an admin is told first that they cannot ta
   assert.equal(page.paths().filter((path) => path === "/api/members/role").length, 0);
 });
 
-test("a change of role refused is told as every refused step is, with the way to sign in again", async () => {
-  const page = await openedAsRole("owner", { "/api/members/role": answer(400) });
-  const entry = roleEntry(page, "Val Viewer");
-  await pressIn(roleActionsOf(entry), "Change role");
-  await reviewRole(roleActionsOf(entry), "driver");
-  question(entry).children[1].fire("click");
-  await settle();
+for (const status of [400, 403]) {
+  test(`a change of role refused with ${status} is told as every refused step is, with the way to sign in again`, async () => {
+    const page = await openedAsRole("owner", { "/api/members/role": answer(status) });
+    const entry = roleEntry(page, "Val Viewer");
+    await pressIn(roleActionsOf(entry), "Change role");
+    await reviewRole(roleActionsOf(entry), "driver");
+    question(entry).children[1].fire("click");
+    await settle();
 
-  assert.equal(page.shown("team"), true);
-  assert.equal(page.text("problem"), "We couldn't make that change. Check the latest team information and try again.");
-  assert.equal(page.paths().at(-1), "/api/view/team");
-});
+    assert.equal(page.shown("team"), true);
+    assert.equal(page.text("problem"), "We couldn't make that change. Check the latest team information and try again.");
+    assert.equal(page.paths().at(-1), "/api/view/team");
+  });
+}
 
 test("the question says what else a change takes away: the limit of a scoped member made an admin, and the invitations a lowered role could not have made", async () => {
   const page = await openedAsRole("owner");

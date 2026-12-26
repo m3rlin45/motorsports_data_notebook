@@ -309,13 +309,13 @@ public sealed class AcceptExistingLockTests(TestCluster cluster)
     private async Task<SignInStep<Guid>> RevokeAsync(byte[] pass, Guid invitation)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
-        return await new SignInDatabase(database).RevokeInvitationAsync(pass, invitation, Cancel);
+        return await new SignInDatabase(database).RevokeInvitationAsync(Permissions.InvitationRevoke, pass, invitation, Cancel);
     }
 
     private async Task<SignInStep<MemberRemoved>> RemoveAsync(byte[] pass, Guid membership)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
-        return await new SignInDatabase(database).RemoveMemberAsync(pass, membership, Cancel);
+        return await new SignInDatabase(database).RemoveMemberAsync(Permissions.MembersRemove, pass, membership, Cancel);
     }
 
     [Fact]

@@ -40,7 +40,7 @@ public sealed class MembersLockTests(TestCluster cluster)
             SignInDatabase.Role,
             async transaction =>
             {
-                var actor = await SignInDatabase.HoldMembersStepAsync(transaction, pass, others);
+                var actor = await SignInDatabase.HoldMembersStepAsync(transaction, Permissions.CliEnd, pass, others);
                 took?.TrySetResult(actor);
                 if (until is not null)
                 {
@@ -72,7 +72,7 @@ public sealed class MembersLockTests(TestCluster cluster)
 
         await using (var database = cluster.Service(TestCluster.Logins.SignIn))
         {
-            var read = Assert.IsType<SignInStep<MembersPage>.Done>(await new SignInDatabase(database).ReadMembersAsync(adminsPass, Cancel).WaitAsync(Ends, Cancel));
+            var read = Assert.IsType<SignInStep<MembersPage>.Done>(await new SignInDatabase(database).ReadMembersAsync(Permissions.MembersRead, adminsPass, Cancel).WaitAsync(Ends, Cancel));
             Assert.Equal(2, Assert.IsType<MembersPage.Whole>(read.Made).Members.Count);
         }
 
@@ -120,7 +120,7 @@ public sealed class MembersLockTests(TestCluster cluster)
         await hand.RunAsync("update account.user_account set birth_date = current_date - interval '30 years' where id = @user", Cancel, ("user", user));
     }
 
-    // A step holds the team's lock: the hand-over (`SignInDatabase.HandOverAsync(byte[], Guid, DateOnly,
+    // A step holds the team's lock: the hand-over (`SignInDatabase.HandOverAsync(Permission, byte[], Guid, DateOnly,
     // CancellationToken)`) waits until the step ends, as a second step would (the role's unique index is a partial
     // one, which no key can use, so its update of the owner's role takes no stronger lock than the step's), while
     // what a row that points at the owner's membership by a key takes (`for key share`) is let by at once.
@@ -145,7 +145,7 @@ public sealed class MembersLockTests(TestCluster cluster)
         Task<SignInStep<HandOver>> handing;
         await using (var database = cluster.Service(TestCluster.Logins.SignIn))
         {
-            handing = new SignInDatabase(database).HandOverAsync(handersPass, heir.Membership, DateOnly.FromDateTime(DateTime.UtcNow), Cancel);
+            handing = new SignInDatabase(database).HandOverAsync(Permissions.MembersHandOver, handersPass, heir.Membership, DateOnly.FromDateTime(DateTime.UtcNow), Cancel);
             await RecoveryLockTests.WaitingAsync(cluster, 1);
             Assert.False(handing.IsCompleted);
 
@@ -171,7 +171,7 @@ public sealed class MembersLockTests(TestCluster cluster)
             SignInDatabase.Role,
             async transaction =>
             {
-                var handed = await SignInDatabase.HandOverAsync(transaction, handersPass, heir.Membership, DateOnly.FromDateTime(DateTime.UtcNow));
+                var handed = await SignInDatabase.HandOverAsync(transaction, Permissions.MembersHandOver, handersPass, heir.Membership, DateOnly.FromDateTime(DateTime.UtcNow));
                 made.TrySetResult();
                 await letGo.Task;
                 return handed;

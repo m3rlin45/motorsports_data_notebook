@@ -221,7 +221,7 @@ public sealed class RevokeInvitationApiTests(TestCluster cluster)
                 var may = kinds[index].May.Contains(name);
                 var answer = await site.PostAsync(SignInApi.RevokeInvitationPath, Body(pass, invitation));
                 Assert.True(
-                    (may ? HttpStatusCode.OK : HttpStatusCode.BadRequest) == answer.Status,
+                    (may ? HttpStatusCode.OK : name is "owner" or "admin" or "engineer" ? HttpStatusCode.BadRequest : HttpStatusCode.Forbidden) == answer.Status,
                     $"{name} revoking an invitation as {kinds[index].Role} was answered {answer.Status}"
                 );
                 Assert.Equal((may ? 1L : 0L, may ? 1L : 0L), (await RevokedRowsAsync(invitation), await AuditRowsAsync(invitation)));

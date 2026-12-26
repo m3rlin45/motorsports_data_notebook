@@ -296,7 +296,7 @@ async function change(pass, path, body, done, said = {}, refusedRereads = false)
   if (!checkView() || opened !== target) {
     return;
   }
-  if (answered?.status === 400) {
+  if (answered?.status === 400 || answered?.status === 403) {
     if (!refusedRereads) {
       problem(messages.notDone);
     }

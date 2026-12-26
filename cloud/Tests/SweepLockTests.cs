@@ -134,7 +134,7 @@ public sealed class SweepLockTests(TestCluster cluster)
         object done = scene.Step switch
         {
             "recovery" => await World.FinishRecoveryAsync(cluster, scene.Link, scene.Ceremony, World.MadeUp()[..16], Cancel),
-            "removal" => await signIn.RemoveMemberAsync(scene.OwnersPass, scene.DeesMembership, Cancel),
+            "removal" => await signIn.RemoveMemberAsync(Permissions.MembersRemove, scene.OwnersPass, scene.DeesMembership, Cancel),
             "deletion" => await signIn.DeleteAccountAsync(
                 scene.DeesPass,
                 await Look<string>("select email from account.user_account where id = @id", ("id", scene.Dee)),

@@ -36,7 +36,7 @@ public sealed class ChangeRoleLockTests(TestCluster cluster)
             SignInDatabase.Role,
             async transaction =>
             {
-                var actor = await SignInDatabase.HoldMembersStepAsync(transaction, pass, [new AccountHold(target.User, SignInSql.ShareAccount)]);
+                var actor = await SignInDatabase.HoldMembersStepAsync(transaction, Permissions.MembersRole, pass, [new AccountHold(target.User, SignInSql.ShareAccount)]);
                 Assert.NotNull(actor);
                 await transaction.ActAsAsync(Actor.Person(actor.Person));
                 Assert.Equal(
@@ -54,7 +54,7 @@ public sealed class ChangeRoleLockTests(TestCluster cluster)
     private async Task<SignInStep<RoleChanged>> ChangeAsync(byte[] pass, Guid membership, string role)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
-        return await new SignInDatabase(database).ChangeRoleAsync(pass, membership, role, Cancel);
+        return await new SignInDatabase(database).ChangeRoleAsync(Permissions.MembersRole, pass, membership, role, Cancel);
     }
 
     private async Task<string> StateOfAsync((Guid Membership, Guid User) member)
@@ -98,7 +98,7 @@ public sealed class ChangeRoleLockTests(TestCluster cluster)
         letGo.SetResult();
         await demoting.WaitAsync(Ends, Cancel);
 
-        Assert.IsType<SignInStep<RoleChanged>.Refused>(await changing.WaitAsync(Ends, Cancel));
+        await Assert.ThrowsAsync<RoleRefused>(() => changing.WaitAsync(Ends, Cancel));
         Assert.Equal("engineer, audited 1, told 0", await StateOfAsync(crew.Admin));
         Assert.Equal("driver, audited 0, told 0", await StateOfAsync(crew.Driver));
     }
@@ -164,7 +164,7 @@ public sealed class ChangeRoleLockTests(TestCluster cluster)
     private async Task<SignInStep<MemberRemoved>> RemoveAsync(byte[] pass, Guid membership)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
-        return await new SignInDatabase(database).RemoveMemberAsync(pass, membership, Cancel);
+        return await new SignInDatabase(database).RemoveMemberAsync(Permissions.MembersRemove, pass, membership, Cancel);
     }
 
     private async Task<bool> StandsAsync((Guid Membership, Guid User) member)

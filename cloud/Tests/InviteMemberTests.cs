@@ -49,7 +49,7 @@ public sealed class InviteMemberTests(TestCluster cluster)
         var now = DateTimeOffset.UtcNow;
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
         var step = await new SignInDatabase(database).InviteMemberAsync(
-            new MemberToInvite(
+            Permissions.MembersInvite, new MemberToInvite(
                 pass,
                 "viewer",
                 address,

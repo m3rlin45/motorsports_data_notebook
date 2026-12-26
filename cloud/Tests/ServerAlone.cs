@@ -594,7 +594,7 @@ internal sealed class Senders(
 )
 {
     public async Task<T> AsServerAsync<T>(Func<TeamRequest, Task<T>> work) =>
-        await new TeamDatabase(server).InRequestAsync(hash, work, cancel) switch
+        await new TeamDatabase(server).InRequestAsync(hash, Permissions.SessionRead, work, cancel) switch
         {
             Entry<T>.Admitted admitted => admitted.Answer,
             _ => throw new InvalidOperationException("the guard did not admit the planted sign-in"),

@@ -3,10 +3,9 @@ namespace InfernoCloud.Data;
 public sealed partial class SignInDatabase
 {
     /// <summary>Account and its memberships, read using a redeemed browser view.</summary>
-    public Task<ViewResult<AccountView>> ReadAccountViewAsync(byte[] view, byte[] binding, int most, CancellationToken cancel) =>
+    public Task<ViewResult<AccountView>> ReadAccountViewAsync(Permission asks, byte[] view, byte[] binding, int most, CancellationToken cancel) =>
         ReadViewAsync<AccountView>(
-            view,
-            binding,
+            asks, view, binding,
             async (transaction, session, _) =>
             {
                 var account = new AccountId(session.UserId);
@@ -20,26 +19,19 @@ public sealed partial class SignInDatabase
         );
 
     /// <summary>The account's newest events, or those older than one of its own, for the page of a redeemed browser view.</summary>
-    public Task<ViewResult<AccountEvents>> ReadAccountEventsViewAsync(byte[] view, byte[] binding, Guid? before, int most, CancellationToken cancel) =>
+    public Task<ViewResult<AccountEvents>> ReadAccountEventsViewAsync(Permission asks, byte[] view, byte[] binding, Guid? before, int most, CancellationToken cancel) =>
         ReadViewAsync<AccountEvents>(
-            view,
-            binding,
+            asks, view, binding,
             async (transaction, session, _) => new ViewResult<AccountEvents>.Done(await EventsAsync(transaction, session.UserId, before, most)),
             cancel
         );
 
     /// <summary>The active team's page, with its current role and the account the page represents.</summary>
-    public Task<ViewResult<TeamView>> ReadTeamViewAsync(byte[] view, byte[] binding, CancellationToken cancel, byte[]? client = null) =>
+    public Task<ViewResult<TeamView>> ReadTeamViewAsync(Permission asks, byte[] view, byte[] binding, CancellationToken cancel, byte[]? client = null) =>
         ReadViewAsync<TeamView>(
-            view,
-            binding,
+            asks, view, binding,
             async (transaction, session, actor) =>
             {
-                if (actor.Role is not ("owner" or "admin" or "engineer"))
-                {
-                    return new ViewResult<TeamView>.Forbidden();
-                }
-
                 var team = new TeamOfAccount(session.TeamId, session.TeamName, actor.Role);
                 var page = await MembersPageAsync(transaction, session.TeamId, actor);
                 var whose = actor.Role == "engineer" ? new ClientsOf(session.TeamId, session.UserId, null) : new ClientsOf(session.TeamId, null, session.TeamId);
@@ -51,13 +43,10 @@ public sealed partial class SignInDatabase
         );
 
     /// <summary>A page of the active team's audit log, for its current owners and admins.</summary>
-    public Task<ViewResult<AuditLogPage>> ReadAuditViewAsync(byte[] view, byte[] binding, Guid? before, CancellationToken cancel, byte[]? client = null) =>
+    public Task<ViewResult<AuditLogPage>> ReadAuditViewAsync(Permission asks, byte[] view, byte[] binding, Guid? before, CancellationToken cancel, byte[]? client = null) =>
         ReadViewAsync<AuditLogPage>(
-            view,
-            binding,
-            async (transaction, session, actor) => actor.Role is "owner" or "admin"
-                ? new ViewResult<AuditLogPage>.Done(await AuditPageAsync(transaction, session.TeamId, session.UserId, before))
-                : new ViewResult<AuditLogPage>.Forbidden(),
+            asks, view, binding,
+            async (transaction, session, _) => new ViewResult<AuditLogPage>.Done(await AuditPageAsync(transaction, session.TeamId, session.UserId, before)),
             cancel,
             client
         );
@@ -66,6 +55,7 @@ public sealed partial class SignInDatabase
     // committed before the request are visible, and no read can move the session's last-use time.
     // `client` is the hash of a linked client's token (#972), whose own view it must then be; null for a page.
     private Task<ViewResult<T>> ReadViewAsync<T>(
+        Permission asks,
         byte[] view,
         byte[] binding,
         Func<Transaction, ViewSessionRow, ActingMemberRow, Task<ViewResult<T>>> read,
@@ -83,7 +73,9 @@ public sealed partial class SignInDatabase
                 }
 
                 var actor = await transaction.ReadOptionalAsync(SignInSql.ActingMember, new MemberAt(session.TeamId, session.UserId));
-                return actor is null ? new ViewResult<T>.Expired() : await read(transaction, session, actor);
+                return actor is null ? new ViewResult<T>.Expired()
+                    : asks.Admits(actor.Role, actor.Scoped) ? await read(transaction, session, actor)
+                    : new ViewResult<T>.Forbidden();
             },
             cancel,
             readOnly: true

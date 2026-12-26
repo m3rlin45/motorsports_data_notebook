@@ -27,11 +27,12 @@ public sealed partial class TeamDatabase(MainDatabase database)
     // then the team it resolves to and the team's name), then `work` with what the guard answered. Committed when
     // the work returns (the guard writes the sign-in's last use, at most once a day), rolled back when it throws.
     // What the work answered; or that the hash admits to nothing (signed out), and the work was not run. Nothing
-    // is written then. `client`: the request had a linked client's form. `changes`: its route changes something, so a
-    // client that only reads is refused before the work, and so before anything the route does outside the database.
+    // is written then. `client`: the request had a linked client's form. `asks`: the route's declaration, held to here
+    // alone: a client that only reads is refused a change, and a member it does not admit is forbidden, both before the
+    // work, and so before anything the route does outside the database.
     // DatabaseException: The database refused otherwise, could not be reached, or the client only reads (`IsReadOnly`).
     public Task<Entry<T>> InRequestAsync<T>(
-        byte[] hash, Func<TeamRequest, Task<T>> work, CancellationToken cancel, bool client = false, bool changes = false
+        byte[] hash, Permission asks, Func<TeamRequest, Task<T>> work, CancellationToken cancel, bool client = false
     ) =>
         database.InTransactionAsync<Entry<T>>(
             Role,
@@ -60,12 +61,13 @@ public sealed partial class TeamDatabase(MainDatabase database)
                     return Entry<T>.SignedOut.Instance;
                 }
 
-                if (changes && admission.ReadOnly)
+                if (asks.Changes && admission.ReadOnly)
                 {
                     throw new DatabaseException("the client was linked read-only", PostgresErrorCodes.ReadOnlySqlTransaction);
                 }
 
-                return new Entry<T>.Admitted(await work(new TeamRequest(transaction, team, name, admission)));
+                var request = new TeamRequest(transaction, team, name, admission);
+                return request.May(asks) ? new Entry<T>.Admitted(await work(request)) : new Entry<T>.Forbidden();
             },
             cancel
         );
@@ -76,6 +78,8 @@ public abstract record Entry<T>
     private Entry() { }
 
     public sealed record Admitted(T Answer) : Entry<T>;
+
+    public sealed record Forbidden : Entry<T>;
 
     public sealed record SignedOut : Entry<T>
     {
@@ -117,6 +121,8 @@ public sealed class TeamRequest
 
     // The linked client's name; null in a browser's request.
     public string? Client { get; }
+
+    public bool May(Permission asks) => asks.Admits(Role, Scoped, Client is null ? Kinds.Browser : Kinds.Cli);
 
     public Task<int> RunAsync<TArguments>(Statement<TArguments, None> statement, TArguments arguments)
         where TArguments : notnull => transaction.RunAsync(statement, arguments, Team);

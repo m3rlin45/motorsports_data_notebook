@@ -67,10 +67,10 @@ public sealed class DeviceDatabaseTests(TestCluster cluster)
         }
 
         var browser = new TeamDatabase(main);
-        var pending = await browser.InRequestAsync(team.Hash, request => UploadCatalog.ReserveAsync(request, Digest('a'), 10, "web.xrk", 321, 100), Cancel);
+        var pending = await browser.InRequestAsync(team.Hash, Permissions.UploadInit, request => UploadCatalog.ReserveAsync(request, Digest('a'), 10, "web.xrk", 321, 100), Cancel);
         Assert.Equal("reserved", Assert.IsType<Entry<UploadReservation>.Admitted>(pending).Answer.Status);
         var saved = Assert.IsType<DeviceTransfer>(await device.StoreAsync(a.Hash, a.Id, first.Id, Cancel));
-        var web = await browser.InRequestAsync(team.Hash, request => UploadCatalog.ReserveAsync(request, Digest('a'), 10, "web.xrk", 321, 100), Cancel);
+        var web = await browser.InRequestAsync(team.Hash, Permissions.UploadInit, request => UploadCatalog.ReserveAsync(request, Digest('a'), 10, "web.xrk", 321, 100), Cancel);
         Assert.Equal("exists", Assert.IsType<Entry<UploadReservation>.Admitted>(web).Answer.Status);
         Assert.Equal("stored", saved.Status);
         Assert.Equal(first.Id, saved.Id);
@@ -108,7 +108,7 @@ public sealed class DeviceDatabaseTests(TestCluster cluster)
         var device = new DeviceDatabase(main);
         var browser = new TeamDatabase(main);
         var desktop = Reserve(device, grant, 'a', 60);
-        var web = browser.InRequestAsync(team.Hash, request => UploadCatalog.ReserveAsync(request, Digest('b'), 60, "web.xrk", 321, 100), Cancel);
+        var web = browser.InRequestAsync(team.Hash, Permissions.UploadInit, request => UploadCatalog.ReserveAsync(request, Digest('b'), 60, "web.xrk", 321, 100), Cancel);
         await Task.WhenAll(desktop, web);
         var desktopStatus = Assert.IsType<DeviceTransfer>(await desktop).Status;
         var webStatus = Assert.IsType<Entry<UploadReservation>.Admitted>(await web).Answer.Status;
@@ -181,7 +181,7 @@ public sealed class DeviceDatabaseTests(TestCluster cluster)
             ("user", second.User), ("pass", accountPass));
         await using var signin = cluster.Service(TestCluster.Logins.SignIn);
         var identity = new SignInDatabase(signin);
-        Assert.IsType<SignInStep<MemberRemoved>.Done>(await identity.RemoveMemberAsync(ownerPass, first.Membership, Cancel));
+        Assert.IsType<SignInStep<MemberRemoved>.Done>(await identity.RemoveMemberAsync(Permissions.MembersRemove, ownerPass, first.Membership, Cancel));
         Assert.Null(await device.ContactAsync(a.Hash, Cancel));
         Assert.Null(await device.StoreAsync(a.Hash, a.Id, upload.Id, Cancel));
 

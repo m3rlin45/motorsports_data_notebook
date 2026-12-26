@@ -16,7 +16,7 @@ public sealed class ReviewTests(TestCluster cluster)
 
         async Task<T> InTeam<T>(Func<RaceStore, Task<T>> work)
         {
-            var request = await new TeamDatabase(db).InRequestAsync(team.Hash, r => work(new RaceStore(r)), cancel);
+            var request = await new TeamDatabase(db).InRequestAsync(team.Hash, Permissions.RaceWrite, r => work(new RaceStore(r)), cancel);
             return Assert.IsType<Entry<T>.Admitted>(request).Answer;
         }
         async Task<RaceSnapshot> Read() => Assert.IsType<RaceSnapshot>(await InTeam(s => s.ReadAsync()));

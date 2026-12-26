@@ -13,9 +13,9 @@ using Microsoft.Extensions.DependencyInjection;
 namespace InfernoCloud.Tests;
 
 /// <summary>
-/// Every customer route of the web server and the sign-in host says what it accepts, and is in one
-/// of three lists: it has a command, it is for the browser alone, or it has no command yet
-/// (#970). The master tool has no customer routes. The database is named and never reached.
+/// Every customer route of the web server and the sign-in host is mapped with its declaration (`Permissions`), and is in
+/// one of three lists: it has a command, it is for the browser alone, or it has no command yet (#970). The lists here are
+/// written by hand, as the second source. The master tool has no customer routes. The database is named and never reached.
 /// </summary>
 public sealed partial class CustomerRoutesTests
 {
@@ -78,6 +78,35 @@ public sealed partial class CustomerRoutesTests
     // The uploader's own route is in none of the three: nobody else calls it (#969).
     private const string TheUploaders = "/api/upload/device";
 
+    // Who may ask, where it is not any member, and whether it changes something, which refuses a read-only client.
+    private static readonly Dictionary<string, string> Rules = new()
+    {
+        ["/api/upload/init"] = "Owner, Admin, Engineer, Driver; unscoped; changes",
+        ["/api/upload/commit"] = "Owner, Admin, Engineer, Driver; unscoped; changes",
+        ["/api/files/list"] = "Any; unscoped",
+        ["/api/files/delete"] = "Owner, Admin, Engineer; unscoped; changes",
+        ["/api/files/restore"] = "Owner, Admin, Engineer; unscoped; changes",
+        ["/api/files/retry"] = "Owner, Admin, Engineer; unscoped; changes",
+        ["/api/files/purge"] = "Owner, Admin; unscoped",
+        ["/api/race/write"] = "Any; changes",
+        ["/api/view/team"] = "Owner, Admin, Engineer",
+        ["/api/view/audit"] = "Owner, Admin",
+        ["/api/view/devices"] = "Owner, Admin, Engineer; unscoped",
+        ["/api/members/read"] = "Owner, Admin, Engineer",
+        ["/api/members/audit"] = "Owner, Admin",
+        ["/api/members/invitation/revoke"] = "Owner, Admin, Engineer; changes",
+        ["/api/members/remove"] = "Owner, Admin; changes",
+        ["/api/members/role"] = "Owner, Admin; changes",
+        ["/api/members/invite"] = "Owner, Admin, Engineer; changes",
+        ["/api/members/hand-over"] = "Owner; changes",
+        ["/api/members/support/grant"] = "Owner, Admin; changes",
+        ["/api/members/device/approve"] = "Owner, Admin, Engineer; unscoped; changes",
+        ["/api/members/device/revoke"] = "Owner, Admin, Engineer; unscoped; changes",
+        ["/api/cli/end"] = "Any; changes",
+        ["/api/account/restore-team"] = "Any; changes",
+        ["/api/account/purge-team-now"] = "Any; changes",
+    };
+
     private const string Here = "cloud/Tests/CustomerRoutesTests.cs";
 
     private static readonly (string Folder, string[] Pages, RouteEndpoint[] Routes)[] Services =
@@ -107,13 +136,13 @@ public sealed partial class CustomerRoutesTests
         ];
     }
 
-    private static CustomerRoute? MarkOf(RouteEndpoint route) => route.Metadata.GetMetadata<CustomerRoute>();
+    private static Permission? MarkOf(RouteEndpoint route) => route.Metadata.GetMetadata<Permission>();
 
-    // The list a mark puts its route in, and the route's line there.
-    private static string LineOf(string path, CustomerRoute mark) =>
+    // The list a declaration puts its route in, and the route's line there.
+    private static string LineOf(string path, Permission mark) =>
         mark switch
         {
-            { Accepts: Accepts.Uploader } => $"TheUploaders = \"{path}\"",
+            { Kinds: Kinds.Uploader } => $"TheUploaders = \"{path}\"",
             { Why: { } why } => $"ForTheBrowser: [\"{path}\"] = BrowserOnly.{why},",
             { Issue: { } issue } => $"NoCommandYet: [\"{path}\"] = {issue},",
             _ => $"the routes of a command in cloud/Cli/CommandLine.cs: \"{path}\",",
@@ -136,12 +165,9 @@ public sealed partial class CustomerRoutesTests
             where MarkOf(route) is null
             let path = route.RoutePattern.RawText!
             select $"""
-            {FileMapping(service.Folder, path)}: {path} does not say what it accepts. End its MapPost(...) with one of these lines, with the credentials it takes (Accepts.None, Session, Pass, Uploader; a command also takes a linked client's token):
-                .HasCommand(Accepts.Session);
-                .HasNoCommandYet(ISSUE, Accepts.Session);
-                .IsBrowserOnly(BrowserOnly.REASON, Accepts.Session);
-            A sign-in route that takes a pass is mapped by withPass.Map(...) instead, which checks the pass; its line leaves the credentials out: .HasNoCommandYet(ISSUE);
-            Then give it its command in cloud/Cli/CommandLine.cs, or add it to the list of that name in {Here}: NoCommandYet, or ForTheBrowser (by a ruling in #433).
+            {FileMapping(service.Folder, path)}: {path} is mapped with no declaration. Add one to cloud/Data/Permissions.cs, which says who may ask and what for, and end its MapPost(...) with .WithMetadata(Permissions.NAME);
+            A sign-in route that takes a pass is mapped by withPass.Map(Permissions.NAME, ...) instead, which checks the pass.
+            Then give it its command in cloud/Cli/CommandLine.cs, or add it to one of the lists in {Here}: NoCommandYet, or ForTheBrowser (by a ruling in #433).
             """
         );
 
@@ -149,10 +175,10 @@ public sealed partial class CustomerRoutesTests
     public void EveryCustomerRouteIsInThePinnedListOfItsMark()
     {
         var pinned = Commands
-            .Select(path => LineOf(path, new(Accepts.Session)))
-            .Concat(ForTheBrowser.Select(pin => LineOf(pin.Key, new(Accepts.None, Why: pin.Value))))
-            .Concat(NoCommandYet.Select(pin => LineOf(pin.Key, new(Accepts.None, Issue: pin.Value))))
-            .Append(LineOf(TheUploaders, new(Accepts.Uploader)))
+            .Select(path => LineOf(path, new(Kinds.Browser | Kinds.Cli)))
+            .Concat(ForTheBrowser.Select(pin => LineOf(pin.Key, new(Kinds.Browser, Why: pin.Value))))
+            .Concat(NoCommandYet.Select(pin => LineOf(pin.Key, new(Kinds.Browser, Issue: pin.Value))))
+            .Append(LineOf(TheUploaders, new(Kinds.Uploader)))
             .ToList();
         var marked = (
             from service in Services
@@ -168,6 +194,20 @@ public sealed partial class CustomerRoutesTests
         );
         Assert.Equal(pinned.Count, marked.Count);
     }
+
+    [Fact]
+    public void EveryDeclarationHoldsTheRulesPinnedForItsRoute() =>
+        Assert.Equal(
+            Rules.Select(pin => $"{pin.Key}: {pin.Value}").Order(),
+            from service in Services
+            from route in service.Routes
+            let asks = MarkOf(route)
+            let rules = $"{asks.Members}{(asks.Unscoped ? "; unscoped" : "")}{(asks.Changes ? "; changes" : "")}"
+            where rules != "Any"
+            let line = $"{route.RoutePattern.RawText}: {rules}"
+            orderby line
+            select line
+        );
 
     [GeneratedRegex("""["'`](/api/[^"'`]*)["'`]""")]
     private static partial Regex Called();

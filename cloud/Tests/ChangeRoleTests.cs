@@ -268,10 +268,10 @@ public sealed class ChangeRoleTests(TestCluster cluster)
             var mark = site.Log.Lines.Count;
             var answer = await site.PostAsync(SignInApi.ChangeRolePath, body);
             Assert.Equal([$"Warning: A sign-in step was refused at role change: {why}."], site.Log.Since(mark));
+            Assert.Equal(Answer.StatusFor(why), answer.Status);
             return answer;
         }
 
-        static string Is(string role) => $"the account is {role} in the pass's team, who changes no role";
         const string NoMember = "no live membership of the pass's team has the id";
         const string NotGiven = "the role is not one a member is given here";
         List<Answer> refused =
@@ -289,10 +289,10 @@ public sealed class ChangeRoleTests(TestCluster cluster)
             await RefusedAsync(Body(admins, crew.OtherAdmin.Membership, "engineer"), "an admin's role is changed by the owner alone"),
             await RefusedAsync(Body(admins, crew.Alpha.Membership, "admin"), "the membership is the owner's, which a hand-over alone changes"),
             await RefusedAsync(Body(admins, crew.Admin.Membership, "engineer"), "the membership is the pass's account's own"),
-            await RefusedAsync(Body(engineers, crew.Driver.Membership, "viewer"), Is("engineer")),
-            await RefusedAsync(Body(drivers, crew.Viewer.Membership, "driver"), Is("driver")),
-            await RefusedAsync(Body(viewers, crew.Driver.Membership, "viewer"), Is("viewer")),
-            await RefusedAsync(Body(supports, crew.Driver.Membership, "viewer"), Is("viewer")),
+            await RefusedAsync(Body(engineers, crew.Driver.Membership, "viewer"), Answer.NotAdmitted("engineer")),
+            await RefusedAsync(Body(drivers, crew.Viewer.Membership, "driver"), Answer.NotAdmitted("driver")),
+            await RefusedAsync(Body(viewers, crew.Driver.Membership, "viewer"), Answer.NotAdmitted("viewer")),
+            await RefusedAsync(Body(supports, crew.Driver.Membership, "viewer"), Answer.NotAdmitted("viewer")),
             await RefusedAsync(Body(bravos, crew.Driver.Membership, "viewer"), NoMember),
             await RefusedAsync(Body(account, crew.Driver.Membership, "viewer"), "the pass is not a team's pass"),
             await RefusedAsync(Body(expired, crew.Driver.Membership, "viewer"), "the locks found no live team pass, an account gone, or no live membership of the account"),
@@ -301,7 +301,7 @@ public sealed class ChangeRoleTests(TestCluster cluster)
             await RefusedAsync($$"""{"pass":"{{owners}}","membership":"driver","role":"viewer"}""", "the body is not the route's JSON"),
         ];
 
-        Assert.All(refused, answer => Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody, true), (answer.Status, answer.Body, answer.NoStore)));
+        Assert.All(refused, answer => Assert.Equal((Answer.RefusedBody, true), (answer.Body, answer.NoStore)));
         Assert.Equal(before, await Look<string>(Changes));
         Assert.Equal(
             ["owner", "admin", "admin", "engineer", "driver", "viewer", "viewer", "driver", "viewer", "driver"],
@@ -387,6 +387,7 @@ public sealed class ChangeRoleTests(TestCluster cluster)
         await using var server = cluster.Service(TestCluster.Logins.Server);
         var inFlight = new TeamDatabase(server).InRequestAsync(
             session.Hash,
+            Permissions.SessionRead,
             async request =>
             {
                 entered.SetResult();

@@ -1,3 +1,5 @@
+using InfernoCloud.Data;
+
 namespace InfernoCloud.Schema;
 
 /// <summary>A policy of row-level security on a team table, as the policy script writes it.</summary>
@@ -150,16 +152,16 @@ public static class Policies
         new("audit_outbox", "signin_read", "select", Roles.SignIn, "true", null),
         new(Every, "support_p", "select", Roles.Support, SupportTeam, null),
         new("audit_outbox", "guard_insert", "insert", Roles.GuardOwner, null, "true"),
-        // What a linked client's commands need. team_p answers a client nothing, so every other
-        // table, and one added later, is closed to it until a line here opens it.
-        .. new[] { "person", "team", "raw_file", "raw_purge", "device_upload", "recording", "recording_source" }.Select(table => new TablePolicy(table, "cli_read", "select", Roles.Team, CliReads, null)),
-        new("raw_file", "cli_insert", "insert", Roles.Team, null, CliWrites),
-        new("audit_outbox", "cli_insert", "insert", Roles.Team, null, CliWrites),
-        new("raw_file", "cli_update", "update", Roles.Team, CliWrites, CliWrites),
-        // An upload and a change of a file lock the team's row, which takes an update's policy; no
-        // client writes the row.
-        new("team", "cli_lock", "update", Roles.Team, CliWrites, "false"),
-        new("raw_purge", "cli_delete", "delete", Roles.Team, CliWrites, null),
+        // What a linked client's commands need, from the routes' declarations. team_p answers a client nothing, so
+        // every other table, and one added later, is closed to it until the route of a command touches it.
+        .. from permission in Permissions.All
+           where permission.Kinds.HasFlag(Kinds.Cli)
+           from touch in permission.Touches
+           from table in touch.Tables
+           group table by touch.Does into touched
+           orderby touched.Key
+           from table in touched.Distinct()
+           select CliPolicy(touched.Key, table),
         // The job runner sees, of every team's invitations, those closed over a day ago, and
         // only clears their address, which it cannot read. Its update's policy is all that keeps
         // an open invitation's address from it: an update that names no column of the row needs
@@ -169,6 +171,18 @@ public static class Policies
         new("audit_outbox", "system_read", "select", Roles.System, Aged, null),
         new("audit_outbox", "system_delete", "delete", Roles.System, Aged, null),
     ];
+
+    private static TablePolicy CliPolicy(Does does, string table) =>
+        does switch
+        {
+            Does.Read => new(table, "cli_read", "select", Roles.Team, CliReads, null),
+            Does.Insert => new(table, "cli_insert", "insert", Roles.Team, null, CliWrites),
+            Does.Update => new(table, "cli_update", "update", Roles.Team, CliWrites, CliWrites),
+            // A row's lock takes an update's policy, and this one lets no row be written.
+            Does.Lock => new(table, "cli_lock", "update", Roles.Team, CliWrites, "false"),
+            Does.Delete => new(table, "cli_delete", "delete", Roles.Team, CliWrites, null),
+            _ => throw new ArgumentOutOfRangeException(nameof(does), does, "No policy is written for this."),
+        };
 
     public static readonly string[] ForgetsBy = ["id", "asked_at", "approved_at", "iap_approved_at", "started_at", "ended_at"];
 

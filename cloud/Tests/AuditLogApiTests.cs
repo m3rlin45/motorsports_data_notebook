@@ -292,19 +292,19 @@ public sealed partial class AuditLogApiTests(TestCluster cluster)
             var mark = site.Log.Lines.Count;
             var answer = await site.PostAsync(SignInApi.ReadAuditLogPath, body);
             Assert.Equal([$"Warning: A sign-in step was refused at audit log read: {why}."], site.Log.Since(mark));
+            Assert.Equal(Answer.StatusFor(why), answer.Status);
             return answer;
         }
 
-        static string Is(string role) => $"the account is {role} in the pass's team, for whom the audit log does not open";
         const string NotATeamPass = "the pass is not a team's pass that is unexpired";
         const string NoMember = "the account has no live membership of the pass's team";
         List<Answer> refused =
         [
-            await RefusedAsync(Body(engineer), Is("engineer")),
-            await RefusedAsync(Body(driver), Is("driver")),
-            await RefusedAsync(Body(viewer), Is("viewer")),
-            await RefusedAsync(Body(support), Is("viewer")),
-            await RefusedAsync(Body(bravos), Is("driver")),
+            await RefusedAsync(Body(engineer), Answer.NotAdmitted("engineer")),
+            await RefusedAsync(Body(driver), Answer.NotAdmitted("driver")),
+            await RefusedAsync(Body(viewer), Answer.NotAdmitted("viewer")),
+            await RefusedAsync(Body(support), Answer.NotAdmitted("viewer")),
+            await RefusedAsync(Body(bravos), Answer.NotAdmitted("driver")),
             await RefusedAsync(Body(account), NotATeamPass),
             await RefusedAsync(Body(expired), NotATeamPass),
             await RefusedAsync(Body(Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32))), NotATeamPass),
@@ -318,7 +318,7 @@ public sealed partial class AuditLogApiTests(TestCluster cluster)
         await HandAsync("update operator.team set status = 'suspended' where id = @team", ("team", crew.Alpha.Team));
         refused.Add(await RefusedAsync(Body(owner), NoMember));
 
-        Assert.All(refused, answer => Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody, true), (answer.Status, answer.Body, answer.NoStore)));
+        Assert.All(refused, answer => Assert.Equal((Answer.RefusedBody, true), (answer.Body, answer.NoStore)));
     }
 
     [Fact]

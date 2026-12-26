@@ -25,17 +25,17 @@ public static partial class SignInApi
     private static void MapTeamDeletion(PassRoutes withPass, SignInDatabase signIn, ILogger logger)
     {
         withPass.Map(
-            TeamsDeletingRoute, "teams deleting", SignInJson.Strict.AccountRequest,
+            Permissions.TeamsDeleting, TeamsDeletingRoute, "teams deleting", SignInJson.Strict.AccountRequest,
             async (call, _, pass, cancel) =>
                 call.Answered(
                     await signIn.ReadTeamsDeletingAsync(pass, cancel),
                     teams => Results.Json(new TeamsDeletingAnswer([.. teams.Select(TeamBeingDeletedAnswer.Of)]), SignInJson.Strict.TeamsDeletingAnswer)
                 )
-        ).IsBrowserOnly(BrowserOnly.OwnAccount);
+        );
 
         // The restore, given a pass the owner's passkey made within the last two minutes.
         withPass.Map(
-            RestoreTeamRoute, "restore", SignInJson.Strict.RestoreTeamRequest,
+            Permissions.TeamRestore, RestoreTeamRoute, "restore", SignInJson.Strict.RestoreTeamRequest,
             async (call, request, pass, cancel) =>
             {
                 var restored = await signIn.RestoreTeamAsync(pass, request.Team, cancel);
@@ -46,12 +46,12 @@ public static partial class SignInApi
 
                 return call.Answered(restored, _ => Results.Json(new TeamMarkAnswer(true), SignInJson.Strict.TeamMarkAnswer));
             }
-        ).HasNoCommandYet(973);
+        );
 
         // Purge now, given a pass the owner's passkey made within the last two minutes and the
         // team's name as typed.
         withPass.Map(
-            PurgeTeamNowRoute, "purge now", SignInJson.Strict.PurgeTeamNowRequest,
+            Permissions.TeamPurgeNow, PurgeTeamNowRoute, "purge now", SignInJson.Strict.PurgeTeamNowRequest,
             async (call, request, pass, cancel) =>
             {
                 var brought = await signIn.PurgeTeamNowAsync(pass, request.Team, request.Name, cancel);
@@ -66,7 +66,7 @@ public static partial class SignInApi
 
                 return call.Answered(brought, _ => Results.Json(new TeamMarkAnswer(true), SignInJson.Strict.TeamMarkAnswer));
             }
-        ).HasNoCommandYet(973);
+        );
     }
 }
 

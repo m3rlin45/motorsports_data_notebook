@@ -18,38 +18,38 @@ public static partial class SignInApi
     private static void MapDevices(RouteGroupBuilder api, PassRoutes withPass, SignInDatabase signIn, ILogger logger)
     {
         withPass.Map(
-            ApproveDeviceRoute, "uploader approve", SignInJson.Strict.ApproveDeviceRequest,
+            Permissions.DeviceApprove, ApproveDeviceRoute, "uploader approve", SignInJson.Strict.ApproveDeviceRequest,
             async (call, request, pass, cancel) =>
                 Secret.ThirtyTwoBytes(request.Code) is not { } hash ||
                 Base64Url.EncodeToString(hash) != request.Code ||
                 PasskeyNames.Kept(request.Name) is not { } name
                     ? call.Refused(NotTheRoutes)
                     : call.Answered(
-                        await signIn.ApproveUploadDeviceAsync(pass, hash, name, cancel),
+                        await signIn.ApproveUploadDeviceAsync(call.Asks, pass, hash, name, cancel),
                         _ => Results.Json(new DeviceChangedAnswer(true), SignInJson.Strict.DeviceChangedAnswer)),
             badPass: NotTheRoutes
-        ).HasNoCommandYet(973);
+        );
 
-        MapEndById(withPass, RevokeDeviceRoute, "uploader revoke", signIn.RevokeUploadDeviceAsync).HasNoCommandYet(973);
+        MapEndById(withPass, Permissions.DeviceRevoke, RevokeDeviceRoute, "uploader revoke", signIn.RevokeUploadDeviceAsync);
 
         api.MapPost(
             DeviceViewRoute,
             (HttpContext http, CancellationToken cancel) =>
                 ReadViewAsync(
                     http, SignInJson.Strict.ViewRequest, "view uploaders", logger,
-                    (_, view, binding) => signIn.ReadUploadDevicesAsync(view, binding, cancel, ApiRoutes.ClientHash(http.Request)),
+                    (_, view, binding) => signIn.ReadUploadDevicesAsync(ApiRoutes.PermissionOf(http), view, binding, cancel, ApiRoutes.ClientHash(http.Request)),
                     devices => Results.Json(new DeviceViewAnswer([.. devices]), SignInJson.Strict.DeviceViewAnswer),
                     cancel)
-        ).HasCommand(Accepts.Session);
+        ).WithMetadata(Permissions.ViewDevices);
     }
 
-    private static PassRoute MapEndById(PassRoutes withPass, string route, string step, Func<byte[], Guid, CancellationToken, Task<SignInStep<Guid>>> end) =>
+    private static void MapEndById(PassRoutes withPass, Permission permission, string route, string step, Func<Permission, byte[], Guid, CancellationToken, Task<SignInStep<Guid>>> end) =>
         withPass.Map(
-            route, step, SignInJson.Strict.EndByIdRequest,
+            permission, route, step, SignInJson.Strict.EndByIdRequest,
             async (call, request, pass, cancel) =>
                 request.Id == Guid.Empty
                     ? call.Refused(NotTheRoutes)
-                    : call.Answered(await end(pass, request.Id, cancel), _ => Results.Json(new DeviceChangedAnswer(true), SignInJson.Strict.DeviceChangedAnswer)),
+                    : call.Answered(await end(call.Asks, pass, request.Id, cancel), _ => Results.Json(new DeviceChangedAnswer(true), SignInJson.Strict.DeviceChangedAnswer)),
             badPass: NotTheRoutes
         );
 }
