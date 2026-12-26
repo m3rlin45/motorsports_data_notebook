@@ -414,6 +414,9 @@ what is linked. Until #972 a client's token is refused everywhere but at its own
 | `POST /server/token`, no `Origin` | `code`, `verifier`, `"cli":true` | `{"token":"…"}`, for 90 days |
 | `POST /api/cli/end`, a page's | `pass`, `id` | `{"done":true}` |
 
+`inferno link` shows `<sign-in origin>/link#challenge=CHALLENGE&name=NAME`: `CHALLENGE` as in the
+request, `NAME` percent-encoded (`Uri.EscapeDataString`).
+
 Linking takes a team pass less than two minutes old, of any role but a support or break-glass
 membership. `Deployment.LinksClients` switches it on, in staging and local runs alone. The code lasts
 five minutes and works once. Without `cli` the token route redeems a browser's code alone,
