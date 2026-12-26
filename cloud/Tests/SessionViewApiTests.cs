@@ -166,7 +166,6 @@ public sealed class SessionViewApiTests(TestCluster cluster)
             var answer = await ReadAsync(disabled, SignInApi.TeamViewPath, view, binding);
             Assert.Equal(HttpStatusCode.OK, answer.Status);
             Assert.False(answer.Json.TryGetProperty("devicesEnabled", out _));
-            Assert.Equal(HttpStatusCode.NotFound, (await ReadAsync(disabled, SignInApi.DeviceViewPath, view, binding)).Status);
         }
 
         Assert.Equal(HttpStatusCode.Forbidden, (await ReadAsync(site, SignInApi.AuditViewPath, view, binding, new { before = (Guid?)null })).Status);
@@ -269,74 +268,6 @@ public sealed class SessionViewApiTests(TestCluster cluster)
         );
         Assert.Equal(HttpStatusCode.OK, (await site.RevokeAsync(token)).Status);
         Assert.Equal(HttpStatusCode.BadRequest, (await EventsByViewAsync(before)).Status);
-    }
-
-    [Fact]
-    public async Task AnUploaderApprovalRequiresFreshUnscopedTeamAuthorityAndCanBeRevokedByAnEngineer()
-    {
-        await World.DeployAsync(cluster, Cancel);
-        await using var site = new SignInSite(cluster, uploadsEnabled: true);
-        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
-        var bravo = await World.MakeTeamAsync(cluster, "bravo", Cancel);
-        var (membership, engineer) = await World.AddMemberAsync(cluster, alpha, "Engineer", "engineer", Cancel);
-        var (_, viewer) = await World.AddMemberAsync(cluster, alpha, "Viewer", "viewer", Cancel);
-        var ownerPass = await TeamPassAsync(alpha.Team, alpha.User);
-        var bravoPass = await TeamPassAsync(bravo.Team, bravo.User);
-        var engineerPass = await TeamPassAsync(alpha.Team, engineer);
-        var viewerPass = await TeamPassAsync(alpha.Team, viewer);
-        var stalePass = await TeamPassAsync(alpha.Team, alpha.User, fresh: false);
-        var digest = Secret.New().Hash;
-        var pairing = Base64Url.EncodeToString(digest);
-        async Task<Answer> Approve(string pass, string code) =>
-            await site.PostAsync(SignInApi.ApproveDevicePath, JsonSerializer.Serialize(new { pass, code, name = "Track laptop" }));
-        async Task<Answer> Revoke(string pass, Guid id) =>
-            await site.PostAsync(SignInApi.RevokeDevicePath, JsonSerializer.Serialize(new { pass, id }));
-
-        Assert.Equal(HttpStatusCode.Forbidden, (await Approve(viewerPass, pairing)).Status);
-        Assert.Equal(HttpStatusCode.BadRequest, (await Approve(stalePass, pairing)).Status);
-        Assert.Equal(HttpStatusCode.BadRequest, (await Approve(engineerPass, pairing + "=")).Status);
-        Assert.Equal(HttpStatusCode.BadRequest, (await Approve(engineerPass, pairing[..^1] + "B")).Status);
-        Assert.Equal(HttpStatusCode.OK, (await Approve(engineerPass, pairing)).Status);
-        Assert.Equal(HttpStatusCode.BadRequest, (await Approve(ownerPass, pairing)).Status);
-        await using var look = cluster.AsSuperuser();
-        var id = await look.ScalarAsync<Guid>(
-            "select id from team.device where team_id = @team and membership_id = @membership and token_hash = @hash",
-            Cancel, ("team", alpha.Team), ("membership", membership), ("hash", digest)
-        );
-
-        var (code, view, verifier) = await IssueAsync(site, engineerPass);
-        var binding = BindingOf(await RedeemAsync(site, code, verifier));
-        var answered = await ReadAsync(site, SignInApi.DeviceViewPath, view, binding);
-        Assert.Equal(HttpStatusCode.OK, answered.Status);
-        var device = Assert.Single(answered.Json.GetProperty("devices").EnumerateArray());
-        Assert.Equal(id, device.GetProperty("id").GetGuid());
-        Assert.Equal("Track laptop", device.GetProperty("name").GetString());
-        Assert.Equal(new[] { "createdAt", "id", "lastSeenAt", "name" }, device.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
-        Assert.Equal(HttpStatusCode.BadRequest, (await Revoke(bravoPass, id)).Status);
-        Assert.Equal(HttpStatusCode.Forbidden, (await Revoke(viewerPass, id)).Status);
-        Assert.Equal(HttpStatusCode.OK, (await Revoke(engineerPass, id)).Status);
-        Assert.Equal(HttpStatusCode.BadRequest, (await Approve(ownerPass, pairing)).Status);
-        Assert.Empty((await ReadAsync(site, SignInApi.DeviceViewPath, view, binding)).Json.GetProperty("devices").EnumerateArray());
-        Assert.Equal(2L, await look.ScalarAsync<long>(
-            "select count(*) from team.audit_outbox where team_id = @team and target_kind = 'device' and target_id = @id",
-            Cancel, ("team", alpha.Team), ("id", id)
-        ));
-
-        var another = Base64Url.EncodeToString(Secret.New().Hash);
-        Assert.Equal(HttpStatusCode.OK, (await Approve(engineerPass, another)).Status);
-        await look.RunAsync("update team.membership set scoped = true where team_id = @team and id = @id",
-            Cancel, ("team", alpha.Team), ("id", membership));
-        Assert.Equal(HttpStatusCode.Forbidden, (await ReadAsync(site, SignInApi.DeviceViewPath, view, binding)).Status);
-        Assert.Equal(HttpStatusCode.Forbidden, (await Approve(engineerPass, Base64Url.EncodeToString(Secret.New().Hash))).Status);
-
-        await using var database = cluster.Service(TestCluster.Logins.SignIn);
-        Assert.IsType<SignInStep<MemberRemoved>.Done>(
-            await new SignInDatabase(database).RemoveMemberAsync(Permissions.MembersRemove, Secret.HashOf(ownerPass)!, membership, Cancel));
-        await World.JoinAsync(cluster, alpha.Team, engineer, "Returned engineer", "engineer", Cancel);
-        Assert.Equal(0L, await look.ScalarAsync<long>(
-            "select count(*) from team.device where team_id = @team and token_hash = @hash",
-            Cancel, ("team", alpha.Team), ("hash", Secret.ThirtyTwoBytes(another)!)
-        ));
     }
 
     [Fact]
@@ -458,7 +389,7 @@ public sealed class SessionViewApiTests(TestCluster cluster)
         var token = await RedeemAsync(site, code, verifier);
         var (client, reader) = (await Linked(alpha.Team, admin, false), await Linked(alpha.Team, admin, true));
         var foreign = await Linked(bravo.Team, bravo.User, false);
-        string[] paths = [SignInApi.TeamViewPath, SignInApi.AuditViewPath, SignInApi.DeviceViewPath];
+        string[] paths = [SignInApi.TeamViewPath, SignInApi.AuditViewPath];
         async Task<HttpStatusCode[]> Alike()
         {
             var answers = new List<HttpStatusCode>();
@@ -476,7 +407,7 @@ public sealed class SessionViewApiTests(TestCluster cluster)
             return [.. answers];
         }
 
-        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.OK], await Alike());
+        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.OK], await Alike());
         foreach (var path in paths)
         {
             foreach (var refused in new[]
@@ -495,7 +426,7 @@ public sealed class SessionViewApiTests(TestCluster cluster)
 
         Assert.Equal(bravo.Team, (await Client(SignInApi.TeamViewPath, foreign.View, BindingOf(foreign.Token), foreign.Token)).Json.GetProperty("team").GetProperty("id").GetGuid());
         await look.RunAsync("update team.membership set role = 'engineer' where id = @id", Cancel, ("id", membership));
-        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.Forbidden, HttpStatusCode.OK], await Alike());
+        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.Forbidden], await Alike());
         Assert.DoesNotContain(site.Log.Lines, line => new[] { client.Token, client.View, reader.Token }.Any(line.Contains));
     }
 
@@ -533,6 +464,8 @@ public sealed class SessionViewApiTests(TestCluster cluster)
         Assert.Equal("Engineer", whole.GetProperty("clis")[1].GetProperty("person").GetString());
         Assert.Equal(JsonValueKind.Null, whole.GetProperty("members").EnumerateArray().Single(each => each.GetProperty("membership").GetGuid() == membership).GetProperty("lastActive").ValueKind);
         Assert.Equal([inAlpha], Ids(await Seen(engineersPass, SignInApi.TeamViewPath)));
+        var bravos = Assert.Single((await Seen(await TeamPassAsync(bravo.Team, bravo.User), SignInApi.TeamViewPath)).GetProperty("clis").EnumerateArray());
+        Assert.Equal((inBravo, "uploader"), (bravos.GetProperty("id").GetGuid(), bravos.GetProperty("kind").GetString()));
         var own = await Seen(engineersPass, SignInApi.AccountViewPath);
         Assert.Equal([inAlpha, inBravo], Ids(own));
         Assert.Equal(["cli", "uploader"], own.GetProperty("clis").EnumerateArray().Select(each => each.GetProperty("kind").GetString()));

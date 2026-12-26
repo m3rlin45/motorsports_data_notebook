@@ -76,12 +76,6 @@ public sealed class RecoveryReplayTests(TestCluster cluster)
             Assert.Equal(0, await TargetValue<long>("select count(*) from account.sign_in"));
             Assert.Equal(0, await TargetValue<long>("select count(*) from team.device where revoked_at is null"));
 
-            await using (var restoredServer = MainDatabase.Over(cluster.As(TestCluster.Logins.Server, database: Restored)))
-            {
-                var devices = new DeviceDatabase(restoredServer);
-                Assert.Null(await devices.ContactAsync(revoked, Cancel));
-                Assert.Null(await devices.ContactAsync(surviving, Cancel));
-            }
             await AssertFreshAccess(alpha, second);
             await AssertFreshAccess(bravo, bravo.Credential);
         }

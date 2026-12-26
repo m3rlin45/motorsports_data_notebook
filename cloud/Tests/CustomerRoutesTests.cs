@@ -65,8 +65,6 @@ public sealed partial class CustomerRoutesTests
         ["/api/members/invite"] = 973,
         ["/api/members/hand-over"] = 973,
         ["/api/members/support/grant"] = 973,
-        ["/api/members/device/approve"] = 973,
-        ["/api/members/device/revoke"] = 973,
         ["/api/cli/end"] = 973,
         ["/api/account/restore-team"] = 973,
         ["/api/account/purge-team-now"] = 973,
@@ -74,9 +72,6 @@ public sealed partial class CustomerRoutesTests
         ["/api/race/write"] = 1167,
         ["/api/race/push-key"] = 969,
     };
-
-    // The older uploader's own route is in none of the three: nobody else calls it (#969).
-    private const string TheUploaders = "/api/upload/device";
 
     // Who may ask, where it is not any member, and whether it changes something, which refuses a read-only client.
     private static readonly Dictionary<string, string> Rules = new()
@@ -91,7 +86,6 @@ public sealed partial class CustomerRoutesTests
         ["/api/race/write"] = "Any; changes",
         ["/api/view/team"] = "Owner, Admin, Engineer",
         ["/api/view/audit"] = "Owner, Admin",
-        ["/api/view/devices"] = "Owner, Admin, Engineer; unscoped",
         ["/api/members/read"] = "Owner, Admin, Engineer",
         ["/api/members/audit"] = "Owner, Admin",
         ["/api/members/invitation/revoke"] = "Owner, Admin, Engineer; changes",
@@ -100,8 +94,6 @@ public sealed partial class CustomerRoutesTests
         ["/api/members/invite"] = "Owner, Admin, Engineer; changes",
         ["/api/members/hand-over"] = "Owner; changes",
         ["/api/members/support/grant"] = "Owner, Admin; changes",
-        ["/api/members/device/approve"] = "Owner, Admin, Engineer; unscoped; changes",
-        ["/api/members/device/revoke"] = "Owner, Admin, Engineer; unscoped; changes",
         ["/api/cli/end"] = "Any; changes",
         ["/api/account/restore-team"] = "Any; changes",
         ["/api/account/purge-team-now"] = "Any; changes",
@@ -142,7 +134,6 @@ public sealed partial class CustomerRoutesTests
     private static string LineOf(string path, Permission mark) =>
         mark switch
         {
-            { Kinds: Kinds.Device } => $"TheUploaders = \"{path}\"",
             { Why: { } why } => $"ForTheBrowser: [\"{path}\"] = BrowserOnly.{why},",
             { Issue: { } issue } => $"NoCommandYet: [\"{path}\"] = {issue},",
             _ => $"the routes of a command in cloud/Cli/CommandLine.cs: \"{path}\",",
@@ -178,7 +169,6 @@ public sealed partial class CustomerRoutesTests
             .Select(path => LineOf(path, new(Kinds.Browser | Kinds.Cli)))
             .Concat(ForTheBrowser.Select(pin => LineOf(pin.Key, new(Kinds.Browser, Why: pin.Value))))
             .Concat(NoCommandYet.Select(pin => LineOf(pin.Key, new(Kinds.Browser, Issue: pin.Value))))
-            .Append(LineOf(TheUploaders, new(Kinds.Device)))
             .ToList();
         var marked = (
             from service in Services

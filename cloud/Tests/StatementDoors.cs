@@ -18,7 +18,7 @@ internal sealed record Door(string Kind, string Caller, string Text)
 /// <remarks>
 /// <list type="bullet">
 /// <item><b>The way in</b> (<see cref="Transaction.WayInAsync{TRow}"/>): called only from
-/// <see cref="TeamDatabase"/>, <see cref="DeviceDatabase"/> and <see cref="SystemDatabase"/>
+/// <see cref="TeamDatabase"/>, <see cref="WorkerDatabase"/> and <see cref="SystemDatabase"/>
 /// with text that is a literal at the call. Its texts call the
 /// guard's functions, which the statement check refuses in a statement; by ruling they are not
 /// statements, and this list is what holds them.</item>
@@ -56,7 +56,7 @@ internal static partial class StatementScan
         var findings = new List<string>();
         foreach (var name in OursByTheManifests())
         {
-            var (found, refused) = Doors(AssemblyLoadContext.Default.LoadFromAssemblyName(new AssemblyName(name)), typeof(TeamDatabase), typeof(SystemDatabase), typeof(WorkerDatabase), typeof(DeviceDatabase));
+            var (found, refused) = Doors(AssemblyLoadContext.Default.LoadFromAssemblyName(new AssemblyName(name)), typeof(TeamDatabase), typeof(SystemDatabase), typeof(WorkerDatabase));
             doors.AddRange(found);
             findings.AddRange(refused);
         }

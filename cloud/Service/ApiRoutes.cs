@@ -22,9 +22,8 @@ namespace InfernoCloud.Service;
 /// origin, ours included, reaches it. Either is refused with 403, <c>{"error":"forbidden"}</c>.
 /// </para>
 /// <para>
-/// A customer route carries its <see cref="Permission"/>. One that <see cref="Kinds.Device"/> may ask also accepts the
-/// older uploader's bearer-only request without an origin, session or cookie, and one that <see cref="Kinds.Cli"/> may a linked
-/// program's, the same without <see cref="DeviceUpload.IdHeader"/>. No other page route accepts either form.
+/// A customer route carries its <see cref="Permission"/>. One that <see cref="Kinds.Cli"/> may ask also accepts a linked
+/// program's bearer-only request, without an origin, session or cookie. No other page route accepts that form.
 /// The check belongs to the route, not to a path: it runs on every request whose route carries a
 /// mark, after routing has chosen the route (so whatever the letter case of the path that reached
 /// it) and before the route's handler binds or reads anything. A request that reaches no route is
@@ -54,13 +53,6 @@ public static class ApiRoutes
         private PageChecked() { }
 
         internal static PageChecked Mark { get; } = new();
-    }
-
-    // Only the upload endpoints may accept a non-browser device credential. Never allow a
-    // bearer request to fall back to a browser session, or a browser to reach the device path.
-    public static class DeviceUpload
-    {
-        public const string IdHeader = "X-Inferno-Device";
     }
 
     // The hash of the request's bearer; null where it has none, or one that is no token of ours.
@@ -108,16 +100,14 @@ public static class ApiRoutes
 
     private static bool Admits(Kinds kinds, HttpRequest request, string pageOrigin, bool linksClients)
     {
-        var device = kinds.HasFlag(Kinds.Device);
-        var client = kinds.HasFlag(Kinds.Cli);
         var headers = request.Headers;
-        if (!device && !client || !headers.ContainsKey("Authorization"))
+        if (!kinds.HasFlag(Kinds.Cli) || !headers.ContainsKey("Authorization"))
         {
-            return !(device && headers.ContainsKey(DeviceUpload.IdHeader)) && IsPageWrite(request, pageOrigin);
+            return IsPageWrite(request, pageOrigin);
         }
 
-        // The older uploader names its grant beside its bearer, but on the route that is its alone; a linked program never does.
-        return (client && !headers.ContainsKey(DeviceUpload.IdHeader) ? linksClients : device) &&
+        // Never let a bearer's request fall back to a browser's session.
+        return linksClients &&
             headers.Authorization.Count == 1 && !headers.ContainsKey("Origin") &&
             !headers.ContainsKey("Cookie") && !headers.ContainsKey(WriteHeader) &&
             !headers.ContainsKey("X-Inferno-Session") && !headers.ContainsKey("Sec-Fetch-Site");

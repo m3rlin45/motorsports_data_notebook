@@ -8,21 +8,75 @@ internal static class RawFunctions
     /// </summary>
     public const string Expired = "(f.import_state = 'rejected' and f.import_at <= clock_timestamp() - interval '24 hours') is true";
 
+    // A reservation the cancellation job may end: closed or expired, or its person may no longer upload.
+    private const string Inactive = """
+        f.state <> 'stored' and (f.retain_until is null or f.retain_until <= clock_timestamp())
+        and (f.state = 'closed' or f.expires_at <= clock_timestamp()
+             or not exists (select from team.membership m
+                            join team.person p on p.team_id = m.team_id and p.id = m.person_id
+                            join operator.team o on o.id = m.team_id
+                            where m.team_id = f.team_id and m.person_id = f.person_id
+                            and (m.ends_at is null or m.ends_at > clock_timestamp())
+                            and not m.scoped and m.role in ('owner', 'admin', 'engineer', 'driver')
+                            and p.removed_at is null and o.status = 'active'))
+        """;
+
     public static readonly Function[] All =
     [
+        // The previous release's job calls these two by name, so they keep the names of the older uploader's devices.
+        new(
+            Roles.GuardSchema, "device_cancel_candidates", "",
+            "TABLE(team_id uuid, id uuid, session_url text)", "volatile", Definer: true,
+            $"""
+
+            declare
+                stamp timestamptz := clock_timestamp();
+            begin
+                -- Each row handed out is stamped, so one that keeps failing goes behind every row tried
+                -- less recently, in any team, and never-tried rows come first.
+                return query
+                with picked as materialized (
+                    select f.team_id, f.id from team.raw_file f
+                        where {Inactive}
+                        order by f.cancel_tried_at nulls first, f.team_id, f.id limit 100
+                )
+                update team.raw_file f set cancel_tried_at = stamp
+                    from picked p where f.team_id = p.team_id and f.id = p.id
+                    returning f.team_id, f.id, f.session_url;
+            end
+
+            """,
+            Roles.System
+        ),
+        new(
+            Roles.GuardSchema, "device_reconcile", "which_team uuid, which_upload uuid, url text, deadline timestamp with time zone",
+            "boolean", "volatile", Definer: true,
+            $"""
+
+            begin
+                if deadline > clock_timestamp() then
+                    update team.raw_file f set state = 'closed', session_url = null, retain_until = deadline
+                        where f.team_id = which_team and f.id = which_upload and f.session_url = url
+                        and {Inactive};
+                    return found;
+                end if;
+                delete from team.raw_file f
+                    where f.team_id = which_team and f.id = which_upload and f.session_url is not distinct from url
+                    and {Inactive};
+                return found;
+            end
+
+            """,
+            Roles.System
+        ),
         // Manual and timed purges share this step. Keep outstanding session capabilities
-        // only until the cancellation job retires them. Discard device acknowledgements too.
+        // only until the cancellation job retires them.
         new(Roles.GuardSchema, "raw_forget", "", "trigger", "volatile", Definer: true,
             """
             begin
                 if tg_relid <> 'team.raw_purge'::regclass then
                     raise exception 'unexpected purge source';
                 end if;
-                delete from team.device_upload d
-                    where d.team_id = new.team_id and d.sha256 = new.sha256 and d.session_url is null
-                    and (d.retain_until is null or d.retain_until <= clock_timestamp());
-                update team.device_upload d set state = 'closed'
-                    where d.team_id = new.team_id and d.sha256 = new.sha256;
                 delete from team.raw_file f
                     where f.team_id = new.team_id and f.sha256 = new.sha256 and f.state in ('uploading','closed') and f.session_url is null
                     and (f.retain_until is null or f.retain_until <= clock_timestamp());
@@ -63,9 +117,7 @@ internal static class RawFunctions
                 return (aged or exists (select from team.raw_purge p where p.team_id = which_team and p.sha256 = digest)
                         or exists (select from team.raw_file f where f.team_id = which_team and f.sha256 = digest and {Expired}))
                     and not exists (select from team.raw_file f where f.team_id = which_team and f.sha256 = digest
-                        and (f.state = 'stored' and not {Expired} or (f.state = 'uploading' and f.expires_at > clock_timestamp())))
-                    and not exists (select from team.device_upload d where d.team_id = which_team and d.sha256 = digest
-                        and d.state = 'uploading' and d.expires_at > clock_timestamp());
+                        and (f.state = 'stored' and not {Expired} or (f.state = 'uploading' and f.expires_at > clock_timestamp())));
             end
             """, Roles.System),
         new(Roles.GuardSchema, "raw_object_cursor", "", "text", "stable", Definer: true,
