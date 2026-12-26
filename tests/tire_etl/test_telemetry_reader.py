@@ -580,6 +580,59 @@ def test_service_signed_transport(monkeypatch):
     assert service.download(url).read() == b"data"
 
 
+def test_pin_freezes_clock_dependencies_and_selection(
+    dataset, telemetry_service, tmp_path, monkeypatch
+):
+    local, post, sent, version = telemetry_service
+    train = Telemetry(dataset, post=post).only(["a"])
+    key = train.fingerprint()
+    now = train.using(RAW).native("a", "gps", ["speed_ms", "gps_lat"])
+    ref = local.using(RAW).native("a", "gps", ["speed_ms", "gps_lat"])
+    assert now.select(["speed_ms", "gps_lat", "t_ms", "discard"]).equals(
+        ref.select(["speed_ms", "gps_lat", "t_ms", "discard"])
+    )
+    destination = tmp_path / "training"
+    destination.mkdir()
+    digest = train.pin(destination, ["speed_ms"])
+    assert sent[-1]["sessions"] == ["a"] and sent[-1]["relation"] == "files"
+
+    n = len(sent)
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            pq, "read_table", lambda *a, **kw: pytest.fail("Offline reader accessed the archive")
+        )
+        patch.setattr(
+            profiles, "load_profile_definitions", lambda: pytest.fail("Reloaded a local profile")
+        )
+        stored = Telemetry.pinned(destination, digest)
+    assert stored.sql("select count(*) from recordings")[0][0].as_py() == 1
+    assert stored.recordings["session_id"].to_pylist() == ["a"]
+    with pytest.raises(ValueError, match="selection"):
+        stored.using(RAW).native("b", "gps")
+    with pytest.raises(ValueError, match="Unregistered|pin"):
+        stored.samples(["gear"])
+    assert stored.using(RAW).native("a", "gps", ["speed_ms", "gps_lat"]).equals(now)
+    expected = local.only(["a"]).frame(["speed_ms"], stored.laps)
+    got = stored.frame(["speed_ms"], stored.laps)
+    np.testing.assert_array_equal(got["speed_ms"].to_numpy(), expected["speed_ms"].to_numpy())
+    assert len(sent) == n
+    with pytest.raises(ValueError, match="match"):
+        Telemetry.pinned(destination, "00" * 32)
+    with pytest.raises(FileExistsError):
+        train.pin(destination, ["speed_ms"])
+    version["revision"] = "v2"
+    assert Telemetry(dataset, post=post).only(["a"]).fingerprint() != key
+    fresh = tmp_path / "fresh"
+    fresh.mkdir()
+    with pytest.raises(ValueError, match="changed"):
+        train.pin(fresh, ["speed_ms"])
+    assert not list(fresh.iterdir())
+    link = tmp_path / "unsafe"
+    link.symlink_to(destination)
+    with pytest.raises(OSError):
+        Telemetry.pinned(link, digest)
+
+
 def test_service_typed_sql_clocks_and_missing_values():
     def post(payload):
         yield '{"columns":["session_id","utc","value","discard"],"revision":"1","types":["STRING","TIMESTAMP","FLOAT64","BOOLEAN"]}'

@@ -27,7 +27,7 @@ from .. import profiles
 from ..tire_etl.dataset import validate_timeseries_schema
 from ..tire_etl.kinematics import KINEMATICS_COLUMNS, KinematicsVerdict
 from ..tire_etl.paths import default_dataset_root
-from . import service
+from . import pins, service
 from .corrections import (
     DEFAULT,
     RAW,
@@ -197,17 +197,21 @@ class Telemetry:
         corrections: Corrections = DEFAULT,
         settings: Settings | None = None,
         telemetry_root: Path | None = None,
-        post: service.Post | None = None,
+        post: service.Post | pins.Snapshot | None = None,
     ):
-        root = Path(root) if root is not None else default_dataset_root()
-        self.tire_root, self.root = _roots(root, telemetry_root)
         self.settings = settings or Settings()
         self.corrections = corrections
-        self._temp = tempfile.TemporaryDirectory(
-            prefix=f"telemetry-{os.getpid()}-", dir=self.settings.temp_dir
-        )
-        self.temp_dir = Path(self._temp.name)
-        self._service = service.Selection(post) if post is not None else None
+        self._pin = post if isinstance(post, pins.Snapshot) else None
+        self._service = service.Selection(post) if callable(post) else self._pin
+        if self._pin is not None:
+            self.temp_dir = self.root = self.tire_root = self._pin.directory
+        else:
+            root = Path(root) if root is not None else default_dataset_root()
+            self.tire_root, self.root = _roots(root, telemetry_root)
+            self._temp = tempfile.TemporaryDirectory(
+                prefix=f"telemetry-{os.getpid()}-", dir=self.settings.temp_dir
+            )
+            self.temp_dir = Path(self._temp.name)
 
         def read(name):
             if self._service is not None:
@@ -219,8 +223,12 @@ class Telemetry:
         )
         self._sessions = frozenset(self._recordings["session_id"].to_pylist())
         self._rows_cache: dict[tuple[int, str], pa.Table] = {}
-        self.registry = yaml.safe_load(_metadata_paths(self.root)[4].read_text())
-        prof = profiles.load_profile_definitions()
+        self.registry = (
+            self._pin.info["registry"]
+            if self._pin
+            else yaml.safe_load(_metadata_paths(self.root)[4].read_text())
+        )
+        prof = {} if self._pin else profiles.load_profile_definitions()
         self._profiles = {**prof, **{p.name: p for p in prof.values()}}
         self._validate_laps()
         self._session_corrections = {
@@ -252,7 +260,11 @@ class Telemetry:
         return self._profiles.get(next(iter(vehicles)))
 
     def _vehicle_settings(self, sid: str) -> dict:
-        profile = self._profile(sid) if self.corrections.use_vehicle_profile else None
+        if not self.corrections.use_vehicle_profile:
+            return {}
+        if self._pin is not None:
+            return dict(self._pin.info["vehicles"][sid])
+        profile = self._profile(sid)
         return profile.corrections if profile else {}
 
     def _catalog_matches(self, sid, name, rows):
@@ -377,6 +389,12 @@ class Telemetry:
     def _batch(self, sessions, names):
         if self._service is None or not sessions:
             return None
+        wanted = self._wanted(sessions, names)
+        if self._pin is not None:
+            return self._pin.samples(sessions, wanted)
+        return service.samples(self.only(sessions), wanted)
+
+    def _wanted(self, sessions, names):
         wanted = set()
         for sid in sessions:
             channels = self._dependencies(sid, names)
@@ -385,7 +403,7 @@ class Telemetry:
             ):
                 channels.update(KINEMATICS_COLUMNS)
             wanted.update(channels)
-        return service.samples(self.only(sessions), wanted)
+        return wanted
 
     def _local_parts(self, sid, wanted, motion, include_supplements):
         base, supplement = self._paths(sid)
@@ -491,7 +509,20 @@ class Telemetry:
             channels = [k for k, v in self.registry.items() if v.get("family") == family]
         names = set(self._channels(channels))
         if self._service is not None:
-            raise ValueError("Native timebases require a local archive")
+            self._require(sid)
+            names = {k for k in names if self.registry[k].get("family") == family}
+            if not names:
+                return None
+            rows = self._rows(self._verdicts, sid)
+            laps = self._rows(self._laps, sid)
+            if len(rows) == 1 and rows["verdict"][0].as_py() is not None:
+                blocks = self._batch([sid], names)[sid]
+                verdicts = self._verdict(sid)
+            else:
+                blocks = self._batch([sid], names.union(KINEMATICS_COLUMNS))[sid]
+                _, _, base, outside = service.parts(sid, blocks, set(), True, laps, self.registry)
+                verdicts = service.verdicts(rows, base, outside, laps)
+            return service.native(sid, blocks, names, family, laps, verdicts, include_supplements)
         paths = self._paths(sid)
         verdicts = self._verdict(sid)
         parts = []
@@ -620,18 +651,28 @@ class Telemetry:
             return assign_laps(pa.table(cols), self._laps.slice(0, 0))
         return pa.concat_tables(parts)
 
+    def pin(self, prefix: Path, channels: Iterable[str]) -> str:
+        """Write this service selection once to an existing job directory. Return its digest."""
+        return pins.write(self, prefix, self._channels(channels))
+
+    @classmethod
+    def pinned(cls, prefix: Path, digest: str, *, corrections: Corrections = DEFAULT) -> Telemetry:
+        """Verify a job's digest before loading its offline metadata and native readings."""
+        return cls(post=pins.Snapshot(prefix, digest), corrections=corrections)
+
     def fingerprint(self) -> str:
-        if self._service is not None:
-            raise ValueError("Fingerprint requires pinned inputs")
-        files = _metadata_paths(self.root)
-        for sid in sorted(self._sessions):
-            files.extend(p for p in self._paths(sid) if p is not None)
-        recording_ids = set(self.recordings["recording_id"].to_pylist())
-        files += [p for p in self.root.glob("channels/*/*.parquet") if p.stem in recording_ids]
         digest = hashlib.sha256()
-        entries = {(f"{p.parent.name}/{p.name}", _file_digest(p)) for p in files}
-        for name, token in sorted(entries):
-            digest.update(f"{name}:{token}\n".encode())
+        if self._service is not None:
+            digest.update(str(self._service.revision).encode())
+            digest.update(repr(_stable(self.registry)).encode())
+            for table in (self.recordings, self.laps, self.catalog, self.verdicts):
+                for row in sorted(repr(_stable(r)) for r in table.to_pylist()):
+                    digest.update(row.encode())
+            if self._pin is not None:
+                digest.update(self._pin.digest.encode())
+        else:
+            self._archive_digest(digest)
+
         seen: set = set()
         for sid in sorted(self._sessions):
             corrections = self._session_corrections[sid]
@@ -641,6 +682,16 @@ class Telemetry:
                 for source in _fix_code(fix, seen):
                     digest.update(source.encode())
         return digest.hexdigest()
+
+    def _archive_digest(self, digest):
+        files = _metadata_paths(self.root)
+        for sid in sorted(self._sessions):
+            files.extend(p for p in self._paths(sid) if p is not None)
+        recording_ids = set(self.recordings["recording_id"].to_pylist())
+        files += [p for p in self.root.glob("channels/*/*.parquet") if p.stem in recording_ids]
+        entries = {(f"{p.parent.name}/{p.name}", _file_digest(p)) for p in files}
+        for name, token in sorted(entries):
+            digest.update(f"{name}:{token}\n".encode())
 
 
 def _roots(root: Path, archive: Path | None = None) -> tuple[Path, Path]:

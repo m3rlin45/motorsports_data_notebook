@@ -226,3 +226,54 @@ def verdicts(rows, base, outside, laps):
         base.append_column("t_ms", pc.round(pc.multiply(base["t_session_s"], 1000))), laps
     )
     return session_verdicts(base, outside if outside is not None else base.slice(0, 0), laps)
+
+
+def native(sid, blocks, names, family, laps, decisions, include_supplements):
+    """Keep simultaneous readings together without joining on a possibly repeated tick."""
+    clocks: list[dict] = []
+    for name, block in blocks:
+        if name not in names or not len(block):
+            continue
+        values = (
+            block["value"] if name in ("gps_lat", "gps_lon") else block["value"].cast(pa.float32())
+        )
+        for clock in clocks:
+            if clock["t_ms"].equals(block["t_ms"]):
+                clock[name] = values
+                break
+        else:
+            clocks.append({"t_ms": block["t_ms"], name: values})
+    tables = []
+    for cols in clocks:
+        timebase = (
+            family if len(clocks) == 1 else family + "/" + "+".join(sorted(set(cols) - {"t_ms"}))
+        )
+        n = len(cols["t_ms"])
+        t = cols["t_ms"].to_numpy() / 1000
+        table = assign_laps(
+            pa.table(
+                dict(
+                    session_id=pa.repeat(sid, n),
+                    timebase=pa.repeat(timebase, n),
+                    family=pa.repeat(family, n),
+                    sample_idx=pa.array(np.arange(n, dtype=np.int32)),
+                    t_session_s=t,
+                    **cols,
+                )
+            ),
+            laps,
+        )
+        inside = pc.is_valid(table["lap_num"])
+        for mask, verdict in zip((inside, pc.invert(inside)), decisions):
+            section = table.filter(mask)
+            if len(section):
+                discard = (
+                    KinematicsVerdict.from_json(verdict).window_codes(
+                        section["t_session_s"].to_numpy()
+                    )
+                    == b"D"
+                )
+                tables.append(section.append_column("discard", pa.array(discard)))
+            if not include_supplements:
+                break
+    return pa.concat_tables(tables, promote_options="permissive") if tables else None
