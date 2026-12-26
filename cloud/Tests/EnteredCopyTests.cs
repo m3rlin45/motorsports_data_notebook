@@ -138,6 +138,10 @@ public sealed class EnteredCopyTests(TestCluster cluster)
         Assert.Null(new TelemetryQuery(raw, null, null).Plan());
         Assert.Null(new TelemetryQuery(raw, new string[65], null).Plan());
         Assert.Contains("FROM samples_raw ORDER BY ord LIMIT 10", new TelemetryQuery(raw, selected, null).Plan());
+        const string pressure = "SELECT corner, AVG(press_rise_bar_per_min) FROM corner_figures GROUP BY corner LIMIT 4";
+        Assert.Null(new TelemetryQuery(pressure, null, null).Plan());
+        Assert.Contains("FROM samples", new TelemetryQuery(pressure, selected, null).Plan());
+        Assert.Contains("selected_motion", new TelemetryQuery("SELECT heat_proxy_fl FROM lap_figures LIMIT 5", selected, null).Plan());
         Assert.Contains("lap_ms", new TelemetryQuery("SELECT * FROM lap_figures LIMIT 50", selected, null).Plan());
     }
 

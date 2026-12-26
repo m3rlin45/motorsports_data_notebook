@@ -18,7 +18,8 @@ public sealed partial record TelemetryQuery
         ["pit_events"] = "session_id stint_uuid event_type t_session_ms utc",
         ["crossings"] = "session_id stint_uuid lap_num t_session_ms",
         ["laps"] = LapFields,
-        ["lap_figures"] = "session_id stint_uuid lap_num lap_ms speed_min_ms speed_max_ms speed_mean_ms speed_count",
+        ["lap_figures"] = "session_id stint_uuid lap_num lap_ms speed_min_ms speed_max_ms speed_mean_ms speed_count motion_status " + DynamicsFields,
+        ["corner_figures"] = "session_id stint_uuid lap_num corner " + TireFields,
         ["samples_raw"] = Native + " f i units",
         ["samples"] = Native + " raw_name value unit",
 
@@ -46,7 +47,13 @@ public sealed partial record TelemetryQuery
         var source = Part("source");
         bool engineering = EngineeringFields.TryGetValue(source, out var columns);
         if (columns == null && !Fields.TryGetValue(source, out columns)) return null;
-        var relations = source is "samples" or "samples_raw" or "lap_figures" or "catalog" ? Relations : Metadata;
+        var relations = source switch
+        {
+            "lap_figures" => Relations + ", " + Dynamics,
+            "corner_figures" => Relations + ", " + Tires,
+            "samples" or "samples_raw" or "catalog" => Relations,
+            _ => Metadata
+        };
         if (engineering) relations += ", " + Engineering;
         if (source == "circuits") relations += ", " + Circuits;
         if (sql == $"SELECT * FROM {source}" && (engineering || source is "catalog" or "recordings" or "verdicts" or "circuits"))
@@ -90,7 +97,8 @@ public sealed partial record TelemetryQuery
             var field = args[^1];
             if (!fields.Contains(field) && pair[0] != "COUNT(*)") return null;
             if (args[0] is "AVG" or "SUM" && field is not ("f" or "i" or "value" or "lap_ms"
-                or "speed_count" or "speed_min_ms" or "speed_max_ms" or "speed_mean_ms" or "t_session_ms")) return null;
+                or "speed_count" or "speed_min_ms" or "speed_max_ms" or "speed_mean_ms" or "t_session_ms")
+                && !DynamicsFields.Split(' ').Contains(field) && !TireFields.Split(' ').Contains(field)) return null;
             if (args.Length == 1) scalar.Add(field);
             var alias = pair.Length == 2 ? pair[1] : args.Length == 1 ? field
                 : args[0].ToLowerInvariant() + (field == "*" ? "" : "_" + field);
@@ -98,11 +106,11 @@ public sealed partial record TelemetryQuery
             projected.Add(pair.Length == 1 && args.Length == 1 ? field : $"{pair[0]} AS `{alias}`");
         }
         var sorting = All("sort");
-        if (groups.Length > 8 || groups.Distinct().Count() != groups.Length || projected.Count > 24 || sorting.Length > 4 || sorting.Any(k => !names.Contains(k.Split(' ')[0]))) return null;
+        if (groups.Length > 8 || groups.Distinct().Count() != groups.Length || match.Groups["column"].Captures.Count > 24 || sorting.Length > 4 || sorting.Any(k => !names.Contains(k.Split(' ')[0]))) return null;
         if ((groups.Length > 0 || scalar.Count != projected.Count) && !scalar.SetEquals(groups)) return null;
         var limit = Part("limit") == "" ? 0 : int.Parse(Part("limit"), System.Globalization.CultureInfo.InvariantCulture);
         if (limit > 10000 || limit == 0 && (source != "laps" || Part("limit") != "")) return null;
-        if (source is "samples" or "samples_raw" or "lap_figures" && Sessions is not { Length: > 0 and <= 64 }) return null;
+        if (source is "samples" or "samples_raw" or "lap_figures" or "corner_figures" && Sessions is not { Length: > 0 and <= 64 }) return null;
 
         return $", {relations}\nSELECT {string.Join(", ", projected)} FROM {table}"
             + (filters.Count == 0 ? "" : " WHERE " + string.Join(" AND ", filters))

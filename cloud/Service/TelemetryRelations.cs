@@ -45,12 +45,6 @@ public sealed partial record TelemetryQuery
             SELECT t.* EXCEPT(channels, offset_ms, channel, f, i), t.channel AS raw_name, c.canonical AS channel,
                 IF(invalid, NULL, COALESCE(t.f,t.i) * c.factor + c.bias) AS value, c.unit
             FROM ticks t CROSS JOIN UNNEST(channels) c WHERE t.channel=c.name AND c.canonical IS NOT NULL
-        ), lap_figures AS (
-            SELECT l.session_id, l.stint_uuid, l.lap_num, l.end_ms - l.start_ms AS lap_ms,
-                MIN(s.value) AS speed_min_ms, MAX(s.value) AS speed_max_ms, AVG(s.value) AS speed_mean_ms,
-                COUNT(s.value) AS speed_count
-            FROM laps l LEFT JOIN (SELECT * FROM samples WHERE channel='speed_ms' AND unit='m/s') s USING (session_id, lap_num)
-            GROUP BY l.session_id, l.stint_uuid, l.lap_num, l.start_ms, l.end_ms
         )
         """;
 }
