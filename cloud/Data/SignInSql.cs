@@ -262,14 +262,18 @@ internal static class SignInSql
         "insert into account.sign_in_use (sign_in_id, last_seen_at) values (@SignIn, now())"
     );
 
-    /// <summary>A redeemed browser view with its browser proof, while the sign-in remains live.</summary>
+    /// <summary>
+    /// A redeemed view with its proof, while the sign-in remains live: a browser's, or a linked client's (#972)
+    /// where the request brought the client's token, which must be the view's own.
+    /// </summary>
     internal static readonly Statement<ViewAt, ViewSessionRow> ViewSession = Statement<ViewAt, ViewSessionRow>.Of(
         """
         select s.user_id, s.team_id, t.name as team_name
         from account.sign_in s
         join account.sign_in_use u on u.sign_in_id = s.id
         join operator.team t on t.id = s.team_id and t.status = 'active'
-        where s.view_hash = @ViewHash and s.view_binding_hash = @BindingHash and s.kind = 'browser'
+        where s.view_hash = @ViewHash and s.view_binding_hash = @BindingHash
+          and s.kind = case when @Client is null then 'browser' else 'cli' end and (@Client is null or s.credential_hash = @Client)
           and s.revoked_at is null and s.expires_at > now()
           and now() - u.last_seen_at < interval '30 days'
         """
@@ -1365,7 +1369,7 @@ internal sealed record NewSignIn(
     Guid Id, Guid User, Guid Team, byte[] CredentialHash, DateTimeOffset ExpiresAt, byte[]? ViewHash = null, byte[]? ViewBindingHash = null
 );
 
-internal sealed record ViewAt(byte[] ViewHash, byte[] BindingHash);
+internal sealed record ViewAt(byte[] ViewHash, byte[] BindingHash, byte[]? Client = null);
 
 internal sealed record ViewSessionRow(Guid UserId, Guid TeamId, string TeamName);
 

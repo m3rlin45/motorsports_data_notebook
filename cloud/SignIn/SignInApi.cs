@@ -171,7 +171,7 @@ public static partial class SignInApi
         var begins = new BeginBucket(clock, Begins.PerSecond, Begins.Burst);
 
         // The pages' writes come from the sign-in host's own origin.
-        app.UseApiChecks(deployment.SignInOrigin);
+        app.UseApiChecks(deployment.SignInOrigin, deployment.LinksClients);
 
         var api = app.MapPagesGroup();
         var server = app.MapServerGroup();

@@ -116,6 +116,34 @@ public sealed class UploadCatalogTests(TestCluster cluster)
     }
 
     [Fact]
+    public async Task AClientNeitherPurgesNorReimportsAndTheDatabaseHoldsOneThatOnlyReads()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var team = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var client = await World.SignInAsync(cluster, team.Team, team.User, Cancel, "cli");
+        var reader = await World.SignInAsync(cluster, team.Team, team.User, Cancel, "cli", readOnly: true);
+        var raw = Assert.IsType<RawUpload>((await Reserve(team.Hash, 'a', 80, 100)).Upload);
+        await InRequest(team.Hash, request => UploadCatalog.MarkStoredAsync(request, raw.Id));
+        await using var database = cluster.Service(TestCluster.Logins.Server);
+        async Task<T> As<T>(byte[] hash, Func<TeamRequest, Task<T>> work) =>
+            Assert.IsType<Entry<T>.Admitted>(await new TeamDatabase(database).InRequestAsync(hash, work, Cancel, client: true)).Answer;
+
+        // No route says here that it changes anything, so it is the database that refuses.
+        foreach (var action in new[] { "delete", "restore", "retry" })
+        {
+            Assert.True((await Assert.ThrowsAsync<DatabaseException>(() => As(reader, request => UploadCatalog.ChangeFileAsync(request, raw.Id, action)))).IsReadOnly);
+        }
+
+        Assert.Single((await As(reader, request => UploadCatalog.ListAsync(request, null)))!.Files);
+        Assert.Equal("ok", await As(client, request => UploadCatalog.ChangeFileAsync(request, raw.Id, "delete")));
+        Assert.Equal("forbidden", await As(client, request => UploadCatalog.ChangeFileAsync(request, raw.Id, "purge")));
+        Assert.Equal("ok", await InRequest(team.Hash, request => UploadCatalog.ChangeFileAsync(request, raw.Id, "purge")));
+        Task<string> Again(bool reimport) =>
+            As(client, async request => (await UploadCatalog.ReserveAsync(request, Hash('a'), 80, "one.xrk", 321, 100, reimport)).Status);
+        Assert.Equal(("purged", "forbidden"), (await Again(false), await Again(true)));
+    }
+
+    [Fact]
     public async Task DeletedFilesRetainQuotaAndRestorationEndsAfterFourteenDays()
     {
         await World.DeployAsync(cluster, Cancel);

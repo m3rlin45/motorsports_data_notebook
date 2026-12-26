@@ -27,11 +27,11 @@ public sealed record Function(
     // The server hands over the hash of the user's token, never the token, and never names a team.
     // Refused, the transaction has seen nothing and goes on seeing nothing. The name and the
     // arguments of enter never change: the release before calls it while a deploy rolls out.
-    private static Function Entry(string name, string kind, string mark) =>
+    private static Function Entry(string name, string kind, string mark, string more = "", string told = "") =>
         new(
             Roles.GuardSchema,
             name,
-            "hash bytea, OUT person_id uuid, OUT role text, OUT scoped boolean, OUT fresh boolean",
+            "hash bytea, OUT person_id uuid, OUT role text, OUT scoped boolean, OUT fresh boolean" + more,
             "record",
             "volatile",
             Definer: true,
@@ -48,7 +48,7 @@ public sealed record Function(
                 if guard.team_id() is not null then
                     raise exception 'guard: already entered' using errcode = '28000';
                 end if;
-                select r.*, s.read_only into found
+                select r.*, s.read_only, s.device_name into found
                   from guard.resolve(hash) r
                   join account.sign_in s on s.id = r.sign_in_id
                  where s.kind = '{kind}';
@@ -70,7 +70,7 @@ public sealed record Function(
                 person_id := found.person_id;
                 role := found.role;
                 scoped := found.scoped;
-                fresh := found.fresh;
+                fresh := found.fresh;{told}
             end
 
             """,
@@ -212,9 +212,9 @@ public sealed record Function(
             Roles.Team
         ),
         // How a request begins: a browser's, and a linked client's (#971). Each admits its own kind
-        // of sign-in alone.
+        // of sign-in alone, and a client's answers what the audit log calls it and whether it only reads (#972).
         Entry("enter", "browser", ""),
-        Entry("enter_client", "cli", "client|"),
+        Entry("enter_client", "cli", "client|", ", OUT client text, OUT read_only boolean", " client := found.device_name; read_only := found.read_only;"),
         // The name of the team the transaction entered, which the web server cannot read itself:
         // it is given nothing in operator. The registry's name for the team guard.team_id answers,
         // so nothing a transaction was not admitted to, and nothing once its sign-in has ended.

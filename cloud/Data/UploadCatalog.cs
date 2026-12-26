@@ -40,8 +40,9 @@ public static class UploadCatalog
     public static bool CanDelete(TeamRequest request) =>
         !request.Scoped && request.Role is "owner" or "admin" or "engineer";
 
+    // Nothing a linked client does is past undoing: a purge, and a purged file's re-import, are the browser's (#969).
     public static bool CanPurge(TeamRequest request) =>
-        !request.Scoped && request.Role is "owner" or "admin";
+        request.Client is null && !request.Scoped && request.Role is "owner" or "admin";
 
     public static bool CanUpload(TeamRequest request) =>
         !request.Scoped && request.Role is "owner" or "admin" or "engineer" or "driver";
@@ -50,7 +51,7 @@ public static class UploadCatalog
         TeamRequest request, string sha256, long size, string name, long? modifiedMs, long quotaBytes, bool reimport = false
     )
     {
-        if (!CanUpload(request))
+        if (!CanUpload(request) || reimport && request.Client is not null)
         {
             return new("forbidden");
         }
@@ -131,6 +132,12 @@ public static class UploadCatalog
             "retry" => await request.ReadOptionalAsync(TeamSql.FailedImport, at) is null ? 0 : 1,
             _ => 0,
         };
+        if (changed == 1 && action is "delete" or "restore")
+        {
+            var by = request.Client is { } client ? $"by client {client}: file " : "file ";
+            await request.RunAsync(TeamSql.AuditFile, new FileAudit(Guid.CreateVersion7(), request.Person, $"file {action}d", id, by));
+        }
+
         return changed == 1 ? "ok" : "missing";
 
         async Task<int> PurgeAsync()
