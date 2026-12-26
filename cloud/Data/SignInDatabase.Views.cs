@@ -13,7 +13,8 @@ public sealed partial class SignInDatabase
                 var page = await AccountPageAsync(transaction, session.UserId, most);
                 var teams = await transaction.ReadAsync(SignInAcrossTeamsSql.TeamsOfAccount, account);
                 var marked = await transaction.ReadAsync(SignInAcrossTeamsSql.MarkedTeamsOfAccount, account);
-                return new ViewResult<AccountView>.Done(new AccountView(page, teams, [.. marked.Where(team => team.Role == "owner")]));
+                var clients = await ClientsAsync(transaction, new ClientsOf(session.TeamId, session.UserId, null));
+                return new ViewResult<AccountView>.Done(new AccountView(page, teams, [.. marked.Where(team => team.Role == "owner")], clients));
             },
             cancel
         );
@@ -41,7 +42,9 @@ public sealed partial class SignInDatabase
 
                 var team = new TeamOfAccount(session.TeamId, session.TeamName, actor.Role);
                 var page = await MembersPageAsync(transaction, session.TeamId, actor);
-                return new ViewResult<TeamView>.Done(new TeamView(session.UserId, team, page));
+                var whose = actor.Role == "engineer" ? new ClientsOf(session.TeamId, session.UserId, null) : new ClientsOf(session.TeamId, null, session.TeamId);
+                var clients = (await ClientsAsync(transaction, whose)).Where(client => client.Team == session.TeamId);
+                return new ViewResult<TeamView>.Done(new TeamView(session.UserId, team, page, [.. clients]));
             },
             cancel
         );
@@ -84,10 +87,10 @@ public sealed partial class SignInDatabase
 }
 
 /// <summary>Account page data together with the account's available teams and owned teams being deleted.</summary>
-public sealed record AccountView(AccountPage Page, IReadOnlyList<TeamOfAccount> Teams, IReadOnlyList<MarkedTeamOfAccount> DeletingTeams);
+public sealed record AccountView(AccountPage Page, IReadOnlyList<TeamOfAccount> Teams, IReadOnlyList<MarkedTeamOfAccount> DeletingTeams, IReadOnlyList<LinkedClient> Clients);
 
 /// <summary>The active team and its role-filtered page data, bound to the viewing account.</summary>
-public sealed record TeamView(Guid Account, TeamOfAccount Team, MembersPage Page);
+public sealed record TeamView(Guid Account, TeamOfAccount Team, MembersPage Page, IReadOnlyList<LinkedClient> Clients);
 
 /// <summary>A read from a live view, an invalid view, or an ineligible team role.</summary>
 public abstract record ViewResult<T>

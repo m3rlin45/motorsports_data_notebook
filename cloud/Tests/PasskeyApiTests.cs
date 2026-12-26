@@ -313,6 +313,7 @@ public sealed partial class PasskeyApiTests(TestCluster cluster)
         var (first, second) = (Listed(finished.Json)[0].Id, Listed(finished.Json)[1].Id);
         var session = await World.SignInAsync(cluster, ada.Team, ada.Account, Cancel);
         var evesSession = await World.SignInAsync(cluster, eve.Team, eve.Account, Cancel);
+        await World.SignInAsync(cluster, ada.Team, ada.Account, Cancel, kind: "cli");
         await using (var hand = cluster.AsSuperuser())
         {
             await hand.RunAsync(
@@ -344,7 +345,7 @@ public sealed partial class PasskeyApiTests(TestCluster cluster)
         );
         Assert.DoesNotContain(after["account.page_pass"].Select(row => JsonNode.Parse(row)!.AsObject()), row => Text(row, "user_id") == ada.Account.ToString());
         var revoked = came.Where(each => each.Table == "account.sign_in").Select(each => each.Row).ToList();
-        Assert.Equal(gone.Count(each => each.Table == "account.sign_in"), revoked.Count);
+        Assert.Equal((2, 2), (gone.Count(each => each.Table == "account.sign_in"), revoked.Count));
         Assert.All(revoked, row => Assert.NotEqual("", Text(row, "revoked_at")));
         Assert.All(came.Where(each => each.Table == "account.auth_code"), each => Assert.NotEqual("", Text(each.Row, "used_at")));
         Assert.Equal(
