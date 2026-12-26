@@ -22,6 +22,7 @@ public sealed partial record TelemetryQuery(string Relation, string[]? Sessions,
             """,
         "laps" => "SELECT * FROM laps",
         "recordings" or "verdicts" or "stints" or "pit_events" or "crossings" => $", {Metadata} SELECT * FROM {Relation}",
+        "setups" or "measurements" or "conditions" => $", {Engineering} SELECT * FROM {Relation}",
         "catalog" => $", {Catalog} SELECT * FROM catalog",
         _ => null
     };
@@ -51,6 +52,7 @@ public sealed partial class EnteredCopy
                 JSON_VALUE(w,'$.pitOut') AS pit_out_utc, JSON_VALUE(w,'$.pitIn') AS pit_in_utc,
                 INT64(w['pitOutMs']) AS pit_out_ms, INT64(w['pitInMs']) AS pit_in_ms,
                 TIMESTAMP(JSON_VALUE(w,'$.zeroUtc')) AS zero_utc, layout_id, intervals, channels, verdict, outside_windows,
+                JSON_VALUE(w,'$.context') AS context,
                 JSON_QUERY_ARRAY(JSON_VALUE(w,'$.bindings')) AS rules
             FROM UNNEST(JSON_QUERY_ARRAY(PARSE_JSON(@windows))) w
             JOIN `{team}.structure` ON recording_id=JSON_VALUE(w,'$.recording')

@@ -1445,6 +1445,26 @@ group, field and position. A unique predecessor and a partial unique index on ro
 competing corrections and duplicate originals. The client can resolve environmental values
 per field from those observations without writing inferred values into the setup or group.
 
+### Setup and condition queries (#437)
+
+Telemetry uses the approved stint’s current race snapshot. A change to any returned
+cell changes the selection revision. Join on `session_id, stint_uuid`. Multiple files
+in the same stint produce one set of rows.
+
+- `setups` gives `setup_version_id, field_key, field_position, target, units`. Only
+  the version assigned to that stint contributes cells. Targets are decimal strings
+  in the canonical unit, choice codes or booleans. Free text stays private.
+- `measurements` gives the surviving value of each observed cell in each independent
+  group, plus the environmental observations used from its session. Read `reading`
+  in `units` (canonical or custom). `group_id, reading_id, source, measured_at, phase`
+  identify the observation, correction, stint or session origin, UTC instant and
+  optional run phase. An absent corner contributes no row.
+- `conditions` chooses one environmental reading per field, position and unit.
+  A direct stint reading wins. Otherwise the closest same-session reading to actual
+  pit-out wins, including later observations. Equal distances prefer earlier UTC,
+  then group ID. The reading is text to accommodate the separate `track_condition`
+  code, whose stint value overrides the session and has no group or observation time.
+
 ### Race data deletion and recovery (#438, #443 K8)
 
 Owners and admins use Delete, Restore within 336 hours or Purge on a marked

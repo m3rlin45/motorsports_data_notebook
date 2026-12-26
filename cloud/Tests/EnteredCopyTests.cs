@@ -93,6 +93,12 @@ public sealed class EnteredCopyTests(TestCluster cluster)
         Assert.False(new TelemetryQuery("samples", ["one"], new string[33]).Valid());
         Assert.False(new TelemetryQuery("laps", null, ["speed_ms"]).Valid());
         Assert.Contains("WHERE lap_type = 'full' ORDER BY session_id, lap_num", new TelemetryQuery("full_laps", null).Plan());
+        foreach (var relation in new[] { "setups", "measurements", "conditions" })
+        {
+            var plan = new TelemetryQuery(relation, null).Plan();
+            Assert.Contains("stint_id AS stint_uuid, context FROM visible", plan, StringComparison.Ordinal);
+            Assert.EndsWith($"FROM {relation}", plan, StringComparison.Ordinal);
+        }
         var query = new TelemetryQuery("schedule", null);
         var team = Guid.NewGuid();
         using var http = new HttpClient(new TwoPages(team));

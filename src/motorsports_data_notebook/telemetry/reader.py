@@ -307,6 +307,9 @@ class Telemetry:
             "stints",
             "pit_events",
             "crossings",
+            "setups",
+            "measurements",
+            "conditions",
         ):
             raise ValueError("Expected a named telemetry service report")
         ids = sorted(self._sessions)
