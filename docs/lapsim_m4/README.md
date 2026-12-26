@@ -1,12 +1,47 @@
-# Resume M4 steering accuracy work
+# Pick up M4 steering accuracy work
 
-**Paused during round one.** Start with this directory at the top of the
+**Handed over on 2026-12-26 after a research committee's two cycles.** Start with this directory at the top of the
 [PR stack](https://github.com/m3rlin45/motorsports_data_notebook/stack/1141).
 The checkout includes the earlier PRs and the data. [#1137](https://github.com/m3rlin45/motorsports_data_notebook/issues/1137)
 remains open before M5. The default still fails all four Inferno 86 checks.
-No candidate has been selected or validated on fresh dates.
+No candidate has been frozen or validated on fresh dates, and no default has changed.
 
-## First action when research resumes
+## Read these first
+
+1. [M4-committee.md](M4-committee.md): where the work stands, the figure of merit, what was established, the dataset rules the
+   owner ruled on, what is not authorised, and the open ideas with their issues.
+2. [committee/](committee/README.md): the committee's record (memos, pre-registered reports, scripts, the harness).
+3. The rest of this file: the state at the earlier pause, which the committee started from. Its recovery check has been done
+   (`committee/baseline.md`): `scripts/resume_m4.py` replays cleanly, and neither unfinished arm was a candidate.
+
+## The stack
+
+| PR | What it adds |
+|---|---|
+| #1138 to #1140 | Calibration and turn labels, the two-wheel replay and its fit, the held-out score |
+| #1150, #1151 | Opt-in experiments: stable starts, the fourth-power curve |
+| #1152 | The earlier pause: saved fits, `scripts/resume_m4.py`, this directory |
+| #1201 | The load law: `Tire.stiffness_power` and `grip_power`, opt-in; variant V1 uses 0.5 for both |
+| #1202 | Measured classes: `check-turns --classes measured` labels slides and leaves them out of fitting, and a direction change needs a yaw reversal; the report gains a percentage-of-turn-rate column. Unit tests only, not run on telemetry |
+| #1203 | The committee's record, `committee/` |
+| #1204 | The handover: this file and `M4-committee.md` |
+
+Nothing in the stack is merged. #1150 onward are drafts.
+
+## What to do next
+
+- **Decisions that are the owner's:** whether V1 gets its held-out read, and whether the measured classes become the default
+  ([#1200](https://github.com/m3rlin45/motorsports_data_notebook/issues/1200)). Do not run `check-turns` with a new variant or
+  new classes before that: it scores the held-out dates.
+- **The next experiment the committee would run:** per-corner corrections of the track model on gripping turns
+  ([#1197](https://github.com/m3rlin45/motorsports_data_notebook/issues/1197)).
+- **Parked:** slides ([#1198](https://github.com/m3rlin45/motorsports_data_notebook/issues/1198)), the remaining class questions
+  ([#1199](https://github.com/m3rlin45/motorsports_data_notebook/issues/1199)), review findings
+  ([#1168](https://github.com/m3rlin45/motorsports_data_notebook/issues/1168)).
+
+## The earlier pause: first action then (done by the committee)
+
+The steps below are kept as written at the earlier pause, before the committee existed.
 
 From the repository root with the tracked tire dataset, run
 
@@ -36,7 +71,7 @@ and checkpoint checks only. Full replay remains to be verified.
   Record the decision on #1137. Freeze a candidate before chronology.
   Keep the thresholds fixed and leave default changes to the owner.
 
-## Evidence at the pause
+## Evidence at the earlier pause
 
 [Original report](M4-report.md) · [Failure diagnosis and trace](M4-diagnosis.md)
 · [Per-turn errors](M4-turn-diagnostics.csv) · [Paired dates](days.csv)
