@@ -295,3 +295,29 @@ def test_decoder_gps_negative_zero_can_become_nan() -> None:
     np.testing.assert_array_equal(
         _same_values("long_g", current, stored), [False, False, False, True]
     )
+
+
+def test_migration_keeps_a_replacement_only_for_the_same_logged_timeline(tmp_path, monkeypatch):
+    from motorsports_data_notebook.tire_etl import inventory
+
+    before, after = tmp_path / "one.xrk", tmp_path / "two.xrk"
+    before.write_bytes(b"original")
+    after.write_bytes(b"edited")
+    a, b = recording_id(before), recording_id(after)
+    manifest = {
+        k: dict(session_id="sid", file_size=len(p.read_bytes()))
+        for k, p in ((a, before), (b, after))
+    }
+    records = [dict(session_id="sid", recording_id=b)]
+    files = {a: {".xrk": before}, b: {".xrk": after}}
+    monkeypatch.setattr(inventory, "recording", lambda p: "same clock and samples")
+    both = inventory.match(manifest, records, files)
+    assert both[a] == both[b] and inventory.digest(before) != inventory.digest(after)
+    monkeypatch.setattr(inventory, "recording", inventory.digest)
+    with pytest.raises(ValueError, match="different"):
+        inventory.match(manifest, records, files)
+    with pytest.raises(ValueError, match="additional"):
+        inventory.match(manifest, records, {a: files[a]})
+    manifest[b]["session_id"] = "other"
+    with pytest.raises(ValueError, match="timeline|replacement"):
+        inventory.match(manifest, records, files)
