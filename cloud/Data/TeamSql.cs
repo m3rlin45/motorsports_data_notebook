@@ -35,12 +35,7 @@ public static class TeamSql
 
     public static readonly Statement<RawQuotaRequest, RawQuota> RawQuota = Statement<RawQuotaRequest, RawQuota>.Of(
         """
-        select coalesce(sum(size), 0) + @Size + (
-            select coalesce(sum(d.size), 0) from team.device_upload d
-            where d.team_id = @team and d.state <> 'stored'
-              and ((d.state = 'uploading' and d.expires_at > clock_timestamp())
-                   or d.retain_until is null or d.retain_until > clock_timestamp())
-        ) <= @QuotaBytes as allowed
+        select coalesce(sum(size), 0) + @Size <= @QuotaBytes as allowed
         from team.raw_file where team_id = @team and (state = 'uploading' and expires_at > clock_timestamp()
             or state = 'stored' and (import_state = 'rejected' and clock_timestamp() - import_at >= interval '24 hours') is not true
             or session_url is not null or retain_until > clock_timestamp())

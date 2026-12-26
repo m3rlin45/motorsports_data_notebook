@@ -49,7 +49,6 @@ public sealed class CommandLine(Hosts hosts, HttpMessageHandler handler, TokenSt
         new("upload FILE", "Upload an .xrk or .xrz file; run it again to resume", (line, command, given) => line.UploadAsync(command, given[Argument]), "/api/upload/init", "/api/upload/commit"),
         new("team", "Show the team's members and invitations", Sends((_, linked) => new { view = linked.View, binding = Binding(linked) }), "/api/view/team"),
         new("audit [--before ID]", "Show the team's audit log; --before takes the last entry's id", Sends((given, linked) => new { view = linked.View, binding = Binding(linked), before = Before(given) }), "/api/view/audit"),
-        new("uploaders", "Show the team's uploaders", Sends((_, linked) => new { view = linked.View, binding = Binding(linked) }), "/api/view/devices"),
     ];
 
     public async Task<int> RunAsync(params string[] args)

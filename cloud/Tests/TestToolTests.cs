@@ -269,7 +269,7 @@ public sealed class TestToolTests(TestCluster cluster) : HttpMessageHandler, IUp
         await File.WriteAllBytesAsync(path, RandomNumberGenerator.GetBytes(5000), Cancel);
         await cli.RunAsync(Exit.Done, "link", "--json");
         var id = (await cli.ReadAsync("upload", path)).GetProperty("id").GetString()!;
-        string[][] commands = [["upload", path], ["whoami"], ["files", "list"], ["files", "delete", id], ["files", "restore", id], ["team"], ["audit"], ["uploaders"]];
+        string[][] commands = [["upload", path], ["whoami"], ["files", "list"], ["files", "delete", id], ["files", "restore", id], ["team"], ["audit"]];
         foreach (var command in commands)
         {
             await cli.RunAsync(Exit.Done, command);

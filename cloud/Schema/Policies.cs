@@ -283,8 +283,7 @@ public static class Policies
         new(Roles.TeamSchema, "raw_file", Roles.Team, "update", "deleted_at"),
         new(Roles.TeamSchema, "raw_purge", Roles.Team, "insert"),
         new(Roles.TeamSchema, "raw_purge", Roles.Team, "delete"),
-        // The browser shares quota with the device path, but reads no pending credentials,
-        // digest, device ID or name. Its SQL binds the team in the usual way.
+        // Nothing writes or reads this table any more. The previous release's quota statement still selects these.
         new(Roles.TeamSchema, "device_upload", Roles.Team, "select", "team_id"),
         new(Roles.TeamSchema, "device_upload", Roles.Team, "select", "size"),
         new(Roles.TeamSchema, "device_upload", Roles.Team, "select", "state"),

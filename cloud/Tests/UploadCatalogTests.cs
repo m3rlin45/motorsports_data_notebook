@@ -163,10 +163,10 @@ public sealed class UploadCatalogTests(TestCluster cluster)
         Assert.Equal((1000L, "Suzuka"), (listed.DurationMs, listed.Venue));
         Assert.Equal(listed, Assert.Single((await InRequest(team.Hash, request => UploadCatalog.ListAsync(request, null)))!.Files));
 
-        // The stored file's 512 bytes and the uploader's 256.
+        // The stored file's 512 bytes.
         Task<UploadReservation> Asked(char content, long quota) =>
             InRequest(client, request => UploadCatalog.ReserveAsync(request, Hash(content), 1, "two.xrk", 321, quota), client: true);
-        Assert.Equal(("quota", "reserved", "purged"), ((await Asked('b', 768)).Status, (await Asked('b', 769)).Status, (await Asked('d', 9999)).Status));
+        Assert.Equal(("quota", "reserved", "purged"), ((await Asked('b', 512)).Status, (await Asked('b', 513)).Status, (await Asked('d', 9999)).Status));
 
         // The page brings a purged file in again and the client commits it, so that it can be purged once more.
         var again = (await InRequest(team.Hash, request => UploadCatalog.ReserveAsync(request, Hash('d'), 1, "gone.xrk", 321, 9999, true))).Upload!;
@@ -186,9 +186,9 @@ public sealed class UploadCatalogTests(TestCluster cluster)
         async Task<UploadReservation> Asked(char content, long quota, bool reimport = false) =>
             await As(request => UploadCatalog.ReserveAsync(request, Hash(content), 1, "two.xrk", 321, quota, reimport));
 
-        // The planted file's 512 bytes and the older uploader's 256.
-        Assert.Equal(("quota", "purged", "forbidden"), ((await Asked('b', 768)).Status, (await Asked('d', 9999)).Status, (await Asked('d', 9999, reimport: true)).Status));
-        var file = (await Asked('b', 769)).Upload!;
+        // The planted file's 512 bytes.
+        Assert.Equal(("quota", "purged", "forbidden"), ((await Asked('b', 512)).Status, (await Asked('d', 9999)).Status, (await Asked('d', 9999, reimport: true)).Status));
+        var file = (await Asked('b', 513)).Upload!;
         Assert.Equal("https://example.test/one", (await As(request => UploadCatalog.AttachSessionAsync(request, file.Id, "https://example.test/one")))?.SessionUrl);
         Assert.Equal("stored", (await As(request => UploadCatalog.MarkStoredAsync(request, file.Id)))?.State);
         Assert.Equal("exists", (await Asked('b', 9999)).Status);
@@ -223,6 +223,51 @@ public sealed class UploadCatalogTests(TestCluster cluster)
             Cancel, ("team", team.Team), ("id", raw.Id));
         Assert.Empty((await InRequest(team.Hash, request => UploadCatalog.ListAsync(request, null, true)))!.Files);
         Assert.Equal("missing", await InRequest(engineerHash, request => UploadCatalog.ChangeFileAsync(request, raw.Id, "restore")));
+    }
+
+    [Fact]
+    public async Task ADeletedOriginalIsKeptUntilItsPurgeAndItsRemovalHoldsTheUploadLock()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var team = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        await using var hand = cluster.AsSuperuser();
+        await using var jobs = cluster.Service(TestCluster.Logins.Jobs, pool: 1);
+        var cleanup = new SystemDatabase(jobs);
+        var raw = Assert.IsType<RawUpload>((await Reserve(team.Hash, 'a', 10, 100)).Upload);
+        await InRequest(team.Hash, request => UploadCatalog.MarkStoredAsync(request, raw.Id));
+        Task<RawCleanupResult> Kept(char content) => cleanup.DeleteRawIfOrphanedAsync(team.Team, Hash(content), true,
+            _ => throw new InvalidOperationException("The original must be kept."), Cancel);
+        Assert.Equal(RawCleanupResult.Retained, await Kept('a'));
+
+        // The two scans keep their places apart.
+        var file = Assert.Single(await cleanup.RawStoredBatchAsync(1, Cancel));
+        Assert.True(await cleanup.RawStoredStillPresentAsync(file, Cancel));
+        await cleanup.SaveRawStoredCursorAsync(file, Cancel);
+        await cleanup.SaveRawObjectCursorAsync("next", Cancel);
+        Assert.Empty(await cleanup.RawStoredBatchAsync(1, Cancel));
+        await cleanup.SaveRawStoredCursorAsync(null, Cancel);
+        Assert.Equal("next", await cleanup.RawObjectCursorAsync(Cancel));
+        Assert.Equal(file, Assert.Single(await cleanup.RawStoredBatchAsync(1, Cancel)));
+
+        await hand.RunAsync("update team.raw_file set deleted_at = now() - interval '13 days'", Cancel);
+        Assert.False(await cleanup.RawStoredStillPresentAsync(file, Cancel));
+        Assert.Equal(0, await cleanup.PurgeExpiredFilesAsync(Cancel));
+        Assert.Equal(RawCleanupResult.Retained, await Kept('a'));
+        Assert.Equal("quota", (await Reserve(team.Hash, 'c', 10, 10)).Status);
+
+        await hand.RunAsync("update team.raw_file set deleted_at = now() - interval '14 days'", Cancel);
+        Assert.Equal(1, await cleanup.PurgeExpiredFilesAsync(Cancel));
+        Assert.Equal(0, await cleanup.PurgeExpiredFilesAsync(Cancel));
+        Assert.Equal("purged", (await Reserve(team.Hash, 'a', 10, 100)).Status);
+        Assert.Equal("reserved", (await Reserve(team.Hash, 'c', 10, 10)).Status);
+        Assert.Equal(RawCleanupResult.Deleted, await cleanup.DeleteRawIfOrphanedAsync(team.Team, Hash('a'), false, async _ =>
+        {
+            // A second connection must not be able to reserve the same bytes during the provider call.
+            Assert.False(await hand.ScalarAsync<bool>(
+                "select exists (select from team.team where team_id = @team for no key update skip locked)", Cancel, ("team", team.Team)));
+            return true;
+        }, Cancel));
+        Assert.Equal(RawCleanupResult.Retained, await Kept('c'));
     }
 
     [Fact]

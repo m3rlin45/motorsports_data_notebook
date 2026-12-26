@@ -338,8 +338,10 @@ public sealed partial class WebApiTests
         Assert.DoesNotContain(web.Log.Lines, line => line.Message.Contains("internal provider diagnostics", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public async Task SigningOutDuringStorageVerificationPreventsCatalogPublication()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SigningOutDuringStorageVerificationPreventsCatalogPublication(bool uploader)
     {
         await World.DeployAsync(cluster, Cancel);
         await using var site = new SignInSite(cluster);
@@ -347,12 +349,15 @@ public sealed partial class WebApiTests
         await using var web = new WebSite(cluster, WebSite.Calling(site), services => services.AddSingleton<IUploadStorage>(storage));
         var owner = await EnrolAsync(site);
         var session = await SignInAsync(web, site, owner);
+        var token = await LinkedAsync(owner, kind: "uploader");
+        Task<WebAnswer> Send(string path, string body) =>
+            uploader ? ClientPostAsync(web, token, path, body) : web.PostAsync(path, body, cookie: session.Cookie, mark: session.Mark);
         var file = FileBody("sample.xrz");
-        var init = await web.PostAsync(Init, file, cookie: session.Cookie, mark: session.Mark);
+        var init = await Send(Init, file);
         Assert.Equal(HttpStatusCode.OK, init.Status);
         var id = init.Json.GetProperty("id").GetGuid();
-        storage.DuringCommit = async () => Assert.Equal(HttpStatusCode.OK, (await web.EndAsync(session)).Status);
-        var commit = await web.PostAsync(Commit, JsonSerializer.Serialize(new { id }), cookie: session.Cookie, mark: session.Mark);
+        storage.DuringCommit = async () => Assert.Equal(HttpStatusCode.OK, uploader ? (await site.RevokeAsync(token)).Status : (await web.EndAsync(session)).Status);
+        var commit = await Send(Commit, JsonSerializer.Serialize(new { id }));
         Assert.Equal(HttpStatusCode.Conflict, commit.Status);
         var again = await SignInAsync(web, site, owner);
         var retry = await web.PostAsync(Init, file, cookie: again.Cookie, mark: again.Mark);
@@ -427,6 +432,74 @@ public sealed partial class WebApiTests
     }
 
     [Fact]
+    public async Task FailedAndExpiredIncomingObjectsFillTheQuotaUntilRetentionEnds()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await using var site = new SignInSite(cluster);
+        var storage = new TestStorage();
+        await using var web = new WebSite(cluster, WebSite.Calling(site), services => services.AddSingleton<IUploadStorage>(storage));
+        var owner = await EnrolAsync(site);
+        var token = await LinkedAsync(owner, kind: "uploader");
+        var session = await SignInAsync(web, site, owner);
+        Task<WebAnswer> Browser(string path, string body) => web.PostAsync(path, body, cookie: session.Cookie, mark: session.Mark);
+        Task<WebAnswer> Uploader(string path, string body) => ClientPostAsync(web, token, path, body);
+
+        // Leave room for exactly three transfers.
+        await Hand("""
+            insert into team.raw_file (team_id, id, sha256, size, name, person_id, created_at, expires_at, state, stored_at)
+            values (@team, @id, repeat('a', 64), @size, 'existing.xrk', @person, now(), now() + interval '24 hours', 'stored', now())
+            """, ("team", owner.Team), ("id", Guid.CreateVersion7()), ("person", owner.Person), ("size", (50L << 30) - 300));
+        var file = JsonSerializer.Serialize(new { name = "test.xrk", size = 100, sha256 = new string('b', 64), modifiedMs = 0 });
+        var expired = (await Browser(Init, file)).Json.GetProperty("id").GetGuid();
+        await Hand("""
+            update team.raw_file set created_at = now() - interval '25 hours', expires_at = now() - interval '1 hour'
+            where team_id = @team and id = @id
+            """, ("team", owner.Team), ("id", expired));
+        storage.Incoming[expired] = DateTime.UtcNow.AddDays(15);
+
+        storage.DuringCommit = () => throw new UploadNotReady();
+        foreach (var send in new Func<string, string, Task<WebAnswer>>[] { Browser, Uploader })
+        {
+            var empty = (await send(Init, file)).Json.GetProperty("id").GetGuid();
+            Assert.Equal(HttpStatusCode.Conflict, (await send(Commit, JsonSerializer.Serialize(new { id = empty }))).Status);
+        }
+
+        storage.DuringCommit = () => throw new UploadMismatch();
+        async Task FailAsync(Func<string, string, Task<WebAnswer>> send)
+        {
+            var start = await send(Init, file);
+            Assert.Equal(HttpStatusCode.OK, start.Status);
+            var id = start.Json.GetProperty("id").GetGuid();
+            storage.Incoming.Add(id, DateTime.UtcNow.AddDays(16));
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, (await send(Commit, JsonSerializer.Serialize(new { id }))).Status);
+        }
+
+        async Task FullAsync()
+        {
+            Assert.Equal((HttpStatusCode)413, (await Browser(Init, file)).Status);
+            Assert.Equal((HttpStatusCode)413, (await Uploader(Init, file)).Status);
+        }
+
+        await FailAsync(Browser);
+        await FailAsync(Uploader);
+        await FullAsync();
+
+        await using var database = cluster.Service(TestCluster.Logins.Jobs, pool: ConnectionBudget.Job);
+        var jobs = new SystemDatabase(database);
+        Assert.True(await DeviceCleanup.RunAsync(jobs, storage, Cancel));
+        Assert.Empty(await jobs.DeviceCancellationsAsync(Cancel));
+        await FullAsync();
+
+        await Hand("update team.raw_file set retain_until = now() - interval '1 hour' where team_id = @team and retain_until is not null", ("team", owner.Team));
+        var full = JsonSerializer.Serialize(new { name = "full.xrk", size = 200, sha256 = new string('c', 64), modifiedMs = 0 });
+        Assert.Equal(HttpStatusCode.OK, (await Browser(Init, full)).Status);
+        Assert.Equal(HttpStatusCode.OK, (await Uploader(Init, file)).Status);
+        Assert.True(await DeviceCleanup.RunAsync(jobs, storage, Cancel));
+        Assert.Empty(await jobs.DeviceCancellationsAsync(Cancel));
+        Assert.Equal(3L, await Look<long>("select count(*) from team.raw_file where team_id = @team", ("team", owner.Team)));
+    }
+
+    [Fact]
     public async Task FailingCancellationsInOneTeamDoNotHoldBackAnotherTeams()
     {
         await World.DeployAsync(cluster, Cancel);
@@ -436,14 +509,10 @@ public sealed partial class WebApiTests
         var (failing, healthy) = await Look<bool>("select @a < @b", ("a", alpha.Team), ("b", bravo.Team)) ? (alpha, bravo) : (bravo, alpha);
         const string Url = "https://storage.googleapis.com/upload/storage/v1/b/test/o?upload_id=";
         await Hand("""
-            insert into team.device_upload (team_id, id, device_id, sha256, size, name, modified_ms, created_at, expires_at, state, session_url)
-            select @team, gen_random_uuid(), gen_random_uuid(), lpad(to_hex(n), 64, '0'), 100, 'test.xrk', 0, now(), now() + interval '24 hours',
-                'closed', @url || 'failing-device-' || n
-            from generate_series(1, 60) n;
             insert into team.raw_file (team_id, id, sha256, size, name, person_id, created_at, expires_at, state, session_url)
             select @team, gen_random_uuid(), lpad(to_hex(n), 64, '0'), 100, 'test.xrk', @person, now(), now() + interval '24 hours',
-                'closed', @url || 'failing-browser-' || n
-            from generate_series(1, 60) n;
+                'closed', @url || 'failing-' || n
+            from generate_series(1, 120) n
             """, ("team", failing.Team), ("person", failing.Person), ("url", Url));
         await Hand("""
             insert into team.raw_file (team_id, id, sha256, size, name, person_id, created_at, expires_at, state, session_url)
@@ -466,8 +535,6 @@ public sealed partial class WebApiTests
         Assert.Equal(121, storage.Attempted.Distinct().Count());
         Assert.Equal(Url + "healthy", Assert.Single(storage.Cancelled));
         Assert.Equal(0L, await Look<long>("select count(*) from team.raw_file where team_id = @team", ("team", healthy.Team)));
-        Assert.Equal(120L, await Look<long>(
-            "select (select count(*) from team.device_upload where team_id = @team) + (select count(*) from team.raw_file where team_id = @team)",
-            ("team", failing.Team)));
+        Assert.Equal(120L, await Look<long>("select count(*) from team.raw_file where team_id = @team", ("team", failing.Team)));
     }
 }
