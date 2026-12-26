@@ -294,6 +294,38 @@ jobs:
             docker logs "$container" || true
           done
 
+  # The staging build of inferno, the command line (cloud/Cli, #974): an artifact here, never a release's.
+  cli:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        runtime: [linux-x64, win-x64]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: cloud
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Publish it as one file
+        run: >-
+          dotnet publish cloud/Cli/InfernoCloud.Cli.csproj -c Release -r ${{ matrix.runtime }} --self-contained true
+          -p:PublishSingleFile=true -p:DebugType=none -p:InfernoCommit="$GITHUB_SHA" -o inferno
+
+      - name: Start it
+        if: matrix.runtime == 'linux-x64'
+        run: inferno/inferno --help
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inferno-staging-${{ matrix.runtime }}
+          path: inferno/
+          retention-days: 30
+          if-no-files-found: error
+
   # A migration file that master holds is never changed, renamed or removed (#443 K10.5; #433,
   # ruling 74). The database refuses an edited file at the deploy; this refuses it before the
   # merge, by setting the pull request (as merged) beside master. And the schema only adds
