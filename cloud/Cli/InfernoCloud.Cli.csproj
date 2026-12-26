@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- inferno, the command line of the cloud service (#974). It is in no image and no release. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>inferno</AssemblyName>
+    <RootNamespace>InfernoCloud.Cli</RootNamespace>
+    <CliEnvironment Condition="'$(CliEnvironment)' == ''">Staging</CliEnvironment>
+    <DefineConstants Condition="'$(CliEnvironment)' == 'Local'">$(DefineConstants);INFERNO_LOCAL</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="11.0.1" />
+  </ItemGroup>
+
+  <Target Name="ValidateCliEnvironment" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(CliEnvironment)' != 'Staging' and '$(CliEnvironment)' != 'Local'" Text="CliEnvironment must be Staging or Local." />
+  </Target>
+
+</Project>
