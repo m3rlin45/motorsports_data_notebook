@@ -2,8 +2,25 @@ using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Inferno.Client;
 
 namespace InfernoCloud.Cli;
+
+/// <summary>What a command ends with, for a script to tell the failures apart.</summary>
+public enum Exit
+{
+    Done = 0,
+    Refused = 1,
+    Usage = 2,
+    SignedOut = 3,
+    Unavailable = 4,
+}
+
+/// <summary>Why a command failed, in words that hold no credential.</summary>
+public sealed class Failed(Exit exit, string message) : Exception(message)
+{
+    public Exit Exit => exit;
+}
 
 /// <summary>A command: how it is written, what it is for, what it does, and the customer routes it calls, which it reads from here.</summary>
 public sealed record Command(string Usage, string About, Func<CommandLine, Command, Dictionary<string, string>, Task<byte[]>> AnswerAsync, params string[] Routes)
@@ -16,8 +33,6 @@ public sealed record Command(string Usage, string About, Func<CommandLine, Comma
 public sealed class CommandLine(Hosts hosts, HttpMessageHandler handler, TokenStore store, Func<Task<string?>> paste, Stream output, TextWriter error)
 {
     private const string Argument = "";
-
-    private static readonly JsonSerializerOptions AnswersActedOn = new(JsonSerializerDefaults.Web);
 
     private readonly ServiceClient client = new(hosts, handler);
 
@@ -73,10 +88,15 @@ public sealed class CommandLine(Hosts hosts, HttpMessageHandler handler, TokenSt
             error.WriteLine($"inferno: {failed.Message}");
             return (int)failed.Exit;
         }
-        catch (JsonException)
+        catch (Exception failed) when (failed is JsonException || failed is CallFailed { InnerException: JsonException })
         {
             error.WriteLine("inferno: the service's answer is not one this command knows");
             return (int)Exit.Unavailable;
+        }
+        catch (CallFailed failed)
+        {
+            error.WriteLine($"inferno: {Printer.Clean(failed.Message)}");
+            return (int)(failed.Status is 401 ? Exit.SignedOut : failed.Status is >= 400 and < 500 and not (408 or 429) ? Exit.Refused : Exit.Unavailable);
         }
         catch (Exception failed) when (failed is IOException or UnauthorizedAccessException)
         {
@@ -127,8 +147,6 @@ public sealed class CommandLine(Hosts hosts, HttpMessageHandler handler, TokenSt
 
     private static string Hashed(byte[] bytes) => Base64Url.EncodeToString(SHA256.HashData(bytes));
 
-    private static bool IsSecret(string? text) => text is { Length: 43 } && Base64Url.IsValid(text, out var bytes) && bytes == 32;
-
     private async Task<byte[]> LinkAsync(Dictionary<string, string> given)
     {
         if (store.Load() is not null)
@@ -142,22 +160,16 @@ public sealed class CommandLine(Hosts hosts, HttpMessageHandler handler, TokenSt
             throw new Failed(Exit.Usage, "a NAME has 1 to 60 characters");
         }
 
-        var verifier = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+        var linking = new Linking(client, name);
         error.WriteLine("Open this address, approve the link, and paste the text it shows here (it is not echoed):");
-        error.WriteLine($"{hosts.SignIn}/link#challenge={Hashed(Encoding.ASCII.GetBytes(verifier))}&name={Uri.EscapeDataString(name)}");
-        if ((await paste())?.Trim().Split('.') is not [var code, var view] || !IsSecret(code) || !IsSecret(view))
-        {
-            throw new Failed(Exit.Usage, "that is not the text the page shows");
-        }
-
-        var token = ActedOn<TokenAnswer>(await client.PostAsync(hosts.SignIn, "/server/token", new { code, verifier, cli = true }, token: null)).Token;
-        store.Save(new Linked(IsSecret(token) ? token! : throw new JsonException(), view, hosts.Web));
+        error.WriteLine(linking.Address);
+        store.Save(await linking.RedeemAsync(await paste()) ?? throw new Failed(Exit.Usage, "that is not the text the page shows"));
         return JsonSerializer.SerializeToUtf8Bytes(new { linked = true });
     }
 
     private async Task<byte[]> UnlinkAsync()
     {
-        await client.PostAsync(hosts.SignIn, "/server/revoke", new { token = Held().Token }, token: null);
+        await client.UnlinkAsync(Held());
         store.Forget();
         return JsonSerializer.SerializeToUtf8Bytes(new { linked = false });
     }
@@ -168,13 +180,7 @@ public sealed class CommandLine(Hosts hosts, HttpMessageHandler handler, TokenSt
         await using var content = File.OpenRead(path);
         var modifiedMs = new DateTimeOffset(File.GetLastWriteTimeUtc(path)).ToUnixTimeMilliseconds();
         var sha256 = Convert.ToHexStringLower(await SHA256.HashDataAsync(content));
-        var upload = ActedOn<UploadAnswer>(await CallAsync(command.Routes[0], new { name = Path.GetFileName(path), size = content.Length, sha256, modifiedMs }, linked));
-        if (upload is { Status: "uploading", Id: { } id, Url: { } address })
-        {
-            await client.TransferAsync(content, address);
-            upload = ActedOn<UploadAnswer>(await CallAsync(command.Routes[1], new { id }, linked));
-        }
-
+        var upload = await client.UploadAsync(command.Routes, linked, content, Path.GetFileName(path), modifiedMs, sha256);
         return upload.Status switch
         {
             "stored" => JsonSerializer.SerializeToUtf8Bytes(new { id = upload.Id, status = upload.Status }),
@@ -184,11 +190,4 @@ public sealed class CommandLine(Hosts hosts, HttpMessageHandler handler, TokenSt
             _ => throw new JsonException(),
         };
     }
-
-    private static T ActedOn<T>(byte[] answer) => JsonSerializer.Deserialize<T>(answer, AnswersActedOn) ?? throw new JsonException();
-
-    // The two answers read into fields, both credentials: neither is printed. Fields added later are passed over.
-    private sealed record TokenAnswer(string? Token);
-
-    private sealed record UploadAnswer(Guid? Id, string? Status, string? Url, string? Reason);
 }
