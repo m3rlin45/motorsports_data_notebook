@@ -93,6 +93,7 @@ public sealed class RecoveryLockTests(TestCluster cluster)
         {
             "pick" => await signIn.PickTeamAsync(made.Pass, team.Team, makes, Cancel),
             "code" => await signIn.MakeCodeAsync(made.TeamPass, new CodeToMake(makes, made.Challenge, DateTimeOffset.UtcNow.AddSeconds(60)), Cancel),
+            "link" => await signIn.MakeClientCodeAsync(made.TeamPass, new CodeToMake(makes, made.Challenge, DateTimeOffset.UtcNow.AddMinutes(5)), World.MadeUp(), "Laptop", false, Cancel),
             "redeem" => await signIn.RedeemCodeAsync(made.Code, made.Challenge, new SessionToMake(makes, DateTimeOffset.UtcNow.AddDays(90)), Cancel),
             _ => throw new ArgumentOutOfRangeException(nameof(step)),
         };
@@ -104,7 +105,7 @@ public sealed class RecoveryLockTests(TestCluster cluster)
             step switch
             {
                 "pick" => "select coalesce((select 'a pass' from account.page_pass where pass_hash = @hash), 'nothing')",
-                "code" => "select coalesce((select case when used_at is null then 'an open code' else 'a used code' end from account.auth_code where code_hash = @hash), 'nothing')",
+                "code" or "link" => "select coalesce((select case when used_at is null then 'an open code' else 'a used code' end from account.auth_code where code_hash = @hash), 'nothing')",
                 "redeem" => "select coalesce((select case when revoked_at is null then 'a live sign-in' else 'a revoked sign-in' end from account.sign_in where credential_hash = @hash), 'nothing')",
                 _ => throw new ArgumentOutOfRangeException(nameof(step)),
             },
@@ -114,6 +115,7 @@ public sealed class RecoveryLockTests(TestCluster cluster)
     [Theory]
     [InlineData("pick")]
     [InlineData("code")]
+    [InlineData("link")]
     [InlineData("redeem")]
     public async Task ARecoveryFirstRefusesTheStepThatWaitedForIt(string step)
     {
@@ -146,6 +148,7 @@ public sealed class RecoveryLockTests(TestCluster cluster)
     [Theory]
     [InlineData("pick")]
     [InlineData("code")]
+    [InlineData("link")]
     [InlineData("redeem")]
     public async Task AStepFirstIsWaitedForAndWhatItMadeIsEnded(string step)
     {
@@ -156,7 +159,7 @@ public sealed class RecoveryLockTests(TestCluster cluster)
             step switch
             {
                 "pick" => "insert into account.page_pass (user_id, team_id, pass_hash, expires_at) values (@user, @team, @hash, now() + interval '5 minutes')",
-                "code" => "insert into account.auth_code (user_id, team_id, client, code_hash, pkce_challenge, expires_at) "
+                "code" or "link" => "insert into account.auth_code (user_id, team_id, client, code_hash, pkce_challenge, expires_at) "
                     + "values (@user, @team, 'web', @hash, @challenge, now() + interval '1 minute')",
                 "redeem" => "select from account.auth_code where code_hash = @code for update",
                 _ => throw new ArgumentOutOfRangeException(nameof(step)),
@@ -183,7 +186,7 @@ public sealed class RecoveryLockTests(TestCluster cluster)
             step switch
             {
                 "pick" => "nothing",
-                "code" => "a used code",
+                "code" or "link" => "a used code",
                 _ => "a revoked sign-in",
             },
             await LeftOfAsync(step, makes)

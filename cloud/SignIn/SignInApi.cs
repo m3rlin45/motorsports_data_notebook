@@ -1362,6 +1362,7 @@ public static partial class SignInApi
         MapTeamDeletion(api, signIn, logger);
         var uploadsEnabled = app.Configuration[UploadStorage.Variable] is { Length: > 0 };
         MapViews(api, signIn, logger, uploadsEnabled);
+        MapClients(api, signIn, deployment, clock, logger);
         if (uploadsEnabled)
         {
             MapDevices(api, signIn, logger);
@@ -1427,7 +1428,7 @@ public static partial class SignInApi
             ApiRoutes.TokenRoute,
             async (HttpContext http, CancellationToken cancel) =>
             {
-                if (await StrictJson.ReadAsync(http.Request, ApiJson.Strict.TokenRequest, cancel) is not { } request)
+                if (await StrictJson.ReadAsync(http.Request, SignInJson.Strict.RedeemRequest, cancel) is not { } request)
                 {
                     return RefusedFor(logger, "token", NotTheRoutes);
                 }
@@ -1448,7 +1449,7 @@ public static partial class SignInApi
                     var redeemed = await signIn.RedeemCodeAsync(
                         code,
                         verifier,
-                        new SessionToMake(token.Hash, clock.GetUtcNow() + SessionLifetime, SessionSecrets.ViewBindingHashOf(token.Text)),
+                        new SessionToMake(token.Hash, clock.GetUtcNow() + SessionLifetime, SessionSecrets.ViewBindingHashOf(token.Text), request.Client),
                         cancel
                     );
                     return Answered(redeemed, "token", logger, _ => Results.Json(new TokenAnswer(token.Text), ApiJson.Strict.TokenAnswer));

@@ -7,7 +7,8 @@ public sealed record Deployment(
     string SenderAddress,
     string SenderName,
     string MasterOrigin,
-    string? MasterIapAudience
+    string? MasterIapAudience,
+    bool LinksClients = false // #971: whether a member may link a client here.
 )
 {
     public const string Variable = "INFERNO_ENVIRONMENT";
@@ -20,7 +21,7 @@ public sealed record Deployment(
             "noreply@staging.inferno.racing",
             "Inferno Racing (staging)",
             "https://master-883572809751.asia-northeast1.run.app",
-            "/projects/883572809751/locations/asia-northeast1/services/master"
+            "/projects/883572809751/locations/asia-northeast1/services/master", LinksClients: true
         );
 
     public static Deployment Production { get; } =
@@ -54,7 +55,7 @@ public sealed record Deployment(
             "noreply@desk.example",
             "Inferno Racing (desk)",
             "http://localhost:8082",
-            null
+            null, LinksClients: true
         );
 
 #endif
