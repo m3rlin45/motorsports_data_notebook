@@ -508,7 +508,7 @@ public sealed partial class SignInDatabase(MainDatabase database)
                 if (
                     await transaction.ReadOptionalAsync(SignInSql.AccountOfCode, at) is not { } owner
                     || await transaction.ReadOptionalAsync(SignInSql.ShareAccount, new AccountId(owner.UserId)) is null
-                    || await transaction.ReadOptionalAsync(SignInSql.SpendCode, at) is not { } spent
+                    || await transaction.ReadOptionalAsync(session.IsClient ? SignInSql.SpendClientCode : SignInSql.SpendCode, at) is not { } spent
                 )
                 {
                     return Refuse<SignInMade>("the code is not open: unknown, used or expired");
@@ -519,12 +519,18 @@ public sealed partial class SignInDatabase(MainDatabase database)
                     return Refuse<SignInMade>("the verifier does not answer the code's challenge");
                 }
 
-                if (!(await transaction.ReadOneAsync(SignInSql.LiveMembership, new MemberAt(spent.TeamId, spent.UserId))).IsTaken)
+                if (await transaction.ReadOptionalAsync(SignInSql.ActingMember, new MemberAt(spent.TeamId, spent.UserId)) is not { } member)
                 {
                     return Refuse<SignInMade>("the account has no live membership of the code's team");
                 }
 
                 var made = new SignInMade(Guid.CreateVersion7(), spent.UserId, spent.TeamId);
+                if (session.IsClient)
+                {
+                    await LinkClientAsync(transaction, made, session, spent, member.PersonId);
+                    return new SignInStep<SignInMade>.Done(made);
+                }
+
                 var binding = spent.ViewHash is not null ? session.ViewBindingHash : null;
                 await transaction.RunAsync(
                     SignInSql.MakeSignIn,
@@ -553,10 +559,14 @@ public sealed partial class SignInDatabase(MainDatabase database)
                     return null;
                 }
 
-                await transaction.RunAsync(
-                    SignInSql.RecordSignOut,
-                    new SecurityEvent(Guid.CreateVersion7(), ended.UserId, $"sign-in {ended.Id} to team {ended.TeamId}")
-                );
+                if (ended.Kind == "browser")
+                {
+                    await transaction.RunAsync(
+                        SignInSql.RecordSignOut,
+                        new SecurityEvent(Guid.CreateVersion7(), ended.UserId, $"sign-in {ended.Id} to team {ended.TeamId}")
+                    );
+                }
+
                 return ended.Id;
             },
             cancel
@@ -736,12 +746,12 @@ public sealed partial class SignInDatabase(MainDatabase database)
                 var passes = await transaction.ReadAsync(SignInSql.RemovePasses, account);
                 var codes = await transaction.ReadAsync(SignInSql.EndCodes, account);
 
-                var signIns = await transaction.ReadAsync(SignInSql.EndSignIns, account);
+                var signIns = BrowsersOf(await transaction.ReadAsync(SignInSql.EndSignIns, account));
 
-                var made = new Recovered(found.UserId, found.Id, credential, passkeys.Count, passes.Count, codes.Count, signIns.Count, 0);
+                var made = new Recovered(found.UserId, found.Id, credential, passkeys.Count, passes.Count, codes.Count, signIns, 0);
                 var detail =
                     $"by recovery {found.Id}: passkey {credential} saved, {passkeys.Count} passkeys and {passes.Count} passes removed, "
-                    + $"{codes.Count} codes and {signIns.Count} sign-ins ended";
+                    + $"{codes.Count} codes and {signIns} sign-ins ended";
                 await transaction.RunAsync(SignInSql.RecordRecovery, new SecurityEvent(Guid.CreateVersion7(), found.UserId, detail));
                 var memberships = await transaction.ReadAsync(SignInAcrossTeamsSql.LiveMembershipsOfAccount, account);
                 foreach (var membership in memberships)
@@ -1172,7 +1182,7 @@ public sealed record PassToMake(byte[] Hash, DateTimeOffset ExpiresAt);
 public sealed record CodeToMake(byte[] Hash, byte[] Challenge, DateTimeOffset ExpiresAt, byte[]? ViewHash = null);
 
 /// <summary>A sign-in to make: the SHA-256 of its token, and when it ends.</summary>
-public sealed record SessionToMake(byte[] Hash, DateTimeOffset ExpiresAt, byte[]? ViewBindingHash = null);
+public sealed record SessionToMake(byte[] Hash, DateTimeOffset ExpiresAt, byte[]? ViewBindingHash = null, bool IsClient = false);
 
 public sealed record SignedIn(Guid Account, IReadOnlyList<TeamOfAccount> Teams, IReadOnlyList<MarkedTeamOfAccount> Deleting);
 

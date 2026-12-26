@@ -46,26 +46,8 @@ public static partial class SignInApi
 
         api.MapPost(
             RevokeDeviceRoute,
-            async (HttpContext http, CancellationToken cancel) =>
-            {
-                const string route = "uploader revoke";
-                if (await StrictJson.ReadAsync(http.Request, SignInJson.Strict.RevokeDeviceRequest, cancel) is not { } request ||
-                    Secret.HashOf(request.Pass) is not { } pass || request.Id == Guid.Empty)
-                {
-                    return RefusedFor(logger, route, NotTheRoutes);
-                }
-
-                try
-                {
-                    return Answered(
-                        await signIn.RevokeUploadDeviceAsync(pass, request.Id, cancel),
-                        route, logger, _ => Results.Json(new DeviceChangedAnswer(true), SignInJson.Strict.DeviceChangedAnswer));
-                }
-                catch (DatabaseException failed)
-                {
-                    return Unavailable(logger, failed);
-                }
-            }
+            (HttpContext http, CancellationToken cancel) =>
+                EndByIdAsync(http, "uploader revoke", logger, (pass, id) => signIn.RevokeUploadDeviceAsync(pass, id, cancel), cancel)
         ).HasNoCommandYet(973, Accepts.Pass);
 
         api.MapPost(
@@ -78,15 +60,35 @@ public static partial class SignInApi
                     cancel)
         ).HasCommand(Accepts.Session);
     }
+
+    private static async Task<IResult> EndByIdAsync(
+        HttpContext http, string route, ILogger logger, Func<byte[], Guid, Task<SignInStep<Guid>>> end, CancellationToken cancel)
+    {
+        if (await StrictJson.ReadAsync(http.Request, SignInJson.Strict.EndByIdRequest, cancel) is not { } request ||
+            Secret.HashOf(request.Pass) is not { } pass || request.Id == Guid.Empty)
+        {
+            return RefusedFor(logger, route, NotTheRoutes);
+        }
+
+        try
+        {
+            return Answered(
+                await end(pass, request.Id), route, logger, _ => Results.Json(new DeviceChangedAnswer(true), SignInJson.Strict.DeviceChangedAnswer));
+        }
+        catch (DatabaseException failed)
+        {
+            return Unavailable(logger, failed);
+        }
+    }
 }
 
 internal sealed record ApproveDeviceRequest(string Pass, string Code, string Name);
-internal sealed record RevokeDeviceRequest(string Pass, Guid Id);
+internal sealed record EndByIdRequest(string Pass, Guid Id);
 internal sealed record DeviceChangedAnswer(bool Done);
 internal sealed record DeviceViewAnswer(UploadDevice[] Devices);
 
 [JsonSerializable(typeof(ApproveDeviceRequest))]
-[JsonSerializable(typeof(RevokeDeviceRequest))]
+[JsonSerializable(typeof(EndByIdRequest))]
 [JsonSerializable(typeof(DeviceChangedAnswer))]
 [JsonSerializable(typeof(DeviceViewAnswer))]
 internal sealed partial class SignInJson;

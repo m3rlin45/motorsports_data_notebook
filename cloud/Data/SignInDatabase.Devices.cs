@@ -73,8 +73,8 @@ public sealed partial class SignInDatabase
     }
 
     private static Task<int> AuditDeviceAsync(Transaction transaction, ActingMember actor, Guid device, string action) =>
-        transaction.RunAsync(SignInSql.AuditUploadDevice,
-            new UploadDeviceAudit(actor.Team, Guid.CreateVersion7(), actor.Person, device, action, $"Uploader id {device:D}"));
+        transaction.RunAsync(SignInSql.AuditByPerson,
+            new PersonAudit(actor.Team, Guid.CreateVersion7(), actor.Person, device, "device", action, $"Uploader id {device:D}"));
 
     private static bool CanManageDevices(string role, bool scoped) => !scoped && role is "owner" or "admin" or "engineer";
 }
