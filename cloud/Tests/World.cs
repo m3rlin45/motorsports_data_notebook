@@ -623,6 +623,14 @@ internal static class World
         }
     }
 
+    // What an entry keeps, written by hand in a transaction that has entered nothing, as a server that has been taken over can.
+    public static Task KeepAsync(NpgsqlConnection connection, string mark, byte[] hash, CancellationToken cancel) =>
+        connection.RunAsync(
+            "select set_config('guard.entered', to_char(now() at time zone 'utc', 'YYYYMMDDHH24MISSUS') || '|' || @kept, true)",
+            cancel,
+            ("kept", mark + Convert.ToHexStringLower(hash))
+        );
+
     public static async Task<string[]> TeamTablesAsync(NpgsqlDataSource look, CancellationToken cancel) =>
         await look.ScalarAsync<string[]>(
             """

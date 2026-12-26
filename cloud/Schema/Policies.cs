@@ -71,6 +71,15 @@ public static class Policies
 
     private const string OwnTeamPrinted = "(team_id = ( SELECT guard.team_id() AS team_id))";
 
+    // A linked client's team, to read and to write by.
+    private const string CliReads = "team_id = (select guard.cli_team_id(false))";
+
+    private const string CliReadsPrinted = "(team_id = ( SELECT guard.cli_team_id(false) AS cli_team_id))";
+
+    private const string CliWrites = "team_id = (select guard.cli_team_id(true))";
+
+    private const string CliWritesPrinted = "(team_id = ( SELECT guard.cli_team_id(true) AS cli_team_id))";
+
     private const string SupportTeam = "team_id = (select guard.support_team_id())";
 
     private const string SupportTeamPrinted = "(team_id = ( SELECT guard.support_team_id() AS support_team_id))";
@@ -141,6 +150,16 @@ public static class Policies
         new("audit_outbox", "signin_read", "select", Roles.SignIn, "true", null),
         new(Every, "support_p", "select", Roles.Support, SupportTeam, null),
         new("audit_outbox", "guard_insert", "insert", Roles.GuardOwner, null, "true"),
+        // What a linked client's commands need. team_p answers a client nothing, so every other
+        // table, and one added later, is closed to it until a line here opens it.
+        .. new[] { "person", "team", "raw_file", "raw_purge", "device_upload", "recording", "recording_source" }.Select(table => new TablePolicy(table, "cli_read", "select", Roles.Team, CliReads, null)),
+        new("raw_file", "cli_insert", "insert", Roles.Team, null, CliWrites),
+        new("audit_outbox", "cli_insert", "insert", Roles.Team, null, CliWrites),
+        new("raw_file", "cli_update", "update", Roles.Team, CliWrites, CliWrites),
+        // An upload and a change of a file lock the team's row, which takes an update's policy; no
+        // client writes the row.
+        new("team", "cli_lock", "update", Roles.Team, CliWrites, "false"),
+        new("raw_purge", "cli_delete", "delete", Roles.Team, CliWrites, null),
         // The job runner sees, of every team's invitations, those closed over a day ago, and
         // only clears their address, which it cannot read. Its update's policy is all that keeps
         // an open invitation's address from it: an update that names no column of the row needs
@@ -797,7 +816,10 @@ public static class Policies
         {
             null => null,
             "true" => "true",
+            "false" => "false",
             OwnTeam => OwnTeamPrinted,
+            CliReads => CliReadsPrinted,
+            CliWrites => CliWritesPrinted,
             SupportTeam => SupportTeamPrinted,
             Closed => ClosedPrinted,
             Cleared => ClearedPrinted,
