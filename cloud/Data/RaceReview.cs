@@ -176,7 +176,6 @@ public partial class RaceStore
 {
     private async Task LoadReviewAsync(RaceSnapshot state)
     {
-        if (!state.CanPlan) return;
         var claims = (await db.ReadAsync(ReviewSql.Claims, None.Value)).ToArray();
         var recordings = claims.Select(s => s.RecordingId).ToHashSet();
         var data = new ReviewData
