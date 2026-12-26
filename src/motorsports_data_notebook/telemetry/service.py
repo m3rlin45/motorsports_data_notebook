@@ -28,6 +28,11 @@ BQ_TYPES = {
     "BIGNUMERIC": pa.decimal256(76, 38),
 }
 TYPES = {
+    "stations": pa.int64(),
+    "surveyed": pa.bool_(),
+    "length_m": pa.float64(),
+    "ds_m": pa.float64(),
+    "scale": pa.float64(),
     "lap_num": pa.int32(),
     "stint_id": pa.int32(),
     "start_ms": pa.int64(),

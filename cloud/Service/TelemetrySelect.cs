@@ -12,6 +12,7 @@ public sealed partial record TelemetryQuery
     {
         ["recordings"] = "session_id recording_id vehicle car layout_id offset_ms fingerprint",
         ["catalog"] = "session_id recording_id channel key interpolate units type",
+        ["circuits"] = "session_id layout_id surveyed ver fingerprint ds_m stations length_m scale provenance licence gates",
         ["verdicts"] = "session_id recording_id verdict outside_windows",
         ["stints"] = "session_id stint_uuid pit_out_utc pit_in_utc pit_out_ms pit_in_ms",
         ["pit_events"] = "session_id stint_uuid event_type t_session_ms utc",
@@ -47,7 +48,8 @@ public sealed partial record TelemetryQuery
         if (columns == null && !Fields.TryGetValue(source, out columns)) return null;
         var relations = source is "samples" or "samples_raw" or "lap_figures" or "catalog" ? Relations : Metadata;
         if (engineering) relations += ", " + Engineering;
-        if (sql == $"SELECT * FROM {source}" && (engineering || source is "catalog" or "recordings" or "verdicts"))
+        if (source == "circuits") relations += ", " + Circuits;
+        if (sql == $"SELECT * FROM {source}" && (engineering || source is "catalog" or "recordings" or "verdicts" or "circuits"))
             return $", {relations}\nSELECT * FROM {source}";
         var table = source;
         var fields = columns.Split(' ').ToHashSet(StringComparer.Ordinal);
