@@ -7,10 +7,10 @@ namespace InfernoCloud.Data;
 
 /// <summary>
 /// The sign-ins that may ask: a page's, a linked client's (#972) and a linked uploader's (#969), which asks in the client's
-/// form. Device is no sign-in: it is the older uploader's grant, with a request form of its own.
+/// form.
 /// </summary>
 [Flags]
-public enum Kinds { Browser = 1, Cli = 2, Uploader = 4, Device = 8 }
+public enum Kinds { Browser = 1, Cli = 2, Uploader = 4 }
 
 /// <summary>What the request shows: nothing where nobody is signed in yet, the sign-in, or a pass a passkey made in the page.</summary>
 public enum Proof { None, Session, Pass }
@@ -56,7 +56,7 @@ public sealed record Touch(Does Does, params string[] Tables)
 /// </summary>
 /// <param name="Kinds">The sign-ins that may ask.</param>
 /// <param name="Proof">What the request shows.</param>
-/// <param name="Members">The roles that may. A device's member is held to its own guard's instead.</param>
+/// <param name="Members">The roles that may.</param>
 /// <param name="Unscoped">A scoped member may not.</param>
 /// <param name="Changes">It changes something, so a client linked read-only is refused. Not said of a route for the browser alone.</param>
 /// <param name="Why">The reason of a route for the browser alone.</param>
@@ -95,12 +95,11 @@ public static class Permissions
     public static readonly Permission SessionCreate = new(Browser, Proof.None, Why: BrowserOnly.SignIn);
     public static readonly Permission SessionEnd = new(Browser, Why: BrowserOnly.SignIn);
     public static readonly Permission SessionRead = new(Browser | Cli) { Touches = [new(Read, "person")] };
-    public static readonly Permission UploadDevice = new(Device);
-    public static readonly Permission UploadInit = new(Browser | Cli | Uploader | Device, Members: Owner | Admin | Engineer | Driver, Unscoped: true, Changes: true)
+    public static readonly Permission UploadInit = new(Browser | Cli | Uploader, Members: Owner | Admin | Engineer | Driver, Unscoped: true, Changes: true)
     {
-        Touches = [new(Read, "team", "raw_file", "raw_purge", "device_upload"), new(Does.Lock, "team"), new(Insert, "raw_file"), .. MovesUploads],
+        Touches = [new(Read, "team", "raw_file", "raw_purge"), new(Does.Lock, "team"), new(Insert, "raw_file"), .. MovesUploads],
     };
-    public static readonly Permission UploadCommit = new(Browser | Cli | Uploader | Device, Members: Owner | Admin | Engineer | Driver, Unscoped: true, Changes: true)
+    public static readonly Permission UploadCommit = new(Browser | Cli | Uploader, Members: Owner | Admin | Engineer | Driver, Unscoped: true, Changes: true)
     {
         Touches = [new(Read, "team", "raw_file", "raw_purge"), new(Does.Lock, "team"), .. MovesUploads, new(Delete, "raw_purge") { For = Cli }],
     };
@@ -143,7 +142,6 @@ public static class Permissions
     public static readonly Permission ViewEvents = new(Browser, Why: BrowserOnly.OwnAccount);
     public static readonly Permission ViewTeam = new(Browser | Cli, Members: Owner | Admin | Engineer);
     public static readonly Permission ViewAudit = new(Browser | Cli, Members: Owner | Admin);
-    public static readonly Permission ViewDevices = new(Browser | Cli, Members: Owner | Admin | Engineer, Unscoped: true);
     public static readonly Permission MembersRead = new(Browser, Proof.Pass, Owner | Admin | Engineer, Issue: 973);
     public static readonly Permission MembersAudit = new(Browser, Proof.Pass, Owner | Admin, Issue: 973);
     public static readonly Permission MembersInvite = new(Browser, Proof.Pass, Owner | Admin | Engineer, Changes: true, Issue: 973);
@@ -152,8 +150,6 @@ public static class Permissions
     public static readonly Permission MembersRemove = new(Browser, Proof.Pass, Owner | Admin, Changes: true, Issue: 973);
     public static readonly Permission MembersHandOver = new(Browser, Proof.Pass, Owner, Changes: true, Issue: 973);
     public static readonly Permission SupportGrant = new(Browser, Proof.Pass, Owner | Admin, Changes: true, Issue: 973);
-    public static readonly Permission DeviceApprove = new(Browser, Proof.Pass, Owner | Admin | Engineer, Unscoped: true, Changes: true, Issue: 973);
-    public static readonly Permission DeviceRevoke = new(Browser, Proof.Pass, Owner | Admin | Engineer, Unscoped: true, Changes: true, Issue: 973);
     public static readonly Permission CliEnd = new(Browser, Proof.Pass, Changes: true, Issue: 973);
     public static readonly Permission TeamRestore = new(Browser, Proof.Pass, Changes: true, Issue: 973);
     public static readonly Permission TeamPurgeNow = new(Browser, Proof.Pass, Changes: true, Issue: 973);

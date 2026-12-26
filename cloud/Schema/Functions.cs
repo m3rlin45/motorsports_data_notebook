@@ -495,14 +495,6 @@ public sealed record Function(
                 else
                     m := new;
                     what := 'membership changed';
-                    -- A helper cannot revive if its approver later regains the required role.
-                    -- During a migration from a release before devices the table is absent.
-                    if by_signin and to_regclass('team.device') is not null
-                       and (new.scoped or new.role not in ('owner', 'admin', 'engineer')
-                            or (new.ends_at is not null and new.ends_at <= clock_timestamp())) then
-                        update team.device d set revoked_at = clock_timestamp()
-                            where d.team_id = new.team_id and d.membership_id = new.id and d.revoked_at is null;
-                    end if;
                 end if;
                 insert into team.audit_outbox (team_id, actor_id, actor_kind, action, target_id, target_kind, detail)
                 values (
@@ -852,7 +844,6 @@ public sealed record Function(
 
             """
         ),
-        .. DeviceFunctions.All,
         .. RawFunctions.All,
         .. RaceFunctions.All,
         // Capture committed security mutations even when an older service revision is still
