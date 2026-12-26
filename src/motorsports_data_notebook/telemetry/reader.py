@@ -336,10 +336,12 @@ class Telemetry:
             "setups",
             "measurements",
             "conditions",
+            "lap_figures",
+            "corner_figures",
         ):
             raise ValueError("Expected a named telemetry service report")
         ids = sorted(self._sessions)
-        limit = 512
+        limit = 64 if name in ("lap_figures", "corner_figures") else 512
         return pa.concat_tables(
             [
                 self._service.query(name, ids[i : i + limit])

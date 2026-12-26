@@ -1541,7 +1541,24 @@ so that M0 has the inputs it needs for corrections.
 - `laps` keys complete half-open lap intervals by session and lap number.
   Their clocks are session milliseconds. `crossings` gives the start of
   each full or in lap. A sample outside a complete interval has null lap
-  number.
+  number. `lap_figures` recomputes duration in milliseconds and minimum,
+  maximum, arithmetic sample mean and valid count of speed in m/s. Missing
+  speed leaves count zero and the three values null. The same lap query computes
+  speed in km/h, brake, throttle, logged distance and observed and moving
+  seconds. `motion_status` gates signed peak braking, absolute lateral
+  peak and total and corner heat in g²·s. A discard anywhere on the
+  speed clock suppresses the lap's motion figures. IMU, swapped and
+  rotated IMU and logged GPS acceleration use authorized lap support for
+  interpolation. Position-derived fallback, split recordings and scopes
+  lacking the original verdict return null motion figures. Recomputing
+  with a narrower interpolation range can change edge values.
+- `corner_figures` yields fl, fr, rl and rr for each lap, including
+  empty corners. Pressure (bar) and internal temperature (°C) include
+  first and last valid observations, minimum, maximum, mean and first
+  valid time in lap seconds. Pressure rise is the least-squares slope
+  in bar/min over at least one second. Surface temperature statistics
+  use the per-tick mean of up to eight zones on the longest zone clock.
+  Both figure queries require an explicit selection of at most 64 sessions.
 
 The server builds half-open recording windows from current PostgreSQL membership,
 scopes, accepted fragments, live files, logger assignments and clock revisions.

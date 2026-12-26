@@ -39,4 +39,16 @@ public sealed partial record TelemetryQuery
             FROM authorized a CROSS JOIN UNNEST(a.channels) c WHERE a.channel=c.name
         )
         """;
+
+    private const string Relations = Authorized + """
+        , ticks AS (
+            SELECT a.*, l.lap_num FROM authorized a LEFT JOIN selected_laps l
+              ON a.session_id=l.session_id AND a.recording_id=l.recording_id
+              AND a.t_session_ms >= l.start_ms AND a.t_session_ms < l.end_ms
+        ), samples AS (
+            SELECT t.* EXCEPT(channels, offset_ms, native_ord, channel, f, i), t.channel AS raw_name, c.canonical AS channel,
+                IF(invalid, NULL, COALESCE(t.f,t.i) * c.factor + c.bias) AS value, c.unit
+            FROM ticks t CROSS JOIN UNNEST(channels) c WHERE t.channel=c.name AND c.canonical IS NOT NULL
+        )
+        """;
 }

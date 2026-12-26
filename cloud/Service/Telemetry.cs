@@ -15,6 +15,7 @@ public sealed partial record TelemetryQuery(string Relation, string[]? Sessions,
         "samples" when Sessions is { Length: > 0 and <= 64 } && Channels is { Length: > 0 and <= 32 }
             && Channels.All(c => !string.IsNullOrWhiteSpace(c)) => Samples,
         _ when Channels != null || Sessions is { Length: > 512 } => null,
+        "lap_figures" or "corner_figures" when Sessions is not { Length: <= 64 } => null,
         "full_laps" => "SELECT * FROM laps WHERE lap_type = 'full' ORDER BY session_id, lap_num",
         "schedule" => """
             SELECT stint_uuid, lap_num, start_ms, end_ms FROM laps
@@ -25,6 +26,8 @@ public sealed partial record TelemetryQuery(string Relation, string[]? Sessions,
         "setups" or "measurements" or "conditions" => $", {Engineering} SELECT * FROM {Relation}",
         "circuits" => $", {Circuits} SELECT * FROM circuits",
         "catalog" => $", {Catalog} SELECT * FROM catalog",
+        "lap_figures" => $", {Relations}, {Dynamics} SELECT * FROM lap_figures",
+        "corner_figures" => $", {Relations}, {Tires} SELECT * FROM corner_figures",
         _ => null
     };
 

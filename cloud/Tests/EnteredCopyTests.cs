@@ -115,6 +115,21 @@ public sealed class EnteredCopyTests(TestCluster cluster)
     }
 
     [Fact]
+    public void FiguresAndCatalogUseOnlyAuthorizedTicks()
+    {
+        foreach (var relation in new[] { "corner_figures", "lap_figures", "catalog" })
+        {
+            var plan = new TelemetryQuery(relation, ["active"]).Plan();
+            Assert.Contains("WHERE s.tick_ms >= low AND s.tick_ms < high", plan);
+            Assert.EndsWith($"SELECT * FROM {relation}", plan);
+        }
+        Assert.Contains("c.factor, c.bias, c.unit", new TelemetryQuery("catalog", null).Plan());
+        Assert.Contains("selected_motion", new TelemetryQuery("lap_figures", ["active"]).Plan());
+        Assert.False(new TelemetryQuery("lap_figures", null).Valid());
+        Assert.False(new TelemetryQuery("corner_figures", new string[65]).Valid());
+    }
+
+    [Fact]
     public async Task SamplesBindChannelsAndPackOnlyTheRequestedWindows()
     {
         var team = Guid.NewGuid();
