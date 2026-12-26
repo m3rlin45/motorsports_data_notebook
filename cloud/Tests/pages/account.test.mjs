@@ -2053,16 +2053,31 @@ test("a link page keeps its fragment to itself, offers read-only, and shows the 
   answers["/api/cli/link"] = answer(200, { paste: "made-up.text" });
   await approve();
   assert.equal(page.asked.length, 3);
-  assert.deepEqual(page.sent.at(-1).body, { pass: token, challenge, name: "Pit laptop", readOnly: true });
+  assert.deepEqual(page.sent.at(-1).body, { pass: token, challenge, name: "Pit laptop", kind: "cli", readOnly: true });
+  assert.deepEqual([page.shown("access"), page.shown("uploads")], [true, false]);
   assert.deepEqual([page.found.get("paste").value, page.shown("linking"), page.shown("approve")], ["made-up.text", false, false]);
 });
 
+test("a link page opened by an uploader offers no choice, says it only uploads, and links one", async () => {
+  const answers = { "/api/sign-in/begin": answer(200, { ceremony: "c-1", options }), "/api/sign-in/finish": answer(200, { account: rowId, pass, teams: [inferno] }),
+    "/api/sign-in/team": answer(200, { pass: token }), "/api/cli/link": answer(400) };
+  const page = load("link", { hash: `#challenge=${token}&name=Garage%20PC&kind=uploader`, answers, get: async () => credential });
+  await settle();
+  for (let press = 0; press < 2; press++) {
+    page.found.get("approve").fire("click");
+    await settle();
+  }
+  assert.deepEqual([page.shown("linking"), page.shown("access"), page.shown("uploads")], [true, false, true]);
+  assert.deepEqual(page.sent.find((request) => request.path === "/api/cli/link").body, { pass: token, challenge: token, name: "Garage PC", kind: "uploader", readOnly: false });
+  assert.match(page.text("problem"), /Your role in this team can't upload files/);
+});
+
 test("Account lists a linked program and ends it only after the key", async () => {
-  const client = { id: "c-9", team: inferno.id, name: "Pit laptop", readOnly: true, linkedAt: phone.addedAt, lastUsedAt: phone.lastUsedAt };
+  const client = { id: "c-9", team: inferno.id, kind: "cli", name: "Pit laptop", readOnly: true, linkedAt: phone.addedAt, lastUsedAt: phone.lastUsedAt };
   const page = await viewing({ "/api/view/account": answer(200, { ...viewAccount, clis: [client] }),
     "/api/sign-in/finish": answer(200, { account: rowId, pass }), "/api/cli/end": answer(200, { done: true }) });
   const [item] = page.found.get("clients").children;
-  assert.match(textOf(item), /^Pit laptopRead-only in Inferno\. Linked .+, last used /);
+  assert.match(textOf(item), /^Pit laptopCommand line, read-only in Inferno\. Linked .+, last used /);
   item.children.at(-1).fire("click");
   await settle();
   assert.equal(page.paths().includes("/api/cli/end"), false);

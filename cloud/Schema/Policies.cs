@@ -82,6 +82,19 @@ public static class Policies
 
     private const string CliWritesPrinted = "(team_id = ( SELECT guard.cli_team_id(true) AS cli_team_id))";
 
+    // A linked uploader's team, and the rows an upload changes.
+    private const string UploaderTeam = "team_id = (select guard.uploader_team_id())";
+
+    private const string UploaderTeamPrinted = "(team_id = ( SELECT guard.uploader_team_id() AS uploader_team_id))";
+
+    private const string UploaderUploading = UploaderTeam + " and " + Permissions.Uploading;
+
+    private const string UploaderUploadingPrinted = "(" + UploaderTeamPrinted + " AND (state = 'uploading'::text))";
+
+    private const string UploaderUndeleted = UploaderTeam + " and " + Permissions.Undeleted;
+
+    private const string UploaderUndeletedPrinted = "(" + UploaderTeamPrinted + " AND (deleted_at IS NULL))";
+
     private const string SupportTeam = "team_id = (select guard.support_team_id())";
 
     private const string SupportTeamPrinted = "(team_id = ( SELECT guard.support_team_id() AS support_team_id))";
@@ -152,16 +165,10 @@ public static class Policies
         new("audit_outbox", "signin_read", "select", Roles.SignIn, "true", null),
         new(Every, "support_p", "select", Roles.Support, SupportTeam, null),
         new("audit_outbox", "guard_insert", "insert", Roles.GuardOwner, null, "true"),
-        // What a linked client's commands need, from the routes' declarations. team_p answers a client nothing, so
-        // every other table, and one added later, is closed to it until the route of a command touches it.
-        .. from permission in Permissions.All
-           where permission.Kinds.HasFlag(Kinds.Cli)
-           from touch in permission.Touches
-           from table in touch.Tables
-           group table by touch.Does into touched
-           orderby touched.Key
-           from table in touched.Distinct()
-           select CliPolicy(touched.Key, table),
+        // What a linked program's requests need, from the routes' declarations. team_p answers a program nothing, so
+        // every other table, and one added later, is closed to it until a route that admits it touches the table.
+        .. ProgramPolicies(Kinds.Cli, "cli", CliReads, CliWrites),
+        .. ProgramPolicies(Kinds.Uploader, "uploader", UploaderTeam, UploaderTeam),
         // The job runner sees, of every team's invitations, those closed over a day ago, and
         // only clears their address, which it cannot read. Its update's policy is all that keeps
         // an open invitation's address from it: an update that names no column of the row needs
@@ -172,17 +179,29 @@ public static class Policies
         new("audit_outbox", "system_delete", "delete", Roles.System, Aged, null),
     ];
 
-    private static TablePolicy CliPolicy(Does does, string table) =>
-        does switch
+    private static IEnumerable<TablePolicy> ProgramPolicies(Kinds kind, string name, string reads, string writes) =>
+        from permission in Permissions.All
+        where permission.Kinds.HasFlag(kind)
+        from touch in permission.Touches
+        where touch.For.HasFlag(kind)
+        from table in touch.Tables
+        group (Table: table, touch.Where, touch.Check) by touch.Does into touched
+        orderby touched.Key
+        from each in touched.Distinct()
+        select touched.Key switch
         {
-            Does.Read => new(table, "cli_read", "select", Roles.Team, CliReads, null),
-            Does.Insert => new(table, "cli_insert", "insert", Roles.Team, null, CliWrites),
-            Does.Update => new(table, "cli_update", "update", Roles.Team, CliWrites, CliWrites),
+            Does.Read => new TablePolicy(each.Table, name + "_read", "select", Roles.Team, reads, null),
+            Does.Insert => new(each.Table, name + "_insert", "insert", Roles.Team, null, writes),
+            // A condition is on an upload's row, which 0017 completes.
+            Does.Update => new(each.Table, name + "_update", "update", Roles.Team, And(writes, each.Where), And(writes, each.Check),
+                each.Where is null ? null : new(17, "deleted_at")),
             // A row's lock takes an update's policy, and this one lets no row be written.
-            Does.Lock => new(table, "cli_lock", "update", Roles.Team, CliWrites, "false"),
-            Does.Delete => new(table, "cli_delete", "delete", Roles.Team, CliWrites, null),
-            _ => throw new ArgumentOutOfRangeException(nameof(does), does, "No policy is written for this."),
+            Does.Lock => new(each.Table, name + "_lock", "update", Roles.Team, writes, "false"),
+            Does.Delete => new(each.Table, name + "_delete", "delete", Roles.Team, writes, null),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), touched.Key, "No policy is written for this."),
         };
+
+    private static string And(string team, string? condition) => condition is null ? team : $"{team} and {condition}";
 
     public static readonly string[] ForgetsBy = ["id", "asked_at", "approved_at", "iap_approved_at", "started_at", "ended_at"];
 
@@ -834,6 +853,9 @@ public static class Policies
             OwnTeam => OwnTeamPrinted,
             CliReads => CliReadsPrinted,
             CliWrites => CliWritesPrinted,
+            UploaderTeam => UploaderTeamPrinted,
+            UploaderUploading => UploaderUploadingPrinted,
+            UploaderUndeleted => UploaderUndeletedPrinted,
             SupportTeam => SupportTeamPrinted,
             Closed => ClosedPrinted,
             Cleared => ClearedPrinted,

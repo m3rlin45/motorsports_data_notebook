@@ -24,11 +24,11 @@ public sealed partial class WebApiTests
             }
         });
 
-    private async Task<string> LinkedAsync(Enrolled who, bool readOnly = false)
+    private async Task<string> LinkedAsync(Enrolled who, bool readOnly = false, string kind = "cli")
     {
         var token = Secret.New();
         var user = await Look<Guid>("select user_id from team.membership where team_id = @team and person_id = @person", ("team", who.Team), ("person", who.Person));
-        await World.SignInAsync(cluster, who.Team, user, Cancel, "cli", readOnly, token.Hash);
+        await World.SignInAsync(cluster, who.Team, user, Cancel, kind, readOnly, token.Hash);
         return token.Text;
     }
 
@@ -204,6 +204,40 @@ public sealed partial class WebApiTests
         Assert.Equal(HttpStatusCode.OK, (await ClientPostAsync(web, client, "/api/session/read")).Status);
     }
 
+    // An uploader asks in the client's form, and its sign-in opens the two upload routes and nothing else.
+    [Fact]
+    public async Task ALinkedUploaderUploadsAndEveryOtherRouteAnswersItAsSignedOut()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await using var site = new SignInSite(cluster);
+        await using var web = new WebSite(cluster, WebSite.Calling(site), services => services.AddSingleton<IUploadStorage>(new TestStorage()).AddSingleton<IImportQueue>(new TestQueue()));
+        var driver = await EnrolDriverAsync(site, await EnrolAsync(site));
+        var uploader = await LinkedAsync(driver, kind: "uploader");
+        async Task Answers(HttpStatusCode status, string path, string body) => Assert.Equal((path, status), (path, (await ClientPostAsync(web, uploader, path, body)).Status));
+
+        var started = await ClientPostAsync(web, uploader, Init, FileBody("one.xrk"));
+        Assert.Equal(HttpStatusCode.OK, started.Status);
+        var file = JsonSerializer.Serialize(new { id = started.Json.GetProperty("id").GetGuid() });
+        await Answers(HttpStatusCode.OK, Commit, file);
+        foreach (var (path, body) in new[]
+        {
+            ("/api/session/read", "{}"), (ListFiles, FirstPage), ("/api/files/delete", file), ("/api/files/restore", file), ("/api/files/retry", file),
+        })
+        {
+            await Answers(HttpStatusCode.Unauthorized, path, body);
+        }
+
+        var posing = new WebSession(uploader, Server.Session.MarkOf(Secret.ThirtyTwoBytes(uploader)!));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await web.PostAsync(Init, FileBody("two.xrk"), cookie: posing.Cookie, mark: posing.Mark)).Status);
+
+        await Hand("update team.membership set scoped = true where person_id = @person", ("person", driver.Person));
+        await Answers(HttpStatusCode.Forbidden, Init, FileBody("two.xrk"));
+        await Hand("update team.membership set scoped = false where person_id = @person", ("person", driver.Person));
+        await Answers(HttpStatusCode.OK, Init, FileBody("one.xrk"));
+        Assert.Equal(HttpStatusCode.OK, (await site.RevokeAsync(uploader)).Status);
+        await Answers(HttpStatusCode.Unauthorized, Init, FileBody("one.xrk"));
+    }
+
     // Over whatever the two services map, so that a route added later is held to it too.
     [Theory]
     [InlineData(true)]
@@ -228,7 +262,7 @@ public sealed partial class WebApiTests
                 request.Headers.Add("Authorization", "Bearer " + token.Text);
                 using var answer = await service.SendAsync(request, Cancel);
                 var (status, body) = (answer.StatusCode, await answer.Content.ReadAsStringAsync(Cancel));
-                if (links && mark is { Why: null, Issue: null, Kinds: not Kinds.Uploader })
+                if (links && mark is { Why: null, Issue: null, Kinds: not Kinds.Device })
                 {
                     // Past the check, to the route's own reading of the body.
                     Assert.True(status is HttpStatusCode.OK or HttpStatusCode.BadRequest, $"{path} answered a client {status}.");
@@ -236,7 +270,7 @@ public sealed partial class WebApiTests
                 }
                 else
                 {
-                    var refusal = mark.Kinds == Kinds.Uploader ? (HttpStatusCode.Unauthorized, Refused) : (HttpStatusCode.Forbidden, Forbidden);
+                    var refusal = mark.Kinds == Kinds.Device ? (HttpStatusCode.Unauthorized, Refused) : (HttpStatusCode.Forbidden, Forbidden);
                     Assert.True(refusal == (status, body), $"{path} answered a client {status} {body}.");
                 }
             }

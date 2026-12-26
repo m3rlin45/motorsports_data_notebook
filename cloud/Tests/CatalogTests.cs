@@ -98,10 +98,13 @@ public sealed class CatalogTests(TestCluster cluster)
                 .. Function.All.Select(function => $"the function {function.Schema}.{function.Name} is as written: {function.Create}"),
                 "each role runs the functions of guard_owner's that name it: grant execute on function guard.team_id() to team_role",
                 "each role runs the functions of guard_owner's that name it: grant execute on function guard.cli_team_id(writes boolean) to team_role",
+                "each role runs the functions of guard_owner's that name it: grant execute on function guard.uploader_team_id() to team_role",
                 "each role runs the functions of guard_owner's that name it: grant execute on function "
                     + "guard.enter(hash bytea, OUT person_id uuid, OUT role text, OUT scoped boolean, OUT fresh boolean) to team_role",
                 "each role runs the functions of guard_owner's that name it: grant execute on function "
                     + "guard.enter_cli(hash bytea, OUT person_id uuid, OUT role text, OUT scoped boolean, OUT fresh boolean, OUT cli text, OUT read_only boolean) to team_role",
+                "each role runs the functions of guard_owner's that name it: grant execute on function "
+                    + "guard.enter_uploader(hash bytea, OUT person_id uuid, OUT role text, OUT scoped boolean, OUT fresh boolean, OUT uploader text) to team_role",
                 "each role runs the functions of guard_owner's that name it: grant execute on function guard.team_name() to team_role",
                 "each role runs the functions of guard_owner's that name it: grant execute on function "
                     + "guard.support_enter(team uuid, reason text) to support_role",
@@ -109,7 +112,7 @@ public sealed class CatalogTests(TestCluster cluster)
                 "each role runs the functions of guard_owner's that name it: grant execute on function guard.operator_forget() to system_role",
                 "each role runs the functions of guard_owner's that name it: grant execute on function guard.support_forget() to system_role",
                 .. DevicePolicyExpectations.EntryGrants,
-                "The policy script made 124 change(s).",
+                "The policy script made 128 change(s).",
                 "The catalog test passed.",
                 "The database is at version 0, as the files are.",
             ],
@@ -168,7 +171,9 @@ public sealed class CatalogTests(TestCluster cluster)
                         "signin_insert PERMISSIVE INSERT {signin_role} using check true",
                         "signin_read PERMISSIVE SELECT {signin_role} using true check",
                         Support,
-                        Teams
+                        Teams,
+                        "uploader_lock PERMISSIVE UPDATE {team_role} using (team_id = ( SELECT guard.uploader_team_id() AS uploader_team_id)) check false",
+                        "uploader_read PERMISSIVE SELECT {team_role} using (team_id = ( SELECT guard.uploader_team_id() AS uploader_team_id)) check"
                     )
                 ),
                 ("first", $"{Migrators}\n{Support}\n{Teams}"),
