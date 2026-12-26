@@ -23,6 +23,7 @@ public sealed partial record TelemetryQuery(string Relation, string[]? Sessions,
         "laps" => "SELECT * FROM laps",
         "recordings" or "verdicts" or "stints" or "pit_events" or "crossings" => $", {Metadata} SELECT * FROM {Relation}",
         "setups" or "measurements" or "conditions" => $", {Engineering} SELECT * FROM {Relation}",
+        "circuits" => $", {Circuits} SELECT * FROM circuits",
         "catalog" => $", {Catalog} SELECT * FROM catalog",
         _ => null
     };

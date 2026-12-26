@@ -550,3 +550,101 @@ def test_service_typed_sql_clocks_and_missing_values():
     assert result["utc"].cast(pa.int64()).to_pylist() == [1700000000000001]
     assert result["value"].type == pa.float64() and result["value"].null_count == 1
     assert result["discard"].to_pylist() == [False]
+
+
+def test_circuits_keep_public_timing_scope_and_verified_geometry(
+    dataset, telemetry_service, tmp_path, monkeypatch
+):
+    from io import BytesIO
+    import hashlib
+    from motorsports_data_notebook.telemetry import surveys
+    from motorsports_data_notebook.tire_model.lapsim.circuit import load_circuit
+
+    local, post, _, _ = telemetry_service
+
+    def use(layouts):
+        rows = local._recordings
+        local._recordings = rows.set_column(
+            rows.schema.get_field_index("layout_id"), "layout_id", pa.array(layouts)
+        )
+
+    use(["tsukuba_2000", "fuji_short"])
+    reader = Telemetry(dataset, post=post)
+    rows = reader.circuits.sort_by("session_id").to_pylist()
+    assert [r["surveyed"] for r in rows] == [True, False]
+    assert json.loads(rows[1]["gates"])[0]["name"] == "sf"
+    assert reader.circuit("fuji_short") is None
+    assert reader.only(["b"]).circuits["layout_id"].to_pylist() == ["fuji_short"]
+    selected = reader.only(["a"])
+    with pytest.raises(ValueError, match="selection"):
+        selected.circuit("fuji_short")
+    with pytest.raises(PermissionError):
+        selected.geometry_copy("tsukuba_2000", authorize=lambda name, version: False)
+    expected = load_circuit("tsukuba_2000")
+
+    def grant(name, version):
+        return name == expected.layout_id and version == expected.fingerprint
+
+    metadata, data = selected.geometry_copy(expected.layout_id, authorize=grant)
+    assert set(metadata) == {
+        "layout_id",
+        "fingerprint",
+        "source_fingerprint",
+        "licence",
+        "provenance",
+    }
+    assert metadata["source_fingerprint"] == expected.fingerprint
+    assert metadata["fingerprint"] == hashlib.sha256(data).hexdigest()
+    with np.load(BytesIO(data), allow_pickle=False) as saved:
+        assert set(saved.files) == {"surface", "gps", "ds", "scale"}
+        np.testing.assert_array_equal(saved["surface"], expected.surface)
+        np.testing.assert_array_equal(saved["gps"], expected.gps)
+    job = tmp_path / "job"
+    job.mkdir()
+    digest = selected.pin(job, ["gear"])
+    with monkeypatch.context() as patch:
+        patch.setattr(surveys, "repo_root", lambda: tmp_path)
+        missing = tmp_path / "data/lapsim/survey"
+        missing.mkdir(parents=True)
+        (missing / "tsukuba_2000.npz").write_bytes(b"changed")
+        with pytest.raises(ValueError, match="digest"):
+            selected.circuit(expected.layout_id)
+        patch.setattr(surveys, "INDEX", tmp_path / "absent")
+        stored = Telemetry.pinned(job, digest)
+        pinned = stored.circuit(expected.layout_id)
+        assert pinned.fingerprint == expected.fingerprint
+        np.testing.assert_array_equal(pinned.gps, expected.gps)
+        with pytest.raises(PermissionError):
+            stored.geometry_copy(expected.layout_id, authorize=grant)
+    use(["../../fake", "/tmp/invalid"])
+    assert local.circuit("../../fake") is None
+    assert load_circuit("../../fake", tmp_path) is None
+
+
+def test_approved_survey_headers_match_the_layout_register_and_numeric_assets():
+    from motorsports_data_notebook.telemetry.surveys import index
+    from motorsports_data_notebook.tire_etl.layouts import VENUES
+    from motorsports_data_notebook.tire_etl.paths import repo_root
+    from motorsports_data_notebook.tire_model.lapsim.circuit import load_circuit
+
+    catalog = index()
+    shapes = repo_root() / "data/lapsim/survey"
+    for venue in VENUES.values():
+        for layout in venue.layouts:
+            r = catalog[layout.layout_id]
+            assert r["gates"] == [vars(venue.gates[k]) for k in layout.gates]
+            c = load_circuit(layout.layout_id)
+            if c is None:
+                assert "fingerprint" not in r
+                continue
+            assert c.fingerprint == r["fingerprint"]
+            assert (len(c.surface), c.ds, c.scale, c.length) == (
+                r["stations"],
+                r["ds_m"],
+                r["scale"],
+                r["length_m"],
+            )
+            source = (
+                (shapes / f"{layout.layout_id}.csv").read_text(encoding="utf-8").splitlines()[0]
+            )
+            assert r["provenance"].startswith(source.removeprefix("# ")) and r["licence"]

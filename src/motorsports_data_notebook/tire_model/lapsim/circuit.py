@@ -7,6 +7,8 @@ data/lapsim/survey/README.md.
 from __future__ import annotations
 
 import hashlib
+from io import BytesIO
+import re
 from dataclasses import dataclass
 from functools import cached_property, lru_cache
 from pathlib import Path
@@ -70,14 +72,21 @@ def load_circuit(layout_id: str, folder: Path | None = None) -> Circuit | None:
     """The circuit of ``layout_id``; None where there is no survey."""
     from ...tire_etl.paths import repo_root
 
-    path = Path(folder or repo_root() / "data" / "lapsim" / "survey") / f"{layout_id}.npz"
-    if not path.exists():
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", layout_id):
         return None
-    with np.load(path, allow_pickle=False) as z:
+    path = Path(folder or repo_root() / "data" / "lapsim" / "survey") / f"{layout_id}.npz"
+    if path.is_symlink() or not path.exists():
+        return None
+    return read_circuit(layout_id, path.read_bytes())
+
+
+def read_circuit(layout_id: str, data: bytes) -> Circuit:
+    """Load the same numeric tables from an immutable M1 input."""
+    with np.load(BytesIO(data), allow_pickle=False) as z:
         surface, gps, ds, scale = z["surface"], z["gps"], float(z["ds"]), float(z["scale"])
     surface.setflags(write=False)
     gps.setflags(write=False)
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    digest = hashlib.sha256(data).hexdigest()
     return Circuit(layout_id, surface, gps, ds, scale, digest)
 
 
