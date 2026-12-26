@@ -89,6 +89,13 @@ public sealed class EnteredCopyTests(TestCluster cluster)
         foreach (var sql in new[] { "SELECT * FROM laps; DROP TABLE laps", "EXPORT DATA", "SELECT * FROM other.laps",
             "SELECT * FROM samples", "SELECT session_id FROM laps WHERE car = 'X' OR true", "SELECT session_id FROM laps -- comment" })
             Assert.Null(new TelemetryQuery(sql, null, null).Plan());
+        foreach (var table in new[] { "setups", "measurements", "conditions" })
+        {
+            var plan = new TelemetryQuery($"SELECT * FROM {table}", null, null).Plan();
+            Assert.Contains("stint_id AS stint_uuid, context FROM visible", plan, StringComparison.Ordinal);
+            Assert.EndsWith($"FROM {table}", plan, StringComparison.Ordinal);
+        }
+        Assert.Null(new TelemetryQuery("SELECT * FROM engineering_context", null, null).Plan());
         var query = new TelemetryQuery("SELECT session_id, lap_num FROM laps WHERE car = 'Car  A' AND layout_id = 'Road' ORDER BY session_id, lap_num", null, null);
         Assert.Equal(["Car  A", "Road"], query.Terms);
         var team = Guid.NewGuid();

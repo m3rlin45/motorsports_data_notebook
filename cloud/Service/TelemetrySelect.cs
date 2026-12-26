@@ -43,9 +43,11 @@ public sealed partial record TelemetryQuery
         string Part(string name) => match.Groups[name].Value;
         string[] All(string name) => match.Groups[name].Captures.Select(c => c.Value).ToArray();
         var source = Part("source");
-        if (!Fields.TryGetValue(source, out var columns)) return null;
+        bool engineering = EngineeringFields.TryGetValue(source, out var columns);
+        if (columns == null && !Fields.TryGetValue(source, out columns)) return null;
         var relations = source is "samples" or "samples_raw" or "lap_figures" or "catalog" ? Relations : Metadata;
-        if (sql == $"SELECT * FROM {source}" && source is "catalog" or "recordings" or "verdicts")
+        if (engineering) relations += ", " + Engineering;
+        if (sql == $"SELECT * FROM {source}" && (engineering || source is "catalog" or "recordings" or "verdicts"))
             return $", {relations}\nSELECT * FROM {source}";
         var table = source;
         var fields = columns.Split(' ').ToHashSet(StringComparer.Ordinal);

@@ -165,6 +165,31 @@ public sealed class ReviewTests(TestCluster cluster)
 
         // The same recording changes car at noon. Reuse the review fixture
         // to check the live authorization before any remote job starts.
+        var form = Guid.NewGuid();
+        var field = Guid.NewGuid();
+        await Save("measurementTemplate", form, new
+        {
+            templateKey = "Before",
+            name = "Before",
+            version = 1,
+            fields = new[] { new { id = field, key = "pressure", labelEn = "Pressure", position = "corner", type = "number", canonicalUnit = "kPa" } }
+        });
+        async Task<Guid> Measure(ReviewWindow window)
+        {
+            var id = Guid.NewGuid();
+            await Save("group", id, new
+            {
+                templateId = form,
+                stintId = window.StintId,
+                phase = "before_run",
+                measuredAt = window.Start,
+                measurements = new[] { new { fieldId = field, position = "fl", value = 190 } }
+            });
+            return id;
+        }
+
+        var morningGroup = await Measure(before);
+        var afternoonGroup = await Measure(after);
         var reader = await World.AddMemberAsync(cluster, team, "Driver", "driver", cancel);
         await World.AsSignInAsync(cluster, connection => connection.RunAsync(
             "update team.membership set scoped=true where team_id=@team and id=@member",
@@ -188,6 +213,8 @@ public sealed class ReviewTests(TestCluster cluster)
         Assert.Equal(noon, afternoonOnly.pitOut);
         Assert.Equal(noon, afternoonOnly.zeroUtc.AddMilliseconds(afternoonOnly.first));
         Assert.Equal(after.End, afternoonOnly.pitIn);
+        Assert.Contains(afternoonGroup.ToString(), afternoonOnly.context!, StringComparison.Ordinal);
+        Assert.DoesNotContain(morningGroup.ToString(), afternoonOnly.context!, StringComparison.Ordinal);
         var revoke = Write("scope", reader.Membership, new { scoped = true, scopes = Array.Empty<object>() },
             (await Read()).Members.Single(m => m.Id == reader.Membership).RowVersion);
         Assert.Equal("stored", await Submit(revoke));
