@@ -1480,11 +1480,64 @@ from an earlier backup. Keep access closed if independent evidence is missing.
 On staging, POST `/api/telemetry` with the same signed-in cookie, origin, session
 mark and write header as `/api/race/read`. All three JSON properties are required.
 For example, `{"sql":"SELECT session_id, lap_num FROM laps ORDER BY session_id, lap_num","sessions":null,"channels":null}`.
-Use uppercase keywords, the listed lap fields, optional string equalities joined
-with AND, and optional ordering by session, lap number or start time. The server
-also accepts `SELECT *` from `recordings`, `catalog`, `verdicts`, `laps` and
-`samples`. Sessions may be narrowed to an array of keys. Samples require one to
-32 standard channels. A session key combines the event session and car UUIDs.
+The version 2 reader uses the same approved rows for its metadata, SQL and
+packed sample batches. A session key joins the event session and car UUIDs
+with an underscore. Pass a subset of those keys in `sessions` for a restricted
+selection. `channels` is null for SQL. The reader alone supplies one to 32
+standard channels with `SELECT * FROM samples` for packed arrays on the wire.
+
+#### SQL grammar and bounds
+
+Use one uppercase SELECT with lowercase field names, an optional JOIN, WHERE,
+GROUP BY, ORDER BY and LIMIT in that order. Project named fields, `*`, `COUNT(*)`,
+or COUNT, MIN, MAX, AVG or SUM of a field. An optional AS gives a simple
+lowercase alias. Join one row per lap with `JOIN laps USING (session_id,lap_num)`
+or a reviewed stint with `JOIN stints USING (session_id,stint_uuid)`. Compare
+fields to single-quoted strings or numeric constants with =, !=, <, >, <=, >=
+and AND. Group by the projected nonaggregate fields. Sort by projected names
+or aliases with optional ASC or DESC. The server generates all statements and
+binds literals separately. It resolves team and allowed sessions before forming
+any source, including both sides of joins.
+
+Specify LIMIT 1 through 10000. The reader's existing whole metadata requests
+(`recordings`, `catalog`, `verdicts`, `laps`) and projected lap selections
+also accept an omitted limit. Sample and lap figure SQL requires one to
+64 selected sessions. Each read accepts 4096 SQL characters, 12 predicates,
+24 output fields, eight grouping and four ordering keys. A request contains
+at most 512 session keys and 1024 selected recording fragments. A missing or
+revoked session contributes no rows.
+
+```sql
+SELECT session_id, lap_num, MAX(value) AS peak, COUNT(*) FROM samples
+JOIN laps USING (session_id, lap_num)
+WHERE channel = 'speed_ms' AND lap_type = 'full'
+GROUP BY session_id, lap_num ORDER BY peak DESC LIMIT 50
+```
+
+#### Relations and clocks
+
+- `recordings` identifies each session's logger files with their corrected
+  `offset_ms`. `catalog` shows raw channels with samples inside the window,
+  logged units, storage type, interpolation and their resolved standard key
+  where available. `verdicts` holds the in-lap and outside-window motion choices.
+- `samples_raw` keys a reading by session, recording, raw channel and `ord`
+  (zero-based logger order within those visible samples). `tick_ms` is the
+  recording clock, `t_session_ms` adds the clock-corrected offset, and `utc`
+  is the corrected instant. Floating and integral measurements keep separate
+  `f` and `i` columns. Both null means no reading. The invalid flag also
+  covers nonfinite floats. `samples` uses the resolved channel and unit,
+  keeps the raw name and returns null for invalid readings. Tied ticks keep
+  their relative order. Motion corrections and resampling happen in M0.
+- `stints` uses session and stint UUID. `pit_events` uses reviewed pit-out
+  and pit-in on both the UTC and session clocks. Those instants can differ
+  from the first and last authorized sample ticks.
+- `laps` keys complete half-open lap intervals by session and lap number.
+  Their clocks are session milliseconds. `crossings` gives the start of
+  each full or in lap. A sample outside a complete interval has null lap
+  number. `lap_figures` recomputes duration in milliseconds and minimum,
+  maximum, arithmetic sample mean and valid count of speed in m/s. Missing
+  speed leaves count zero and the three values null. This first query
+  excludes motion corrections and heat calculations.
 
 The server builds half-open recording windows from current PostgreSQL membership,
 scopes, accepted fragments, live files, logger assignments and clock revisions.
@@ -1501,11 +1554,12 @@ The service account can submit jobs, read the structure view and its
 require object listing and reading across the samples bucket. These permissions
 span teams in staging. Only the service selects the dataset, using the team
 authenticated by PostgreSQL. The new grants and endpoint are disabled in
-production. The service limits each query to 32 GiB billed, 50 seconds of
+production. The service limits each query to 1 GiB billed for metadata or 32 GiB
+for plans reading the sample files. It allows 50 seconds of
 job time, 55 seconds overall and 768 MiB of uncompressed output. It checks the
 session and the live windows again for each returned page.
 
-The gzip NDJSON response starts with column names, bytes processed and an opaque
+The gzip NDJSON response starts with column names, ordered BigQuery types, bytes processed and an opaque
 revision of all visible windows. Metadata cells use BigQuery strings and nulls.
 Each sample row contains the session, channel, millisecond clock array and value
 array in logger order. Reject missing `{"complete":true}` or a different revision
