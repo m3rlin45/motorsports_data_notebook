@@ -72,7 +72,7 @@ def intervals(project, recordings, facts):
         ARRAY(SELECT AS STRUCT INT64(l.num) AS num, STRING(l.kind) AS kind,
              INT64(l.start_ms) AS start_ms, INT64(l.end_ms) AS end_ms
              FROM UNNEST(JSON_QUERY_ARRAY(r.intervals)) l) AS intervals,
-        [STRUCT('speed' AS name, 'speed_ms' AS canonical, true AS interpolate)] AS channels,
+        [STRUCT('speed' AS name, 'speed_ms' AS canonical, true AS interpolate, 'm/s' AS units, 'float64' AS type)] AS channels,
         '{}' AS verdict, '{}' AS outside_windows FROM UNNEST(JSON_QUERY_ARRAY(PARSE_JSON(@fixture))) r
     ), """ + scope + " SELECT * FROM laps ORDER BY session_id, lap_num"
     cmd = [

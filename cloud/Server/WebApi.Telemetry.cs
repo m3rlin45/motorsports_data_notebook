@@ -31,7 +31,7 @@ public static partial class WebApi
                 if (entry is not Entry<(Guid, TelemetryWindow[])?>.Admitted admitted)
                     return SignedOut(http, logger, "telemetry", "session ended", clear: true);
                 if (admitted.Answer is not { } scope) return Error(403);
-                var revision = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { scope.Item1, scope.Item2 })));
+                var revision = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { version = 2, scope.Item1, scope.Item2 })));
                 async Task<bool> Current() =>
                     await teams.InRequestAsync(hash, Read, token) is Entry<(Guid, TelemetryWindow[])?>.Admitted { Answer: { } now }
                     && now.Item1 == scope.Item1 && now.Item2.SequenceEqual(scope.Item2);

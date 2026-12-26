@@ -100,8 +100,38 @@ public sealed class EnteredCopyTests(TestCluster cluster)
             () => Task.FromResult(++checks == 1), result, TestContext.Current.CancellationToken));
         var lines = System.Text.Encoding.UTF8.GetString(result.ToArray());
         Assert.Contains("permitted", lines);
+        Assert.Contains("\"types\":[\"STRING\",\"INTEGER\"]", lines);
         Assert.DoesNotContain("revoked", lines);
         Assert.DoesNotContain("complete", lines);
+    }
+
+    [Fact]
+    public void ComputesOnlyFromAuthorizedTicksAndCompleteLaps()
+    {
+        var selected = new[] { "allowed" };
+        var request = new TelemetryQuery("""
+            SELECT session_id, lap_num, MAX(value) AS peak, COUNT(*) FROM samples
+            JOIN laps USING (session_id, lap_num)
+            WHERE channel='speed_ms' AND t_session_ms >= 13 GROUP BY session_id, lap_num ORDER BY peak DESC LIMIT 40
+            """, selected, null);
+        var plan = Assert.IsType<string>(request.Plan());
+        Assert.Equal(["speed_ms", "13"], request.Terms);
+        Assert.Contains("WHERE s.tick_ms >= low AND s.tick_ms < high", plan);
+        Assert.Contains("JOIN laps USING (session_id,lap_num)", plan);
+        Assert.Contains("GROUP BY session_id, lap_num ORDER BY peak DESC LIMIT 40", plan);
+        Assert.Contains("CAST(JSON_VALUE(@terms, '$[1]') AS FLOAT64)", plan);
+        Assert.Contains("ROW_NUMBER() OVER (PARTITION BY v.session_id, v.recording_id, s.channel ORDER BY s.ord)", plan);
+        foreach (var rejected in new[] { "SELECT channel FROM samples_raw", "SELECT channel FROM samples_raw LIMIT 10001",
+            "SELECT COUNT(*) FROM sample_file LIMIT 1", "SELECT * FROM samples JOIN laps USING (session_id) LIMIT 10",
+            "SELECT session_id, AVG(value) FROM samples LIMIT 1", "SELECT fingerprint FROM samples_raw LIMIT 5",
+            "SELECT session_id FROM laps JOIN stints USING (session_id,stint_uuid) JOIN laps USING (session_id,lap_num)",
+            "SELECT * FROM samples_raw WHERE tick_ms >= 0 LIMIT 3; EXPORT DATA" })
+            Assert.Null(new TelemetryQuery(rejected, selected, null).Plan());
+        const string raw = "SELECT channel, ord, f, i, invalid FROM samples_raw ORDER BY ord LIMIT 10";
+        Assert.Null(new TelemetryQuery(raw, null, null).Plan());
+        Assert.Null(new TelemetryQuery(raw, new string[65], null).Plan());
+        Assert.Contains("FROM samples_raw ORDER BY ord LIMIT 10", new TelemetryQuery(raw, selected, null).Plan());
+        Assert.Contains("lap_ms", new TelemetryQuery("SELECT * FROM lap_figures LIMIT 50", selected, null).Plan());
     }
 
     private sealed class TwoPages(Guid team) : HttpMessageHandler
@@ -116,9 +146,9 @@ public sealed class EnteredCopyTests(TestCluster cluster)
                 Assert.Contains("WHERE l.start_ms >= low AND l.end_ms <= high", sql);
                 Assert.Contains("WHERE car = JSON_VALUE(@terms, '$[0]')", sql);
                 Assert.DoesNotContain("Car  A", sql);
-                Assert.Equal("34359738368", (string?)body["maximumBytesBilled"]);
+                Assert.Equal("1073741824", (string?)body["maximumBytesBilled"]);
                 return new(HttpStatusCode.OK) { Content = new StringContent("""
-                    {"jobComplete":true,"jobReference":{"jobId":"read"},"totalBytesProcessed":"100","schema":{"fields":[{"name":"session_id"},{"name":"lap_num"}]},
+                    {"jobComplete":true,"jobReference":{"jobId":"read"},"totalBytesProcessed":"100","schema":{"fields":[{"name":"session_id","type":"STRING"},{"name":"lap_num","type":"INTEGER"}]},
                      "rows":[{"f":[{"v":"permitted"},{"v":"0"}]}],"pageToken":"next"}
                     """) };
             }

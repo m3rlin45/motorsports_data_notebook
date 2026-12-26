@@ -6,52 +6,19 @@ using InfernoCloud.Data;
 
 namespace InfernoCloud.Service;
 
-public sealed record TelemetryQuery(string Sql, string[]? Sessions, string[]? Channels)
+public sealed partial record TelemetryQuery(string Sql, string[]? Sessions, string[]? Channels)
 {
-    // Accept one projection over the authorized lap relation. The only
-    // captured strings sent to BigQuery are JSON query parameter values.
-    private const string Field = "session_id|lap_num|lap_type|start_ms|end_ms|car|layout_id|vehicle|stint_id";
-    private const string Predicate = "(?<key>car|layout_id|lap_type|session_id|vehicle) *= *'(?<text>[^']+)'";
-    private const string Column = "(?<field>" + Field + ")";
-    private const string Ordering = "(?<order>session_id|lap_num|start_ms)";
-    private static readonly Regex Projection = new(
-        $"^SELECT {Column}(?: *, *{Column})* FROM laps(?: WHERE {Predicate}(?: AND {Predicate})*)?"
-        + $"(?: ORDER BY {Ordering}(?: *, *{Ordering})*)?$",
-        RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
-
-    private string? SelectLaps(string sql)
-    {
-        var m = Projection.Match(sql);
-        if (!m.Success) return null;
-        var fields = m.Groups["field"].Captures.Select(c => c.Value).ToArray();
-        if (fields.Distinct().Count() != fields.Length || m.Groups["key"].Captures.Count > 12) return null;
-        var filters = m.Groups["key"].Captures.Select((c, i) => $"{c.Value} = JSON_VALUE(@terms, '$[{i}]')").ToArray();
-        var order = m.Groups["order"].Captures.Select(c => c.Value).ToArray();
-        return $"SELECT {string.Join(", ", fields)} FROM laps"
-            + (filters.Length == 0 ? "" : " WHERE " + string.Join(" AND ", filters))
-            + (order.Length == 0 ? "" : " ORDER BY " + string.Join(", ", order));
-    }
-
+    // The packed reader has an explicit channel array. SQL samples use the
+    // same endpoint with null channels and return one row per native tick.
     private string Compact => Regex.Replace(Sql.Trim(), @"'[^']*'|\s+", m => m.Value.StartsWith('\'') ? m.Value : " ");
     public string[] Terms => Projection.Match(Compact).Groups["text"].Captures.Select(c => c.Value).ToArray();
 
-    // Match whole statements, including the spelling of string literals.
-    // Never pass even an accepted piece of caller SQL to the query engine.
-    public string? Plan() => Sql is null or { Length: > 4096 } ? null : Compact switch
+    public string? Plan() => Sql is null or { Length: > 4096 } || Sessions is { Length: > 512 } ? null : Compact switch
     {
-        "SELECT * FROM recordings" => "SELECT DISTINCT session_id, recording_id, vehicle, car, layout_id, offset_ms, fingerprint FROM visible",
-        "SELECT * FROM catalog" => """
-            SELECT DISTINCT session_id, v.recording_id, c.name AS channel, c.canonical AS `key`, c.interpolate
-            FROM visible v JOIN `{team}.sample_file` s USING (recording_id) CROSS JOIN UNNEST(v.channels) c
-            WHERE c.name = s.channel AND s.tick_ms >= low AND s.tick_ms < high
-            """,
-        "SELECT * FROM verdicts" => """
-            SELECT DISTINCT session_id, recording_id, IF(fingerprint IS NULL OR mapped, NULL, verdict) AS verdict,
-                IF(fingerprint IS NULL OR mapped, NULL, outside_windows) AS outside_windows FROM visible
-            """,
-        "SELECT * FROM laps" => "SELECT * FROM laps",
         "SELECT * FROM samples" when Channels is { Length: > 0 and <= 32 } => Samples,
-        var q => SelectLaps(q)
+        "SELECT * FROM samples" => null,
+        var sql when Channels == null => Select(sql),
+        _ => null
     };
 
     internal const string Samples = """
@@ -76,18 +43,21 @@ public sealed partial class EnteredCopy
             SELECT JSON_VALUE(w,'$.session') AS session_id, recording_id, JSON_VALUE(w,'$.stint') AS stint_id,
                 JSON_VALUE(w,'$.vehicle') AS vehicle, JSON_VALUE(w,'$.car') AS car, JSON_VALUE(w,'$.fingerprint') AS fingerprint,
                 INT64(w['shift']) AS offset_ms, INT64(w['first']) AS low, INT64(w['stop']) AS high,
-                layout_id, intervals, channels, verdict, outside_windows,
+                JSON_VALUE(w,'$.pitOut') AS pit_out_utc, JSON_VALUE(w,'$.pitIn') AS pit_in_utc,
+                INT64(w['pitOutMs']) AS pit_out_ms, INT64(w['pitInMs']) AS pit_in_ms,
+                TIMESTAMP(JSON_VALUE(w,'$.zeroUtc')) AS zero_utc, layout_id, intervals, channels, verdict, outside_windows,
                 JSON_QUERY_ARRAY(JSON_VALUE(w,'$.bindings')) AS rules
             FROM UNNEST(JSON_QUERY_ARRAY(PARSE_JSON(@windows))) w
             JOIN `{team}.structure` ON recording_id=JSON_VALUE(w,'$.recording')
         ), visible AS (
             SELECT * EXCEPT(channels, rules), rules IS NOT NULL AS mapped, ARRAY(
-                SELECT AS STRUCT c.name, c.canonical, c.interpolate, 1.0 AS factor, 0.0 AS bias
+                SELECT AS STRUCT c.name, c.canonical, c.interpolate, 1.0 AS factor, 0.0 AS bias, c.units, c.units AS unit, c.type
                 FROM UNNEST(channels) c
                 WHERE NOT EXISTS(SELECT 1 FROM UNNEST(rules) b WHERE JSON_VALUE(b,'$.Standard')=c.canonical)
                 UNION ALL
                 SELECT AS STRUCT c.name, JSON_VALUE(b,'$.Standard') AS canonical, c.interpolate,
-                    CAST(JSON_VALUE(b,'$.Factor') AS FLOAT64) AS factor, CAST(JSON_VALUE(b,'$.Offset') AS FLOAT64) AS bias
+                    CAST(JSON_VALUE(b,'$.Factor') AS FLOAT64) AS factor, CAST(JSON_VALUE(b,'$.Offset') AS FLOAT64) AS bias,
+                    c.units, JSON_VALUE(b,'$.Unit') AS unit, c.type
                 FROM UNNEST(channels) c JOIN UNNEST(rules) b ON JSON_VALUE(b,'$.Name')=c.name
             ) AS channels FROM approved_files
         ), approved AS (
@@ -121,7 +91,9 @@ public sealed partial class EnteredCopy
             ["parameterType"] = new JsonObject { ["type"] = "STRING" },
             ["parameterValue"] = new JsonObject { ["value"] = JsonSerializer.Serialize(value) }
         };
-        var selected = windows.Where(w => question.Sessions == null || question.Sessions.Contains(w.session));
+        var ids = question.Sessions?.ToHashSet(StringComparer.Ordinal);
+        var selected = windows.Where(w => ids == null || ids.Contains(w.session)).ToArray();
+        if (selected.Length > 1024) throw new RaceRefused("invalid");
         var parameters = new JsonArray(Parameter("windows", selected));
         if (question.Terms.Length > 0) parameters.Add(Parameter("terms", question.Terms));
         if (samples) parameters.Add(Parameter("channels", question.Channels));
@@ -135,7 +107,7 @@ public sealed partial class EnteredCopy
             ["queryParameters"] = parameters,
             ["jobTimeoutMs"] = "50000",
             ["timeoutMs"] = 15000,
-            ["maximumBytesBilled"] = "34359738368"
+            ["maximumBytesBilled"] = plan.Contains("sample_file", StringComparison.Ordinal) ? "34359738368" : "1073741824"
         }, "reading telemetry", cancel);
         bool started = false;
         long bytes = 0;
@@ -156,7 +128,8 @@ public sealed partial class EnteredCopy
                 if (!started)
                 {
                     var fields = page["schema"]!["fields"]!.AsArray().Select(f => (string)f!["name"]!).ToArray();
-                    await Send(JsonSerializer.Serialize(new { columns = fields, revision, bytesProcessed = long.Parse((string)page["totalBytesProcessed"]!) }));
+                    var types = page["schema"]!["fields"]!.AsArray().Select(f => (string?)f!["type"] ?? "STRING").ToArray();
+                    await Send(JsonSerializer.Serialize(new { columns = fields, types, revision, bytesProcessed = long.Parse((string)page["totalBytesProcessed"]!) }));
                     started = true;
                 }
                 foreach (var row in page["rows"]?.AsArray() ?? [])
