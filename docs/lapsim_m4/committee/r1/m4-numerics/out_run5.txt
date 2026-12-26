@@ -1,0 +1,22 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+A. fold-0 draw restricted to dates outside folds 0 and 3: 90 of 96 turns; fold-0 fit 4.034, fold-3 fit 4.354, extreme at fold-3 fit 0
+   fold-3 draw restricted the same way: 92 of 96 turns; fold-3 fit 3.727, fold-0 fit 5.286, extreme at fold-3 fit 1, at fold-0 fit 0
+   the 480 restricted the same way (434 turns): fold-0 fit pooled 4.171 extreme 0 {'dire': 5.355, 'gent': 1.812, 'medi': 2.033, 'near': 3.056}
+   the 480 restricted the same way (434 turns): fold-3 fit pooled 5.792 extreme 3 {'dire': 5.185, 'gent': 1.723, 'medi': 2.264, 'near': 9.021}
+B. compliance sums (deg/g at the steering wheel): front, rear at saved fit [np.float64(23.8), np.float64(25.6), np.float64(32.1)] 17.9 | with rear 90: [np.float64(14.9), np.float64(16.6), np.float64(23.2)] 8.9
+   steady samples with 0.3 < |lateral g| < 0.9, sign-aligned mean yaw error (deg/s) by inferred longitudinal effort (g): saved fit (rear 45), rear 90 at same K, formula
+                m45    m90  simple     yaw      g       n
+ebin                                                     
+(-2.0, -0.6]  5.343  2.951  -0.002  10.931  0.565   14298
+(-0.6, -0.4]  2.360  1.359  -0.477  12.764  0.630   23851
+(-0.4, -0.2]  1.436  1.217  -0.028  14.506  0.667   52211
+(-0.2, -0.1]  1.238  1.347   0.246  15.352  0.655   51765
+(-0.1, 0.1]   1.021  1.388   0.597  15.272  0.640  167632
+(0.1, 0.2]    0.060  0.608   0.657  13.531  0.652  135227
+(0.2, 0.4]   -0.498  0.066   0.030  13.837  0.626  110019
+(0.4, 2.0]   -1.517 -0.880  -1.068  15.170  0.615    6470
+   slope of aligned error against effort, m45: -4.51 deg/s per g
+   slope of aligned error against effort, m90: -2.33 deg/s per g
+   slope of aligned error against effort, simple: 0.38 deg/s per g
+C. samples with inferred braking above 0.2 g: rear requirement exceeds front in 0.926 of 456895 samples; median rear/front ratio 1.171. Samples with drive above 0.1 g: 0.514 of 868910; coasting |effort| < 0.1 g: 0.480 of 576848
+   braking samples: quantiles of rear requirement [1.005, 1.369, 1.66] front [0.836, 1.101, 1.283]

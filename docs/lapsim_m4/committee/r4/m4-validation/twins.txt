@@ -1,0 +1,103 @@
+windows with position 7668 of 7668
+pairs 43271 | reference turns with a pair 7415 | by circuit {'sodegaura': 28990, 'tsukuba_2000': 8608, 'fuji_gp': 5673}
+             Ds        Dv      Dthr       off         n
+count  43271.00  43271.00  43271.00  43271.00  43271.00
+mean      10.34      1.15      0.21      1.16    177.38
+std        8.00      1.10      0.12      0.49    108.38
+min        0.38      0.03      0.00      0.03     25.00
+10%        3.64      0.38      0.06      0.54     54.00
+25%        5.53      0.60      0.13      0.81    102.00
+50%        8.50      0.91      0.20      1.14    170.00
+75%       12.75      1.35      0.28      1.48    229.00
+max      149.38     21.39      0.98      2.96    951.00
+== both passes gripping: half the mean squared yaw difference, as percent of turn rate (speed difference under 1.5 m/s)
+       rel steer_diff  pairs  turns  dates    Ds   Dv  floor_pct  v1_pct  oracle_pct
+ same date        0-3   1266    697     26  2.36 0.42      10.59   13.84        9.49
+ same date        3-5   2929   1651     26  4.14 0.59      11.51   12.54        9.53
+ same date        5-8   5035   2804     27  6.48 0.71      11.55   11.80        9.71
+ same date       8-12   4834   2678     27  9.73 0.79      11.62   12.20       10.61
+ same date      12-20   3250   1793     26 14.39 0.84      12.95   14.14       12.51
+ same date     20-999    467    325     22 22.84 0.90      15.72   18.26       15.97
+other date        0-3    984    550     26  2.36 0.39      11.78   13.71        9.03
+other date        3-5   2177   1346     26  4.09 0.57      13.48   12.99        9.79
+other date        5-8   3956   2426     27  6.48 0.80      13.17   11.86        9.63
+other date       8-12   4046   2475     27  9.75 0.89      12.34   11.83       10.11
+other date      12-20   3017   1832     27 14.49 0.97      13.35   13.12       11.57
+other date     20-999    618    447     27 22.55 0.97      15.47   15.93       14.05
+== gripping, gentle
+       rel steer_diff  pairs  turns  dates    Ds   Dv  floor_pct  v1_pct  oracle_pct
+ same date        0-3    401    219     22  2.07 0.53      11.99   13.85        8.57
+ same date        3-5    280    196     23  3.98 0.82      15.80   11.81        7.06
+ same date        5-8    172    142     23  6.28 0.77      20.15   14.27       10.73
+ same date       8-12     69     53     10  9.33 0.92      24.62   18.94       15.18
+other date        0-3    421    221     26  2.15 0.54      13.53   13.58        7.90
+other date        3-5    402    273     25  3.85 0.69      16.19   12.07        6.99
+other date        5-8    275    208     24  6.11 0.80      18.72   12.96        8.88
+other date       8-12     82     64     16  8.84 0.85      22.57   19.24       14.62
+other date      12-20     28     26     10 13.97 0.90      23.52   13.37        9.89
+== gripping, medium
+       rel steer_diff  pairs  turns  dates    Ds   Dv  floor_pct  v1_pct  oracle_pct
+ same date        0-3    821    447     26  2.42 0.38      10.18   13.51        9.20
+ same date        3-5   1940   1019     25  4.03 0.54      11.97   12.86        9.55
+ same date        5-8   1816   1041     25  6.15 0.72      13.21   11.84        9.23
+ same date       8-12    673    438     23  9.44 0.87      12.74   11.84        9.47
+ same date      12-20    253    166     20 14.19 0.94      14.11   12.09        9.52
+other date        0-3    546    315     24  2.47 0.32      11.10   13.60        9.04
+other date        3-5   1433    830     26  4.07 0.48      13.83   13.89       10.25
+other date        5-8   1654   1005     26  6.15 0.75      14.88   12.37        9.26
+other date       8-12    762    512     25  9.52 0.93      13.20   10.57        8.50
+other date      12-20    303    214     23 13.97 0.98      14.45   10.27        8.30
+== gripping, near limit
+       rel steer_diff  pairs  turns  dates    Ds   Dv  floor_pct  v1_pct  oracle_pct
+ same date        0-3     44     31     10  2.65 0.26      10.90   17.27       13.71
+ same date        3-5    673    411     23  4.41 0.66       9.81   12.29        9.77
+ same date        5-8   2829   1511     26  6.69 0.70      10.42   11.84        9.97
+ same date       8-12   3655   1953     26  9.76 0.77      11.35   12.53       10.94
+ same date      12-20   2471   1352     25 14.33 0.83      12.89   14.62       12.84
+ same date     20-999    376    253     21 23.00 0.87      15.70   18.60       16.16
+other date        3-5    337    238     22  4.33 0.71      11.16   11.75        9.65
+other date        5-8   1922   1148     26  6.80 0.82      11.74   11.72        9.88
+other date       8-12   2944   1738     26  9.80 0.87      12.01   12.16       10.45
+other date      12-20   2290   1344     26 14.47 0.96      13.15   13.57       11.84
+other date     20-999    468    335     24 22.59 0.98      15.25   16.07       13.91
+== gripping, direction change
+       rel steer_diff  pairs  turns  dates    Ds   Dv  floor_pct  v1_pct  oracle_pct
+ same date        3-5     36     25      7  4.60 0.66      10.18   10.58        8.62
+ same date        5-8    218    110     17  6.85 0.78      11.65   10.97        9.00
+ same date       8-12    437    234     25 10.18 0.86      11.10   11.01        9.97
+ same date      12-20    510    262     22 15.01 0.86      12.54   13.50       12.37
+ same date     20-999     75     57     13 22.37 0.98      15.67   17.95       16.15
+other date        5-8    105     65     18  6.86 1.06      12.40   10.27        8.90
+other date       8-12    258    161     25 10.10 0.97      11.99   11.16        9.86
+other date      12-20    396    248     24 15.04 1.02      13.26   12.77       11.79
+other date     20-999    128     92     19 22.72 0.96      15.60   15.79       14.51
+== reference pass sliding (partner any)
+       rel steer_diff  pairs  turns  dates    Ds   Dv  floor_pct  v1_pct  oracle_pct
+ same date       8-12     40     31     16 10.52 0.82      15.19   33.07       28.30
+ same date      12-20    266    157     24 16.53 0.88      16.83   30.63       27.72
+ same date     20-999    661    269     21 28.67 0.91      21.62   40.50       36.46
+other date      12-20    125     90     20 17.22 1.09      18.62   30.74       27.86
+other date     20-999    514    255     22 30.45 1.08      23.55   40.28       36.48
+== both sliding
+       rel steer_diff  pairs  turns  dates    Ds   Dv  floor_pct  v1_pct  oracle_pct
+ same date      12-20     87     64     11 16.38 0.85      16.88   35.82       31.97
+ same date     20-999    339    185     18 30.15 0.97      23.20   41.25       37.03
+other date      12-20     29     27     10 17.06 1.08      18.52   35.08       32.03
+other date     20-999    329    190     22 33.39 1.10      25.33   42.94       38.77
+== extrapolated to equal steering and speed
+same date, gripping, all types: pairs 15406, intercept floor 7.3% (5 to 95% over dates 6.8 to 7.8); yaw difference per degree of steering difference 0.30 deg/s
+same date, gripping, gentle: pairs 1129, intercept floor 9.5% (5 to 95% over dates 7.5 to 11.7); yaw difference per degree of steering difference 0.45 deg/s
+same date, gripping, medium: pairs 5754, intercept floor 8.3% (5 to 95% over dates 7.3 to 9.0); yaw difference per degree of steering difference 0.35 deg/s
+same date, gripping, near limit: pairs 7770, intercept floor 6.5% (5 to 95% over dates 6.0 to 7.0); yaw difference per degree of steering difference 0.28 deg/s
+same date, gripping, direction change: pairs 753, intercept floor 7.2% (5 to 95% over dates 6.4 to 7.9); yaw difference per degree of steering difference 0.27 deg/s
+same date, reference sliding too few pairs 61
+other date, gripping, all types: pairs 12423, intercept floor 8.5% (5 to 95% over dates 8.0 to 8.9); yaw difference per degree of steering difference 0.31 deg/s
+other date, gripping, gentle: pairs 1324, intercept floor 9.8% (5 to 95% over dates 8.6 to 10.9); yaw difference per degree of steering difference 0.41 deg/s
+other date, gripping, medium: pairs 4842, intercept floor 9.6% (5 to 95% over dates 8.9 to 10.1); yaw difference per degree of steering difference 0.35 deg/s
+other date, gripping, near limit: pairs 5793, intercept floor 7.9% (5 to 95% over dates 7.3 to 8.5); yaw difference per degree of steering difference 0.28 deg/s
+other date, gripping, direction change: pairs 464, intercept floor 8.7% (5 to 95% over dates 7.5 to 9.8); yaw difference per degree of steering difference 0.26 deg/s
+other date, reference sliding too few pairs 34
+reference sliding, steering difference 0-5 deg: 2 pairs, partner also flagged 50%
+reference sliding, steering difference 5-10 deg: 49 pairs, partner also flagged 20%
+reference sliding, steering difference 10-20 deg: 596 pairs, partner also flagged 29%
+reference sliding, steering difference 20-999 deg: 1659 pairs, partner also flagged 56%

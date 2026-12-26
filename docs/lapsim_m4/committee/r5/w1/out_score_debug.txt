@@ -1,0 +1,165 @@
+turns 89, dates 6, fixes 19230; arms scored: ['T0', 'U0', 'K0', 'P0', 'PU', 'PL']
+
+== S0. V1 from Y7's saved simulation (must be 17.2 / 11.4 / 11.2 / 12.9 / 24.7 / 12.4 / 40.4): 14.8 / 10.0 / 11.1 / 13.8 / 17.7 / 13.0 / 29.6
+   R0 (Y7's T0 fitted again by r5/w1/learn.py, rotation 1): largest |correction - Y7's saved correction| 0 deg/s over 19230 fixes
+
+== S1. Figure by row, % of turn rate, with a 95% interval from a bootstrap over dates (2,000 resamples)
+                                              V1 T0 (Y7, circuit and corner seen)  U0 circuit unseen   K0 corner unseen P0 no place inputs PU no place inputs, circuit unseen PL placebo (T0 features)
+all                            14.8 [11.9, 17.8]                15.0 [12.2, 18.1]  16.8 [14.2, 20.8]  16.6 [13.7, 21.2]  14.7 [12.2, 17.8]                  15.6 [12.7, 19.8]        14.9 [11.9, 18.0]
+gentle                          10.0 [7.1, 12.3]                 11.6 [8.1, 14.2]   12.9 [8.7, 17.1]   13.7 [9.2, 17.7]   10.2 [7.0, 12.7]                   10.7 [7.7, 13.0]         11.1 [9.5, 13.6]
+medium                          11.1 [9.3, 12.6]                 11.4 [9.4, 13.7]  14.1 [11.8, 16.4]  13.0 [10.4, 15.8]   11.7 [9.9, 13.7]                   11.6 [9.9, 13.6]         10.8 [9.1, 12.3]
+near limit                     13.8 [11.5, 15.7]                12.0 [10.0, 13.8]  14.3 [13.0, 15.5]  14.2 [12.4, 15.8]  12.6 [10.8, 14.7]                  13.7 [12.5, 14.9]        14.1 [11.7, 15.8]
+direction change               17.7 [11.2, 23.1]                17.1 [12.4, 22.3]  18.8 [13.1, 24.8]  18.3 [12.6, 25.2]  16.2 [11.9, 21.1]                  17.0 [11.4, 23.5]        17.9 [11.3, 23.4]
+gripping                       13.0 [11.4, 14.5]                14.0 [12.2, 16.1]  15.9 [14.2, 18.4]  15.6 [13.7, 18.6]  13.8 [12.1, 15.6]                  14.7 [12.7, 17.3]        13.1 [11.5, 14.7]
+sliding                        29.6 [28.9, 30.3]                22.4 [18.3, 26.7]  25.8 [21.4, 30.5]  24.8 [18.1, 32.0]  22.1 [18.6, 25.9]                  23.7 [18.1, 29.7]        30.5 [28.8, 32.1]
+runs 0.3 s or more             33.3 [33.3, 33.3]                27.0 [27.0, 27.0]  28.9 [28.9, 28.9]  32.5 [32.5, 32.5]  26.2 [26.2, 26.2]                  29.3 [29.3, 29.3]        33.2 [33.2, 33.2]
+runs 0.12 to 0.3 s             25.3 [20.0, 30.3]                22.2 [18.3, 26.2]  27.0 [21.4, 32.9]  24.5 [18.1, 31.3]  21.9 [18.6, 25.3]                  24.1 [18.1, 30.3]        26.2 [20.0, 32.1]
+direction change, flagged      29.6 [28.9, 30.3]                22.4 [18.3, 26.7]  25.8 [21.4, 30.5]  24.8 [18.1, 32.0]  22.1 [18.6, 25.9]                  23.7 [18.1, 29.7]        30.5 [28.8, 32.1]
+direction change, not flagged  14.6 [10.7, 19.9]                15.9 [12.3, 20.3]  18.0 [13.1, 22.5]  17.7 [12.6, 23.1]  15.0 [11.5, 18.9]                  16.2 [11.4, 21.3]        14.7 [10.7, 19.9]
+
+== S2. Turns, dates, fixes and the value pooled over fixes
+                               turns  dates    fixes  pooled V1  pooled T0  pooled U0  pooled K0  pooled P0  pooled PU  pooled PL
+all                             89.0    6.0  19230.0       17.0       15.9       18.7       18.9       15.7       17.5       17.2
+gentle                          10.0    4.0   1620.0       11.7       13.1       14.4       15.2       12.1       12.1       11.8
+medium                          23.0    6.0   3378.0       11.0       11.2       13.9       13.5       11.7       12.0       11.0
+near limit                      45.0    5.0   8772.0       15.0       12.3       14.6       14.4       12.8       13.7       15.3
+direction change                11.0    5.0   5460.0       21.2       20.9       24.3       25.1       20.2       23.2       21.2
+gripping                        85.0    6.0  17201.0       14.1       13.6       16.1       16.1       13.6       14.9       14.3
+sliding                          4.0    2.0   2029.0       29.0       25.9       29.7       30.9       25.2       28.7       29.1
+runs 0.3 s or more               2.0    1.0   1158.0       33.3       27.0       28.9       32.5       26.2       29.3       33.2
+runs 0.12 to 0.3 s               2.0    2.0    871.0       22.8       24.6       30.7       28.8       23.9       28.0       23.4
+direction change, flagged        4.0    2.0   2029.0       29.0       25.9       29.7       30.9       25.2       28.7       29.1
+direction change, not flagged    7.0    5.0   3431.0       14.1       17.0       20.2       20.5       16.2       18.8       14.0
+
+== S3. Paired difference against V1 on the same turns (arm minus V1), bootstrap over dates
+                              T0 (Y7, circuit and corner seen)      U0 circuit unseen        K0 corner unseen     P0 no place inputs PU no place inputs, circuit unseen PL placebo (T0 features)
+all                                       +0.14 [-2.19, +2.61]   +2.03 [+0.07, +3.82]    +1.76 [-0.31, +4.05]   -0.10 [-1.97, +2.05]               +0.77 [-1.19, +2.76]     +0.11 [-0.11, +0.34]
+gentle                                    +1.61 [-0.81, +3.45]   +2.93 [-0.50, +6.52]    +3.78 [-0.12, +6.80]   +0.21 [-1.14, +1.15]               +0.70 [-0.39, +1.60]     +1.18 [-0.82, +3.96]
+medium                                    +0.31 [-0.80, +1.68]   +2.97 [+1.68, +4.45]    +1.91 [-0.17, +3.98]   +0.62 [-0.32, +1.54]               +0.45 [-0.69, +1.62]     -0.33 [-1.00, +0.15]
+near limit                                -1.87 [-2.68, -1.22]   +0.48 [-0.48, +1.51]    +0.38 [-0.62, +1.14]   -1.24 [-2.38, -0.16]               -0.17 [-1.30, +1.20]     +0.27 [-0.05, +0.66]
+direction change                          -0.60 [-5.92, +4.85]   +1.10 [-2.64, +5.02]    +0.64 [-3.86, +5.22]   -1.47 [-6.46, +3.36]               -0.68 [-5.10, +4.03]     +0.22 [-0.08, +0.53]
+gripping                                  +1.04 [-1.76, +3.77]   +2.94 [+0.31, +6.10]    +2.62 [-0.08, +6.02]   +0.85 [-1.62, +3.31]               +1.67 [-1.03, +4.80]     +0.15 [-0.07, +0.38]
+sliding                                  -7.22 [-11.93, -2.17]   -3.77 [-8.84, +1.65]   -4.78 [-12.21, +3.18]  -7.47 [-11.65, -3.00]              -5.91 [-12.23, +0.86]     +0.90 [-0.09, +1.83]
+runs 0.3 s or more                        -6.30 [-6.30, -6.30]   -4.43 [-4.43, -4.43]    -0.78 [-0.78, -0.78]   -7.09 [-7.09, -7.09]               -3.99 [-3.99, -3.99]     -0.12 [-0.12, -0.12]
+runs 0.12 to 0.3 s                       -3.10 [-11.93, +6.13]  +1.78 [-8.84, +12.85]  -0.75 [-12.21, +11.21]  -3.38 [-11.65, +5.25]             -1.20 [-12.23, +10.30]     +0.92 [-0.03, +1.83]
+direction change, flagged                -7.22 [-11.93, -2.17]   -3.77 [-8.84, +1.65]   -4.78 [-12.21, +3.18]  -7.47 [-11.65, -3.00]              -5.91 [-12.23, +0.86]     +0.90 [-0.09, +1.83]
+direction change, not flagged             +1.31 [-4.94, +8.30]   +3.36 [-1.61, +9.94]   +3.06 [-2.23, +10.72]   +0.37 [-5.74, +6.91]               +1.59 [-3.97, +8.67]     +0.05 [-0.14, +0.35]
+
+== S4. Paired differences between arms (first minus second; positive = the first is worse). T0 - K0 is what knowing the corner buys, T0 - U0 the circuit
+                                            K0 - T0               U0 - T0               U0 - K0               P0 - T0               PU - P0               PU - U0
+all                            +1.61 [-0.78, +3.50]  +1.89 [+0.32, +2.97]  +0.28 [-0.52, +1.19]  -0.24 [-0.75, +0.29]  +0.86 [-0.36, +2.18]  -1.27 [-1.63, -0.98]
+gentle                         +2.17 [+0.59, +3.73]  +1.32 [-0.57, +3.21]  -0.85 [-2.09, +0.26]  -1.40 [-2.64, +0.19]  +0.49 [-0.65, +1.78]  -2.23 [-4.92, +0.10]
+medium                         +1.60 [+0.28, +2.95]  +2.66 [+2.23, +3.15]  +1.06 [+0.17, +1.98]  +0.30 [-0.94, +1.19]  -0.17 [-0.86, +0.32]  -2.52 [-3.90, -1.63]
+near limit                     +2.25 [+1.88, +2.73]  +2.34 [+1.63, +3.01]  +0.09 [-0.61, +0.73]  +0.63 [+0.14, +1.13]  +1.06 [+0.27, +1.63]  -0.65 [-1.02, -0.29]
+direction change               +1.24 [-2.17, +4.03]  +1.70 [-0.92, +3.88]  +0.46 [-0.73, +1.58]  -0.87 [-1.63, -0.34]  +0.80 [-1.11, +2.71]  -1.78 [-2.46, -0.98]
+gripping                       +1.58 [-0.79, +3.35]  +1.90 [+0.32, +3.01]  +0.32 [-0.35, +1.17]  -0.20 [-0.71, +0.29]  +0.82 [-0.35, +2.05]  -1.28 [-1.63, -1.03]
+sliding                        +2.44 [-0.27, +5.35]  +3.44 [+3.09, +3.82]  +1.00 [-1.53, +3.37]  -0.25 [-0.83, +0.29]  +1.56 [-0.58, +3.86]  -2.13 [-3.39, -0.79]
+runs 0.3 s or more             +5.51 [+5.51, +5.51]  +1.86 [+1.86, +1.86]  -3.65 [-3.65, -3.65]  -0.80 [-0.80, -0.80]  +3.10 [+3.10, +3.10]  +0.44 [+0.44, +0.44]
+runs 0.12 to 0.3 s             +2.35 [-0.27, +5.09]  +4.87 [+3.09, +6.73]  +2.52 [+1.64, +3.37]  -0.28 [-0.87, +0.29]  +2.17 [-0.58, +5.05]  -2.98 [-3.39, -2.56]
+direction change, flagged      +2.44 [-0.27, +5.35]  +3.44 [+3.09, +3.82]  +1.00 [-1.53, +3.37]  -0.25 [-0.83, +0.29]  +1.56 [-0.58, +3.86]  -2.13 [-3.39, -0.79]
+direction change, not flagged  +1.75 [-1.68, +4.63]  +2.05 [-0.77, +4.45]  +0.30 [-0.73, +1.30]  -0.94 [-1.66, -0.44]  +1.22 [-1.11, +3.26]  -1.77 [-2.36, -1.06]
+
+== S5. Ruling 7: a milestone is shown only if the upper end of the 95% interval of all turns is at or below it
+                               arm                                        reading         all_turns     at 14     at 12     at 10
+  T0 (Y7, circuit and corner seen)            flagged rows counted (ruling 6 met) 15.0 [12.2, 18.1] not shown not shown not shown
+  T0 (Y7, circuit and corner seen) flagged turns at V1's error (ruling 6 not met) 15.3 [12.5, 18.9] not shown not shown not shown
+                 U0 circuit unseen            flagged rows counted (ruling 6 met) 16.8 [14.2, 20.8] not shown not shown not shown
+                 U0 circuit unseen flagged turns at V1's error (ruling 6 not met) 16.8 [14.3, 20.5] not shown not shown not shown
+                  K0 corner unseen            flagged rows counted (ruling 6 met) 16.6 [13.7, 21.2] not shown not shown not shown
+                  K0 corner unseen flagged turns at V1's error (ruling 6 not met) 16.4 [13.8, 20.3] not shown not shown not shown
+                P0 no place inputs            flagged rows counted (ruling 6 met) 14.7 [12.2, 17.8] not shown not shown not shown
+                P0 no place inputs flagged turns at V1's error (ruling 6 not met) 15.2 [12.5, 18.7] not shown not shown not shown
+PU no place inputs, circuit unseen            flagged rows counted (ruling 6 met) 15.6 [12.7, 19.8] not shown not shown not shown
+PU no place inputs, circuit unseen flagged turns at V1's error (ruling 6 not met) 15.6 [12.8, 19.6] not shown not shown not shown
+          PL placebo (T0 features)            flagged rows counted (ruling 6 met) 14.9 [11.9, 18.0] not shown not shown not shown
+          PL placebo (T0 features) flagged turns at V1's error (ruling 6 not met) 14.9 [11.9, 17.9] not shown not shown not shown
+   paired against V1, flagged turns at V1's error: {'T0 (Y7, circuit and corner seen)': '+0.51 [-1.77, +3.05]', 'U0 circuit unseen': '+1.97 [+0.33, +3.42]', 'K0 corner unseen': '+1.57 [-0.06, +3.25]', 'P0 no place inputs': '+0.35 [-1.51, +2.36]', 'PU no place inputs, circuit unseen': '+0.81 [-0.93, +2.58]', 'PL placebo (T0 features)': '+0.10 [-0.10, +0.33]'}
+
+== S6. By rotation: all turns / gripping / sliding
+                                                     1
+V1                                  14.8 / 13.0 / 29.6
+T0 (Y7, circuit and corner seen)    15.0 / 14.0 / 22.4
+U0 circuit unseen                   16.8 / 15.9 / 25.8
+K0 corner unseen                    16.6 / 15.6 / 24.8
+P0 no place inputs                  14.7 / 13.8 / 22.1
+PU no place inputs, circuit unseen  15.6 / 14.7 / 23.7
+PL placebo (T0 features)            14.9 / 13.1 / 30.5
+
+== S7. By circuit: turns, dates, then all turns / gripping / sliding
+                                               fuji_gp           sodegaura
+turns                                               21                  68
+dates                                                3                   3
+V1                                  14.6 / 11.3 / 28.9  15.0 / 14.8 / 30.3
+T0 (Y7, circuit and corner seen)    17.2 / 15.5 / 26.7  12.6 / 12.5 / 18.3
+U0 circuit unseen                   18.9 / 17.2 / 30.5  14.8 / 14.7 / 21.4
+K0 corner unseen                    18.6 / 16.8 / 32.0  14.5 / 14.4 / 18.1
+P0 no place inputs                  16.4 / 14.8 / 25.9  13.0 / 12.9 / 18.6
+PU no place inputs, circuit unseen  17.6 / 15.9 / 29.7  13.5 / 13.4 / 18.1
+PL placebo (T0 features)            14.7 / 11.5 / 28.8  15.2 / 14.9 / 32.1
+
+== S8. Per date: arm minus V1 (per-date RMSE over the date's mean |yaw| scale is merit's; here the figure of the date alone), all turns and gripping
+      date  rotation   circuit  turns  flagged   V1   T0   U0   K0   P0   PU   PL  T0 grip  U0 grip  K0 grip  P0 grip  PU grip  PL grip
+2025-03-08         1 sodegaura     18        0 13.4 -1.3  0.3  0.6 -0.5 -0.7 -0.1     -1.3      0.3      0.6     -0.5     -0.7     -0.1
+2025-05-19         1   fuji_gp      6        0  9.7  2.0  3.9  3.7  1.1  1.7 -0.3      2.0      3.9      3.7      1.1      1.7     -0.3
+2025-10-05         1 sodegaura     45        1 16.3 -4.0 -1.2 -1.7 -3.8 -2.6  0.4     -3.5     -0.7     -1.1     -3.3     -2.1      0.3
+2026-01-05         1   fuji_gp     12        3 21.0  0.9  4.6  5.8  0.3  3.7  0.1      5.1      8.9      9.8      4.7      7.9      0.3
+2026-04-06         1   fuji_gp      3        0 11.5  5.4  4.1  2.0  4.2  3.2  0.5      5.4      4.1      2.0      4.2      3.2      0.5
+2026-11-14         1 sodegaura      5        0 15.3 -1.8  0.2 -0.4 -1.7 -1.1  0.1     -1.8      0.2     -0.4     -1.7     -1.1      0.1
+   dates below V1 (all turns): {'T0': '3/6', 'U0': '1/6', 'K0': '2/6', 'P0': '3/6', 'PU': '3/6', 'PL': '2/6'} | gripping: {'T0': '3/6', 'U0': '1/6', 'K0': '2/6', 'P0': '3/6', 'PU': '3/6', 'PL': '2/6'}
+
+== S9. Training sets and capacity
+arm  rotation         unit  features  leaves  rounds  train_fixes  of_fit_fixes  train_dates  train_windows  check_fixes  inner_removed_pct  seconds
+ K0         1            0       140     255     190         6281       11545.0         10.0           95.0         5960                NaN      0.8
+ K0         1            1       140     255     190         7013       11545.0         10.0          101.0         5635                NaN      0.8
+ K0         1            2       140     255     190         6291       11545.0         10.0          102.0         7635                NaN      0.8
+ P0         1          all       106     255     190        11545           NaN          NaN            NaN        19230               16.8      3.0
+ PL         1          all       140      63      10        11545           NaN          NaN            NaN        19230                0.6      1.2
+ PU         1      fuji_gp       106     255     190         9621       11545.0          8.0           95.0         6660                NaN      0.8
+ PU         1    sodegaura       106     255     190         5135       11545.0          5.0           46.0        12570                NaN      0.4
+ PU         1 tsukuba_2000       106     255     190         8334       11545.0          7.0           81.0            0                NaN      0.0
+ R0         1          all       140     255     190        11545           NaN          NaN            NaN        19230               18.3      3.9
+ U0         1      fuji_gp       140     255     190         9621       11545.0          8.0           95.0         6660                NaN      1.1
+ U0         1    sodegaura       140     255     190         5135       11545.0          5.0           46.0        12570                NaN      0.7
+ U0         1 tsukuba_2000       140     255     190         8334       11545.0          7.0           81.0            0                NaN      0.0
+  top features P0, rotation 1: [('T0.steerrate_max_048', 0.1013), ('T0.steerrate_max_200', 0.0721), ('T0.steerrate_max_100', 0.0713), ('T0.steer_min_200', 0.0449), ('T0.v1yaw_176', 0.0362), ('T0.steerrate_028', 0.0351), ('T0.v1lat_200', 0.034), ('T0.steer_200', 0.0312), ('T0.v1lat_176', 0.0277), ('T0.since_steer_sign', 0.0265)]
+  top features PL, rotation 1: [('T0.s', 0.1824), ('T0.speed_148', 0.1025), ('T0.steerrate_max_048', 0.0956), ('T0.grade_200', 0.0599), ('T0.grade_012', 0.0484), ('T0.tau', 0.0457), ('T0.bank_200', 0.0411), ('T0.speed_004', 0.0265), ('T0.speed_176', 0.0232), ('T0.grade_176', 0.0231)]
+  places (12 cells per circuit, dealt into 3 groups): {'fuji_gp': {'group_fixes': [4152, 2045, 4305], 'dropped_from_fit_share': [0.445, 0.278, 0.463], 'cell_diagonal_m': [112.9, 118.9, 118.9, 127.6, 148.1, 156.3, 157.0, 193.2, 204.9, 224.8, 407.3, 553.8]}, 'sodegaura': {'group_fixes': [7482, 8991, 8886], 'dropped_from_fit_share': [0.372, 0.464, 0.447], 'cell_diagonal_m': [78.4, 87.6, 90.8, 105.4, 131.4, 134.1, 136.6, 149.9, 154.3, 177.2, 181.4, 181.4]}, 'tsukuba_2000': {'group_fixes': [2647, 1387, 2374], 'dropped_from_fit_share': [0.581, 0.306, 0.539], 'cell_diagonal_m': [65.5, 71.3, 74.5, 86.9, 92.1, 92.7, 96.5, 99.0, 107.8, 109.4, 113.7, 151.5]}}
+
+== S10. By place group of the fix (pooled over fixes, % of rms yaw rate): all fixes / fixes of gripping turns
+                                              0            1            2
+V1                                  22.0 / 16.0  14.9 / 13.4  12.7 / 12.5
+T0 (Y7, circuit and corner seen)    16.2 / 12.9  12.9 / 12.0  17.4 / 15.2
+U0 circuit unseen                   17.5 / 14.9  16.1 / 14.1  21.1 / 18.6
+K0 corner unseen                    18.5 / 14.8  13.9 / 12.9  22.0 / 19.3
+P0 no place inputs                  16.1 / 13.0  12.9 / 12.1  17.1 / 15.1
+PU no place inputs, circuit unseen  17.5 / 14.2  13.5 / 12.4  19.8 / 17.2
+PL placebo (T0 features)            21.9 / 16.0  15.4 / 13.7  13.0 / 12.9
+
+== S11. Frozen flag applied to each arm's yaw rate (ruling 9: the learner has no hold; this stands in for 'holds in gripping turns')
+                                    sliding_turns  hits  gripping_turns  false_alarms  false_alarm_pct
+arm                                                                                                   
+V1                                            4.0   0.0            85.0           0.0             0.00
+T0 (Y7, circuit and corner seen)              4.0   0.0            85.0           2.0             2.35
+U0 circuit unseen                             4.0   1.0            85.0           2.0             2.35
+K0 corner unseen                              4.0   1.0            85.0           2.0             2.35
+P0 no place inputs                            4.0   0.0            85.0           2.0             2.35
+PU no place inputs, circuit unseen            4.0   0.0            85.0           2.0             2.35
+PL placebo (T0 features)                      4.0   0.0            85.0           0.0             0.00
+  by rotation (false alarms on gripping turns / hits):
+rotation                                1
+arm                                      
+V1                                  0 / 0
+T0 (Y7, circuit and corner seen)    2 / 0
+U0 circuit unseen                   2 / 1
+K0 corner unseen                    2 / 1
+P0 no place inputs                  2 / 0
+PU no place inputs, circuit unseen  2 / 0
+PL placebo (T0 features)            0 / 0
+
+== S12. Predictions and kills (header sections 5 and 6)
+  numerics (2), U0 levels: all 16.8 (above 14.2 to 15.0); sliding 25.8 (inside 24 to 27); gripping 15.9 (above 11.9 to 12.4)
+  validation, U0 differences: all +2.0 (above -5.2 to -1.6); gripping +2.9 (above -1.3 to 0.9); sliding -3.8 (above -20 to -13); runs 0.3 s or more -4.4 (above -31 to -19)
+  validation, K0 differences: all +1.8 (above -6.2 to -3.0); gripping +2.6 (above -1.6 to 0.0); sliding -4.8 (above -21 to -15); runs 0.3 s or more -0.8 (above -32 to -22)
+  validation's kill: K0 gripping +2.62 [-0.08, +6.02] (kill if stronger than -1.5): does not fire; K0 sliding -4.78 [-12.21, +3.18] (kill if weaker than -12): FIRES
+  numerics (3), P0: gripping 13.8 (above 10.3 to 11.5); sliding 22.1 (within 1.5 of 20.9)
+  placebo (ruling 6, second condition; Y7's mark): all turns +0.11 [-0.11, +0.34]: gains nothing (met); gripping +0.15, sliding +0.90 [-0.09, +1.83]

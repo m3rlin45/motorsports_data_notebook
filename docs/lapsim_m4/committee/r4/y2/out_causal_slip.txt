@@ -1,0 +1,90 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+windows 7668, dates 27, flagged 388, runs of 0.3 s or more 136, shorter 252; loaded in 9 s
+primary set: positives 136, usable 135, negatives 19809
+share of examples with slip unknown at the decision fix (causal mask): positives 6.7 % | negatives 8.3 %
+
+== Causal slip. Runs of 0.3 s or more, decision 0.32 s before onset, held out by check group
+                                  arm  positives  unusable  negatives  hits  recall  recall_lo  recall_hi  recall_all   auc  auc_lo  auc_hi  auc_place  auc_place_lo  auc_place_hi  recall_full_history  auc_full_history  positives_full_history  fit_threshold_false_alarm  fit_threshold_recall
+                                   T0        135         1      19809    11     8.1        2.2       14.7         8.1 0.684   0.614   0.750      0.674         0.610         0.729                  8.6             0.687                     128                        6.8                  14.8
+                            T0 + gear        135         1      19809     9     6.7        1.7       14.3         6.6 0.692   0.622   0.757      0.682         0.616         0.738                  7.0             0.699                     128                        7.4                  19.3
+                                   T1        135         1      19809    15    11.1        3.6       17.9        11.0 0.718   0.654   0.783      0.717         0.654         0.777                 11.7             0.727                     128                        6.1                  20.0
+                      T0 + gear + rpm        135         1      19809    12     8.9        4.9       16.7         8.8 0.733   0.667   0.798      0.723         0.653         0.797                  9.4             0.739                     128                        5.2                  16.3
+                                   T2        135         1      19809    11     8.1        3.2       13.7         8.1 0.740   0.671   0.804      0.728         0.672         0.790                  8.6             0.746                     128                        6.6                  20.0
+                  T2 (calibration ii)        135         1      19809    10     7.4        3.3       14.4         7.4 0.745   0.682   0.807      0.725         0.664         0.789                  7.8             0.755                     128                        5.8                  20.0
+TX (diagnostic: T2 + measured motion)        135         1      19809     8     5.9        2.7       14.6         5.9 0.745   0.689   0.796      0.733         0.674         0.790                  6.2             0.748                     128                        7.3                  20.7
+
+== Differences between arms (causal slip) (paired over the same date resamples; point, 2.5%, 97.5%)
+                                    difference  recall  recall_lo  recall_hi   auc  auc_lo  auc_hi
+                                   T1 minus T0   2.963     -2.344      7.447 0.034   0.009   0.066
+                                   T2 minus T1  -2.963     -9.402      3.961 0.021  -0.006   0.049
+                                   T2 minus T0   0.000     -5.882      7.018 0.056   0.031   0.087
+               T0 + gear + rpm minus T0 + gear   2.222     -3.001      7.500 0.041   0.010   0.074
+                  T2 (calibration ii) minus T2  -0.741     -3.704      4.718 0.005  -0.012   0.023
+TX (diagnostic: T2 + measured motion) minus T2  -2.222     -4.310      3.652 0.005  -0.018   0.024
+
+== Causal slip. Logistic regression, T2
+arm  positives  negatives  hits  recall  recall_lo  recall_hi   auc  auc_lo  auc_hi  auc_place
+ T2        135      19809    17    12.6        6.9       20.4 0.732    0.67   0.794      0.718
+
+== Causal slip. Held out by circuit
+                                  arm  positives  unusable  negatives  hits  recall  recall_lo  recall_hi  recall_all   auc  auc_lo  auc_hi  auc_place  auc_place_lo  auc_place_hi  recall_full_history  auc_full_history  positives_full_history  fit_threshold_false_alarm  fit_threshold_recall
+                                   T0        135         1      19809     5     3.7        0.8        7.4         3.7 0.635   0.592   0.690      0.627         0.586         0.668                  3.9             0.630                     128                       17.5                  23.0
+                                   T1        135         1      19809     6     4.4        1.7        9.1         4.4 0.730   0.673   0.788      0.712         0.664         0.763                  4.7             0.731                     128                       22.3                  43.0
+                                   T2        135         1      19809     7     5.2        1.9       10.4         5.1 0.750   0.679   0.794      0.713         0.650         0.770                  4.7             0.751                     128                       17.6                  37.0
+                  T2 (calibration ii)        135         1      19809     9     6.7        3.3       11.6         6.6 0.731   0.662   0.779      0.687         0.625         0.750                  7.8             0.732                     128                       17.7                  29.6
+TX (diagnostic: T2 + measured motion)        135         1      19809    12     8.9        4.4       15.3         8.8 0.742   0.674   0.785      0.691         0.643         0.740                  8.6             0.742                     128                       11.4                  26.7
+
+== Differences, held out by circuit (causal slip) (paired over the same date resamples; point, 2.5%, 97.5%)
+ difference  recall  recall_lo  recall_hi   auc  auc_lo  auc_hi
+T1 minus T0   0.741     -2.273      5.682 0.095   0.056   0.131
+T2 minus T1   0.741     -4.588      5.505 0.020  -0.022   0.053
+T2 minus T0   1.481     -1.754      6.589 0.115   0.050   0.161
+
+== Causal slip. Runs of 0.12 to 0.3 s
+arm  positives  unusable  negatives  hits  recall  recall_lo  recall_hi  recall_all   auc  auc_lo  auc_hi  auc_place  auc_place_lo  auc_place_hi  recall_full_history  auc_full_history  positives_full_history  fit_threshold_false_alarm  fit_threshold_recall
+ T0        246         6      35004    17     6.9        2.9       12.5         6.7 0.664   0.606   0.719      0.629         0.582         0.675                  6.6             0.660                     228                        1.9                   6.5
+ T1        246         6      35004    27    11.0        5.6       16.5        10.7 0.701   0.645   0.758      0.673         0.627         0.723                  9.6             0.704                     228                        2.4                  11.8
+ T2        246         6      35004    25    10.2        5.8       15.7         9.9 0.713   0.656   0.770      0.672         0.624         0.722                 11.0             0.715                     228                        2.7                  12.2
+
+== Differences, short runs (causal slip) (paired over the same date resamples; point, 2.5%, 97.5%)
+ difference  recall  recall_lo  recall_hi   auc  auc_lo  auc_hi
+T1 minus T0   4.065      0.000      7.225 0.037   0.023   0.058
+T2 minus T1  -0.813     -3.425      2.333 0.012   0.001   0.022
+
+== Causal slip. Runs of 0.3 s or more, decision 0.60 s before onset
+arm  positives  negatives  hits  recall  recall_lo  recall_hi   auc  auc_lo  auc_hi  auc_place
+ T0        134      19748    14    10.4        4.0       16.4 0.687   0.613   0.757      0.647
+ T1        134      19748    17    12.7        5.3       19.8 0.677   0.610   0.733      0.664
+ T2        134      19748    13     9.7        1.3       17.1 0.692   0.630   0.735      0.666
+
+== Differences, decision 0.60 s before onset (causal slip) (paired over the same date resamples; point, 2.5%, 97.5%)
+ difference  recall  recall_lo  recall_hi    auc  auc_lo  auc_hi
+T1 minus T0   2.239     -2.817      8.388 -0.010  -0.055   0.027
+T2 minus T1  -2.985     -9.175      0.944  0.015  -0.012   0.037
+T2 minus T0  -0.746     -8.852      6.383  0.005  -0.050   0.048
+
+== Causal slip. Runs of 0.3 s or more, decision at onset
+arm  positives  negatives  hits  recall  recall_lo  recall_hi   auc  auc_lo  auc_hi  auc_place
+ T0        136      19376    17    12.5        6.4       19.1 0.712   0.637   0.777      0.709
+ T1        136      19376    15    11.0        6.1       17.7 0.737   0.681   0.795      0.720
+ T2        136      19376    36    26.5       17.0       38.4 0.800   0.738   0.853      0.808
+
+== Differences, decision at onset (causal slip) (paired over the same date resamples; point, 2.5%, 97.5%)
+ difference  recall  recall_lo  recall_hi   auc  auc_lo  auc_hi
+T1 minus T0  -1.471     -6.946      4.636 0.025  -0.020   0.063
+T2 minus T1  15.441      6.568     26.507 0.064   0.034   0.096
+T2 minus T0  13.971      4.760     26.253 0.088   0.056   0.117
+
+== Causal slip. Runs of 0.3 s or more, decision 0.32 s after onset
+arm  positives  negatives  hits  recall  recall_lo  recall_hi   auc  auc_lo  auc_hi  auc_place
+ T0        136      18715    63    46.3       39.5       56.6 0.896   0.867   0.928      0.897
+ T1        136      18715    66    48.5       42.0       56.7 0.902   0.875   0.926      0.894
+ T2        136      18715    81    59.6       50.0       66.9 0.922   0.895   0.950      0.933
+
+== Differences, decision 0.32 s after onset (causal slip) (paired over the same date resamples; point, 2.5%, 97.5%)
+ difference  recall  recall_lo  recall_hi   auc  auc_lo  auc_hi
+T1 minus T0   2.206     -5.265      9.091 0.005  -0.013   0.022
+T2 minus T1  11.029      1.350     18.367 0.020   0.004   0.042
+T2 minus T0  13.235      2.189     20.769 0.026   0.002   0.055
+
+done in 326 s

@@ -1,0 +1,5 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+rotation 1 done
+rotation 2 done
+rotation 3 done
+saved 7668 turns, 27 dates, arms ['V1', 'A0', 'A0b', 'A0x', 'N0', 'N0u', 'C', 'Cx']

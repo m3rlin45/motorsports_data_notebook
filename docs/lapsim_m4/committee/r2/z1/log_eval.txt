@@ -1,0 +1,14 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+     46s ('shipped-score', 2) own objective 2.8360 (fit said 2.8360) pooled 4.0322 score 2.8360 nonfinite 0/0 42s
+     53s ('shipped-score', 1) own objective 2.7319 (fit said 2.7319) pooled 3.7437 score 2.7319 nonfinite 0/0 50s
+     57s ('shipped-pooled', 2) own objective 3.9792 (fit said 3.9792) pooled 3.9792 score 2.9020 nonfinite 0/0 53s
+     74s ('shipped-pooled', 1) own objective 3.6928 (fit said 3.6928) pooled 3.6928 score 2.7931 nonfinite 0/0 70s
+     74s ('A-pooled', 2) own objective 3.8820 (fit said 3.8820) pooled 3.8820 score 2.7019 nonfinite 0/0 71s
+     75s ('A-pooled', 1) own objective 3.6151 (fit said 3.6151) pooled 3.6151 score 2.6383 nonfinite 0/0 71s
+     75s ('A-score', 2) own objective 2.6480 (fit said 2.6480) pooled 3.9286 score 2.6480 nonfinite 0/0 71s
+     88s ('A-score', 1) own objective 2.5942 (fit said 2.5942) pooled 3.6571 score 2.5942 nonfinite 0/0 84s
+    106s ('shipped-pooled', 3) own objective 3.8338 (fit said 3.8338) pooled 3.8338 score 2.7712 nonfinite 0/0 60s
+    108s ('shipped-score', 3) own objective 2.7348 (fit said 2.7348) pooled 3.8649 score 2.7348 nonfinite 0/0 55s
+    126s ('A-pooled', 3) own objective 3.7560 (fit said 3.7560) pooled 3.7560 score 2.6281 nonfinite 0/0 69s
+    136s ('A-score', 3) own objective 2.5896 (fit said 2.5896) pooled 3.7868 score 2.5896 nonfinite 0/0 62s
+done 136 s

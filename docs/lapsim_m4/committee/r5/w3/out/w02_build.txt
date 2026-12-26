@@ -1,0 +1,147 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+66 builds
+== 814_r1_A0_all  [75 s]
+A0: turns 4498, dates 16, candidate fixes 321795, positive 8310, point (0.7, 0.5, 3), shape [0.7, 0.5, 3.0, 0.0, 1.0, 5.0, 8.0], nesting difference 1.4e-14
+   out-of-fold selection table against Y3's saved rule: largest difference 0.0e+00; point equal: True
+== 814_r3_A0_all  [78 s]
+A0: turns 5145, dates 20, candidate fixes 332814, positive 9311, point (0.7, 0.5, 3), shape [0.7, 0.7, 3.0, 0.0, 1.0, 5.0, 8.0], nesting difference 1.4e-14
+   out-of-fold selection table against Y3's saved rule: largest difference 0.0e+00; point equal: True
+== 814_r2_A0_all  [88 s]
+A0: turns 5693, dates 18, candidate fixes 374313, positive 8726, point (0.8, 0.6, 1), shape [0.8, 0.8, 1.0, 0.0, 1.0, 10.0, 8.0], nesting difference 1.4e-14
+   out-of-fold selection table against Y3's saved rule: largest difference 0.0e+00; point equal: True
+== 814_r1_B_all  [105 s]
+B: turns 4498, dates 16, candidate fixes 321795, positive 8310, point (0.6, 0.4, 1), shape [0.6, 0.6, 1.0, 0.0, 1.0, 5.0, 8.0], nesting difference 1.4e-14
+   out-of-fold selection table against Y3's saved rule: largest difference 0.0e+00; point equal: True
+== 814_r3_B_all  [110 s]
+B: turns 5145, dates 20, candidate fixes 332814, positive 9311, point (0.7, 0.5, 1), shape [0.6, 0.6, 1.0, 0.0, 1.0, 5.0, 8.0], nesting difference 2.1e-14
+   out-of-fold selection table against Y3's saved rule: largest difference 0.0e+00; point equal: True
+== 814_r2_B_all  [123 s]
+B: turns 5693, dates 18, candidate fixes 374313, positive 8726, point (0.6, 0.4, 1), shape [0.8, 0.8, 1.0, 0.2, 1.0, 5.0, 8.0], nesting difference 1.4e-14
+   out-of-fold selection table against Y3's saved rule: largest difference 0.0e+00; point equal: True
+== 814_r1_N0_all  [90 s]
+N0: turns 4498, dates 16, candidate fixes 321795, positive 8310, point (0.7, 0.5, 3)
+== 814_r3_N0_all  [92 s]
+N0: turns 5145, dates 20, candidate fixes 332814, positive 9311, point (0.8, 0.8, 1)
+== 814_r2_N0_all  [102 s]
+N0: turns 5693, dates 18, candidate fixes 374313, positive 8726, point (0.9, 0.9, 1)
+== 815_r1_A0_all  [85 s]
+A0: turns 4498, dates 16, candidate fixes 322054, positive 8445, point (0.8, 0.6, 1), shape [0.8, 0.8, 1.0, 0.0, 1.0, 5.0, 8.0], nesting difference 2.1e-14
+   out-of-fold selection table against Y3's saved rule: largest difference 0.0e+00; point equal: True
+== 815_r2_A0_all  [98 s]
+A0: turns 5693, dates 18, candidate fixes 373025, positive 8427, point (0.6, 0.4, 3), shape [0.8, 0.8, 1.0, 0.0, 1.0, 5.0, 8.0], nesting difference 1.4e-14
+   out-of-fold selection table against Y3's saved rule: largest difference 0.0e+00; point equal: True
+== 815_r3_A0_all  [89 s]
+A0: turns 5145, dates 20, candidate fixes 326566, positive 9316, point (0.8, 0.6, 1), shape [0.8, 0.8, 1.0, 0.0, 1.0, 5.0, 8.0], nesting difference 1.4e-14
+   out-of-fold selection table against Y3's saved rule: largest difference 0.0e+00; point equal: True
+== 815_r1_N0_all  [89 s]
+N0: turns 4498, dates 16, candidate fixes 322054, positive 8445, point (0.8, 0.8, 3)
+== 815_r3_N0_all  [94 s]
+N0: turns 5145, dates 20, candidate fixes 326566, positive 9316, point (0.8, 0.8, 3)
+== 816_r1_A0_all  [89 s]
+A0: turns 4498, dates 16, candidate fixes 318433, positive 8396, point (0.7, 0.5, 3), shape [0.7, 0.7, 3.0, 0.0, 1.0, 10.0, 8.0], nesting difference 1.4e-14
+   out-of-fold selection table against Y3's saved rule: largest difference 0.0e+00; point equal: True
+== 815_r2_N0_all  [103 s]
+N0: turns 5693, dates 18, candidate fixes 373025, positive 8427, point (0.9, 0.9, 1)
+== 816_r3_A0_all  [93 s]
+A0: turns 5145, dates 20, candidate fixes 325332, positive 9395, point (0.7, 0.5, 3), shape [0.7, 0.7, 3.0, 0.0, 1.0, 5.0, 8.0], nesting difference 1.4e-14
+   out-of-fold selection table against Y3's saved rule: largest difference 0.0e+00; point equal: True
+== 816_r2_A0_all  [99 s]
+A0: turns 5693, dates 18, candidate fixes 377315, positive 8554, point (0.8, 0.6, 1), shape [0.8, 0.8, 1.0, 0.0, 1.0, 5.0, 8.0], nesting difference 1.4e-14
+   out-of-fold selection table against Y3's saved rule: largest difference 0.0e+00; point equal: True
+== 816_r1_N0_all  [91 s]
+N0: turns 4498, dates 16, candidate fixes 318433, positive 8396, point (0.8, 0.6, 1)
+== 816_r3_N0_all  [90 s]
+N0: turns 5145, dates 20, candidate fixes 325332, positive 9395, point (0.9, 0.9, 1)
+== 816_r2_N0_all  [100 s]
+N0: turns 5693, dates 18, candidate fixes 377315, positive 8554, point (0.9, 0.9, 1)
+== 814_r1_B_fuji_gp  [104 s]
+B: turns 3705, dates 11, candidate fixes 244344, positive 4412, point (0.6, 0.4, 1), shape [0.9, 0.9, 1.0, 0.4, 1.0, 5.0, 8.0], nesting difference 1.4e-14
+== 814_r1_B_sodegaura  [62 s]
+B: turns 1457, dates 8, candidate fixes 133056, positive 5226, point (0.95, 0.75, 1), shape [0.95, 0.75, 1.0, 0.0, 1.0, 5.0, 5.0], nesting difference 1.4e-14
+== 814_r3_B_fuji_gp  [110 s]
+B: turns 4353, dates 15, candidate fixes 257455, positive 6264, point (0.6, 0.4, 1), shape [0.9, 0.9, 1.0, 0.4, 1.0, 5.0, 8.0], nesting difference 1.4e-14
+== 814_r2_B_fuji_gp  [120 s]
+B: turns 4958, dates 14, candidate fixes 298442, positive 4979, point (0.5, 0.5, 1), shape [0.8, 0.8, 1.0, 0.4, 1.0, 5.0, 8.0], nesting difference 7.1e-15
+== 814_r2_B_sodegaura  [63 s]
+B: turns 1847, dates 9, candidate fixes 150209, positive 4872, point (0.95, 0.75, 1), shape [0.95, 0.75, 1.0, 0.0, 1.0, 5.0, 8.0], nesting difference 1.4e-14
+== 814_r3_B_sodegaura  [60 s]
+B: turns 1786, dates 9, candidate fixes 138428, positive 4870, point (0.8, 0.6, 1), shape [0.8, 0.8, 1.0, 0.0, 1.0, 5.0, 8.0], nesting difference 1.1e-14
+== 814_r1_A0_fuji_gp  [65 s]
+A0: turns 3705, dates 11, candidate fixes 244344, positive 4412, point (0.8, 0.6, 1), shape [0.8, 0.6, 1.0, 0.0, 1.0, 10.0, 8.0], nesting difference 1.4e-14
+== 814_r1_B_tsukuba_2000  [104 s]
+B: turns 3834, dates 13, candidate fixes 266190, positive 6982, point (0.6, 0.4, 1), shape [0.6, 0.6, 1.0, 0.0, 1.0, 5.0, 8.0], nesting difference 7.1e-15
+== 814_r3_A0_fuji_gp  [71 s]
+A0: turns 4353, dates 15, candidate fixes 257455, positive 6264, point (0.6, 0.4, 3), shape [0.8, 0.8, 1.0, 0.0, 1.0, 5.0, 8.0], nesting difference 1.4e-14
+== 814_r2_A0_fuji_gp  [83 s]
+A0: turns 4958, dates 14, candidate fixes 298442, positive 4979, point (0.7, 0.5, 1), shape [0.7, 0.7, 1.0, 0.0, 1.0, 5.0, 8.0], nesting difference 1.4e-14
+== 814_r3_B_tsukuba_2000  [106 s]
+B: turns 4151, dates 16, candidate fixes 269745, positive 7488, point (0.8, 0.6, 1), shape [0.9, 0.7, 1.0, 0.2, 1.0, 5.0, 8.0], nesting difference 1.4e-14
+== 814_r2_B_tsukuba_2000  [117 s]
+B: turns 4581, dates 13, candidate fixes 299975, positive 7601, point (0.7, 0.5, 1), shape [0.7, 0.7, 1.0, 0.0, 1.0, 5.0, 8.0], nesting difference 1.1e-14
+== 814_r1_A0_sodegaura  [39 s]
+A0: turns 1457, dates 8, candidate fixes 133056, positive 5226, point (0.9, 0.7, 1), shape [0.9, 0.9, 1.0, 0.0, 1.0, 5.0, 5.0], nesting difference 7.1e-15
+== 814_r2_A0_sodegaura  [45 s]
+A0: turns 1847, dates 9, candidate fixes 150209, positive 4872, point (0.9, 0.7, 1), shape [0.9, 0.9, 1.0, 0.0, 1.0, 10.0, 8.0], nesting difference 1.4e-14
+== 814_r3_A0_sodegaura  [44 s]
+A0: turns 1786, dates 9, candidate fixes 138428, positive 4870, point (0.9, 0.7, 1), shape [0.9, 0.7, 1.0, 0.0, 1.0, 5.0, 8.0], nesting difference 1.4e-14
+== 814_r1_N0_fuji_gp  [63 s]
+N0: turns 3705, dates 11, candidate fixes 244344, positive 4412, point (0.6, 0.4, 3)
+== 814_r1_A0_tsukuba_2000  [79 s]
+A0: turns 3834, dates 13, candidate fixes 266190, positive 6982, point (0.8, 0.6, 3), shape [0.8, 0.8, 3.0, 0.0, 1.0, 5.0, 8.0], nesting difference 1.4e-14
+== 814_r3_A0_tsukuba_2000  [82 s]
+A0: turns 4151, dates 16, candidate fixes 269745, positive 7488, point (0.9, 0.7, 1), shape [0.9, 0.9, 1.0, 0.0, 1.0, 5.0, 8.0], nesting difference 1.4e-14
+== 814_r2_A0_tsukuba_2000  [88 s]
+A0: turns 4581, dates 13, candidate fixes 299975, positive 7601, point (0.7, 0.5, 3), shape [0.7, 0.5, 3.0, 0.0, 1.0, 5.0, 8.0], nesting difference 1.4e-14
+== 814_r2_N0_fuji_gp  [79 s]
+N0: turns 4958, dates 14, candidate fixes 298442, positive 4979, point (0.7, 0.5, 1)
+== 814_r3_N0_fuji_gp  [70 s]
+N0: turns 4353, dates 15, candidate fixes 257455, positive 6264, point (0.6, 0.4, 3)
+== 814_r1_N0_sodegaura  [36 s]
+N0: turns 1457, dates 8, candidate fixes 133056, positive 5226, point (0.9, 0.7, 1)
+== 814_r2_N0_sodegaura  [40 s]
+N0: turns 1847, dates 9, candidate fixes 150209, positive 4872, point (0.8, 0.8, 3)
+== 814_r3_N0_sodegaura  [37 s]
+N0: turns 1786, dates 9, candidate fixes 138428, positive 4870, point (0.7, 0.5, 3)
+== 814_r1_N0_tsukuba_2000  [74 s]
+N0: turns 3834, dates 13, candidate fixes 266190, positive 6982, point (0.9, 0.7, 1)
+== 814_r3_N0_tsukuba_2000  [75 s]
+N0: turns 4151, dates 16, candidate fixes 269745, positive 7488, point (0.9, 0.9, 1)
+== 814_r2_N0_tsukuba_2000  [82 s]
+N0: turns 4581, dates 13, candidate fixes 299975, positive 7601, point (0.8, 0.8, 1)
+== 815_r1_N0_fuji_gp  [71 s]
+N0: turns 3705, dates 11, candidate fixes 244193, positive 4460, point (0.8, 0.6, 1)
+== 815_r3_N0_fuji_gp  [82 s]
+N0: turns 4353, dates 15, candidate fixes 252619, positive 6270, point (0.6, 0.4, 3)
+== 815_r2_N0_fuji_gp  [99 s]
+N0: turns 4958, dates 14, candidate fixes 298190, positive 4886, point (0.7, 0.5, 1)
+== 815_r1_N0_sodegaura  [52 s]
+N0: turns 1457, dates 8, candidate fixes 133454, positive 5316, point (0.9, 0.7, 1)
+== 815_r3_N0_sodegaura  [63 s]
+N0: turns 1786, dates 9, candidate fixes 135822, positive 4878, point (0.9, 0.7, 1)
+== 815_r2_N0_sodegaura  [67 s]
+N0: turns 1847, dates 9, candidate fixes 148899, positive 4636, point (0.95, 0.75, 1)
+== 815_r1_N0_tsukuba_2000  [113 s]
+N0: turns 3834, dates 13, candidate fixes 266461, positive 7114, point (0.9, 0.7, 1)
+== 816_r1_N0_fuji_gp  [94 s]
+N0: turns 3705, dates 11, candidate fixes 241736, positive 4463, point (0.8, 0.6, 1)
+== 815_r3_N0_tsukuba_2000  [102 s]
+N0: turns 4151, dates 16, candidate fixes 264691, positive 7484, point (0.9, 0.9, 1)
+== 815_r2_N0_tsukuba_2000  [116 s]
+N0: turns 4581, dates 13, candidate fixes 298961, positive 7332, point (0.9, 0.7, 1)
+== 816_r1_N0_sodegaura  [34 s]
+N0: turns 1457, dates 8, candidate fixes 131732, positive 5263, point (0.8, 0.6, 3)
+== 816_r3_N0_fuji_gp  [89 s]
+N0: turns 4353, dates 15, candidate fixes 251247, positive 6316, point (0.6, 0.4, 3)
+== 816_r2_N0_fuji_gp  [98 s]
+N0: turns 4958, dates 14, candidate fixes 301253, positive 4921, point (0.7, 0.5, 1)
+== 816_r2_N0_sodegaura  [38 s]
+N0: turns 1847, dates 9, candidate fixes 150905, positive 4747, point (0.95, 0.95, 1)
+== 816_r3_N0_sodegaura  [36 s]
+N0: turns 1786, dates 9, candidate fixes 135990, positive 4934, point (0.9, 0.7, 1)
+== 816_r1_N0_tsukuba_2000  [65 s]
+N0: turns 3834, dates 13, candidate fixes 263398, positive 7066, point (0.8, 0.6, 1)
+== 816_r3_N0_tsukuba_2000  [65 s]
+N0: turns 4151, dates 16, candidate fixes 263427, positive 7540, point (0.9, 0.7, 1)
+== 816_r2_N0_tsukuba_2000  [69 s]
+N0: turns 4581, dates 13, candidate fixes 302472, positive 7440, point (0.8, 0.8, 1)
+hashed

@@ -1,0 +1,41 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+
+lead-in match steering 10%, speed 3%: slide-grip pairs 671 (75 slides), grip-grip pairs 164
+   time after the onset place, s | share of pairs whose steering has differed by 20 deg (30 deg) for two fixes by then: slide-grip (each slide once) / grip-grip | by 30 deg | median |yaw difference| deg/s: slide-grip / grip-grip | throttle differs by 0.3: slide-grip / grip-grip
+   0.00 | 9 / 13 | 3 / 4 | 4.8 / 1.8 | 14 / 17
+   0.08 | 26 / 23 | 12 / 10 | 5.8 / 1.7 | 18 / 22
+   0.16 | 40 / 28 | 25 / 18 | 6.3 / 2.0 | 20 / 27
+   0.24 | 54 / 32 | 41 / 21 | 6.7 / 2.3 | 23 / 30
+   0.32 | 65 / 37 | 50 / 26 | 7.7 / 2.5 | 29 / 33
+   0.48 | 82 / 45 | 74 / 31 | 7.4 / 2.6 | 37 / 37
+   0.64 | 91 / 49 | 86 / 34 | 7.0 / 2.9 | 46 / 43
+   0.80 | 96 / 55 | 93 / 40 | 6.7 / 2.5 | 54 / 50
+   0.96 | 97 / 59 | 96 / 43 | 8.4 / 2.7 | 58 / 52
+   steering difference of the pair at each time: share of slide-grip pairs above the grip-grip 98th (90th) percentile
+   0.00 s: 1% (6%) | grip-grip 98th percentile 35 deg
+   0.16 s: 7% (15%) | grip-grip 98th percentile 58 deg
+   0.32 s: 15% (44%) | grip-grip 98th percentile 70 deg
+   0.48 s: 42% (63%) | grip-grip 98th percentile 67 deg
+   0.64 s: 68% (81%) | grip-grip 98th percentile 61 deg
+   0.80 s: 65% (82%) | grip-grip 98th percentile 68 deg
+   0.96 s: 77% (90%) | grip-grip 98th percentile 57 deg
+
+lead-in match steering 15%, speed 3%: slide-grip pairs 1919 (99 slides), grip-grip pairs 485
+   time after the onset place, s | share of pairs whose steering has differed by 20 deg (30 deg) for two fixes by then: slide-grip (each slide once) / grip-grip | by 30 deg | median |yaw difference| deg/s: slide-grip / grip-grip | throttle differs by 0.3: slide-grip / grip-grip
+   0.00 | 17 / 15 | 7 / 5 | 4.8 / 2.1 | 18 / 15
+   0.08 | 29 / 21 | 15 / 10 | 5.7 / 2.1 | 22 / 19
+   0.16 | 43 / 27 | 24 / 14 | 6.1 / 2.2 | 24 / 22
+   0.24 | 57 / 33 | 39 / 17 | 6.2 / 2.3 | 27 / 26
+   0.32 | 69 / 38 | 54 / 21 | 7.4 / 2.3 | 35 / 28
+   0.48 | 85 / 47 | 74 / 28 | 7.3 / 2.7 | 44 / 35
+   0.64 | 93 / 52 | 86 / 33 | 7.2 / 2.8 | 54 / 41
+   0.80 | 97 / 55 | 94 / 37 | 6.9 / 2.6 | 61 / 47
+   0.96 | 97 / 60 | 96 / 40 | 8.4 / 3.0 | 67 / 53
+   steering difference of the pair at each time: share of slide-grip pairs above the grip-grip 98th (90th) percentile
+   0.00 s: 4% (11%) | grip-grip 98th percentile 39 deg
+   0.16 s: 7% (19%) | grip-grip 98th percentile 57 deg
+   0.32 s: 15% (38%) | grip-grip 98th percentile 66 deg
+   0.48 s: 34% (57%) | grip-grip 98th percentile 74 deg
+   0.64 s: 48% (71%) | grip-grip 98th percentile 70 deg
+   0.80 s: 59% (83%) | grip-grip 98th percentile 71 deg
+   0.96 s: 65% (88%) | grip-grip 98th percentile 69 deg

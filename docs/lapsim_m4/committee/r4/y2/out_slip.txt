@@ -1,0 +1,183 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+windows 7668, flagged 388, long 136; loaded in 27 s
+flagged turns with a same-place base (item 2's rule at the onset place): 387 of 388 | base passes 144942 | physics's base: 379 turns, 2952 passes
+
+== Item 4. Largest driven-wheel slip in the half second before onset (13 fixes ending at onset): share of turns above 5, 8, 10% (of turns with slip known)
+   calibration                                                                              group  over 5%  over 8%  over 10%      n  known  median over 5% interval over 8% interval over 10% interval  turns_with_base
+0            i                                                              runs of 0.3 s or more     50.7     19.4       7.5    136   98.5     5.1         41 to 61         11 to 31           1 to 16              NaN
+1            i            gripping passes of their places: same place, any date (mean over turns)     19.3      3.7       1.1  46563   96.2     3.0              NaN              NaN               NaN            135.0
+2            i                                                       the same, pooled over passes     22.5      4.4       1.4  46563   96.2     3.0              NaN              NaN               NaN              NaN
+3            i    gripping passes of their places: same place, same check group (mean over turns)     19.0      4.1       1.2  15956   95.8     2.9              NaN              NaN               NaN            135.0
+4            i            gripping passes of their places: same place, same day (mean over turns)     20.8      4.5       1.2   5004   96.6     2.9              NaN              NaN               NaN            135.0
+5            i                                                              runs of 0.12 to 0.3 s     24.7      3.8       1.7    252   93.3     3.0         16 to 34           1 to 8            0 to 5              NaN
+6            i            gripping passes of their places: same place, any date (mean over turns)     14.1      2.6       0.8  98379   92.3     2.3              NaN              NaN               NaN            252.0
+7            i                                                       the same, pooled over passes     16.2      3.1       1.0  98379   92.3     2.3              NaN              NaN               NaN              NaN
+8            i    gripping passes of their places: same place, same check group (mean over turns)     13.0      2.3       0.7  33647   92.7     2.2              NaN              NaN               NaN            252.0
+9            i            gripping passes of their places: same place, same day (mean over turns)     11.2      1.5       0.3   9690   93.9     1.9              NaN              NaN               NaN            252.0
+10          ii                                                              runs of 0.3 s or more     44.8     12.7       4.5    136   98.5     4.4         35 to 57          6 to 21           1 to 10              NaN
+11          ii            gripping passes of their places: same place, any date (mean over turns)     13.1      2.0       0.5  46563   96.2     2.6              NaN              NaN               NaN            135.0
+12          ii                                                       the same, pooled over passes     17.2      2.7       0.7  46563   96.2     2.6              NaN              NaN               NaN              NaN
+13          ii    gripping passes of their places: same place, same check group (mean over turns)     12.8      1.8       0.4  15956   95.8     2.5              NaN              NaN               NaN            135.0
+14          ii            gripping passes of their places: same place, same day (mean over turns)     12.8      1.8       0.4   5004   96.7     2.3              NaN              NaN               NaN            135.0
+15          ii                                                              runs of 0.12 to 0.3 s     19.7      3.0       0.4    252   92.9     3.0         13 to 28           0 to 6            0 to 1              NaN
+16          ii            gripping passes of their places: same place, any date (mean over turns)      9.4      1.3       0.3  98379   92.2     2.1              NaN              NaN               NaN            252.0
+17          ii                                                       the same, pooled over passes     12.4      1.9       0.5  98379   92.2     2.1              NaN              NaN               NaN              NaN
+18          ii    gripping passes of their places: same place, same check group (mean over turns)      9.2      1.3       0.3  33647   92.6     2.0              NaN              NaN               NaN            252.0
+19          ii            gripping passes of their places: same place, same day (mean over turns)      8.4      1.2       0.2   9690   93.8     1.9              NaN              NaN               NaN            252.0
+20    i pooled                                                              runs of 0.3 s or more     47.8     20.1       9.0    136   98.5     4.8         37 to 58         10 to 32           1 to 21              NaN
+21    i pooled            gripping passes of their places: same place, any date (mean over turns)     17.5      3.2       0.9  46563   96.2     2.8              NaN              NaN               NaN            135.0
+22    i pooled                                                       the same, pooled over passes     22.1      4.8       1.6  46563   96.2     2.8              NaN              NaN               NaN              NaN
+23    i pooled    gripping passes of their places: same place, same check group (mean over turns)     17.6      3.4       0.9  15956   95.8     3.0              NaN              NaN               NaN            135.0
+24    i pooled            gripping passes of their places: same place, same day (mean over turns)     19.6      4.4       1.1   5004   96.6     2.8              NaN              NaN               NaN            135.0
+25    i pooled                                                              runs of 0.12 to 0.3 s     21.3      3.8       1.7    252   93.3     2.7         14 to 29           0 to 9            0 to 6              NaN
+26    i pooled            gripping passes of their places: same place, any date (mean over turns)     13.2      2.4       0.7  98379   92.3     2.1              NaN              NaN               NaN            252.0
+27    i pooled                                                       the same, pooled over passes     16.1      3.4       1.2  98379   92.3     2.1              NaN              NaN               NaN              NaN
+28    i pooled    gripping passes of their places: same place, same check group (mean over turns)     12.3      2.3       0.7  33647   92.7     2.2              NaN              NaN               NaN            252.0
+29    i pooled            gripping passes of their places: same place, same day (mean over turns)      9.7      1.6       0.4   9690   93.9     1.7              NaN              NaN               NaN            252.0
+
+== Wheel-slip kills (largest slip in the half second before onset, runs of 0.3 s or more)
+                                                                            kill calibration  turns    auc     lo     hi  pooled_auc fires  judged  slides   base  ratio  auc_speed  difference  diff_lo  diff_hi
+0                                           numerics: slip, same place, same day          ii  133.0  0.787  0.739  0.841       0.713    no    True     NaN    NaN    NaN        NaN         NaN      NaN      NaN
+1                                           numerics: slip, same place, same day           i  133.0  0.781  0.734  0.836       0.699    no   False     NaN    NaN    NaN        NaN         NaN      NaN      NaN
+2  physics: share above 8% against twice the base (same place, same check group)           i  134.0    NaN    NaN    NaN         NaN    no    True  19.403  4.138  4.689        NaN         NaN      NaN      NaN
+3                physics: area for slip against area for speed at the same place           i  133.0  0.756  0.695  0.817         NaN    no    True     NaN    NaN    NaN      0.658       0.098   -0.006    0.222
+4                                                           physics: either limb           i    NaN    NaN    NaN    NaN         NaN    no    True     NaN    NaN    NaN        NaN         NaN      NaN      NaN
+5  physics: share above 8% against twice the base (same place, same check group)          ii  134.0    NaN    NaN    NaN         NaN    no   False  12.687  1.773  7.156        NaN         NaN      NaN      NaN
+6                physics: area for slip against area for speed at the same place          ii  133.0  0.777  0.729  0.829         NaN    no   False     NaN    NaN    NaN      0.659       0.119    0.019    0.247
+7                                                           physics: either limb          ii    NaN    NaN    NaN    NaN         NaN    no   False     NaN    NaN    NaN        NaN         NaN      NaN      NaN
+
+== Context: within-place area under the curve of slip, speed at the place and mean throttle of the half second, by base
+   calibration                  turns              base    n  auc_slip     lo     hi  auc_speed  auc_throttle
+0           ii  runs of 0.3 s or more          same day  133     0.787  0.739  0.841      0.675         0.647
+1           ii  runs of 0.3 s or more  same check group  133     0.777  0.729  0.829      0.656         0.634
+2           ii  runs of 0.3 s or more          any date  133     0.751  0.705  0.808      0.659         0.605
+3           ii  runs of 0.3 s or more       other dates  133     0.745  0.699  0.802      0.660         0.598
+4           ii  runs of 0.12 to 0.3 s          same day  234     0.655  0.617  0.690      0.660         0.593
+5           ii  runs of 0.12 to 0.3 s  same check group  234     0.631  0.606  0.656      0.623         0.553
+6           ii  runs of 0.12 to 0.3 s          any date  234     0.622  0.599  0.648      0.620         0.534
+7           ii  runs of 0.12 to 0.3 s       other dates  234     0.618  0.596  0.644      0.617         0.526
+8            i  runs of 0.3 s or more          same day  133     0.781  0.734  0.836      0.675         0.647
+9            i  runs of 0.3 s or more  same check group  133     0.756  0.695  0.817      0.656         0.634
+10           i  runs of 0.3 s or more          any date  133     0.747  0.703  0.793      0.659         0.605
+11           i  runs of 0.3 s or more       other dates  133     0.740  0.691  0.790      0.660         0.598
+12           i  runs of 0.12 to 0.3 s          same day  235     0.651  0.619  0.684      0.660         0.593
+13           i  runs of 0.12 to 0.3 s  same check group  235     0.584  0.539  0.628      0.623         0.553
+14           i  runs of 0.12 to 0.3 s          any date  235     0.572  0.536  0.610      0.620         0.534
+15           i  runs of 0.12 to 0.3 s       other dates  235     0.562  0.522  0.604      0.617         0.526
+
+== Reconciliation ladder (shares in %; 'base' in steps 4 to 8 belongs to the runs of 0.3 s or more)
+step         1 numerics's own: second before the run (-1.0 to +0.2 s), ratio per date and gear at light throttle, base a random 1.2 s of gripping near-limit and direction-change turns, unknown counted as not above  2 as 1, shares of turns with slip known  3 window: half second before onset (base: the first 0.52 s of the same random stretch)  4 base: gripping passes of the long runs' places, any date (pooled over passes)  5 ratio: physics's (per session and gear, steady low-g fixes)  6 base: physics's (up to eight passes of the same corner with no opposite-lock run) = physics's own  7 as 4 with calibration (ii)  8 as 4 with calibration (i)
+long >5%                                                                                                                                                                                                         86.8                                     86.8                                                                                    41.8                                                                             41.8                                                           50.0                                                                                                 50.0                          44.8                         50.7
+long >8%                                                                                                                                                                                                         63.2                                     63.2                                                                                    14.2                                                                             14.2                                                           22.9                                                                                                 23.2                          12.7                         19.4
+long >10%                                                                                                                                                                                                        47.8                                     47.8                                                                                     4.5                                                                              4.5                                                            9.3                                                                                                  9.8                           4.5                          7.5
+long known                                                                                                                                                                                                      100.0                                    100.0                                                                                    98.5                                                                             98.5                                                           86.8                                                                                                 82.4                          98.5                         98.5
+short >5%                                                                                                                                                                                                        58.7                                     60.9                                                                                    20.9                                                                             20.9                                                           26.9                                                                                                 27.2                          19.7                         24.7
+short >8%                                                                                                                                                                                                        25.4                                     26.3                                                                                     3.8                                                                              3.8                                                            5.9                                                                                                  6.0                           3.0                          3.8
+short >10%                                                                                                                                                                                                       13.5                                     14.0                                                                                     0.9                                                                              0.9                                                            1.4                                                                                                  1.4                           0.4                          1.7
+short known                                                                                                                                                                                                      96.4                                     96.4                                                                                    93.3                                                                             93.3                                                           86.9                                                                                                 86.1                          92.9                         93.3
+base >5%                                                                                                                                                                                                          9.9                                     10.4                                                                                     6.7                                                                             18.4                                                           27.0                                                                                                 25.5                          17.2                         22.5
+base >8%                                                                                                                                                                                                          1.1                                      1.2                                                                                     0.8                                                                              3.0                                                            6.5                                                                                                  4.7                           2.7                          4.4
+base >10%                                                                                                                                                                                                         0.4                                      0.4                                                                                     0.3                                                                              0.8                                                            1.8                                                                                                  0.9                           0.7                          1.4
+base passes                                                                                                                                                                                                    4100.0                                   4100.0                                                                                  4100.0                                                                          46563.0                                                        46563.0                                                                                                989.0                       46563.0                      46563.0
+
+== Item 5. By 0.1 s step from 1 s before onset to 0.5 s after (column: start of the step, s from onset)
+                                                                      -1.0    -0.9    -0.8    -0.7    -0.6    -0.5    -0.4    -0.3    -0.2    -0.1    +0.0    +0.1    +0.2    +0.3    +0.4
+long, slip median % (ii)                                              0.56    0.65    0.80    1.47    1.77    2.44    2.61    2.81    3.00    3.46    3.81    4.46    4.81    5.45    5.72
+long, share above 5% (ii)                                             4.96    9.02   10.48    8.94   11.29   18.70   22.05   22.22   24.43   26.72   33.59   41.22   48.46   55.73   56.39
+long, turns with slip known                                         121.00  122.00  124.00  123.00  124.00  123.00  127.00  126.00  131.00  131.00  131.00  131.00  130.00  131.00  133.00
+long, slip minus the turn's own level at -1.0 to -0.8 s, median %    -0.12    0.12    0.37    0.42    0.52    0.83    1.50    1.62    2.22    2.56    2.54    3.87    4.39    4.96    4.92
+long: gripping passes of the same places, slip median % (ii)          0.17    0.35    0.50    0.69    0.83    0.96    1.05    1.19    1.32    1.36    1.47    1.57    1.52    1.55    1.54
+long, throttle median                                                 0.18    0.21    0.24    0.27    0.31    0.31    0.32    0.35    0.34    0.34    0.35    0.36    0.36    0.36    0.35
+short, slip median % (ii)                                             0.07    0.27    0.41    0.50    0.73    0.87    1.02    1.26    1.92    2.21    2.49    2.83    3.15    3.42    3.54
+short, share above 5% (ii)                                            1.89    1.89    1.84    2.30    2.74    4.55    4.48    7.93    8.62   10.34   13.68   16.67   20.25   26.47   28.75
+short, turns with slip known                                        212.00  212.00  217.00  217.00  219.00  220.00  223.00  227.00  232.00  232.00  234.00  234.00  237.00  238.00  240.00
+short, slip minus the turn's own level at -1.0 to -0.8 s, median %   -0.02    0.02    0.13    0.10    0.17    0.21    0.54    0.72    1.04    1.37    1.56    1.86    2.53    3.17    2.92
+short: gripping passes of the same places, slip median % (ii)         0.17    0.27    0.41    0.54    0.69    0.73    0.84    0.83    0.95    1.12    1.09    1.28    1.29    1.29    1.22
+short, throttle median                                                0.15    0.17    0.18    0.20    0.21    0.25    0.27    0.29    0.28    0.29    0.29    0.29    0.30    0.31    0.30
+long, slip median % (i)                                               0.78    0.89    1.27    1.98    2.21    2.73    3.07    3.63    3.80    4.27    4.60    4.99    5.73    6.38    6.61
+short, slip median % (i)                                              0.07    0.30    0.45    0.47    0.56    0.78    0.82    1.22    2.13    2.27    2.48    2.82    3.03    3.50    3.45
+
+== Item 5. When slip first passes the threshold, between 1 s before onset and 0.5 s after (% of turns; base: mean over turns of their same-place gripping passes)
+                                             share       same_place_gripping      
+turns                                         long short                long short
+calibration threshold first_above                                                 
+ii          5%        before -0.25 s          36.8  15.1                13.3  10.0
+                      within 0.25 s of onset  21.3  13.5                 6.5   4.6
+                      after +0.25 s           14.0   9.5                 2.4   1.7
+                      never                   27.9  58.3                76.5  80.7
+                      unknown                  0.0   3.6                 1.4   2.9
+            8%        before -0.25 s           9.6   2.8                 1.9   1.4
+                      within 0.25 s of onset  18.4   3.2                 1.4   0.8
+                      after +0.25 s           13.2   6.0                 0.5   0.3
+                      never                   58.8  84.5                94.8  94.5
+                      unknown                  0.0   3.6                 1.4   2.9
+i           5%        before -0.25 s          46.3  14.3                19.6  15.0
+                      within 0.25 s of onset  16.2  18.7                 7.6   5.4
+                      after +0.25 s           11.0   7.5                 2.6   2.1
+                      never                   26.5  56.3                68.7  74.5
+                      unknown                  0.0   3.2                 1.5   2.9
+            8%        before -0.25 s          14.0   4.0                 3.9   2.7
+                      within 0.25 s of onset  16.2   3.2                 2.0   1.3
+                      after +0.25 s           16.9   7.5                 0.7   0.4
+                      never                   52.9  82.1                91.9  92.7
+                      unknown                  0.0   3.2                 1.5   2.9
+
+Label resolution: onset with the accelerometer's lateral g minus onset with GPS lateral g (s). All flagged: quantiles 5/25/50/75/95 % [-0.64, -0.12, -0.04, 0.04, 0.28] | within 0.12 s: 63 % | within 0.25 s: 78 % | runs of 0.3 s or more: quantiles [-0.41, -0.12, 0.0, 0.04, 0.24] | within 0.25 s: 85 %
+Runs of 0.3 s or more: onset to the start of the opposite lock (s), quartiles [0.51, 0.72, 0.96] | onset under 0.84 s into the window (no usable lead-in): 1
+
+== Item 6. Zero check per check session: median slip (%) on the session's light-throttle calibration fixes
+          calibration  sessions  median    p5   p95   min   max    sd  beyond_2  beyond_5
+0              zero i        72    0.02 -1.17  1.09 -1.73  5.51  0.92      1.39      1.39
+1       zero i pooled        72    0.26 -5.37  1.19 -6.16  1.58  1.97     13.89      8.33
+2             zero ii        72    0.00 -0.00  0.00 -0.00  0.00  0.00      0.00      0.00
+3  zero ii split-half        72    0.00 -0.08  0.11 -0.14  0.42  0.08      0.00      0.00
+
+==    the same by setup period (median over sessions, and the range)
+             zero i                   zero i pooled                   zero ii split-half                  
+             median   min   max count        median   min   max count             median   min   max count
+period                                                                                                    
+Inferno 86 A  -0.03 -0.62  0.68    22          0.48  0.03  1.31    22               0.00 -0.14  0.11    22
+Inferno 86 B   0.05 -1.12  1.48    39          0.19 -1.05  1.58    39              -0.00 -0.11  0.42    39
+Inferno 86 C  -0.17 -1.73  5.51    11         -5.09 -6.16 -0.19    11               0.02 -0.02  0.15    11
+
+== Item 6. The gear constant (rpm over speed at light throttle) by session and gear, % from the period-and-gear median over all development dates
+cells                                      187.00
+sessions                                    72.00
+sd_between_sessions_within_period            1.04
+p5                                          -0.80
+p95                                          2.08
+min                                         -1.62
+max                                          5.71
+sd_ignoring_period                           1.98
+p5_ignoring_period                          -5.33
+p95_ignoring_period                          2.19
+sd_between_dates                             1.23
+sd_within_date                               0.55
+sd_split_half_noise                          0.30
+scatter_inside_session_gear_5_95_median      4.39
+
+==    by period and gear: median over sessions of the session's rpm over speed
+                   median  count
+gear period                     
+2    Inferno 86 A  294.22     21
+     Inferno 86 B  292.72     36
+     Inferno 86 C  277.25     10
+3    Inferno 86 A  204.86     22
+     Inferno 86 B  204.38     39
+     Inferno 86 C  193.79     11
+4    Inferno 86 A  160.45     20
+     Inferno 86 B  160.80     23
+     Inferno 86 C  151.48      4
+5    Inferno 86 B  132.96      1
+
+==    by gear: sd between sessions within period (%)
+       std  count
+gear             
+2     1.26     67
+3     0.89     72
+4     0.88     47
+5      NaN      1
+
+Share of fixes with slip known (%): {'i': 82.4, 'ii': 82.3, 'i pooled': 82.4, 'numerics': 82.4, 'physics': 80.6}
+
+done in 204 s

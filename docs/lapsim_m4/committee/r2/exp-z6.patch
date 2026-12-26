@@ -1,0 +1,280 @@
+diff --git a/src/motorsports_data_notebook/tire_model/lapsim/bicycle.py b/src/motorsports_data_notebook/tire_model/lapsim/bicycle.py
+--- a/src/motorsports_data_notebook/tire_model/lapsim/bicycle.py
++++ b/src/motorsports_data_notebook/tire_model/lapsim/bicycle.py
+@@ -3,7 +3,7 @@
+ """
+ 
+ import math
+-from dataclasses import dataclass
++from dataclasses import dataclass, field
+ from itertools import product
+ from typing import NamedTuple
+ 
+@@ -34,6 +34,10 @@
+     front_grip: float
+     front_stiffness: float
+     fourth_power: bool = False
++    # Opt-in load law: axle stiffness and grip are static * (load / static) ** power.
++    # Kept out of the repr, which the saved fits record.
++    stiffness_power: float = field(default=1.0, repr=False)
++    grip_power: float = field(default=1.0, repr=False)
+ 
+ 
+ # Assumed wheelbase (m), static front share, CG height / wheelbase, brake bias.
+@@ -42,17 +46,22 @@
+ 
+ 
+ @njit(cache=True)
+-def _axle(demand, slip, load, grip, stiffness, fourth_power=False):
++def _axle(demand, slip, load, grip, stiffness, fourth_power=False, stiffness_load=None):
+     limit = load * grip
+     along = max(-limit, min(limit, demand))
+     free = math.sqrt(max(0.0, limit**2 - along**2))
+     if not free:
+         return along, 0.0
+-    z = load * stiffness * slip / free
++    z = (load if stiffness_load is None else stiffness_load) * stiffness * slip / free
+     across = free * z / math.sqrt(math.sqrt(1.0 + z**4)) if fourth_power else free * math.tanh(z)
+     return along, across
+ 
+ 
++@njit(cache=True)
++def _scaled(load, static, power):
++    return load if power == 1.0 else static * (load / static) ** power
++
++
+ @njit(cache=True)
+ def forces(u, v, yaw, angle, gx, gy, front, rear, geometry, tire):
+     """Body-frame resultant and yaw moment, then front and rear components for inspection."""
+@@ -67,11 +76,28 @@
+ @njit(cache=True)
+ def _forces(u, v, yaw, angle, gx, front, rear, geometry, tire, fourth_power):
+     length, share, height, bias = geometry
+-    mu_f, cf, mu_r, cr = tire
++    mu_f, cf, mu_r, cr, stiffness_power, grip_power = tire
+     load = G * min(1.0, max(0.0, share - height * gx))
++    rest, front_static, rear_static = G - load, G * share, G * (1 - share)
+     a, b = length * (1 - share), length * share
+-    fx, fy = _axle(front, angle - math.atan2(v + a * yaw, u), load, mu_f, cf, fourth_power)
+-    rx, ry = _axle(rear, math.atan2(b * yaw - v, u), G - load, mu_r, cr, fourth_power)
++    fx, fy = _axle(
++        front,
++        angle - math.atan2(v + a * yaw, u),
++        _scaled(load, front_static, grip_power),
++        mu_f,
++        cf,
++        fourth_power,
++        _scaled(load, front_static, stiffness_power),
++    )
++    rx, ry = _axle(
++        rear,
++        math.atan2(b * yaw - v, u),
++        _scaled(rest, rear_static, grip_power),
++        mu_r,
++        cr,
++        fourth_power,
++        _scaled(rest, rear_static, stiffness_power),
++    )
+     c, s = math.cos(angle), math.sin(angle)
+     x, y = c * fx - s * fy, s * fx + c * fy
+     return x + rx, y + ry, a * y - b * ry, x, y, rx, ry
+@@ -174,7 +200,8 @@
+     """
+     grid, controls, engine = _inputs(turn, pedals, step)
+     controls[:, 1] = np.deg2rad(np.interp(grid - tire.delay, turn.t, turn.steer)) / tire.ratio
+-    params = tire.front_grip, tire.front_stiffness, tire.rear_grip, tire.rear_stiffness
++    axles = tire.front_grip, tire.front_stiffness, tire.rear_grip, tire.rear_stiffness
++    params = *axles, tire.stiffness_power, tire.grip_power
+     run = _integrate if force is forces else getattr(_integrate, "py_func", _integrate)
+     if force is forces and tire.fourth_power:
+         force = _curve_forces
+@@ -241,7 +268,7 @@
+         errors = []
+         for i, turn, grid, controls, engine in cases:
+             controls[:, 1] = np.deg2rad(np.interp(grid - x[1], turn.t, turn.steer)) / x[0]
+-            params = x[4 + 2 * i], x[5 + 2 * i], x[2], x[3]
++            params = x[4 + 2 * i], x[5 + 2 * i], x[2], x[3], 1.0, 1.0
+             out = _integrate(
+                 grid,
+                 controls,
+diff --git a/tests/tire_model/lapsim/test_bicycle.py b/tests/tire_model/lapsim/test_bicycle.py
+--- a/tests/tire_model/lapsim/test_bicycle.py
++++ b/tests/tire_model/lapsim/test_bicycle.py
+@@ -12,14 +12,29 @@
+ NAME = "Inferno 86"
+ TIRE = b.Tire(13.0, 0.05, 1.2, 14.0, 1.13, 13.0)
+ LENGTH, SHARE, HEIGHT, BIAS = b.GEOMETRY[NAME]
++# The shipped law and the opt-in load law. At constant speed on the flat the loads are static and
++# the two are the same model, so the load law's recorded-speed cases swing the speed.
++LAW = pytest.mark.parametrize("powers", [(1.0, 1.0), (0.5, 0.5)])
++MOVING = pytest.mark.parametrize("powers, swing", [((1.0, 1.0), 0.0), ((0.5, 0.5), 3.0)])
+ 
+ 
+-def turn(speed=23.0, steer=0.0, n=401):
++def turn(speed=23.0, steer=0.0, n=401, swing=0.0):
+     t = np.arange(n) * 0.005
+-    return b.Turn(t, np.full_like(t, speed), np.full_like(t, steer), t * 0.0, "a")
++    speed = np.full_like(t, speed) + swing * np.sin(2 * t)
++    return b.Turn(t, speed, np.full_like(t, steer), t * 0.0, "a")
+ 
+ 
+-def test_m3_controls_only():
++def law(tire, powers):
++    return replace(tire, stiffness_power=powers[0], grip_power=powers[1])
++
++
++def scaled(load, static, power):
++    return static * (load / static) ** power
++
++
++@LAW
++def test_m3_controls_only(powers):
++    tire = law(TIRE, powers)
+     case = turn(40)
+     sig = _window()
+     sig.geom.t[:] = case.t[: len(sig.geom.t)]
+@@ -33,40 +48,49 @@
+     )
+     pedals = car, sig, 0.5, 1.0
+     v, _ = replay.replay(*pedals)
+-    motion = b.simulate(case, TIRE, NAME, pedals)
++    motion = b.simulate(case, tire, NAME, pedals)
+     np.testing.assert_allclose(motion.state[:, 0], v, atol=1e-9, rtol=0)
+     case.speed[1:] = case.yaw[1:] = sig.geom.speed[1:] = np.nan
+     sig.geom.course[:] = sig.long_g[:] = sig.lat_g[:] = np.nan
+-    predicted = b.simulate(case, TIRE, NAME, pedals)
++    predicted = b.simulate(case, tire, NAME, pedals)
+     np.testing.assert_array_equal(predicted.state, motion.state)
+ 
+ 
+-def test_symmetry_and_step():
+-    case = turn()
++@MOVING
++def test_symmetry_and_step(powers, swing):
++    tire = law(TIRE, powers)
++    case = turn(swing=swing)
+     case.steer[:] = 30 * np.sin(case.t * 4)
+-    motion = b.simulate(case, TIRE, NAME)
+-    mirror = b.simulate(replace(case, steer=-case.steer), TIRE, NAME)
++    motion = b.simulate(case, tire, NAME)
++    mirror = b.simulate(replace(case, steer=-case.steer), tire, NAME)
+     np.testing.assert_allclose(
+         motion.state, mirror.state * [1, -1, -1, -1, 1, -1], rtol=0, atol=1e-9
+     )
+-    fine = b.simulate(case, TIRE, NAME, step=0.0025)
++    fine = b.simulate(case, tire, NAME, step=0.0025)
+     assert np.abs(motion.forces[:, 0]).max() < 1
+     assert np.abs(np.rad2deg(fine.state[::2, 2] - motion.state[:, 2])).max() < 0.05
+ 
+ 
+-def test_exact_steady_turn():
++@pytest.mark.parametrize("powers, grade", [((1.0, 1.0), 0.0), ((0.5, 0.5), 0.0), ((0.5, 0.5), 0.1)])
++def test_exact_steady_turn(powers, grade):
+     # Equal front and rear grip and stiffness, choose rear slip. Balance requires equal
+     # transverse forces per static axle load after projection through the steering angle.
++    # On the flat the loads are static whatever the powers. On a climb the rear drives against
++    # the grade inside its limit, and load moves to it at the grade's forward g.
+     from scipy.optimize import brentq
+ 
+-    tire = b.Tire(13.0, 0.0, 1.2, 14.0, 1.2, 14.0)
++    tire = law(b.Tire(13.0, 0.0, 1.2, 14.0, 1.2, 14.0), powers)
+     slip = 0.035
+     u = 22.0
+-    ay = 1.2 * b.G * np.tanh(14 * slip / 1.2)
++    static = np.array([SHARE, 1 - SHARE]) * b.G
++    load = static + np.array([-1, 1]) * HEIGHT * grade * b.G
++    (cf, cr), (mf, mr) = (scaled(load, static, p) * k for p, k in zip(powers, (14, 1.2)))
++    free = np.sqrt(mr**2 - (b.G * grade) ** 2)
++    ay = free * np.tanh(cr * slip / free) / (1 - SHARE)
+     yaw = ay / u
+     front = np.arctan(LENGTH * yaw / u - np.tan(slip))
+-    angle = brentq(lambda d: np.cos(d) * 1.2 * b.G * np.tanh(14 * (d - front) / 1.2) - ay, 0, 0.2)
+-    case = turn(u, np.degrees(angle) * 13, 2001)
++    angle = brentq(lambda d: np.cos(d) * mf * np.tanh(cf * (d - front) / mf) - SHARE * ay, 0, 0.2)
++    case = replace(turn(u, np.degrees(angle) * 13, 2001), grade=np.full(2001, grade))
+     motion = b.simulate(case, tire, NAME)
+     fine = b.simulate(case, tire, NAME, step=0.0025)
+     assert motion.state[-1, 2] == pytest.approx(yaw, rel=0.001)
+@@ -91,8 +115,26 @@
+     assert b._axle(-6.0, 0.1, 5.0, 1.0, 8.0, True) == (-5.0, 0.0)
+ 
+ 
+-def test_force_handover():
+-    case = turn(20, 40, n=70)
++def test_load_law():
++    # Front share 0.625 at rest and 0.15625 at 1.875 g forward: a quarter of the front's static
++    # load and 2.25 times the rear's. Stiffness to the power 0.5 is a half and 1.5 times the
++    # static one, grip to the power 2 a sixteenth and 5.0625 times. Both axles at the same slip.
++    geometry = 2.0, 0.625, 0.25, 0.6
++    front, rear = 0.625 * b.G, 0.375 * b.G
++    slip = 0.02
++    args = 20.0, -20.0 * np.tan(slip), 0.0, 0.0, 1.875, 0.0, 0.0, 0.0, geometry
++    grip = front / 16, 0.1 * 5.0625 * rear
++    stiffness = 8.0 * front / 2, 8.0 * 1.5 * rear
++    for force, curve in ((b.forces, np.tanh), (b._curve_forces, lambda z: z / (1 + z**4) ** 0.25)):
++        total = force(*args, (1.0, 8.0, 0.1, 8.0, 0.5, 2.0))
++        expected = [g * curve(c * slip / g) for g, c in zip(grip, stiffness)]
++        assert total[4::2] == pytest.approx(expected, rel=1e-12)
++
++
++@MOVING
++def test_force_handover(powers, swing):
++    tire = law(TIRE, powers)
++    case = turn(20, 40, n=70, swing=swing)
+ 
+     def split(*args):
+         total = b.forces(*args)
+@@ -103,9 +145,9 @@
+         ) * 2
+         return x, y, m, *total[3:]
+ 
+-    motion = b.simulate(case, TIRE, NAME)
++    motion = b.simulate(case, tire, NAME)
+     np.testing.assert_allclose(
+-        b.simulate(case, TIRE, NAME, force=split).state, motion.state, atol=1e-9, rtol=0
++        b.simulate(case, tire, NAME, force=split).state, motion.state, atol=1e-9, rtol=0
+     )
+ 
+     def extra(*args):
+@@ -114,13 +156,15 @@
+ 
+     still = turn(20, n=2)
+     # For a constant moment isolate yaw acceleration by disabling cornering stiffness.
+-    loose = replace(TIRE, rear_stiffness=0.0, front_stiffness=0.0)
++    loose = replace(tire, rear_stiffness=0.0, front_stiffness=0.0)
+     derivative = b.simulate(still, loose, NAME, force=extra).state[1, 2] / 0.005
+     assert derivative == pytest.approx(1 / (LENGTH**2 * SHARE * (1 - SHARE)), abs=1e-9)
+ 
+ 
++@LAW
+ @pytest.mark.parametrize("braking", [True, False])
+-def test_limits(braking):
++def test_limits(braking, powers):
++    tire = law(TIRE, powers)
+     sig = _signals(5, gear=np.full(5, 2.0))
+     sig.brake_on[:] = braking
+     sig.brake[:] = 100 if braking else 0
+@@ -129,17 +173,19 @@
+         case = turn(speed, 450, n=len(sig.gear))
+         if speed == 8 and braking:
+             with pytest.raises(replay.Unsupported, match="8 m/s"):
+-                b.simulate(case, TIRE, NAME, (CAR, sig, 0.5, 1.0))
++                b.simulate(case, tire, NAME, (CAR, sig, 0.5, 1.0))
+             continue
+         sig.geom.t[:] = np.arange(len(sig.gear)) * 0.005
+-        motion = b.simulate(case, TIRE, NAME, (CAR, sig, 0.5, 1.0))
++        motion = b.simulate(case, tire, NAME, (CAR, sig, 0.5, 1.0))
+         assert np.isfinite(motion.state).all()
+         g, x, y, m, xf, yf, xr, yr = motion.forces.T
+         load = b.G * SHARE - HEIGHT * (
+             -CAR.mu_b * b.G if braking else CAR.p_specific / motion.state[:, 0]
+         )
+-        assert np.all(np.hypot(xf, yf) <= TIRE.front_grip * load + 1e-9)
+-        assert np.all(np.hypot(xr, yr) <= TIRE.rear_grip * (b.G - load) + 1e-9)
++        front = scaled(load, b.G * SHARE, powers[1])
++        rear = scaled(b.G - load, b.G * (1 - SHARE), powers[1])
++        assert np.all(np.hypot(xf, yf) <= TIRE.front_grip * front + 1e-9)
++        assert np.all(np.hypot(xr, yr) <= TIRE.rear_grip * rear + 1e-9)
+         np.testing.assert_allclose(
+             [x, y, m],
+             [xf + xr, yf + yr, LENGTH * ((1 - SHARE) * yf - SHARE * yr)],

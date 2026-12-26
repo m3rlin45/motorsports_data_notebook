@@ -1,0 +1,67 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+A3. gyro yaw minus path turn rate (lateral g x g / speed), as the figure M, rows all/gentle/medium/near/dc/gripping/sliding
+  sse_lat_g            {'all': 12.6, 'gentle': 10.4, 'medium': 10.5, 'near limit': 10.9, 'direction change': 15.6, 'gripping': 11.0, 'sliding': 22.3}
+  sse_lat_acc          {'all': 12.1, 'gentle': 11.8, 'medium': 10.2, 'near limit': 10.4, 'direction change': 14.8, 'gripping': 10.6, 'sliding': 21.5}
+  sse_lat_g_doppler    {'all': 20.1, 'gentle': 30.6, 'medium': 19.5, 'near limit': 18.1, 'direction change': 22.2, 'gripping': 19.0, 'sliding': 27.6}
+  sse_lat_g_position   {'all': 13.2, 'gentle': 11.0, 'medium': 12.2, 'near limit': 11.7, 'direction change': 15.9, 'gripping': 11.6, 'sliding': 22.5}
+  sse_lat_tyre         {'all': 13.5, 'gentle': 12.1, 'medium': 11.6, 'near limit': 12.1, 'direction change': 16.1, 'gripping': 12.0, 'sliding': 22.8}
+  sse_raw              {'all': 10.8, 'gentle': 10.2, 'medium': 10.5, 'near limit': 10.9, 'direction change': 10.8, 'gripping': 10.7, 'sliding': 12.0}
+  sse_course           {'all': 98.3, 'gentle': 98.3, 'medium': 98.3, 'near limit': 98.3, 'direction change': 98.3, 'gripping': 98.3, 'sliding': 98.4}
+  sse_lat_g_slow       {'all': 10.7, 'gentle': 8.5, 'medium': 8.6, 'near limit': 9.0, 'direction change': 13.7, 'gripping': 9.1, 'sliding': 19.7}
+
+A1. V1 error by time since the window start: group, bin (s), fixes, 100 x rms error / rms yaw, share of group squared error
+  gripping     0-0.5    94636   15.6    2.2
+  gripping   0.5-1      88424   14.1    4.0
+  gripping     1-2     176476   12.3   10.4
+  gripping     2-4     313043   12.1   24.5
+  gripping     4-8     453176   13.1   37.1
+  gripping     8-99    297612   13.4   21.9
+  sliding      0-0.5     5044   19.1    0.2
+  sliding    0.5-1       4713   16.2    0.3
+  sliding      1-2       9721   19.9    2.0
+  sliding      2-4      19369   36.1   14.9
+  sliding      4-8      34692   52.2   43.6
+  sliding      8-99     54044   43.9   39.0
+
+A2. sliding turns (388): time relative to the start of the longest opposing run; fixes, 100 x rms err / rms yaw, share of sliding squared error,
+     mean signed error in the car's turning direction (deg/s; negative = model turns less than the car), mean |model sideslip| deg
+    -99 to -2     58725   18.2    7.8   -0.15   0.61
+     -2 to -1      9567   16.8    1.8   -1.30   0.77
+     -1 to -0.5    4993   29.4    3.4   -5.17   0.70
+   -0.5 to 0       4656   58.6   14.4  -16.34   0.53
+      0 to 0.5     4988  145.3   43.2  -27.98   0.52
+    0.5 to 1       4399   99.0   15.8   -9.22   0.59
+      1 to 2       7843   59.1    8.9   -2.76   0.45
+      2 to 99     32412   21.3    4.7   +0.19   0.54
+  onset time in window, quartiles (s): [3.99, 6.24, 8.97] | window length quartiles: [7.56, 10.12, 15.45]
+  share of sliding squared error before the run starts: 27.4 % in 61.1 % of fixes
+  figure now: {'all': 17.2, 'gentle': 11.4, 'medium': 11.2, 'near limit': 12.9, 'direction change': 24.7, 'gripping': 12.4, 'sliding': 40.4}
+  figure if the error after each slide's run start were zero (pre-onset error kept): {'all': 13.5, 'gentle': 11.2, 'medium': 11.2, 'near limit': 12.7, 'direction change': 16.0, 'gripping': 12.4, 'sliding': 21.4}
+  figure if the error before each slide's run start were zero: {'all': 15.9, 'gentle': 11.4, 'medium': 11.2, 'near limit': 12.8, 'direction change': 21.9, 'gripping': 12.4, 'sliding': 33.8}
+
+A5. per-turn best shift (s; positive = model early) by mean speed (m/s), gripping turns: count, median shift, shift x speed (m)
+  medium spearman(shift, speed) = 0.074
+            n  shift   gain  metres
+band                               
+(0, 20]   407  -0.02  1.007   -0.20
+(20, 25]  423   0.02  0.993    0.45
+(25, 30]  469   0.00  0.993    0.00
+(30, 35]  333   0.00  1.015    0.00
+(35, 45]  699   0.00  1.085    0.00
+(45, 99]   16  -0.02  1.006   -1.44
+  near limit spearman(shift, speed) = 0.076
+             n  shift   gain  metres
+band                                
+(0, 20]    477   0.00  1.023    0.00
+(20, 25]   528   0.00  1.014    0.00
+(25, 30]  1713   0.02  1.027    0.55
+(30, 35]   614   0.00  1.040    0.00
+(35, 45]   203   0.00  1.091    0.00
+  direction change spearman(shift, speed) = -0.154
+            n  shift   gain  metres
+band                               
+(0, 20]    21  -0.04  0.988   -0.40
+(20, 25]  317   0.02  1.010    0.45
+(25, 30]  109  -0.02  1.013   -0.55
+(30, 35]   55   0.00  1.024    0.00
+(35, 45]   66   0.00  1.044    0.00

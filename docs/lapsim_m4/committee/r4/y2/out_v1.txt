@@ -1,0 +1,129 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+V1 re-simulated on 7668 windows in 23 s
+
+== V1 re-simulated (must reproduce 17.2 / 11.4 / 11.2 / 12.9 / 24.7 / 12.4 / 40.4)
+                               pct   turns  dates  pooled
+all                          17.16  7668.0   27.0     NaN
+gentle                       11.40   832.0   27.0     NaN
+medium                       11.23  2356.0   27.0     NaN
+near limit                   12.88  3556.0   26.0     NaN
+direction change             24.71   924.0   26.0     NaN
+gripping                     12.37  7280.0   27.0     NaN
+sliding                      40.39   388.0   26.0     NaN
+runs of 0.3 s or more        55.87   136.0   23.0   55.10
+runs of 0.12 to 0.3 s        30.56   252.0   25.0   30.94
+direction change, unflagged  13.26   568.0   26.0   13.08
+direction change, flagged    39.91   356.0   24.0   43.08
+largest relative difference from the chair's saved per-turn squared errors: 6.661338147750939e-16
+
+== Item 7. Share of the squared residual |V1| - |gyro| left by the band means that a line in slip removes, date-blocked (fit on the other two check groups); interval over dates
+calibration                   fixes       n  share_of_set  explained_pct   lo   hi  band_means_alone_pct fires  judged
+         ii fixes of gripping turns 1171748         82.32           4.13 1.89 6.15                  5.81    no    True
+         ii      fixes of all turns 1277027         82.34           5.73 4.33 7.15                  5.99    no   False
+          i fixes of gripping turns 1172733         82.39           3.82 0.29 6.13                  5.84    no   False
+          i      fixes of all turns 1278240         82.42           5.38 2.78 7.32                  6.01    no   False
+
+== Item 7 by band (gripping turns; slope: change of |V1| - |gyro| in deg/s per 10 points of slip, all groups together)
+calibration           throttle               lat  fixes  mean_over  slope_deg_s_per_10pct_slip  explained_pct  share_above_5pct_slip
+         ii throttle under 0.2 |lat g| under 0.4  67494       0.71                       -0.77           0.04                   0.01
+         ii throttle under 0.2        0.4 to 0.8 158137       0.30                        1.71           0.45                   0.03
+         ii throttle under 0.2        0.8 to 1.1 175131      -0.32                        3.46           4.57                   0.18
+         ii throttle under 0.2          over 1.1  73663      -1.03                        3.77           3.74                   0.37
+         ii         0.2 to 0.6 |lat g| under 0.4  17642       0.81                       -1.33          -0.04                   0.08
+         ii         0.2 to 0.6        0.4 to 0.8  71362      -0.36                       -4.98           5.52                   0.56
+         ii         0.2 to 0.6        0.8 to 1.1 141691      -0.63                       -3.78           3.79                   4.23
+         ii         0.2 to 0.6          over 1.1  75105      -0.91                       -3.14           3.20                   5.93
+         ii           over 0.6 |lat g| under 0.4  54936       0.48                       -0.91          -0.29                   0.11
+         ii           over 0.6        0.4 to 0.8 177641      -0.29                       -3.17           2.12                   0.10
+         ii           over 0.6        0.8 to 1.1 131150      -1.34                       -7.31           8.39                   1.96
+         ii           over 0.6          over 1.1  27796      -1.48                       -4.93           4.35                   5.34
+          i throttle under 0.2 |lat g| under 0.4  67548       0.71                       -0.28          -1.40                   0.02
+          i throttle under 0.2        0.4 to 0.8 158594       0.30                        2.24           1.51                   0.05
+          i throttle under 0.2        0.8 to 1.1 175402      -0.33                        3.24           4.55                   0.45
+          i throttle under 0.2          over 1.1  73754      -1.03                        3.27           3.80                   1.21
+          i         0.2 to 0.6 |lat g| under 0.4  17654       0.81                        0.61          -0.47                   0.10
+          i         0.2 to 0.6        0.4 to 0.8  71232      -0.36                       -3.12           1.06                   0.64
+          i         0.2 to 0.6        0.8 to 1.1 141382      -0.63                       -3.78           4.92                   6.28
+          i         0.2 to 0.6          over 1.1  75081      -0.91                       -2.48           2.66                  12.89
+          i           over 0.6 |lat g| under 0.4  54865       0.48                        0.59          -0.59                   0.96
+          i           over 0.6        0.4 to 0.8 177912      -0.29                       -1.19          -1.67                   1.23
+          i           over 0.6        0.8 to 1.1 131473      -1.34                       -6.70           9.02                   3.71
+          i           over 0.6          over 1.1  27836      -1.48                       -4.06           4.29                  11.35
+
+== Diagnostic rows, calibration (ii): V1 corrected by band means, and by band means plus slip (not an arm: the bands use lateral g)
+                                V1  band means  band means + slip   turns  dates  V1 pooled
+all                          17.16       17.04              16.98  7668.0   27.0        NaN
+gentle                       11.40       11.61              11.42   832.0   27.0        NaN
+medium                       11.23       11.25              11.10  2356.0   27.0        NaN
+near limit                   12.88       12.60              12.36  3556.0   26.0        NaN
+direction change             24.71       24.61              24.66   924.0   26.0        NaN
+gripping                     12.37       12.18              11.98  7280.0   27.0        NaN
+sliding                      40.39       40.29              40.48   388.0   26.0        NaN
+runs of 0.3 s or more        55.87       55.91              56.72   136.0   23.0      55.10
+runs of 0.12 to 0.3 s        30.56       30.33              30.14   252.0   25.0      30.94
+direction change, unflagged  13.26       13.13              12.91   568.0   26.0      13.08
+direction change, flagged    39.91       39.82              40.04   356.0   24.0      43.08
+paired per date, band means + slip minus band means:
+                        row  turns  dates     a  a_lo  a_hi     b  difference    lo    hi
+                        all   7668     27 16.98 15.03 19.10 17.04       -0.06 -0.16  0.04
+                     gentle    832     27 11.42 10.26 12.84 11.61       -0.19 -0.35 -0.06
+                     medium   2356     27 11.10 10.42 11.83 11.25       -0.14 -0.27 -0.03
+                 near limit   3556     26 12.36 11.39 13.38 12.60       -0.24 -0.37 -0.10
+           direction change    924     26 24.66 20.46 28.99 24.61        0.06 -0.10  0.21
+                   gripping   7280     27 11.98 11.20 12.73 12.18       -0.20 -0.29 -0.11
+                    sliding    388     26 40.48 35.84 45.44 40.29        0.19 -0.11  0.53
+      runs of 0.3 s or more    136     23 56.72 49.28 64.57 55.91        0.81 -0.04  2.08
+      runs of 0.12 to 0.3 s    252     25 30.14 27.01 33.58 30.33       -0.19 -0.41  0.03
+direction change, unflagged    568     26 12.91 11.96 13.86 13.13       -0.22 -0.32 -0.10
+paired per date, band means + slip minus V1:
+                        row  turns  dates     a  a_lo  a_hi     b  difference    lo    hi
+                        all   7668     27 16.98 15.03 19.10 17.16       -0.17 -0.36  0.03
+                     gentle    832     27 11.42 10.26 12.84 11.40        0.02 -0.78  0.84
+                     medium   2356     27 11.10 10.42 11.83 11.23       -0.13 -0.36  0.10
+                 near limit   3556     26 12.36 11.39 13.38 12.88       -0.51 -0.77 -0.25
+           direction change    924     26 24.66 20.46 28.99 24.71       -0.05 -0.30  0.19
+                   gripping   7280     27 11.98 11.20 12.73 12.37       -0.39 -0.61 -0.11
+                    sliding    388     26 40.48 35.84 45.44 40.39        0.10 -0.28  0.52
+      runs of 0.3 s or more    136     23 56.72 49.28 64.57 55.87        0.85 -0.12  2.24
+      runs of 0.12 to 0.3 s    252     25 30.14 27.01 33.58 30.56       -0.43 -0.75 -0.09
+direction change, unflagged    568     26 12.91 11.96 13.86 13.26       -0.35 -0.61 -0.03
+
+== Diagnostic rows, calibration (i): V1 corrected by band means, and by band means plus slip (not an arm: the bands use lateral g)
+                                V1  band means  band means + slip   turns  dates  V1 pooled
+all                          17.16       17.04              17.13  7668.0   27.0        NaN
+gentle                       11.40       11.60              11.58   832.0   27.0        NaN
+medium                       11.23       11.24              11.38  2356.0   27.0        NaN
+near limit                   12.88       12.59              12.62  3556.0   26.0        NaN
+direction change             24.71       24.61              24.73   924.0   26.0        NaN
+gripping                     12.37       12.18              12.20  7280.0   27.0        NaN
+sliding                      40.39       40.29              40.49   388.0   26.0        NaN
+runs of 0.3 s or more        55.87       55.91              56.54   136.0   23.0      55.10
+runs of 0.12 to 0.3 s        30.56       30.33              30.19   252.0   25.0      30.94
+direction change, unflagged  13.26       13.13              13.03   568.0   26.0      13.08
+direction change, flagged    39.91       39.82              40.02   356.0   24.0      43.08
+paired per date, band means + slip minus band means:
+                        row  turns  dates     a  a_lo  a_hi     b  difference    lo   hi
+                        all   7668     27 17.13 15.18 19.20 17.04        0.09 -0.12 0.41
+                     gentle    832     27 11.58 10.40 13.04 11.60       -0.02 -0.14 0.11
+                     medium   2356     27 11.38 10.64 12.14 11.24        0.14 -0.09 0.52
+                 near limit   3556     26 12.62 11.68 13.63 12.59        0.03 -0.25 0.50
+           direction change    924     26 24.73 20.56 29.07 24.61        0.13 -0.09 0.41
+                   gripping   7280     27 12.20 11.44 12.95 12.18        0.02 -0.22 0.42
+                    sliding    388     26 40.49 35.90 45.44 40.29        0.20 -0.10 0.52
+      runs of 0.3 s or more    136     23 56.54 49.19 64.15 55.91        0.63 -0.12 1.59
+      runs of 0.12 to 0.3 s    252     25 30.19 27.09 33.58 30.33       -0.14 -0.36 0.08
+direction change, unflagged    568     26 13.03 12.12 13.95 13.13       -0.10 -0.33 0.28
+paired per date, band means + slip minus V1:
+                        row  turns  dates     a  a_lo  a_hi     b  difference    lo    hi
+                        all   7668     27 17.13 15.18 19.20 17.16       -0.02 -0.31  0.37
+                     gentle    832     27 11.58 10.40 13.04 11.40        0.18 -0.59  0.95
+                     medium   2356     27 11.38 10.64 12.14 11.23        0.15 -0.19  0.63
+                 near limit   3556     26 12.62 11.68 13.63 12.88       -0.25 -0.69  0.40
+           direction change    924     26 24.73 20.56 29.07 24.71        0.02 -0.25  0.34
+                   gripping   7280     27 12.20 11.44 12.95 12.37       -0.17 -0.54  0.34
+                    sliding    388     26 40.49 35.90 45.44 40.39        0.10 -0.27  0.49
+      runs of 0.3 s or more    136     23 56.54 49.19 64.15 55.87        0.67 -0.19  1.75
+      runs of 0.12 to 0.3 s    252     25 30.19 27.09 33.58 30.56       -0.37 -0.68 -0.04
+direction change, unflagged    568     26 13.03 12.12 13.95 13.26       -0.23 -0.58  0.23
+
+done in 82 s

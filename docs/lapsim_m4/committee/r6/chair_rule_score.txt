@@ -1,0 +1,18 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+                  row  turns  fixes_pct   V1  formula  gate  share_sq
+                  all   7668      100.0 17.2     19.7 -0.50     100.0
+          S: gripping   7447       94.9 13.3     15.4 -0.42      52.7
+            S: gentle    831        6.1 11.2     11.3 -0.01       0.8
+            S: medium   2356       23.6 11.2     12.4 -0.20       7.1
+        S: near limit   3555       46.2 12.9     14.8 -0.42      27.2
+  S: direction change    705       19.0 16.2     19.2 -0.65      17.7
+             S: slide    221        5.1 47.6     54.2 -1.52      47.3
+   old flag: gripping   7280       91.8 12.4     14.4 -0.39      43.4
+      old flag: slide    388        8.2 40.4     46.3 -1.32      56.6
+old flag only (not S)    167        3.1 29.7     34.7 -1.11       9.3
+              turns  slides  pct
+circuit                         
+fuji_gp        1160      72  6.2
+sodegaura      5123      91  1.8
+tsukuba_2000   1385      58  4.2
+S by kind {'direction change': 219, 'gentle': 1, 'near limit': 1} | yaw never reverses among S: 86 | remaining DC with yaw reversing: 609 of 705

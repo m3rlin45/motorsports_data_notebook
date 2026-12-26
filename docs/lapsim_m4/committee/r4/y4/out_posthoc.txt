@@ -1,0 +1,48 @@
+
+P1. Y4-ii: turns by the smallest k in the turn; figure's form and pooled value, V1 against Y4-ii; turns whose squared error falls or rises by 20% or more
+   sliding, smallest k under 0.55: 23 turns (runs of 0.3 s or more: 22); V1 70.0 (pooled 73.3); Y4-ii 77.6 (pooled 82.1); better by 20%: 1, worse by 20%: 7
+   sliding, smallest k 0.55 to 0.7: 54 turns (runs of 0.3 s or more: 35); V1 44.0 (pooled 45.2); Y4-ii 44.1 (pooled 45.7); better by 20%: 1, worse by 20%: 1
+   sliding, smallest k 0.7 to 0.9: 221 turns (runs of 0.3 s or more: 68); V1 38.6 (pooled 37.1); Y4-ii 38.1 (pooled 36.9); better by 20%: 0, worse by 20%: 0
+   sliding, smallest k 0.9 or more: 90 turns (runs of 0.3 s or more: 11); V1 35.8 (pooled 36.6); Y4-ii 35.6 (pooled 36.4); better by 20%: 0, worse by 20%: 0
+   gripping, smallest k under 0.55: 0 turns
+   gripping, smallest k 0.55 to 0.7: 43 turns (runs of 0.3 s or more: 0); V1 18.0 (pooled 18.1); Y4-ii 17.5 (pooled 17.5); better by 20%: 3, worse by 20%: 12
+   gripping, smallest k 0.7 to 0.9: 1663 turns (runs of 0.3 s or more: 0); V1 13.0 (pooled 13.7); Y4-ii 12.7 (pooled 13.4); better by 20%: 13, worse by 20%: 24
+   gripping, smallest k 0.9 or more: 5574 turns (runs of 0.3 s or more: 0); V1 11.8 (pooled 12.1); Y4-ii 11.6 (pooled 12.0); better by 20%: 2, worse by 20%: 9
+   all sliding turns: better by 20%: 2, worse by 20%: 8; gripping: better 18, worse 45 of 7280
+   turns with simulated sideslip above 10 deg: 6; group {'sliding': 6}; squared error over V1's, each: [1.2  1.35 1.41 1.54 1.87 2.23]; their share of Y4-ii's sliding squared error: 13.3% (V1: 8.2%)
+   sliding row without those turns: V1 39.12, Y4-ii 38.89 (382 turns)
+   runs of 0.3 s or more: smallest k from 1 s before to 0.5 s after the measured onset: quartiles [0.628 0.752 0.845]; under 0.7: 54, under 0.55: 17 of 136; rear grip x k at the median: 1.50
+
+P1. Y4-i: turns by the smallest k in the turn; figure's form and pooled value, V1 against Y4-i; turns whose squared error falls or rises by 20% or more
+   sliding, smallest k under 0.55: 18 turns (runs of 0.3 s or more: 18); V1 71.8 (pooled 68.1); Y4-i 85.3 (pooled 80.2); better by 20%: 2, worse by 20%: 6
+   sliding, smallest k 0.55 to 0.7: 53 turns (runs of 0.3 s or more: 33); V1 44.0 (pooled 49.1); Y4-i 43.8 (pooled 49.2); better by 20%: 2, worse by 20%: 1
+   sliding, smallest k 0.7 to 0.9: 209 turns (runs of 0.3 s or more: 68); V1 37.2 (pooled 37.5); Y4-i 36.9 (pooled 37.4); better by 20%: 0, worse by 20%: 0
+   sliding, smallest k 0.9 or more: 108 turns (runs of 0.3 s or more: 17); V1 36.7 (pooled 37.7); Y4-i 36.7 (pooled 37.6); better by 20%: 0, worse by 20%: 0
+   gripping, smallest k under 0.55: 0 turns
+   gripping, smallest k 0.55 to 0.7: 57 turns (runs of 0.3 s or more: 0); V1 15.7 (pooled 16.4); Y4-i 15.2 (pooled 15.6); better by 20%: 12, worse by 20%: 17
+   gripping, smallest k 0.7 to 0.9: 1499 turns (runs of 0.3 s or more: 0); V1 12.9 (pooled 13.6); Y4-i 12.6 (pooled 13.3); better by 20%: 23, worse by 20%: 35
+   gripping, smallest k 0.9 or more: 5724 turns (runs of 0.3 s or more: 0); V1 11.9 (pooled 12.3); Y4-i 11.8 (pooled 12.2); better by 20%: 10, worse by 20%: 13
+   all sliding turns: better by 20%: 4, worse by 20%: 7; gripping: better 45, worse 65 of 7280
+   turns with simulated sideslip above 10 deg: 6; group {'sliding': 6}; squared error over V1's, each: [1.14 1.52 1.82 1.87 2.04 2.27]; their share of Y4-i's sliding squared error: 13.0% (V1: 7.4%)
+   sliding row without those turns: V1 39.22, Y4-i 39.05 (382 turns)
+   runs of 0.3 s or more: smallest k from 1 s before to 0.5 s after the measured onset: quartiles [0.663 0.756 0.865]; under 0.7: 47, under 0.55: 15 of 136; rear grip x k at the median: 1.51
+
+P2. objective on the fit sample (score loss): V1's saved fit against Y4's starts
+   r1 Y4-ii: V1 2.6119; selected 2.5554 (-2.2%), s0 0.113; starts from s0 0.12 end at s0 0.115 to 0.153, objective 2.556 to 2.607; from 0.04: s0 0.058 to 0.115, objective 2.555 to 3.061; starts above V1's objective: 2 of 8
+   r1 Y4-i: V1 2.6119; selected 2.5584 (-2.0%), s0 0.134; starts from s0 0.12 end at s0 0.134 to 0.137, objective 2.558 to 2.559; from 0.04: s0 0.065 to 0.116, objective 2.560 to 4.339; starts above V1's objective: 2 of 8
+   r2 Y4-ii: V1 2.6701; selected 2.5992 (-2.7%), s0 0.106; starts from s0 0.12 end at s0 0.106 to 0.144, objective 2.599 to 2.663; from 0.04: s0 0.056 to 0.101, objective 3.045 to 3.598; starts above V1's objective: 4 of 8
+   r2 Y4-i: V1 2.6701; selected 2.5980 (-2.7%), s0 0.120; starts from s0 0.12 end at s0 0.120 to 0.164, objective 2.598 to 2.664; from 0.04: s0 0.051 to 0.076, objective 2.818 to 5.800; starts above V1's objective: 4 of 8
+   r3 Y4-ii: V1 2.6157; selected 2.6063 (-0.4%), s0 0.117; starts from s0 0.12 end at s0 0.116 to 0.118, objective 2.606 to 2.606; from 0.04: s0 0.052 to 0.052, objective 2.717 to 2.717; starts above V1's objective: 4 of 8
+   r3 Y4-i: V1 2.6157; selected 2.6014 (-0.5%), s0 0.112; starts from s0 0.12 end at s0 0.112 to 0.113, objective 2.601 to 2.601; from 0.04: s0 0.049 to 0.083, objective 3.800 to 6.036; starts above V1's objective: 4 of 8
+
+P3. the kill's gain with a bootstrap over the 27 dates (2,000 resamples, rng 4): gripping turns, live fixes, calibration (ii)'s slip over +2%
+   V1: gain 0.9442 (0.9283 to 0.9597); resamples below 0.95: 77.7%
+   Y4-i: gain 0.9532 (0.9383 to 0.9672); resamples below 0.95: 33.9%; minus V1 +0.0090 (+0.0049 to +0.0133)
+   Y4-ii: gain 0.9540 (0.9379 to 0.9702); resamples below 0.95: 32.0%; minus V1 +0.0098 (+0.0082 to +0.0117)
+   per-date gain, Y4-ii: dates below 0.95: 15 of 27 | V1: 18
+
+P4. V1's extremes on its fit frames, from the saved round-2 evaluations (r2/z3/eval/V1_r{k}_814.pkl, 'train'), gripping / sliding
+   r1: nonfinite 0, turns 4498
+   r2: nonfinite 0, turns 5693
+   r3: nonfinite 0, turns 5145
+   turns {'gripping': 14560, 'sliding': 776} | {'extreme': {'gripping': 0, 'sliding': 0}, 'extreme_ratio_0.9': {'gripping': 0, 'sliding': 0}, 'extreme_ratio_1.1': {'gripping': 0, 'sliding': 0}, 'extreme_front_grip_0.9': {'gripping': 0, 'sliding': 0}, 'extreme_front_grip_1.1': {'gripping': 0, 'sliding': 0}}

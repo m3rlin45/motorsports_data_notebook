@@ -1,0 +1,28 @@
+import sys, time
+sys.path.insert(0, "/home/dev/worktrees/motorsports_data_notebook/m4-base/workspace/lapsim/m4/committee/data")
+import harness as h
+import numpy as np, pandas as pd
+t0 = time.monotonic()
+df = h.dev()
+print("loaded", len(df), "turns", df.date.nunique(), "dates in", round(time.monotonic() - t0, 1), "s")
+print(df.columns.tolist())
+print(df.groupby("period").installation.unique())
+print("window_id unique", df.window_id.is_unique)
+print(df.groupby(["period", "kind"]).size().unstack())
+print(df.groupby("date").period.nunique().max(), "max periods per date")
+mins = np.array([t.speed.min() for t in df.turn])
+print("min speed quantiles", np.quantile(mins, [0, 0.001, 0.01, 0.05, 0.5]).round(2))
+print("samples per turn", df.samples.describe().round(1).to_dict())
+for k in (1, 2, 3):
+    f, c = h.rotation(df, k)
+    s = h.draw(f, 20, 814)
+    print(k, len(f), len(c), len(s), s.window_id.is_unique, s.groupby("period").size().to_dict(), "draw min speed", round(min(t.speed.min() for t in s.turn), 2))
+t0 = time.monotonic()
+f, c = h.rotation(df, 1)
+s = h.draw(f, 20, 814)
+cases = h.prepare(s)
+x = np.array([15.0, 0.075, 1.9, 40.0, 1.2, 30.0])
+for case in cases: h.run(case, x)
+t1 = time.monotonic()
+for case in cases: h.yaw_error(case, h.run(case, x))
+print("sim per turn ms", round((time.monotonic() - t1) / len(cases) * 1000, 3))

@@ -1,0 +1,88 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+== T9. Circuit unseen: fitted numbers
+ rotation arm      circuit  check_turns  fit_dates_left                              main                            unseen
+        1  RN      fuji_gp          367              11 [1.15, 150.0, 0.0, 1.0, 1.0, 0.0] [1.0, 100.0, 0.0, 1.0, 1.0, 25.0]
+        1  RN    sodegaura         2082               8 [1.15, 150.0, 0.0, 1.0, 1.0, 0.0]                              None
+        1  RN tsukuba_2000          721              13 [1.15, 150.0, 0.0, 1.0, 1.0, 0.0]                              None
+        1  RP      fuji_gp          367              11                              None       [40.0, 50.0, 5.0, 0.0, 5.0]
+        1  RP    sodegaura         2082               8                              None                              None
+        1  RP tsukuba_2000          721              13                              None                              None
+        1  R0      fuji_gp          367              11                              None                              None
+        1  R0    sodegaura         2082               8                              None                              None
+        1  R0 tsukuba_2000          721              13                              None                              None
+        2  RN      fuji_gp          425              14 [0.6, 150.0, 0.0, 1.0, 1.0, 18.0] [0.6, 100.0, 0.0, 1.0, 1.0, 18.0]
+        2  RN    sodegaura         1277               9 [0.6, 150.0, 0.0, 1.0, 1.0, 18.0]  [0.6, 150.0, 0.0, 1.0, 1.0, 3.0]
+        2  RN tsukuba_2000          273              13 [0.6, 150.0, 0.0, 1.0, 1.0, 18.0]  [1.0, 150.0, 0.0, 1.0, 1.0, 5.0]
+        2  RP      fuji_gp          425              14                              None      [40.0, 100.0, 5.0, inf, 1.0]
+        2  RP    sodegaura         1277               9                              None                              None
+        2  RP tsukuba_2000          273              13                              None                              None
+        2  R0      fuji_gp          425              14                              None                              None
+        2  R0    sodegaura         1277               9                              None                              None
+        2  R0 tsukuba_2000          273              13                              None                              None
+        3  RN      fuji_gp          368              15  [0.6, 150.0, 0.0, 1.0, 1.0, 3.0] [0.9, 100.0, 0.0, 1.0, 1.0, 25.0]
+        3  RN    sodegaura         1764               9  [0.6, 150.0, 0.0, 1.0, 1.0, 3.0]  [1.2, 150.0, 0.0, 1.0, 1.0, 3.0]
+        3  RN tsukuba_2000          391              16  [0.6, 150.0, 0.0, 1.0, 1.0, 3.0]  [1.0, 150.0, 0.0, 1.0, 1.0, 0.0]
+        3  RP      fuji_gp          368              15                              None      [40.0, 100.0, 5.0, 2.0, 1.0]
+        3  RP    sodegaura         1764               9                              None                              None
+        3  RP tsukuba_2000          391              16                              None                              None
+        3  R0      fuji_gp          368              15                              None                              None
+        3  R0    sodegaura         1764               9                              None                              None
+        3  R0 tsukuba_2000          391              16                              None                              None
+
+rows (u: numbers fitted without the circuit)
+arm                             V1     RN    RNu     RP    RPu     R0    R0u
+row                                                                         
+all                          17.16  17.06  18.93  17.16  17.44  17.16  17.16
+gentle                       11.40  11.40  11.40  11.40  11.40  11.40  11.40
+medium                       11.23  11.23  11.23  11.23  11.23  11.23  11.23
+near limit                   12.88  12.88  12.87  12.88  12.88  12.88  12.88
+direction change             24.71  24.53  27.14  24.71  25.10  24.71  24.71
+gripping                     12.37  12.48  14.57  12.37  12.60  12.37  12.37
+sliding                      40.39  39.86  41.59  40.39  40.75  40.39  40.39
+runs 0.3 s or more           55.87  53.55  55.82  55.87  56.50  55.87  55.87
+runs 0.12 to 0.3 s           30.56  31.34  32.80  30.56  30.57  30.56  30.56
+direction change, flagged    39.91  39.36  41.19  39.91  40.30  39.91  39.91
+direction change, unflagged  13.26  13.45  16.83  13.26  13.71  13.26  13.26
+arm                                              RN                     RNu                      RP                     RPu                      R0                     R0u
+row                                                                                                                                                                        
+all                          -0.10 (-0.38 to +0.12)  +1.78 (+0.35 to +3.57)  +0.00 (+0.00 to +0.00)  +0.28 (+0.08 to +0.54)  +0.00 (-0.00 to +0.00)  +0.00 (-0.00 to +0.00)
+gentle                       +0.00 (+0.00 to +0.00)  +0.00 (+0.00 to +0.00)  +0.00 (+0.00 to +0.00)  +0.00 (-0.00 to +0.00)  +0.00 (-0.00 to +0.00)  +0.00 (-0.00 to +0.00)
+medium                       +0.00 (+0.00 to +0.00)  +0.00 (+0.00 to +0.00)  +0.00 (+0.00 to +0.00)  +0.00 (-0.00 to +0.00)  +0.00 (-0.00 to +0.00)  +0.00 (-0.00 to +0.00)
+near limit                   +0.00 (+0.00 to +0.00)  -0.00 (-0.00 to +0.00)  +0.00 (+0.00 to +0.00)  +0.00 (-0.00 to +0.00)  +0.00 (-0.00 to +0.00)  +0.00 (-0.00 to +0.00)
+direction change             -0.18 (-0.79 to +0.30)  +2.43 (+0.46 to +4.93)  +0.00 (+0.00 to +0.00)  +0.39 (+0.10 to +0.75)  +0.00 (-0.00 to +0.00)  +0.00 (-0.00 to +0.00)
+gripping                     +0.12 (+0.00 to +0.32)  +2.21 (+0.64 to +4.06)  +0.00 (+0.00 to +0.00)  +0.24 (+0.03 to +0.52)  +0.00 (-0.00 to +0.00)  +0.00 (-0.00 to +0.00)
+sliding                      -0.53 (-1.45 to +0.32)  +1.20 (-0.60 to +4.29)  +0.00 (+0.00 to +0.00)  +0.36 (+0.07 to +0.75)  +0.00 (-0.00 to +0.00)  +0.00 (-0.00 to +0.00)
+runs 0.3 s or more           -2.32 (-4.07 to -0.68)  -0.05 (-2.33 to +3.16)  +0.00 (+0.00 to +0.00)  +0.63 (+0.07 to +1.40)  +0.00 (-0.00 to +0.00)  +0.00 (-0.00 to +0.00)
+runs 0.12 to 0.3 s           +0.77 (+0.09 to +1.70)  +2.23 (+0.23 to +5.54)  +0.00 (+0.00 to +0.00)  +0.01 (-0.08 to +0.11)  +0.00 (-0.00 to +0.00)  +0.00 (-0.00 to +0.00)
+direction change, flagged    -0.56 (-1.51 to +0.36)  +1.27 (-0.62 to +4.58)  +0.00 (+0.00 to +0.00)  +0.39 (+0.07 to +0.81)  -0.00 (-0.00 to +0.00)  -0.00 (-0.00 to +0.00)
+direction change, unflagged  +0.19 (+0.00 to +0.51)  +3.57 (+1.17 to +6.37)  +0.00 (+0.00 to +0.00)  +0.45 (+0.06 to +0.99)  +0.00 (-0.00 to +0.00)  +0.00 (-0.00 to +0.00)
+RN unseen minus RN: all +1.88 (+0.51 to +3.60); gripping +2.09 (+0.62 to +3.83); sliding +1.73 (-0.28 to +4.96); runs 0.3 s or more +2.27 (+0.30 to +5.47); direction change, unflagged +3.38 (+1.10 to +6.03)
+RP unseen minus RP: all +0.28 (+0.08 to +0.54); gripping +0.24 (+0.03 to +0.52); sliding +0.36 (+0.07 to +0.75); runs 0.3 s or more +0.63 (+0.07 to +1.40); direction change, unflagged +0.45 (+0.06 to +0.99)
+R0 unseen minus R0: all +0.00 (+0.00 to +0.00); gripping +0.00 (+0.00 to +0.00); sliding +0.00 (+0.00 to +0.00); runs 0.3 s or more +0.00 (+0.00 to +0.00); direction change, unflagged +0.00 (+0.00 to +0.00)
+
+by circuit of the check dates
+arm      circuit  turns  dates  sliding_V1  sliding  all_V1   all  active_gripping_pct  active_flagged_pct
+ RN          all   7668     27       40.39    39.86   17.16 17.06                 0.04               19.59
+ RN      fuji_gp   1160      7       30.67    29.55   17.79 17.81                 0.29               30.43
+ RN    sodegaura   5123     14       45.90    46.54   17.40 17.50                 0.00               14.84
+ RN tsukuba_2000   1385      6       40.63    38.52   15.94 15.29                 0.00               15.38
+RNu          all   7668     27       40.39    41.59   17.16 18.93                 0.67               28.87
+RNu      fuji_gp   1160      7       30.67    36.05   17.79 24.90                 4.69               73.91
+RNu    sodegaura   5123     14       45.90    45.95   17.40 17.43                 0.00                8.79
+RNu tsukuba_2000   1385      6       40.63    39.38   15.94 15.55                 0.00               12.09
+ RP          all   7668     27       40.39    40.39   17.16 17.16                 0.00                0.00
+ RP      fuji_gp   1160      7       30.67    30.67   17.79 17.79                 0.00                0.00
+ RP    sodegaura   5123     14       45.90    45.90   17.40 17.40                 0.00                0.00
+ RP tsukuba_2000   1385      6       40.63    40.63   15.94 15.94                 0.00                0.00
+RPu          all   7668     27       40.39    40.75   17.16 17.44                 0.38                6.70
+RPu      fuji_gp   1160      7       30.67    31.98   17.79 18.88                 2.68               22.61
+RPu    sodegaura   5123     14       45.90    45.90   17.40 17.40                 0.00                0.00
+RPu tsukuba_2000   1385      6       40.63    40.63   15.94 15.94                 0.00                0.00
+ R0          all   7668     27       40.39    40.39   17.16 17.16                 0.00                0.00
+ R0      fuji_gp   1160      7       30.67    30.67   17.79 17.79                 0.00                0.00
+ R0    sodegaura   5123     14       45.90    45.90   17.40 17.40                 0.00                0.00
+ R0 tsukuba_2000   1385      6       40.63    40.63   15.94 15.94                 0.00                0.00
+R0u          all   7668     27       40.39    40.39   17.16 17.16                 0.00                0.00
+R0u      fuji_gp   1160      7       30.67    30.67   17.79 17.79                 0.00                0.00
+R0u    sodegaura   5123     14       45.90    45.90   17.40 17.40                 0.00                0.00
+R0u tsukuba_2000   1385      6       40.63    40.63   15.94 15.94                 0.00                0.00

@@ -1,0 +1,14 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+rotation 1 steady samples fit 418929 {'gentle': 43581, 'medium': 92077, 'near limit': 190310, 'direction change': 92961} check 289862 {'gentle': 19567, 'medium': 107241, 'near limit': 108531, 'direction change': 54523}
+rotation 2 steady samples fit 510277 {'gentle': 40252, 'medium': 151943, 'near limit': 217741, 'direction change': 100341} check 198514 {'gentle': 22896, 'medium': 47375, 'near limit': 81100, 'direction change': 47143}
+rotation 3 steady samples fit 488376 {'gentle': 42463, 'medium': 154616, 'near limit': 189631, 'direction change': 101666} check 220415 {'gentle': 20685, 'medium': 44702, 'near limit': 109210, 'direction change': 45818}
+inversion self-check curve=False rear grip 2.0: max |yaw error| on the rising branch 1.99e-10 deg/s, points past the peak 0, capped 0
+inversion self-check curve=False rear grip 1.3: max |yaw error| on the rising branch 1.75e-10 deg/s, points past the peak 0, capped 0
+inversion self-check curve=False rear grip 1.25: max |yaw error| on the rising branch 2.05e-10 deg/s, points past the peak 0, capped 0
+inversion self-check curve=True rear grip 2.0: max |yaw error| on the rising branch 2.07e-10 deg/s, points past the peak 0, capped 0
+inversion self-check curve=True rear grip 1.3: max |yaw error| on the rising branch 2.01e-10 deg/s, points past the peak 0, capped 0
+inversion self-check curve=True rear grip 1.25: max |yaw error| on the rising branch 1.40e-10 deg/s, points past the peak 0, capped 0
+[  161s] arm ('pooled', '2.0', 'tanh'): 12 starts, 295 cpu-s
+[  339s] arm ('balanced', '2.0', 'tanh'): 12 starts, 323 cpu-s
+[  508s] arm ('balanced', '2.0', 'fourth'): 12 starts, 313 cpu-s
+[  691s] arm ('pooled', 'tied', 'tanh'): 12 starts, 339 cpu-s

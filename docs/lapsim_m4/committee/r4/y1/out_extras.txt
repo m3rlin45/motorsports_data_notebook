@@ -1,0 +1,71 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+== main case (other date, tier 1, gripping reference, overlap 60%+): alignment shift
+ rung  ordered_pairs  at_an_end  abs_shift_median  off_path_median_m  overlap_share_median  overlap_fixes_median  partner_in_fit_dates
+   20          77356      0.233               3.0               1.17                  0.88                 151.0                 0.871
+   15          20659      0.194               2.5               1.17                  0.88                 144.0                 0.882
+   10           1621      0.207               2.5               1.19                  0.86                 104.0                 0.893
+    7            146      0.253               3.5               1.22                  0.81                  50.0                 0.918
+    5             21      0.238               3.5               1.09                  0.82                  48.0                 0.905
+
+== windows that can never be a reference
+shorter than 38 fixes: 205 of 7668 | by type {'medium': 105, 'gentle': 98, 'near limit': 2} | gripping 205
+on a date with no other date in the same circuit and setup period: 418 windows on 3 dates
+
+== where the pairs of the main case come from, gripping
+rung 15%
+                           ordered_pairs  windows  dates
+circuit      period                                     
+fuji_gp      Inferno 86 B           1729      278      4
+             Inferno 86 C            114       52      2
+sodegaura    Inferno 86 A           8105     1167      7
+             Inferno 86 B           5927     1018      5
+             Inferno 86 C            804      235      2
+tsukuba_2000 Inferno 86 B           3980      475      4
+rung 10%
+                           ordered_pairs  windows  dates
+circuit      period                                     
+fuji_gp      Inferno 86 B            385      119      4
+             Inferno 86 C             23       19      2
+sodegaura    Inferno 86 A            629      300      7
+             Inferno 86 B            309      185      5
+             Inferno 86 C             53       39      2
+tsukuba_2000 Inferno 86 B            222      101      4
+rung 7%
+                           ordered_pairs  windows  dates
+circuit      period                                     
+fuji_gp      Inferno 86 B             86       45      4
+             Inferno 86 C              2        2      2
+sodegaura    Inferno 86 A             41       34      7
+             Inferno 86 B             10       10      4
+tsukuba_2000 Inferno 86 B              7        7      4
+
+== differences against V1 on the same fixes, paired by date, 5 to 95% over 2,000 resamples of dates (other date, tier 1, 60% overlap)
+     row  rung  dates         partner - V1           floor - V1        floor_v1 - V1   floor_formula - V1  floor_transfer - V1  floor / V1  corrected / V1  transfer / V1
+gripping    20     24 +5.04 [+4.59, +5.52] +0.44 [-0.04, +0.92] -4.45 [-4.85, -4.02] -6.00 [-6.47, -5.52] -2.52 [-2.85, -2.18]       1.041           0.583          0.764
+gripping    15     24 +4.08 [+3.68, +4.48] +0.03 [-0.40, +0.45] -3.46 [-3.79, -3.12] -4.30 [-4.64, -3.96] -2.44 [-2.76, -2.13]       1.003           0.644          0.749
+gripping    10     24 +2.66 [+2.19, +3.15] -0.81 [-1.25, -0.36] -3.10 [-3.61, -2.66] -3.52 [-4.04, -3.08] -2.70 [-3.13, -2.29]       0.912           0.662          0.705
+gripping     7     21 +2.02 [+1.26, +2.77] -1.12 [-1.81, -0.50] -3.13 [-4.38, -2.06] -3.18 [-4.35, -2.20] -3.03 [-4.05, -2.09]       0.872           0.640          0.652
+gripping     5      7 +1.21 [-1.50, +3.55] -2.39 [-4.80, -0.27] -3.68 [-6.71, -1.15] -3.33 [-6.22, -0.86] -3.40 [-5.79, -1.26]       0.784           0.669          0.693
+
+== the grid for each estimate of the gripping level, by rung (grid units; none is a plateau)
+ rung  holds       estimate   raw  v1_same_fixes  grid_units  all_with_sliding_as_V1  all_with_sliding_zero  sliding needed for 14  sliding needed for 12  sliding needed for 10
+   20   True          floor 11.12          10.69       12.87                   17.51                  12.11                   21.6                    NaN                    NaN
+   20   True floor_transfer  8.17          10.69        9.45                   15.25                   8.89                   34.9                   25.5                   14.0
+   20   True       floor_v1  6.23          10.69        7.21                   13.95                   6.79                   40.6                   32.4                   23.5
+   20   True  floor_formula  4.68          10.69        5.42                   13.05                   5.10                   44.0                   36.3                   28.4
+   15   True          floor  9.77           9.74       12.40                   17.18                  11.67                   23.9                    8.3                    NaN
+   15   True floor_transfer  7.29           9.74        9.26                   15.13                   8.72                   35.5                   26.2                   15.1
+   15   True       floor_v1  6.27           9.74        7.97                   14.37                   7.50                   38.9                   30.3                   20.9
+   15   True  floor_formula  5.43           9.74        6.90                   13.78                   6.49                   41.2                   33.1                   24.5
+   10   True          floor  8.36           9.16       11.28                   16.42                  10.61                   28.8                   17.1                    NaN
+   10   True floor_transfer  6.46           9.16        8.72                   14.81                   8.21                   37.0                   28.0                   17.7
+   10   True       floor_v1  6.06           9.16        8.18                   14.49                   7.70                   38.3                   29.7                   20.1
+   10   True  floor_formula  5.64           9.16        7.61                   14.17                   7.16                   39.7                   31.3                   22.2
+    7  False          floor  7.58           8.70       10.78                   16.09                  10.14                   30.6                   19.8                    NaN
+    7  False floor_transfer  5.67           8.70        8.06                   14.42                   7.58                   38.6                   30.1                   20.5
+    7  False       floor_v1  5.57           8.70        7.92                   14.34                   7.45                   39.0                   30.5                   21.1
+    7  False  floor_formula  5.51           8.70        7.84                   14.30                   7.38                   39.2                   30.7                   21.4
+    5  False          floor  8.70          11.09        9.70                   15.40                   9.13                   34.2                   24.5                   12.4
+    5  False floor_transfer  7.69          11.09        8.58                   14.72                   8.07                   37.3                   28.5                   18.4
+    5  False       floor_v1  7.42          11.09        8.27                   14.54                   7.78                   38.1                   29.4                   19.7
+    5  False  floor_formula  7.77          11.09        8.66                   14.77                   8.15                   37.1                   28.2                   18.0

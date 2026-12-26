@@ -1,0 +1,15 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+rotation 1 done
+rotation 2 done
+rotation 3 done
+                                                              A0x          Bx          N0
+cuts (all with a hold applied before the cut)          290.000000  300.000000  267.000000
+applied fixes before the cut, median                    12.000000   20.000000    4.000000
+form 1 failures                                          0.000000    0.000000    0.000000
+form 1 largest difference                                0.000000    0.000000    0.000000
+form 2 failures                                          0.000000    0.000000    0.000000
+form 2 largest difference                                0.000000    0.000000    0.000000
+form 3: cuts where the output moves by more than 1e-6  178.000000  194.000000  167.000000
+form 3: more than 1 deg/s                                3.000000    5.000000    2.000000
+form 3 largest difference, deg/s                        29.452882    7.214507   40.731605
+form 3: latched state changed                            3.000000    2.000000    2.000000

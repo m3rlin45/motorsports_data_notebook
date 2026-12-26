@@ -1,0 +1,134 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+turns 7668, dates 27, flagged 388, gripping 7280
+V1 re-simulated against the saved table: largest relative difference of a turn's squared error 6.661338147750939e-16
+measured run of this script against merit.windows(): equal in 7668 turns; against onsets.pkl (i0, i1): equal in 388 of 388
+
+== T1. Percent of turn rate (merit.merit), with turns, dates and the pooled value
+                             turns  dates     V1     A0     A1      C    Cpk
+all                           7668     27  17.19  16.15  15.99  14.55  15.08
+gentle                         832     27  11.41  11.38  11.38  11.29  11.30
+medium                        2356     27  11.23  11.24  11.23  11.15  11.15
+near limit                    3556     26  12.88  12.87  12.80  12.78  12.79
+direction change               924     26  24.76  22.40  22.03  18.41  19.72
+gripping                      7280     27  12.38  12.43  12.37  12.38  12.38
+sliding                        388     26  40.48  36.04  35.05  26.83  29.52
+runs 0.3 s or more             136     23  56.04  48.17  47.21  36.32  41.40
+runs 0.12 to 0.3 s             252     25  30.64  28.92  27.81  21.32  22.77
+direction change, flagged      356     24  40.00  35.21  34.20  26.91  29.68
+direction change, unflagged    568     26  13.30  13.50  13.37  13.30  13.30
+pooled over fixes:
+                                V1     A0     A1      C    Cpk
+all                          18.54  17.18  17.01  15.42  16.05
+gentle                       12.71  12.57  12.57  12.20  12.25
+medium                       11.86  11.87  11.84  11.70  11.71
+near limit                   13.53  13.49  13.44  13.42  13.44
+direction change             27.36  24.23  23.88  20.02  21.60
+gripping                     12.91  12.94  12.89  12.91  12.91
+sliding                      42.93  37.08  36.49  28.97  32.05
+runs 0.3 s or more           55.16  46.26  45.46  35.29  39.87
+runs 0.12 to 0.3 s           31.02  28.52  28.12  23.27  24.78
+direction change, flagged    43.14  37.18  36.58  29.03  32.16
+direction change, unflagged  13.12  13.24  13.15  13.12  13.12
+
+== T2. Levels with 95% intervals, and paired differences against V1 (bootstrap over dates, 2,000 resamples, seed 814)
+arm                                           V1                   A0                   A1                    C                  Cpk
+row                                                                                                                                 
+all                          17.2 (15.2 to 19.2)  16.1 (14.4 to 17.8)  16.0 (14.3 to 17.6)  14.5 (13.3 to 15.8)  15.1 (13.7 to 16.5)
+gentle                       11.4 (10.2 to 12.9)  11.4 (10.1 to 12.8)  11.4 (10.1 to 12.8)  11.3 (10.1 to 12.7)  11.3 (10.1 to 12.7)
+medium                       11.2 (10.6 to 11.9)  11.2 (10.6 to 11.9)  11.2 (10.6 to 11.9)  11.1 (10.5 to 11.8)  11.2 (10.5 to 11.8)
+near limit                   12.9 (11.8 to 14.0)  12.9 (11.8 to 14.0)  12.8 (11.8 to 13.9)  12.8 (11.8 to 13.9)  12.8 (11.8 to 13.9)
+direction change             24.8 (20.8 to 28.7)  22.4 (19.1 to 25.6)  22.0 (18.8 to 25.2)  18.4 (16.1 to 20.8)  19.7 (17.1 to 22.4)
+gripping                     12.4 (11.6 to 13.2)  12.4 (11.6 to 13.3)  12.4 (11.6 to 13.2)  12.4 (11.6 to 13.2)  12.4 (11.6 to 13.2)
+sliding                      40.5 (36.1 to 45.0)  36.0 (32.3 to 40.0)  35.1 (31.2 to 39.1)  26.8 (23.7 to 30.5)  29.5 (26.2 to 33.2)
+runs 0.3 s or more           56.0 (48.9 to 63.4)  48.2 (41.1 to 55.9)  47.2 (40.3 to 55.1)  36.3 (29.7 to 44.2)  41.4 (34.7 to 49.2)
+runs 0.12 to 0.3 s           30.6 (27.6 to 34.1)  28.9 (26.2 to 32.1)  27.8 (25.0 to 31.3)  21.3 (19.1 to 23.3)  22.8 (20.4 to 25.0)
+direction change, flagged    40.0 (35.3 to 44.7)  35.2 (31.4 to 39.3)  34.2 (30.2 to 38.4)  26.9 (23.4 to 31.3)  29.7 (25.8 to 34.1)
+direction change, unflagged  13.3 (12.3 to 14.2)  13.5 (12.4 to 14.7)  13.4 (12.4 to 14.4)  13.3 (12.3 to 14.2)  13.3 (12.3 to 14.2)
+arm                                               A0                       A1                          C                        Cpk
+row                                                                                                                                
+all                           -1.04 (-1.49 to -0.62)   -1.19 (-1.70 to -0.74)     -2.64 (-3.55 to -1.74)     -2.10 (-2.83 to -1.39)
+gentle                        -0.03 (-0.10 to +0.00)   -0.03 (-0.10 to +0.00)     -0.13 (-0.35 to +0.00)     -0.11 (-0.31 to +0.00)
+medium                        +0.00 (-0.00 to +0.00)   -0.01 (-0.02 to +0.00)     -0.09 (-0.17 to -0.02)     -0.08 (-0.16 to -0.02)
+near limit                    -0.00 (-0.08 to +0.10)   -0.08 (-0.15 to -0.02)     -0.10 (-0.19 to -0.02)     -0.08 (-0.17 to -0.02)
+direction change              -2.36 (-3.35 to -1.43)   -2.72 (-3.82 to -1.77)     -6.35 (-8.37 to -4.36)     -5.04 (-6.77 to -3.41)
+gripping                      +0.05 (-0.00 to +0.12)   -0.01 (-0.04 to +0.03)     +0.00 (+0.00 to +0.00)     +0.00 (-0.00 to +0.00)
+sliding                       -4.44 (-6.11 to -2.84)   -5.43 (-7.00 to -3.88)  -13.65 (-16.22 to -11.20)   -10.95 (-13.32 to -8.82)
+runs 0.3 s or more           -7.87 (-10.29 to -5.61)  -8.83 (-11.41 to -6.32)  -19.71 (-23.42 to -16.31)  -14.64 (-17.88 to -11.79)
+runs 0.12 to 0.3 s            -1.73 (-2.64 to -0.53)   -2.83 (-3.62 to -1.99)    -9.32 (-11.50 to -7.55)     -7.87 (-9.99 to -6.27)
+direction change, flagged     -4.79 (-6.59 to -3.04)   -5.80 (-7.51 to -4.17)  -13.09 (-15.46 to -10.87)   -10.32 (-12.43 to -8.37)
+direction change, unflagged   +0.20 (+0.01 to +0.49)   +0.07 (-0.05 to +0.22)     +0.00 (+0.00 to +0.00)     -0.00 (-0.00 to +0.00)
+gap A1 minus A0 (throttle): all -0.15 (-0.29 to -0.04); gentle +0.00 (+0.00 to +0.00); medium -0.01 (-0.02 to -0.00); near limit -0.07 (-0.17 to -0.01); direction change -0.37 (-0.69 to -0.10); gripping -0.06 (-0.10 to -0.03); sliding -0.99 (-1.84 to -0.28); runs 0.3 s or more -0.96 (-1.74 to -0.17); runs 0.12 to 0.3 s -1.11 (-2.66 to -0.09); direction change, flagged -1.01 (-1.94 to -0.27); direction change, unflagged -0.13 (-0.31 to -0.01)
+
+== T3. Gate: model minus formula, deg/s (mean over dates of the difference of RMSE; limit +0.25)
+     gentle  medium  near limit  direction change  direction change, flagged  direction change, unflagged
+V1   -0.012  -0.197      -0.421            -0.813                     -1.343                       -0.549
+A0   -0.015  -0.197      -0.422            -1.336                     -2.445                       -0.507
+A1   -0.015  -0.198      -0.438            -1.418                     -2.678                       -0.534
+C    -0.025  -0.211      -0.442            -2.223                     -4.357                       -0.549
+Cpk  -0.023  -0.210      -0.439            -1.931                     -3.718                       -0.549
+
+== T4a. The rule's firing against the measured flag. Hit: a hold applied within 0.5 s of the measured run. Times in s (quartiles)
+arm                                         A0                 A1                  C
+sliding                                    388                388                388
+hit                                        282                285                388
+miss                                       106                103                  0
+fired_off_target                            15                 14                  0
+long_runs                                  136                136                136
+long_hit                                   111                114                136
+short_hit                                  171                171                252
+gripping                                  7280               7280               7280
+false_alarm                                 87                 81                  0
+false_alarm_pct                       1.195055           1.112637                0.0
+first_hold_minus_run_start   -0.04/+0.04/+0.08  -0.04/+0.04/+0.08  -1.08/-0.78/-0.56
+first_hold_minus_onset       +0.52/+0.76/+1.00  +0.52/+0.76/+1.00  +0.00/+0.00/+0.00
+long_first_hold_minus_onset  +0.44/+0.60/+0.92  +0.44/+0.60/+0.88  +0.00/+0.00/+0.00
+
+== T4b. The frozen flag applied to the output yaw, against the measured flag (hit: its run within 0.5 s of the measured run)
+arm                             V1                 A0                 A1                  C                Cpk
+sliding                        388                388                388                388                388
+hit                              2                232                228                382                287
+miss                           386                156                160                  6                101
+long_hit                         1                104                103                131                129
+gripping                      7280               7280               7280               7280               7280
+false_alarm                      0                 14                 10                  0                  0
+false_alarm_pct                0.0           0.192308           0.137363                0.0                0.0
+run_start_error  +0.44/+0.44/+0.44  +0.00/+0.00/+0.05  +0.00/+0.00/+0.04  +0.00/+0.00/+0.00  +0.00/+0.00/+0.00
+
+== T5a. Where the oracle's gain goes (percent of the oracle's gain inside its segments)
+                                                                A0         A1
+oracle gain, (deg/s)^2 fixes                             6623329.3  6623329.3
+captured while held, %                                        44.2       46.8
+held but other value, %                                       -1.6       -1.7
+lost: turns missed, %                                         18.1       15.8
+lost: hit, before first hold, %                               13.3       11.8
+lost: hit, after last hold, %                                 19.2       21.8
+lost: hit, between holds, %                                    6.8        5.5
+holds outside the oracle's segment (gain +), %                 2.5        4.2
+arm's net gain on flagged turns, %                            46.6       51.0
+gripping turns, net change of squared error (cost +), %        0.7       -0.4
+
+== T5b. Counterfactual rows (percent of turn rate)
+                                                    all  gentle  medium  near limit  direction change  gripping  sliding
+A0                                                16.15   11.38   11.24       12.87             22.40     12.43    36.04
+A0, gripping turns as V1                          16.11   11.38   11.23       12.84             22.36     12.38    36.04
+A0, flagged turns as V1                           17.22   11.41   11.24       12.91             24.80     12.43    40.48
+oracle on A0's hit turns only                     15.17   11.31   11.23       12.82             20.17     12.38    31.08
+oracle on A0's hit turns from its first held fix  15.57   11.32   11.23       12.86             21.22     12.38    33.59
+A1                                                15.99   11.38   11.23       12.80             22.03     12.37    35.05
+A1, gripping turns as V1                          16.00   11.38   11.23       12.83             22.03     12.38    35.05
+A1, flagged turns as V1                           17.18   11.41   11.23       12.85             24.76     12.37    40.48
+oracle on A1's hit turns only                     15.12   11.31   11.22       12.81             19.73     12.38    30.53
+oracle on A1's hit turns from its first held fix  15.47   11.32   11.23       12.85             20.69     12.38    32.80
+
+== T6. Operating points (chosen on fit dates) and firing by rotation on check dates
+   rotation arm  th_on  th_off  n_on  candidates  positives  fires in gripping, %  fires in sliding, %  held fixes, %
+0         1  A0    0.7     0.5     3      318433       8396                 0.764               72.152          0.134
+1         1  A1    0.7     0.5     3      318433       8396                 0.896               73.418          0.159
+2         2  A0    0.8     0.6     1      377315       8554                 2.113               84.496          0.287
+3         2  A1    0.8     0.6     1      377315       8554                 2.167               86.047          0.304
+4         3  A0    0.7     0.5     3      325332       9395                 1.032               73.267          0.131
+5         3  A1    0.7     0.5     3      325332       9395                 0.578               71.287          0.124
+
+== Kill (physics, reading of the sign-off): sliding above 37, or gripping above 12.6, or the hold applied in more than 2% of the gripping turns
+A0: sliding 36.04, gripping 12.43, fires in 87 of 7280 gripping turns (1.20%) -> no kill | prediction 30-35: missed
+A1: sliding 35.05, gripping 12.37, fires in 81 of 7280 gripping turns (1.11%) -> no kill | prediction 30-35: missed

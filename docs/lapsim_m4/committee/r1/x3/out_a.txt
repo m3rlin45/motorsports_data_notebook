@@ -1,0 +1,214 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+rotation 1 fit turns 4498 steady samples 418929 check turns 3170 steady samples 289862
+rotation 2 fit turns 5693 steady samples 510277 check turns 1975 steady samples 198514
+rotation 3 fit turns 5145 steady samples 488376 check turns 2523 steady samples 220415
+inversion self-check, max |yaw error| deg/s: 1.992468412481685e-10
+
+===== rotation 1 =====
+-- primary (one ratio): all starts (start, fit RMSE deg/s, nfev, status, theta)
+   (13.0, 1.283, 30.0) 2.53045 7 2 [15.8654  1.217  35.5835  1.2266 38.822   1.2574 30.2645] 18s
+   (16.0, 1.6, 20.0) 2.53045 10 2 [15.8653  1.217  35.5835  1.2266 38.8219  1.2574 30.2645] 24s
+   (13.0, 1.6, 20.0) 2.53045 11 2 [15.8654  1.217  35.5835  1.2266 38.822   1.2574 30.2645] 25s
+   (16.0, 1.283, 30.0) 2.53045 8 2 [15.8653  1.217  35.5835  1.2266 38.8219  1.2574 30.2645] 20s
+   ratio [15.865 15.865 15.865] front grip [1.217 1.227 1.257] front stiffness [35.583 38.822 30.264] understeer deg/g [5.35 3.21 9.84]
+   steady bias of the law on CHECK dates (deg/s):
+             kind setup   bias    se  dates  samples
+direction change     A -1.060 0.283      5    15976
+direction change     B -0.139 0.186      5    27396
+direction change     C  0.029   NaN      1    11151
+          gentle     A -0.002 0.282      5    12577
+          gentle     B  0.479 0.271      5     6543
+          gentle     C  0.944   NaN      1      447
+          medium     A -0.371 0.336      5    72217
+          medium     B  0.575 0.235      5    32594
+          medium     C  0.556   NaN      1     2430
+      near limit     A -1.315 0.546      5    42915
+      near limit     B -0.337 0.202      5    57966
+      near limit     C  0.116   NaN      1     7650
+direction change   all -0.542 0.208     11    54523
+          gentle   all  0.303 0.193     11    19567
+          medium   all  0.143 0.229     11   107241
+      near limit   all -0.740 0.301     11   108531
+-- variant (ratio per setup): all starts (start, fit RMSE deg/s, nfev, status, theta)
+   (13.0, 1.283, 30.0) 2.52733 26 [2, 2, 2] [15.7947  1.2171 35.3347 16.0914  1.2281 39.5821 14.8565  1.25   27.8909] 10s
+   (16.0, 1.6, 20.0) 2.52733 32 [2, 2, 2] [15.7946  1.2171 35.3345 16.0914  1.2281 39.5821 14.8564  1.25   27.8908] 12s
+   (13.0, 1.6, 20.0) 2.52733 30 [2, 2, 2] [15.7946  1.2171 35.3345 16.0914  1.2281 39.5822 14.8565  1.25   27.891 ] 12s
+   (16.0, 1.283, 30.0) 2.52733 27 [2, 2, 2] [15.7946  1.2171 35.3345 16.0914  1.2281 39.582  14.8564  1.25   27.8908] 9s
+   ratio [15.795 16.091 14.856] front grip [1.217 1.228 1.25 ] front stiffness [35.335 39.582 27.891] understeer deg/g [ 5.5  2.8 11.6]
+   steady bias of the law on CHECK dates (deg/s):
+             kind setup   bias    se  dates  samples
+direction change     A -1.048 0.281      5    15976
+direction change     B -0.142 0.188      5    27396
+direction change     C  0.004   NaN      1    11151
+          gentle     A  0.013 0.282      5    12577
+          gentle     B  0.437 0.280      5     6543
+          gentle     C  0.715   NaN      1      447
+          medium     A -0.364 0.333      5    72217
+          medium     B  0.558 0.246      5    32594
+          medium     C  0.338   NaN      1     2430
+      near limit     A -1.308 0.541      5    42915
+      near limit     B -0.349 0.218      5    57966
+      near limit     C  0.058   NaN      1     7650
+direction change   all -0.540 0.206     11    54523
+          gentle   all  0.270 0.187     11    19567
+          medium   all  0.119 0.226     11   107241
+      near limit   all -0.748 0.299     11   108531
+-- second form (exploratory; quasi-steady law with braking, load transfer, bank): RMSE 2.84137 nfev 14 status 2 theta [15.0435  1.1462 32.6211  1.1146 36.9773  1.185  28.2618] understeer [ 7.27  4.16 11.34] 141s
+            kind setup   bias    se  dates  samples
+direction change     A -1.149 0.230      5    15976
+direction change     B -0.541 0.267      5    27396
+direction change     C -0.371   NaN      1    11151
+          gentle     A  0.207 0.301      5    12577
+          gentle     B  0.644 0.232      5     6543
+          gentle     C  0.313   NaN      1      447
+          medium     A -0.292 0.209      5    72217
+          medium     B  0.412 0.140      5    32594
+          medium     C -0.077   NaN      1     2430
+      near limit     A -1.101 0.436      5    42915
+      near limit     B -0.436 0.277      5    57966
+      near limit     C -0.139   NaN      1     7650
+direction change   all -0.802 0.181     11    54523
+          gentle   all  0.415 0.175     11    19567
+          medium   all  0.047 0.151     11   107241
+      near limit   all -0.711 0.249     11   108531
+-- steer-space regression (comparison only), 44764 samples: ratio 15.339, K per setup [10.65 11.43 16.91]; ratio per setup [14.832 15.929 13.961], K [12.65  9.31 20.41]
+
+===== rotation 2 =====
+-- primary (one ratio): all starts (start, fit RMSE deg/s, nfev, status, theta)
+   (13.0, 1.6, 20.0) 2.5194 14 2 [15.7378  1.139  38.9455  1.2237 38.3749  1.2712 29.2069] 37s
+   (16.0, 1.6, 20.0) 2.5194 11 2 [15.7378  1.139  38.9455  1.2237 38.3749  1.2712 29.2069] 33s
+   (13.0, 1.283, 30.0) 2.5194 15 3 [15.7378  1.139  38.9455  1.2237 38.3749  1.2712 29.2069] 33s
+   (16.0, 1.283, 30.0) 2.5194 8 2 [15.7378  1.139  38.9455  1.2237 38.375   1.2712 29.2069] 24s
+   ratio [15.738 15.738 15.738] front grip [1.139 1.224 1.271] front stiffness [38.946 38.375 29.207] understeer deg/g [ 3.12  3.46 10.84]
+   steady bias of the law on CHECK dates (deg/s):
+             kind setup   bias    se  dates  samples
+direction change     A  0.638 0.496      2    11324
+direction change     B -0.257 0.132      4    28745
+direction change     C -0.322 0.022      2     7074
+          gentle     A  0.735 0.373      3    17977
+          gentle     B  0.833 0.082      4     4019
+          gentle     C  0.406 0.290      2      900
+          medium     A  0.882 0.539      3    22705
+          medium     B  0.793 0.329      4    19064
+          medium     C  0.354 0.302      2     5606
+      near limit     A  0.439 0.466      2    14264
+      near limit     B -0.394 0.314      4    52909
+      near limit     C -0.133 0.649      2    13927
+direction change   all -0.049 0.187      8    47143
+          gentle   all  0.706 0.136      9    22896
+          medium   all  0.725 0.223      9    47375
+      near limit   all -0.121 0.246      8    81100
+-- variant (ratio per setup): all starts (start, fit RMSE deg/s, nfev, status, theta)
+   (16.0, 1.283, 30.0) 2.51702 30 [2, 2, 2] [15.4392  1.1382 37.7823 16.0464  1.2258 39.4194 15.1682  1.2663 27.9412] 14s
+   (13.0, 1.283, 30.0) 2.51702 34 [2, 3, 2] [15.4392  1.1382 37.7824 16.0464  1.2258 39.4193 15.1681  1.2663 27.941 ] 13s
+   (16.0, 1.6, 20.0) 2.51702 38 [2, 2, 2] [15.4391  1.1382 37.7822 16.0464  1.2258 39.4194 15.1681  1.2663 27.9411] 16s
+   (13.0, 1.6, 20.0) 2.51702 32 [2, 2, 2] [15.4391  1.1382 37.782  16.0464  1.2258 39.4194 15.1681  1.2663 27.9409] 15s
+   ratio [15.439 16.046 15.168] front grip [1.138 1.226 1.266] front stiffness [37.782 39.419 27.941] understeer deg/g [ 3.76  2.89 11.79]
+   steady bias of the law on CHECK dates (deg/s):
+             kind setup   bias    se  dates  samples
+direction change     A  0.658 0.504      2    11324
+direction change     B -0.255 0.123      4    28745
+direction change     C -0.313 0.016      2     7074
+          gentle     A  0.829 0.367      3    17977
+          gentle     B  0.775 0.093      4     4019
+          gentle     C  0.415 0.138      2      900
+          medium     A  0.918 0.511      3    22705
+          medium     B  0.767 0.321      4    19064
+          medium     C  0.346 0.208      2     5606
+      near limit     A  0.397 0.461      2    14264
+      near limit     B -0.375 0.321      4    52909
+      near limit     C -0.157 0.627      2    13927
+direction change   all -0.041 0.189      8    47143
+          gentle   all  0.713 0.128      9    22896
+          medium   all  0.724 0.214      9    47375
+      near limit   all -0.127 0.241      8    81100
+-- second form (exploratory; quasi-steady law with braking, load transfer, bank): RMSE 2.86957 nfev 8 status 2 theta [14.9959  1.0832 35.6427  1.1117 36.8872  1.2007 27.6529] understeer [ 5.01  4.2  11.98] 114s
+            kind setup   bias    se  dates  samples
+direction change     A  0.252 0.600      2    11324
+direction change     B -0.754 0.265      4    28745
+direction change     C -0.544 0.032      2     7074
+          gentle     A  0.949 0.359      3    17977
+          gentle     B  1.025 0.203      4     4019
+          gentle     C  0.414 0.035      2      900
+          medium     A  0.904 0.386      3    22705
+          medium     B  0.603 0.352      4    19064
+          medium     C  0.066 0.048      2     5606
+      near limit     A  0.120 0.378      2    14264
+      near limit     B -0.709 0.188      4    52909
+      near limit     C -0.171 0.451      2    13927
+direction change   all -0.450 0.229      8    47143
+          gentle   all  0.864 0.158      9    22896
+          medium   all  0.584 0.212      9    47375
+      near limit   all -0.367 0.195      8    81100
+-- steer-space regression (comparison only), 47293 samples: ratio 15.323, K per setup [ 9.42 10.94 17.57]; ratio per setup [14.779 15.739 14.541], K [11.24  9.47 19.24]
+
+===== rotation 3 =====
+-- primary (one ratio): all starts (start, fit RMSE deg/s, nfev, status, theta)
+   (16.0, 1.6, 20.0) 2.53782 18 3 [15.6588  1.1463 37.5032  1.2335 37.5122  1.2984 29.1813] 34s
+   (13.0, 1.283, 30.0) 2.53782 13 2 [15.6588  1.1463 37.5032  1.2335 37.5122  1.2984 29.1813] 30s
+   (16.0, 1.283, 30.0) 2.53782 8 2 [15.6588  1.1463 37.5033  1.2335 37.5123  1.2984 29.1814] 23s
+   (13.0, 1.6, 20.0) 2.53782 11 2 [15.6587  1.1463 37.503   1.2335 37.5121  1.2984 29.1812] 28s
+   ratio [15.659 15.659 15.659] front grip [1.146 1.233 1.298] front stiffness [37.503 37.512 29.181] understeer deg/g [ 3.99  3.98 10.81]
+   steady bias of the law on CHECK dates (deg/s):
+             kind setup   bias    se  dates  samples
+direction change     A -0.694   NaN      1     6681
+direction change     B -0.375 0.254      4    25954
+direction change     C  0.511 0.283      2    13183
+          gentle     A  0.631   NaN      1     2568
+          gentle     B  0.910 0.175      4    16253
+          gentle     C  0.176 0.343      2     1864
+          medium     A  0.527   NaN      1    10402
+          medium     B  0.279 0.258      4    25635
+          medium     C  0.174 0.302      2     8665
+      near limit     A -0.607   NaN      1    19882
+      near limit     B -0.268 0.157      4    62735
+      near limit     C -0.487 0.598      2    26593
+direction change   all -0.167 0.234      7    45818
+          gentle   all  0.661 0.177      7    20685
+          medium   all  0.284 0.159      7    44702
+      near limit   all -0.379 0.164      7   109210
+-- variant (ratio per setup): all starts (start, fit RMSE deg/s, nfev, status, theta)
+   (16.0, 1.6, 20.0) 2.53642 31 [2, 2, 2] [15.4833  1.1461 36.8072 15.9163  1.2354 38.346  15.1107  1.2926 27.9759] 15s
+   (13.0, 1.283, 30.0) 2.53642 28 [2, 2, 2] [15.4833  1.1461 36.8073 15.9163  1.2354 38.346  15.1107  1.2926 27.9759] 12s
+   (16.0, 1.283, 30.0) 2.53642 35 [2, 2, 2] [15.4834  1.1461 36.8074 15.9163  1.2354 38.346  15.1108  1.2926 27.976 ] 13s
+   (13.0, 1.6, 20.0) 2.53642 29 [2, 2, 2] [15.4834  1.1461 36.8075 15.9163  1.2354 38.3461 15.1108  1.2926 27.976 ] 13s
+   ratio [15.483 15.916 15.111] front grip [1.146 1.235 1.293] front stiffness [36.807 38.346 27.976] understeer deg/g [ 4.39  3.52 11.71]
+   steady bias of the law on CHECK dates (deg/s):
+             kind setup   bias    se  dates  samples
+direction change     A -0.705   NaN      1     6681
+direction change     B -0.377 0.249      4    25954
+direction change     C  0.513 0.313      2    13183
+          gentle     A  0.678   NaN      1     2568
+          gentle     B  0.861 0.185      4    16253
+          gentle     C  0.356 0.306      2     1864
+          medium     A  0.521   NaN      1    10402
+          medium     B  0.275 0.268      4    25635
+          medium     C  0.281 0.250      2     8665
+      near limit     A -0.637   NaN      1    19882
+      near limit     B -0.271 0.179      4    62735
+      near limit     C -0.497 0.595      2    26593
+direction change   all -0.170 0.236      7    45818
+          gentle   all  0.691 0.150      7    20685
+          medium   all  0.312 0.157      7    44702
+      near limit   all -0.388 0.171      7   109210
+-- second form (exploratory; quasi-steady law with braking, load transfer, bank): RMSE 2.84692 nfev 7 status 2 theta [14.9913  1.088  34.493   1.1159 36.8192  1.2319 27.7092] understeer [ 5.81  4.24 11.91] 98s
+            kind setup   bias    se  dates  samples
+direction change     A -1.210   NaN      1     6681
+direction change     B -0.821 0.263      4    25954
+direction change     C  0.316 0.285      2    13183
+          gentle     A  0.858   NaN      1     2568
+          gentle     B  1.049 0.191      4    16253
+          gentle     C  0.609 0.081      2     1864
+          medium     A  0.124   NaN      1    10402
+          medium     B  0.169 0.184      4    25635
+          medium     C  0.255 0.178      2     8665
+      near limit     A -0.864   NaN      1    19882
+      near limit     B -0.346 0.040      4    62735
+      near limit     C -0.417 0.512      2    26593
+direction change   all -0.551 0.277      7    45818
+          gentle   all  0.896 0.130      7    20685
+          medium   all  0.187 0.107      7    44702
+      near limit   all -0.440 0.134      7   109210
+-- steer-space regression (comparison only), 48319 samples: ratio 14.867, K per setup [11.36 11.33 17.53]; ratio per setup [14.833 15.088 14.087], K [11.49 10.71 19.2 ]
+
+wall 246 s
