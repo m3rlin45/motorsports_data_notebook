@@ -10,7 +10,7 @@ public sealed partial record TelemetryQuery(string Relation, string[]? Sessions,
     private static readonly string[] Reports =
     [
         "recordings", "laps", "verdicts", "catalog", "stints", "pit_events", "crossings", "setups",
-        "measurements", "conditions", "circuits", "samples_raw", "samples"
+        "measurements", "conditions", "circuits", "samples_raw", "samples", "lap_figures", "corner_figures"
     ];
 
     public static string Dataset(Guid team) => $"telemetry_{team:N}";
@@ -24,6 +24,7 @@ public sealed partial record TelemetryQuery(string Relation, string[]? Sessions,
         "samples" when Sessions is { Length: > 0 and <= 64 } && Channels is { Length: > 0 and <= 32 }
             && Channels.All(c => !string.IsNullOrWhiteSpace(c)) => Samples,
         _ when Channels != null || Relation is "samples" or "samples_raw" => null,
+        "lap_figures" or "corner_figures" when Sessions is not { Length: <= 64 } => null,
         "schedule" => """
             SELECT stint_uuid, lap_num, start_ms, end_ms FROM laps
             WHERE lap_type = 'full' ORDER BY start_ms LIMIT 2001
@@ -53,6 +54,8 @@ public sealed partial record TelemetryQuery(string Relation, string[]? Sessions,
                 "circuits" => ", " + Circuits,
                 "catalog" => ", " + Catalog,
                 "samples_raw" or "samples" => ", " + Relations,
+                "lap_figures" => $", {Relations}, {Dynamics}",
+                "corner_figures" => $", {Relations}, {Tires}",
                 _ => ", " + Metadata
             };
             var sql = (Scope + extra).Replace("@windows", "SECURE_CONTEXT('windows')", StringComparison.Ordinal)
@@ -154,7 +157,7 @@ public sealed partial class EnteredCopy
             },
             ["useLegacySql"] = false,
             ["useQueryCache"] = false,
-            ["maximumBytesBilled"] = question.Relation is "sql" or "samples" or "catalog"
+            ["maximumBytesBilled"] = question.Relation is "sql" or "samples" or "catalog" or "lap_figures" or "corner_figures"
                 ? "34359738368" : "1073741824"
         };
         if (question.Relation == "sql")
