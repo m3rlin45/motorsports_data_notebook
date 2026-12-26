@@ -13,11 +13,9 @@ public static partial class WebApi
 
     private static void MapUploads(RouteGroupBuilder api, TeamDatabase teams, DeviceDatabase devices, IUploadStorage storage, IImportQueue? imports, ILogger logger)
     {
-        api.MapPost("/upload/device", ContactAsync).WithMetadata(new ApiRoutes.DeviceUpload()).IsTheUploaders();
-        api.MapPost("/upload/init", (HttpContext http, CancellationToken cancel) => HandleAsync(http, true, cancel))
-            .WithMetadata(new ApiRoutes.DeviceUpload()).HasCommand(Accepts.Session | Accepts.Uploader);
-        api.MapPost("/upload/commit", (HttpContext http, CancellationToken cancel) => HandleAsync(http, false, cancel))
-            .WithMetadata(new ApiRoutes.DeviceUpload()).HasCommand(Accepts.Session | Accepts.Uploader);
+        api.MapPost("/upload/device", ContactAsync).IsTheUploaders();
+        api.MapPost("/upload/init", (HttpContext http, CancellationToken cancel) => HandleAsync(http, true, cancel)).HasCommand(Accepts.Session | Accepts.Uploader);
+        api.MapPost("/upload/commit", (HttpContext http, CancellationToken cancel) => HandleAsync(http, false, cancel)).HasCommand(Accepts.Session | Accepts.Uploader);
         api.MapPost("/files/list", ListFilesAsync).HasCommand(Accepts.Session);
         api.MapPost("/files/delete", (HttpContext http, CancellationToken cancel) => ChangeFileAsync(http, "delete", cancel)).HasCommand(Accepts.Session);
         api.MapPost("/files/restore", (HttpContext http, CancellationToken cancel) => ChangeFileAsync(http, "restore", cancel)).HasCommand(Accepts.Session);
@@ -47,81 +45,32 @@ public static partial class WebApi
             }
         }
 
-        async Task<IResult> ListFilesAsync(HttpContext http, CancellationToken cancel)
-        {
-            const string route = "files/list";
-            var (hash, client, stranger) = CallerOf(http, logger, route);
-            if (stranger is not null)
-            {
-                return stranger;
-            }
+        Task<IResult> ListFilesAsync(HttpContext http, CancellationToken cancel) =>
+            ForTeamAsync(teams, logger, http, "files/list", () => StrictJson.ReadAsync(http.Request, WebJson.Strict.FileListRequest, cancel),
+                (request, body) => UploadCatalog.ListAsync(request, body.Before, body.Deleted),
+                page => Task.FromResult(page is null ? Error(403) : Results.Json(page, WebJson.Strict.RawFilePage)), cancel);
 
-            var body = await StrictJson.ReadAsync(http.Request, WebJson.Strict.FileListRequest, cancel);
-            if (body is null)
-            {
-                return Refused;
-            }
-
-            try
-            {
-                var entry = await teams.InRequestAsync(hash, request => UploadCatalog.ListAsync(request, body.Before, body.Deleted), cancel, client);
-                if (entry is not Entry<RawFilePage?>.Admitted admitted)
+        Task<IResult> ChangeFileAsync(HttpContext http, string action, CancellationToken cancel) =>
+            ForTeamAsync(teams, logger, http, "files/" + action,
+                async () => await StrictJson.ReadAsync(http.Request, WebJson.Strict.UploadCommit, cancel) is { } body && body.Id != Guid.Empty ? body : null,
+                async (request, body) => (request.Team, body.Id, Answer: await UploadCatalog.ChangeFileAsync(request, body.Id, action)),
+                async file =>
                 {
-                    return SignedOut(http, logger, route, "session ended", clear: true);
-                }
+                    // The worker removes its recording, or brings it back. The hourly job does what is not queued here,
+                    // but for a retry, which is nothing else.
+                    if (file.Answer == "ok" && !await QueueAsync(file.Team, file.Id) && action == "retry")
+                    {
+                        return Error(503);
+                    }
 
-                return admitted.Answer is { } page ? Results.Json(page, WebJson.Strict.RawFilePage) : Error(403);
-            }
-            catch (DatabaseException failed)
-            {
-                return Unavailable(logger, failed, client);
-            }
-        }
-
-        async Task<IResult> ChangeFileAsync(HttpContext http, string action, CancellationToken cancel)
-        {
-            var route = "files/" + action;
-            var (hash, client, stranger) = CallerOf(http, logger, route);
-            if (stranger is not null)
-            {
-                return stranger;
-            }
-
-            var body = await StrictJson.ReadAsync(http.Request, WebJson.Strict.UploadCommit, cancel);
-            if (body is null || body.Id == Guid.Empty)
-            {
-                return Refused;
-            }
-
-            try
-            {
-                var entry = await teams.InRequestAsync(
-                    hash, async request => (request.Team, await UploadCatalog.ChangeFileAsync(request, body.Id, action)), cancel, client, changes: true);
-                if (entry is not Entry<(Guid, string)>.Admitted admitted)
-                {
-                    return SignedOut(http, logger, route, "session ended", clear: true);
-                }
-
-                var (team, answer) = admitted.Answer;
-                // The worker removes its recording, or brings it back. The hourly job does what is not queued here,
-                // but for a retry, which is nothing else.
-                if (answer == "ok" && !await QueueAsync(team, body.Id) && action == "retry")
-                {
-                    return Error(503);
-                }
-
-                return answer switch
-                {
-                    "ok" => Results.Json(Nothing.Value, ApiJson.Strict.Nothing),
-                    "forbidden" => Error(403),
-                    _ => Error(404),
-                };
-            }
-            catch (DatabaseException failed)
-            {
-                return Unavailable(logger, failed, client);
-            }
-        }
+                    return file.Answer switch
+                    {
+                        "ok" => Results.Json(Nothing.Value, ApiJson.Strict.Nothing),
+                        "forbidden" => Error(403),
+                        _ => Error(404),
+                    };
+                },
+                cancel, changes: true);
 
         async Task<IResult> HandleAsync(HttpContext http, bool start, CancellationToken cancel)
         {
