@@ -1,0 +1,54 @@
+name: Build Cloud Parser
+
+on:
+  push:
+    branches: [master]
+    paths: &parser
+      - 'cloud/Parser/**'
+      - 'desktop_app_cs/tools/build_native.py'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'README.md'
+      - 'src/motorsports_data_notebook/**'
+      - 'data/telemetry/channels.yaml'
+      - 'workspace_template/data/**'
+      - '.github/workflows/build-parser.yml'
+  pull_request:
+    paths: *parser
+
+permissions:
+  contents: read
+
+jobs:
+  parser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            cloud/Parser
+            desktop_app_cs/tools
+            src
+            data/telemetry
+            workspace_template/data
+
+      - name: Test the decoder and the two signed storage requests
+        run: |
+          docker build --file cloud/Parser/Dockerfile --target native -t native .
+          docker run --rm --network none native cargo test --locked --release --offline
+          docker run --rm --network none native sh -c 'cat /src/desktop_app_cs/native/src/libibt-*/tests/test_data/test.ibt' > "$RUNNER_TEMP/test.ibt"
+
+      - name: Read both loggers in the final image
+        run: |
+          docker build --file cloud/Parser/Dockerfile -t parser .
+          for sample in workspace_template/data/*.xrz "$RUNNER_TEMP/test.ibt"; do
+            docker run --rm --network none -i parser decode /tmp/recording.parquet --science < "$sample" |
+              jq -e '.status == "parsed" and (.recordings | length == 1) and .recordings[0].count > 0
+                     and (.format == "ibt" or (.recordings[0].periods | length > 0))' >/dev/null
+          done
+
+      - name: Check the candidate routes
+        run: |
+          docker run -d -p 127.0.0.1:8080:8080 -e COMMIT="$GITHUB_SHA" parser serve
+          test "$(curl -fsS --retry 10 --retry-connrefused http://localhost:8080/health)" = '{"status":"ok","service":"parser"}'
+          test "$(curl -fsS http://localhost:8080/version)" = "{\"commit\":\"$GITHUB_SHA\"}"
