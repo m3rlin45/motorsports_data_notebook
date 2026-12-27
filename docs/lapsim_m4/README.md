@@ -1,12 +1,25 @@
-# Resume M4 steering accuracy work
+# M4 steering replay for the Inferno 86
 
-**Paused during round one.** Start with this directory at the top of the
-[PR stack](https://github.com/m3rlin45/motorsports_data_notebook/stack/1141).
-The checkout includes the earlier PRs and the data. [#1137](https://github.com/m3rlin45/motorsports_data_notebook/issues/1137)
-remains open before M5. The default still fails all four Inferno 86 checks.
-No candidate has been selected or validated on fresh dates.
+**Reach at most 10% duration-weighted yaw-rate error in each non-slide
+turn class** at recorded speed. On 27 development dates V1 (seed 814)
+beats the simple formula in all four classes but scores 12.18% to 14.57%.
+[#1137](https://github.com/m3rlin45/motorsports_data_notebook/issues/1137)
+remains open before M5.
 
-## First action when research resumes
+- Use the [measurement procedure](measurement.md) to score each class.
+  Report slides, all turns and the non-slide total alongside the four classes.
+- [Experiment results](M4-committee.md) give the class scores, V1 fit recipe
+  and evidence for the next test. [Scripts and reports](committee/README.md)
+  include the instructions for rebuilding the development data.
+- [Test per-corner track corrections](https://github.com/m3rlin45/motorsports_data_notebook/issues/1197)
+  on gripping turns. Compare against V1 on the same dates and check whether
+  improvements transfer to unseen corners and circuits.
+- Keep new experiments on development dates. No candidate is frozen.
+  Get owner approval before scoring V1 on reserved dates or running chronology
+  ([#1200](https://github.com/m3rlin45/motorsports_data_notebook/issues/1200)).
+  Running `check-turns` with a new variant or class selection scores reserved dates.
+
+## Replay the archived daily RMSE experiments
 
 From the repository root with the tracked tire dataset, run
 
@@ -16,12 +29,10 @@ uv run --no-sync python scripts/resume_m4.py
 ```
 
 The [script](../../scripts/resume_m4.py) rebuilds both arms from the
-[checkpoint](M4-balanced.csv) without optimizing. All nine sample folds
-and eight equal folds had been scored when work stopped during equal fold 4.
-The script replays all folds so no partial results or local caches are needed.
-It checks window identities and training selections and uses the archived
-formula RMSEs (rounded to CSV precision). This recovery path has had static
-and checkpoint checks only. Full replay remains to be verified.
+[checkpoint](M4-balanced.csv) without optimizing. The [completed replay](committee/baseline.md)
+verified 144 fits across nine folds per arm. No partial results or local caches
+are needed. The script checks window identities and training selections and
+uses the archived formula RMSEs (rounded to CSV precision).
 
 * Check `workspace/lapsim/m4/held.csv` for 11,226 distinct windows per arm,
   38 dates and 2,260,393 fixes each. Errors are sums of squares. Check for
@@ -29,32 +40,31 @@ and checkpoint checks only. Full replay remains to be verified.
 * Compare `workspace/lapsim/m4/daily.csv` with [review.csv](review.csv).
   Verify the formula column first. Inspect paired dates, worst dates, means
   with each date left out, extreme counts and fixed perturbations.
-* Have reviewers independently assess numerical convergence, vehicle
-  physics and validation design. Sample fold 3 hit the evaluation budget
-  at its best start and its three best losses disagreed by over 1%.
-  No final sampling comparison, committee decision or second round exists.
-  Record the decision on #1137. Freeze a candidate before chronology.
-  Keep the thresholds fixed and leave default changes to the owner.
 
-## Evidence at the pause
+## Archived daily RMSE on 38 dates
 
 [Original report](M4-report.md) · [Failure diagnosis and trace](M4-diagnosis.md)
 · [Per-turn errors](M4-turn-diagnostics.csv) · [Paired dates](days.csv)
 · [Stable fits](M4-refit.csv) · [Curve fits](M4-curve.csv)
 
-These are pre-pause recorded-speed experiments on the same Inferno 86 dates.
-The new CLI options package the methods. They have not been rerun for this
-handoff. Pool squared yaw-rate errors over fixes within a date, take RMSE,
-then average dates equally. Each type must be within 0.25°/s of the formula
-or better. The overall row is descriptive.
+The [saved-fit replay](committee/baseline.md) and the original experiments
+use the same 38 Inferno 86 dates. Pool squared yaw-rate errors over fixes
+within a date, take RMSE, then average dates equally. These experiments used a
+margin of +0.25°/s against the formula in each class. The overall row is descriptive.
 
-| Type | Turns | Dates | Formula °/s | #1140 | Stable | Curve |
-|---|---:|---:|---:|---:|---:|---:|
-| Gentle | 1,150 | 38 | 1.141 | 2.782 | 1.450 | 1.292 |
-| Medium | 3,439 | 38 | 2.036 | 3.566 | 2.080 | 2.036 |
-| Near limit | 5,328 | 37 | 3.192 | 9.494 | 2.937 | 2.860 |
-| Direction change | 1,309 | 37 | 6.427 | 11.471 | 5.616 | 5.555 |
-| All | 11,226 | 38 | 3.951 | 9.086 | 3.576 | 3.503 |
+| Type | Turns | Dates | Formula °/s | #1140 | Stable | Curve | Sample | Equal |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Gentle | 1,150 | 38 | 1.141 | 2.782 | 1.450 | 1.292 | 1.489 | 1.235 |
+| Medium | 3,439 | 38 | 2.036 | 3.566 | 2.080 | 2.036 | 2.148 | 1.964 |
+| Near limit | 5,328 | 37 | 3.192 | 9.494 | 2.937 | 2.860 | 3.024 | 3.022 |
+| Direction change | 1,309 | 37 | 6.427 | 11.471 | 5.616 | 5.555 | 5.702 | 5.821 |
+| All | 11,226 | 38 | 3.951 | 9.086 | 3.576 | 3.503 | 3.663 | 3.683 |
+
+Sample missed the gentle limit. Equal met all four margins but reached the
+rear stiffness bound in every fold. Increasing front grip by 10% produced
+33 extreme simulations for equal and 41 for sample. The best start used
+the full evaluation budget in sample fold 3 and equal fold 4. Sample's
+three best losses disagreed by over 1% in fold 3.
 
 In #1140, 279 turns with simulated sideways speed above forward speed
 accounted for 80.74% of pooled squared error. All involved braking.
@@ -75,7 +85,7 @@ In the paired CSVs, simple is the formula, control is stable and alt is
 the named method. Suffixes flo/fhi and rlo/rhi change front grip and
 steering ratio respectively by −/+10% without refitting.
 
-## Reproduce the completed methods separately
+## Reproduce the daily RMSE experiments separately
 
 ```sh
 just tire-lapsim maneuver-windows
@@ -97,7 +107,7 @@ tanh(z) on both axles with z/(1+z⁴)^(1/4), where z is linear lateral
 demand divided by remaining grip. Multiply by remaining grip, returning
 zero when exhausted.
 
-Both unfinished arms use tanh and the stable grid. Shared rows preserve
+Sample and equal use tanh and the stable grid. Shared rows preserve
 the exact ordered draw of eight turns per setup and class, cycling through
 shuffled date buckets without replacement (seed 814). Sample ranks by
 pooled error. Equal minimizes mean RMSE across 12 groups using residuals
@@ -108,7 +118,7 @@ front grip and stiffness pairs for A, B and C.
 
 ## Chronological stress check after freeze
 
-Earlier baseline runs were sealed. No scores were read or included here.
+Keep the sealed baseline scores out of selection.
 Rebuild both stable and the frozen candidate from the checkout. These
 12 dates already appeared in the exploratory comparison. Seek fresh
 dates separately before making any claim of generalization.
@@ -132,5 +142,5 @@ dates separately before making any claim of generalization.
    Split 96 training turns evenly over available setups (96, 48, 32 each
    respectively). Use recorded speed, identical initial yaw, steering,
    bank and grade. Never reuse the hash-fold formula errors for chronology.
-4. Report all starts, agreement, bounds and the same paired diagnostics as
+4. Score by duration in each class. Report all starts, agreement, bounds and the same paired diagnostics as
    above. Reject nonfinite output. Keep stress results separate from selection.
