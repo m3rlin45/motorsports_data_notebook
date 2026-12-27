@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using InfernoCloud.Cli;
 using InfernoCloud.Data;
 using InfernoCloud.Server;
 using InfernoCloud.Service;
@@ -18,19 +19,8 @@ namespace InfernoCloud.Tests;
 /// </summary>
 public sealed partial class CustomerRoutesTests
 {
-    // The CLI's commands, until there is a CLI to ask (#974).
-    private static readonly string[] Commands =
-    [
-        "/api/session/read",
-        "/api/files/list",
-        "/api/files/delete",
-        "/api/files/restore",
-        "/api/files/retry",
-        "/api/upload/init",
-        "/api/upload/commit",
-        "/api/view/team",
-        "/api/view/audit",
-    ];
+    // What the CLI's own commands call.
+    private static readonly string[] Commands = [.. CommandLine.Commands.SelectMany(command => command.Routes)];
 
     // A route is added here by a ruling (#433), not by the pull request that maps it.
     private static readonly Dictionary<string, BrowserOnly> ForTheBrowser = new()
@@ -78,8 +68,8 @@ public sealed partial class CustomerRoutesTests
         ["/api/cli/end"] = 973,
         ["/api/account/restore-team"] = 973,
         ["/api/account/purge-team-now"] = 973,
-        ["/api/race/read"] = 974,
-        ["/api/race/write"] = 974,
+        ["/api/race/read"] = 1167,
+        ["/api/race/write"] = 1167,
         ["/api/race/push-key"] = 969,
     };
 
@@ -146,7 +136,7 @@ public sealed partial class CustomerRoutesTests
         {
             { Why: { } why } => $"ForTheBrowser: [\"{path}\"] = BrowserOnly.{why},",
             { Issue: { } issue } => $"NoCommandYet: [\"{path}\"] = {issue},",
-            _ => $"Commands: \"{path}\",",
+            _ => $"the routes of a command in cloud/Cli/CommandLine.cs: \"{path}\",",
         };
 
     private static string FileMapping(string folder, string path) =>
@@ -168,7 +158,7 @@ public sealed partial class CustomerRoutesTests
             select $"""
             {FileMapping(service.Folder, path)}: {path} is mapped with no declaration. Add one to cloud/Data/Permissions.cs, which says who may ask and what for, and end its MapPost(...) with .WithMetadata(Permissions.NAME);
             A sign-in route that takes a pass is mapped by withPass.Map(Permissions.NAME, ...) instead, which checks the pass.
-            Then add it to one of the lists in {Here}: Commands, NoCommandYet, or ForTheBrowser (by a ruling in #433).
+            Then give it its command in cloud/Cli/CommandLine.cs, or add it to one of the lists in {Here}: NoCommandYet, or ForTheBrowser (by a ruling in #433).
             """
         );
 

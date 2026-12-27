@@ -94,7 +94,7 @@ public sealed partial class Services(Site site, HttpMessageHandler handler, Func
     }
 
     /// <summary>In the person's place, the link page's requests with a fresh key touch, and the text it then shows.</summary>
-    public async Task<string> ApproveAsync(TestUser user, string printed)
+    public async Task<string> ApproveAsync(TestUser user, string printed, bool readOnly = false)
     {
         var link = LinkAddress().Match(printed);
         var request = new Dictionary<string, object>
@@ -102,7 +102,7 @@ public sealed partial class Services(Site site, HttpMessageHandler handler, Func
             ["pass"] = (await SignInAsync(user)).Pass,
             ["challenge"] = link.Groups[1].Value,
             ["name"] = Uri.UnescapeDataString(link.Groups[2].Value),
-            ["readOnly"] = false,
+            ["readOnly"] = readOnly,
         };
         if (link.Groups[3].Success)
         {

@@ -113,8 +113,8 @@ public static class Permissions
     public static readonly Permission FilesPurge = new(Browser, Members: Owner | Admin, Unscoped: true, Why: BrowserOnly.PermanentDeletion);
     // Waits for a ruling on a fifth browser-only reason, browser notifications (#969): give it none of the four until then.
     public static readonly Permission RacePushKey = new(Browser, Issue: 969);
-    public static readonly Permission RaceRead = new(Browser, Issue: 974);
-    public static readonly Permission RaceWrite = new(Browser, Changes: true, Issue: 974);
+    public static readonly Permission RaceRead = new(Browser, Issue: 1167);
+    public static readonly Permission RaceWrite = new(Browser, Changes: true, Issue: 1167);
 
     // The sign-in host. It reads and writes as its own role, whose policies are not a client's.
     public static readonly Permission WebApp = new(Browser, Proof.None, Why: BrowserOnly.SignIn);
