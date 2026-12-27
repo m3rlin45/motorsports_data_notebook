@@ -1,0 +1,51 @@
+=== seed 814
+today, F2 predictions
+               row  turns   sim  formula  gate  share_sq
+all without slides   7447 13.38    15.83 -0.48     100.0
+            gentle    831 11.08    11.32 -0.02       1.5
+            medium   2356 11.30    12.61 -0.21      13.8
+        near limit   3555 12.92    15.17 -0.48      51.3
+  direction change    705 16.35    19.73 -0.74      33.4
+D2 classes, F2 predictions (reclassification only)
+               row  turns   sim  formula  gate  share_sq
+all without slides   7447 13.38    15.83 -0.48     100.0
+            gentle    831 11.08    11.32 -0.02       1.5
+            medium   2378 11.64    13.03 -0.23      15.2
+        near limit   3636 13.66    16.08 -0.52      58.8
+  direction change    602 14.71    17.75 -0.66      24.5
+D1 classes, F2 predictions (reclassification only)
+               row  turns   sim  formula  gate  share_sq
+all without slides   7447 13.38    15.83 -0.48     100.0
+            gentle    817 10.95    11.29 -0.03       1.4
+            medium   2233 11.38    12.84 -0.25      13.9
+        near limit   3338 13.68    16.17 -0.54      54.5
+  direction change   1059 13.91    16.71 -0.59      30.2
+moved out of direction change: 103 turns, sim 30.7 formula 37.0, 8.9% of squared error
+moved in under D1: 457 turns, sim 15.4 formula 17.6
+stay direction change: 602 turns, sim 14.7 formula 17.8
+D1 classes, D1 refit
+               row  turns   sim  formula  gate  share_sq
+all without slides   7447 13.26    15.83 -0.51     100.0
+            gentle    817 10.96    11.29 -0.03       1.4
+            medium   2233 11.22    12.84 -0.27      13.6
+        near limit   3338 13.57    16.17 -0.57      54.7
+  direction change   1059 13.77    16.71 -0.62      30.2
+refit minus F2, all without slides: -0.12 (-0.19 to -0.05)
+=== seed 815
+D1 classes, D1 refit
+               row  turns   sim  formula  gate  share_sq
+all without slides   7447 13.27    15.83 -0.51     100.0
+            gentle    817 11.08    11.29 -0.02       1.5
+            medium   2233 11.30    12.84 -0.26      13.7
+        near limit   3338 13.55    16.17 -0.57      54.5
+  direction change   1059 13.80    16.71 -0.61      30.3
+refit minus F2, all without slides: -0.06 (-0.10 to -0.01)
+=== seed 816
+D1 classes, D1 refit
+               row  turns   sim  formula  gate  share_sq
+all without slides   7447 13.25    15.83 -0.51     100.0
+            gentle    817 10.90    11.29 -0.04       1.4
+            medium   2233 11.23    12.84 -0.27      13.6
+        near limit   3338 13.56    16.17 -0.57      54.7
+  direction change   1059 13.78    16.71 -0.61      30.2
+refit minus F2, all without slides: -0.05 (-0.10 to +0.00)

@@ -1,0 +1,36 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+== Fitted values and fit-sample objective beside V1's saved fits (seed 814)
+       arm  rotation  objective   ratio  delay  front_grip_A  front_grip_B  front_grip_C  front_stiffness_A  front_stiffness_B  front_stiffness_C   bias  objective_vs_V1_pct  front_grip_A_vs_V1_pct  front_grip_B_vs_V1_pct  front_grip_C_vs_V1_pct      k
+V1 (saved)         1     2.6119 15.7122 0.0645        1.3345        1.3139        1.4365            27.1282            29.7226            23.8006    NaN                  NaN                     NaN                     NaN                     NaN    NaN
+         A         1     2.6092 15.7441 0.0666        1.3098        1.2815        1.4132            27.1881            29.8619            23.8295 0.5586              -0.1011                 -1.8540                 -2.4673                 -1.6248    NaN
+         B         1     2.6081 15.6975 0.0629        1.3397        1.3153        1.4371            26.6036            29.1089            23.3652    NaN              -0.1457                  0.3868                  0.1017                  0.0417 0.1010
+V1 (saved)         2     2.6701 15.3039 0.0707        1.2091        1.2772        1.4060            30.0277            28.9388            23.1090    NaN                  NaN                     NaN                     NaN                     NaN    NaN
+         A         2     2.6773 15.3703 0.0712        1.1986        1.2640        1.3936            30.1831            29.1093            23.2149 0.6951               0.2693                 -0.8649                 -1.0329                 -0.8820    NaN
+         B         2     2.6660 15.2684 0.0687        1.2097        1.2771        1.4075            29.4127            28.2664            22.6567    NaN              -0.1510                  0.0520                 -0.0092                  0.1122 0.1036
+V1 (saved)         3     2.6157 15.4092 0.0802        1.2648        1.2923        1.4053            28.9914            29.4385            22.7266    NaN                  NaN                     NaN                     NaN                     NaN    NaN
+         A         3     2.6194 15.4317 0.0816        1.2416        1.2715        1.3802            29.0339            29.4729            22.8034 0.5617               0.1388                 -1.8361                 -1.6117                 -1.7856    NaN
+         B         3     2.6087 15.3633 0.0772        1.2635        1.2962        1.4088            28.1901            28.4925            22.1392    NaN              -0.2704                 -0.1003                  0.3030                  0.2518 0.1448
+
+== Arm A's booking over the 7668 development turns: share of fixes / share of the tires' deceleration (after drag)
+drive (T >= 0): 58.5% of fixes
+brake pressed: split by the bias: 20.6% of fixes, 76.1% of deceleration
+no brake, off throttle, in gear: rear: 9.6% of fixes, 13.8% of deceleration
+no brake, on throttle or gear 0: body: 11.2% of fixes, 10.1% of deceleration
+
+== Arm B: rear stiffness scale 1 / (1 + k |Fx rear| / rear load) at the fitted k, gripping check turns, from the saved rear force and V1's load rule
+mean |Fx rear| / rear load:
+lonb        (-2.0, -0.6]  (-0.6, -0.3]  (-0.3, -0.1]  (-0.1, 0.1]  (0.1, 0.25]  (0.25, 2.0]
+latb                                                                                       
+(0.0, 0.3]          0.82          0.44          0.15         0.10         0.38         0.53
+(0.3, 0.6]          0.78          0.42          0.16         0.12         0.37         0.54
+(0.6, 0.9]          0.73          0.39          0.16         0.14         0.33         0.56
+(0.9, 1.1]          0.68          0.34          0.17         0.15         0.32         0.52
+(1.1, 2.0]          0.68          0.31          0.17         0.15         0.31         0.50
+mean scale:
+lonb        (-2.0, -0.6]  (-0.6, -0.3]  (-0.3, -0.1]  (-0.1, 0.1]  (0.1, 0.25]  (0.25, 2.0]
+latb                                                                                       
+(0.0, 0.3]         0.915         0.952         0.983        0.988        0.957        0.942
+(0.3, 0.6]         0.918         0.954         0.983        0.986        0.959        0.941
+(0.6, 0.9]         0.922         0.957         0.981        0.985        0.963        0.939
+(0.9, 1.1]         0.928         0.962         0.980        0.983        0.964        0.943
+(1.1, 2.0]         0.929         0.966         0.980        0.983        0.966        0.945

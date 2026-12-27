@@ -1,0 +1,14 @@
+control fit {'0-10': '0/11932', '10-15': '0/1606', '15-20': '3/900', 'over 20': '15/898'} braking share 1.0 {'direction change': 8, 'near limit': 10}
+control check {'0-10': '0/5966', '10-15': '0/803', '15-20': '1/450', 'over 20': '13/449'} braking share 1.0 {'direction change': 10, 'near limit': 4}
+A0 fit {'0-10': '0/11932', '10-15': '0/1606', '15-20': '0/900', 'over 20': '0/898'} braking share - {}
+A0 check {'0-10': '0/5966', '10-15': '0/803', '15-20': '0/450', 'over 20': '3/449'} braking share 1.0 {'direction change': 1, 'near limit': 2}
+c fit {'0-10': '0/11932', '10-15': '0/1606', '15-20': '3/900', 'over 20': '23/898'} braking share 1.0 {'direction change': 15, 'near limit': 11}
+c check {'0-10': '0/5966', '10-15': '0/803', '15-20': '1/450', 'over 20': '15/449'} braking share 1.0 {'direction change': 11, 'near limit': 5}
+d_shipped fit {'0-10': '0/11932', '10-15': '0/1606', '15-20': '2/900', 'over 20': '12/898'} braking share 1.0 {'direction change': 5, 'near limit': 9}
+d_shipped check {'0-10': '0/5966', '10-15': '0/803', '15-20': '1/450', 'over 20': '13/449'} braking share 1.0 {'direction change': 12, 'near limit': 2}
+d_half fit {'0-10': '0/11932', '10-15': '0/1606', '15-20': '0/900', 'over 20': '14/898'} braking share 1.0 {'direction change': 1, 'near limit': 13}
+d_half check {'0-10': '0/5966', '10-15': '0/803', '15-20': '1/450', 'over 20': '7/449'} braking share 1.0 {'direction change': 6, 'near limit': 2}
+b_shipped_15.5 fit {'0-10': '0/11932', '10-15': '0/1606', '15-20': '2/900', 'over 20': '25/898'} braking share 1.0 {'direction change': 15, 'near limit': 12}
+b_shipped_15.5 check {'0-10': '0/5966', '10-15': '0/803', '15-20': '1/450', 'over 20': '18/449'} braking share 1.0 {'direction change': 12, 'near limit': 7}
+b_half_15.5 fit {'0-10': '0/11932', '10-15': '0/1606', '15-20': '0/900', 'over 20': '0/898'} braking share - {}
+b_half_15.5 check {'0-10': '0/5966', '10-15': '0/803', '15-20': '0/450', 'over 20': '3/449'} braking share 1.0 {'direction change': 1, 'near limit': 2}

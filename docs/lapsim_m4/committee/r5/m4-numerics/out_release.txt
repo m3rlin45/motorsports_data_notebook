@@ -1,0 +1,16 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+oracle_814.pkl: <class 'pandas.DataFrame'> (7668, 37)
+['window_id', 'date', 'kind', 'period', 'samples', 'run_s', 'i0', 'i1', 'sse_V1', 'fired_V1', 'held_n_V1', 'simflag_V1', 'sse_C', 'fired_C', 'held_n_C', 'simflag_C', 'sse_Cpk', 'fired_Cpk', 'held_n_Cpk', 'simflag_Cpk', 't_onset_to_run', 'hit_V1', 'simhit_V1', 'hit_C', 'lead_C', 'late_C', 'simhit_C', 'simlead_C', 'hit_Cpk', 'lead_Cpk', 'late_Cpk', 'simhit_Cpk', 'simlead_Cpk', 'simlead_V1', 'sse_saved', 'sse_formula', 'rotation']
+score_814.pkl: <class 'pandas.DataFrame'> (7668, 88)
+['window_id', 'date', 'kind', 'period', 'samples', 'run_s', 'i0', 'i1', 'sse_V1', 'fired_V1', 'held_n_V1', 'simflag_V1', 'sse_A0', 'fired_A0', 'held_n_A0', 'simflag_A0', 'sse_A1', 'fired_A1', 'held_n_A1', 'simflag_A1', 'sse_B', 'fired_B', 'held_n_B', 'simflag_B', 'sse_C', 'fired_C', 'held_n_C', 'simflag_C', 'sse_Cpk', 'fired_Cpk', 'held_n_Cpk', 'simflag_Cpk', 't_onset_to_run', 'hit_V1', 'simhit_V1', 'hit_A0', 'simhit_A0', 'oracle_gain_A0', 'captured_A0', 'value_loss_A0', 'lost_late_A0', 'lost_early_A0', 'lost_gap_A0', 'outside_A0', 'sse_Clate_A0', 'hit_A1', 'lead_A1', 'late_A1', 'simhit_A1', 'simlead_A1', 'oracle_gain_A1', 'captured_A1', 'value_loss_A1', 'lost_late_A1', 'lost_early_A1', 'lost_gap_A1', 'outside_A1', 'sse_Clate_A1', 'hit_B', 'lead_B', 'late_B', 'simhit_B', 'simlead_B', 'oracle_gain_B', 'captured_B', 'value_loss_B', 'lost_late_B', 'lost_early_B', 'lost_gap_B', 'outside_B', 'sse_Clate_B', 'hit_C', 'lead_C', 'late_C', 'simhit_C', 'simlead_C', 'hit_Cpk', 'lead_Cpk', 'late_Cpk', 'simhit_Cpk', 'simlead_Cpk', 'lead_A0', 'late_A0', 'simlead_A0', 'simlead_V1', 'sse_saved', 'sse_formula', 'rotation']
+
+R1. V1 with the release rule only (measured end of the lock); sliding / runs 0.3 s or more are not shown separately; all (sliding)
+   clip, up to 0.2 s after the lock: all 16.81, direction change 23.96, sliding 38.67
+   clip, up to 0.4 s after the lock: all 16.85, direction change 24.06, sliding 38.86
+   clip, up to 0.8 s after the lock: all 16.85, direction change 24.06, sliding 38.82
+   clip, up to 1.2 s after the lock: all 16.91, direction change 24.16, sliding 39.13
+   zero, up to 0.2 s after the lock: all 16.82, direction change 23.96, sliding 38.67
+   zero, up to 0.4 s after the lock: all 16.93, direction change 24.24, sliding 39.29
+   zero, up to 0.8 s after the lock: all 17.38, direction change 25.33, sliding 41.89
+   zero, up to 1.2 s after the lock: all 17.80, direction change 26.30, sliding 44.03
+   turns where the clip (0.4 s) lowers / raises the squared error: 340 / 42 | share of the gain in runs of 0.3 s or more: 0.38

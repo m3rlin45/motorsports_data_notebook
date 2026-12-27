@@ -1,0 +1,69 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+turns 7668, dates 27, flagged 388, gripping 7280
+V1 re-simulated against the saved table: largest relative difference of a turn's squared error 6.661338147750939e-16
+measured run of this script against merit.windows(): equal in 7668 turns; against onsets.pkl (i0, i1): equal in 388 of 388
+
+== T1. Percent of turn rate (merit.merit), with turns, dates and the pooled value
+                             turns  dates     V1      C    Cpk
+all                           7668     27  17.16  14.53  15.07
+gentle                         832     27  11.40  11.27  11.28
+medium                        2356     27  11.23  11.14  11.15
+near limit                    3556     26  12.88  12.78  12.79
+direction change               924     26  24.71  18.39  19.70
+gripping                      7280     27  12.37  12.37  12.37
+sliding                        388     26  40.39  26.82  29.49
+runs 0.3 s or more             136     23  55.87  36.31  41.36
+runs 0.12 to 0.3 s             252     25  30.56  21.35  22.77
+direction change, flagged      356     24  39.91  26.93  29.69
+direction change, unflagged    568     26  13.26  13.26  13.26
+pooled over fixes:
+                                V1      C    Cpk
+all                          18.51  15.41  16.03
+gentle                       12.72  12.21  12.26
+medium                       11.85  11.69  11.70
+near limit                   13.53  13.41  13.43
+direction change             27.31  20.00  21.57
+gripping                     12.90  12.90  12.90
+sliding                      42.86  28.96  32.02
+runs 0.3 s or more           55.10  35.26  39.85
+runs 0.12 to 0.3 s           30.94  23.26  24.75
+direction change, flagged    43.08  29.01  32.14
+direction change, unflagged  13.08  13.08  13.08
+
+known answer, V1: [17.2, 11.4, 11.2, 12.9, 24.7, 12.4, 40.4] expected [17.2, 11.4, 11.2, 12.9, 24.7, 12.4, 40.4] -> REPRODUCED
+known answer, oracle C: {'sliding': 26.8, 'direction change': 18.4, 'all': 14.5} expected {'sliding': 26.8, 'direction change': 18.4, 'all': 14.5} -> REPRODUCED
+known answer, oracle Cpk: {'sliding': 29.5, 'direction change': 19.7, 'all': 15.1} expected {'sliding': 29.5, 'direction change': 19.7, 'all': 15.1} -> REPRODUCED
+
+== T2. Levels with 95% intervals, and paired differences against V1 (bootstrap over dates, 2,000 resamples, seed 814)
+arm                                           V1                    C                  Cpk
+row                                                                                       
+all                          17.2 (15.2 to 19.2)  14.5 (13.3 to 15.8)  15.1 (13.7 to 16.5)
+gentle                       11.4 (10.2 to 12.8)  11.3 (10.0 to 12.7)  11.3 (10.1 to 12.7)
+medium                       11.2 (10.6 to 11.9)  11.1 (10.5 to 11.8)  11.1 (10.5 to 11.8)
+near limit                   12.9 (11.9 to 14.0)  12.8 (11.8 to 13.9)  12.8 (11.8 to 13.9)
+direction change             24.7 (20.8 to 28.6)  18.4 (16.1 to 20.8)  19.7 (17.1 to 22.4)
+gripping                     12.4 (11.6 to 13.2)  12.4 (11.6 to 13.2)  12.4 (11.6 to 13.2)
+sliding                      40.4 (36.0 to 45.0)  26.8 (23.7 to 30.5)  29.5 (26.1 to 33.2)
+runs 0.3 s or more           55.9 (48.6 to 63.3)  36.3 (29.7 to 44.1)  41.4 (34.7 to 49.2)
+runs 0.12 to 0.3 s           30.6 (27.6 to 34.0)  21.3 (19.2 to 23.3)  22.8 (20.4 to 25.0)
+direction change, flagged    39.9 (35.1 to 44.6)  26.9 (23.4 to 31.3)  29.7 (25.8 to 34.2)
+direction change, unflagged  13.3 (12.3 to 14.2)  13.3 (12.3 to 14.2)  13.3 (12.3 to 14.2)
+arm                                                  C                        Cpk
+row                                                                              
+all                             -2.63 (-3.53 to -1.73)     -2.09 (-2.82 to -1.38)
+gentle                          -0.13 (-0.35 to +0.00)     -0.11 (-0.32 to +0.00)
+medium                          -0.09 (-0.17 to -0.02)     -0.08 (-0.16 to -0.02)
+near limit                      -0.10 (-0.19 to -0.02)     -0.08 (-0.17 to -0.02)
+direction change                -6.32 (-8.33 to -4.33)     -5.01 (-6.73 to -3.39)
+gripping                        +0.00 (+0.00 to +0.00)     +0.00 (+0.00 to +0.00)
+sliding                      -13.57 (-16.18 to -11.08)   -10.89 (-13.31 to -8.73)
+runs 0.3 s or more           -19.57 (-23.32 to -16.16)  -14.51 (-17.75 to -11.65)
+runs 0.12 to 0.3 s             -9.22 (-11.46 to -7.44)     -7.80 (-9.96 to -6.20)
+direction change, flagged    -12.98 (-15.37 to -10.71)   -10.23 (-12.34 to -8.26)
+direction change, unflagged     +0.00 (+0.00 to +0.00)     +0.00 (+0.00 to +0.00)
+
+== T3. Gate: model minus formula, deg/s (mean over dates of the difference of RMSE; limit +0.25)
+     gentle  medium  near limit  direction change  direction change, flagged  direction change, unflagged
+V1   -0.014  -0.198      -0.422            -0.824                     -1.363                       -0.557
+C    -0.027  -0.212      -0.442            -2.226                     -4.352                       -0.557
+Cpk  -0.025  -0.211      -0.439            -1.936                     -3.718                       -0.557

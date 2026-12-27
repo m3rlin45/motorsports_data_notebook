@@ -1,0 +1,28 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+warm evaluation of 480 turns: 0.34 s (0.7 ms per turn)
+96 drawn turns, sample-arm fit: effective number of turns (sum sse)^2/sum sse^2 = 12.1 of 96; top 5% of turns carry 0.469
+480 stratified turns, sample-arm fit: effective number of turns (sum sse)^2/sum sse^2 = 21.8 of 480; top 5% of turns carry 0.554
+480 sample SSE share by kind: {'direction change': 0.81, 'gentle': 0.019, 'medium': 0.041, 'near limit': 0.13} braking share 0.977
+equal-arm fold-0 fit [14.704  0.098  2.    45.     1.151 36.346  1.266 32.002  1.335 26.099] on 480: pooled 4.217 {'dire': 5.443, 'gent': 1.644, 'medi': 1.935, 'near': 3.178} | sample-arm fit pooled 4.170 {'dire': 5.367, 'gent': 1.792, 'medi': 2.034, 'near': 3.098}
+  on the 96: pooled 4.0550 (sample-arm fit 4.0182) {'dire': 5.23, 'gent': 3.104, 'medi': 1.951, 'near': 2.297}
+
+SLICE front-grip scale x ratio (K fixed) for rear grip 2.0 and 4.0; cells: pooled/gentle/near-limit/dir-change RMSE, extreme count (480 turns)
+  mu_r 2.0 front x0.9: 14.06:  4.255/1.622/3.233/ 5.484 ex  0 | 15.50:  4.445/1.349/3.560/ 5.687 ex  0 | 17.00:  4.792/1.516/4.016/ 6.024 ex  0
+  mu_r 2.0 front x1.0: 14.06:  4.170/1.792/3.098/ 5.367 ex  0 | 15.50:  4.263/1.500/3.294/ 5.482 ex  0 | 17.00:  4.560/1.623/3.693/ 5.772 ex  0
+  mu_r 2.0 front x1.1: 14.06:  5.811/2.309/4.401/ 7.545 ex  2 | 15.50:  5.615/2.009/4.226/ 7.324 ex  2 | 17.00:  5.595/2.033/4.338/ 7.224 ex  2
+  mu_r 2.0 front x1.2: 14.06: 11.731/3.055/11.852/14.488 ex  7 | 15.50: 10.950/2.742/10.118/13.891 ex  7 | 17.00: 10.538/2.672/9.771/13.336 ex  7
+  mu_r 4.0 front x0.9: 14.06:  4.275/1.555/3.275/ 5.508 ex  0 | 15.50:  4.496/1.293/3.640/ 5.739 ex  0 | 17.00:  4.866/1.481/4.126/ 6.100 ex  0
+  mu_r 4.0 front x1.0: 14.06:  4.115/1.608/2.962/ 5.336 ex  0 | 15.50:  4.260/1.314/3.246/ 5.496 ex  0 | 17.00:  4.600/1.479/3.717/ 5.826 ex  0
+  mu_r 4.0 front x1.1: 14.06:  4.187/1.653/3.020/ 5.417 ex  0 | 15.50:  4.210/1.335/3.130/ 5.455 ex  0 | 17.00:  4.480/1.481/3.513/ 5.711 ex  0
+  mu_r 4.0 front x1.2: 14.06:  4.377/1.689/3.273/ 5.629 ex  0 | 15.50:  4.265/1.354/3.185/ 5.526 ex  0 | 17.00:  4.447/1.485/3.441/ 5.688 ex  0
+elapsed 23 s
+
+SLICE mu_r x assumed front brake share, braking turns of the 480 sample: RMSE and extreme count
+  front share 0.65: 1.2: 204.543 ex204 | 1.4:  43.177 ex 56 | 1.6:  16.974 ex 15 | 1.8:   6.509 ex  2 | 2.0:   4.417 ex  0 | 2.5:   4.366 ex  0
+  front share 0.72: 1.2: 179.405 ex189 | 1.4:  28.608 ex 39 | 1.6:   9.560 ex  7 | 1.8:   4.399 ex  0 | 2.0:   4.342 ex  0 | 2.5:   4.326 ex  0
+  front share 0.8: 1.2: 156.416 ex173 | 1.4:  17.984 ex 27 | 1.6:   4.483 ex  0 | 1.8:   4.292 ex  0 | 2.0:   4.281 ex  0 | 2.5:   4.279 ex  0
+  front grip +10% at saved fit, front share 0.65: extreme 2 of 480; pooled 5.812
+  front grip +10% at saved fit, front share 0.72: extreme 0 of 480; pooled 4.316
+  front grip +10% at saved fit, front share 0.8: extreme 0 of 480; pooled 4.199
+elapsed 35 s
+[5 lines removed by the author: a cross-draw transfer check that scored fold 0 and fold 3 fits on turns from their own held-out dates. Void, not used. Corrected check: out_run5.txt]

@@ -1,0 +1,46 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+seed 814
+                        row  turns    V1    F1  diff               ci  formula  formula_clean  gate_V1  gate_F1  F1_dps
+                        all   7668 17.16 17.35  0.20 (+0.11 to +0.29)    19.66          20.24    -0.50    -0.58    3.46
+                   gripping   7280 12.37 12.44  0.07 (-0.05 to +0.19)    14.35          14.83    -0.39    -0.47    2.45
+                    sliding    388 40.39 41.08  0.70 (+0.57 to +0.84)    46.27          47.49    -1.32    -1.44    9.21
+                     gentle    832 11.40 11.32 -0.08                     11.53          11.48    -0.01    -0.02    1.14
+          gentle, no slides    830 11.18 11.09 -0.08                     11.30          11.25    -0.01    -0.02    1.12
+                     medium   2356 11.23 11.27  0.04                     12.44          12.67    -0.20    -0.23    1.84
+          medium, no slides   2347 11.10 11.14  0.04                     12.30          12.53    -0.20    -0.23    1.82
+                 near limit   3556 12.88 12.95  0.08                     14.85          15.28    -0.42    -0.50    2.76
+      near limit, no slides   3535 12.69 12.76  0.07                     14.66          15.08    -0.42    -0.49    2.72
+           direction change    924 24.71 25.08  0.37                     28.42          29.19    -0.82    -0.91    5.57
+direction change, no slides    568 13.26 13.40  0.14                     15.87          16.49    -0.56    -0.66    2.87
+
+seed 815
+                        row  turns    V1    F1  diff               ci  formula  formula_clean  gate_V1  gate_F1  F1_dps
+                        all   7668 17.17 17.30  0.12 (+0.05 to +0.20)    19.66          20.24    -0.50    -0.59    3.45
+                   gripping   7280 12.37 12.36 -0.02 (-0.10 to +0.06)    14.35          14.83    -0.39    -0.49    2.43
+                    sliding    388 40.48 41.13  0.66 (+0.57 to +0.75)    46.27          47.49    -1.30    -1.43    9.22
+                     gentle    832 11.51 11.29 -0.22                     11.53          11.48    -0.00    -0.02    1.14
+          gentle, no slides    830 11.29 11.07 -0.22                     11.30          11.25    -0.00    -0.02    1.12
+                     medium   2356 11.26 11.21 -0.05                     12.44          12.67    -0.19    -0.24    1.83
+          medium, no slides   2347 11.14 11.08 -0.06                     12.30          12.53    -0.19    -0.24    1.81
+                 near limit   3556 12.85 12.85 -0.01                     14.85          15.28    -0.43    -0.52    2.74
+      near limit, no slides   3535 12.66 12.65 -0.01                     14.66          15.08    -0.42    -0.52    2.70
+           direction change    924 24.74 25.04  0.30                     28.42          29.19    -0.82    -0.92    5.56
+direction change, no slides    568 13.29 13.30  0.02                     15.87          16.49    -0.55    -0.68    2.85
+
+seed 816
+                        row  turns    V1    F1  diff               ci  formula  formula_clean  gate_V1  gate_F1  F1_dps
+                        all   7668 17.19 17.27  0.08 (+0.02 to +0.14)    19.66          20.24    -0.49    -0.59    3.44
+                   gripping   7280 12.38 12.36 -0.02 (-0.09 to +0.05)    14.35          14.83    -0.39    -0.49    2.43
+                    sliding    388 40.48 40.99  0.51 (+0.42 to +0.59)    46.27          47.49    -1.30    -1.46    9.18
+                     gentle    832 11.41 11.13 -0.28                     11.53          11.48    -0.01    -0.03    1.13
+          gentle, no slides    830 11.19 10.91 -0.29                     11.30          11.25    -0.01    -0.03    1.10
+                     medium   2356 11.23 11.11 -0.12                     12.44          12.67    -0.20    -0.25    1.81
+          medium, no slides   2347 11.11 10.98 -0.13                     12.30          12.53    -0.19    -0.25    1.79
+                 near limit   3556 12.88 12.88  0.00                     14.85          15.28    -0.42    -0.51    2.75
+      near limit, no slides   3535 12.69 12.69 -0.00                     14.66          15.08    -0.42    -0.51    2.71
+           direction change    924 24.76 24.96  0.21                     28.42          29.19    -0.81    -0.94    5.54
+direction change, no slides    568 13.30 13.30  0.00                     15.87          16.49    -0.55    -0.68    2.84
+
+r1 F1 fit dates (clean) 12.1; check gripping 12.8 {'ratio': 15.696, 'delay': 0.047, 'front_grip_A': 1.349, 'front_stiffness_A': 26.702, 'front_grip_B': 1.311, 'front_stiffness_B': 29.817, 'front_grip_C': 1.408, 'front_stiffness_C': 23.772}
+r2 F1 fit dates (clean) 11.9; check gripping 12.2 {'ratio': 15.39, 'delay': 0.062, 'front_grip_A': 1.253, 'front_stiffness_A': 30.325, 'front_grip_B': 1.308, 'front_stiffness_B': 29.392, 'front_grip_C': 1.398, 'front_stiffness_C': 23.335}
+r3 F1 fit dates (clean) 12.0; check gripping 12.1 {'ratio': 15.371, 'delay': 0.067, 'front_grip_A': 1.268, 'front_stiffness_A': 28.71, 'front_grip_B': 1.288, 'front_stiffness_B': 29.083, 'front_grip_C': 1.416, 'front_stiffness_C': 22.806}

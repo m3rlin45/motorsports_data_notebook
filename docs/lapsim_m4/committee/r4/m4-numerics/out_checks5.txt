@@ -1,0 +1,19 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+installation ('Inferno 86', False) fixes 405576
+   gyro - path (GPS)            on ['d(lat_acc)/dt']: coef [-0.057]  share of power explained 0.000
+   gyro - path (GPS)            on ['d(lat_acc)/dt', 'd(long_acc)/dt']: coef [-0.062, 0.073]  share of power explained 0.000
+   gyro - path (GPS)            on ['d(lat_acc)/dt', 'd(long_acc)/dt', 'd(yaw/u)/dt']: coef [0.441, 0.021, -0.409]  share of power explained 0.011
+   gyro - path (GPS)            on ['yaw rate of change']: coef [-0.006]  share of power explained 0.002
+   V1 residual (model - gyro)   on ['d(lat_acc)/dt']: coef [0.61]  share of power explained 0.006
+   V1 residual (model - gyro)   on ['d(lat_acc)/dt', 'd(long_acc)/dt']: coef [0.645, -0.445]  share of power explained 0.010
+   V1 residual (model - gyro)   on ['d(lat_acc)/dt', 'd(long_acc)/dt', 'd(yaw/u)/dt']: coef [-0.293, -0.349, 0.763]  share of power explained 0.041
+   V1 residual (model - gyro)   on ['yaw rate of change']: coef [0.032]  share of power explained 0.035
+installation ('Inferno 86', True) fixes 937528
+   gyro - path (GPS)            on ['d(lat_acc)/dt']: coef [0.17]  share of power explained 0.001
+   gyro - path (GPS)            on ['d(lat_acc)/dt', 'd(long_acc)/dt']: coef [0.17, -0.009]  share of power explained 0.001
+   gyro - path (GPS)            on ['d(lat_acc)/dt', 'd(long_acc)/dt', 'd(yaw/u)/dt']: coef [0.86, -0.043, -0.595]  share of power explained 0.037
+   gyro - path (GPS)            on ['yaw rate of change']: coef [-0.007]  share of power explained 0.003
+   V1 residual (model - gyro)   on ['d(lat_acc)/dt']: coef [-0.837]  share of power explained 0.019
+   V1 residual (model - gyro)   on ['d(lat_acc)/dt', 'd(long_acc)/dt']: coef [-0.833, -0.228]  share of power explained 0.020
+   V1 residual (model - gyro)   on ['d(lat_acc)/dt', 'd(long_acc)/dt', 'd(yaw/u)/dt']: coef [-1.255, -0.208, 0.364]  share of power explained 0.028
+   V1 residual (model - gyro)   on ['yaw rate of change']: coef [-0.002]  share of power explained 0.000
