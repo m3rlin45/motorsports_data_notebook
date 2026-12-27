@@ -106,6 +106,14 @@ are executed by the pipeline and report through the execution. They are never re
 The web server opens a read-write READ COMMITTED transaction as `team_role` and enters the
 guard with the sign-in hash. The guard resolves the account, membership and team. Requests do
 not choose a team. A guard refusal signs the caller out. Other guard failures return 503.
+A sign-in is a browser's or a linked client's (`kind` of `account.sign_in`, #971). `guard.enter`
+admits a browser's alone and `guard.enter_cli` a client's alone, and `guard.team_id()` holds the
+kind the entry kept to the row's at every statement. A client linked read-only has its last use
+recorded and then its transaction made read-only, and the guard answers no team for it in any other
+transaction. The choice is fixed when the client is linked. No route links or admits one yet.
+The database does not enforce a member's role, and it holds the read-only choice only on an honest
+web server: that stops a client's own token from writing, but a taken-over web server that holds
+the token's hash can still write with it (#1158).
 Each statement binds `@team` separately, and RLS is forced on every team table. Team columns
 and index expressions have no statistics. If unauthorized analysis gathered statistics,
 restoring the statistics target does not erase them. The owner investigates and clears the

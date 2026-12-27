@@ -243,7 +243,7 @@ public sealed class MembersTablesTests(TestCluster cluster)
         string[] signInWritten = ["revoked_at"];
         string[] signInRefused =
         [
-            "id", "user_id", "team_id", "kind", "credential_hash", "device_name", "asserted_at", "created_at", "expires_at", "view_hash", "view_binding_hash",
+            "id", "user_id", "team_id", "kind", "credential_hash", "device_name", "asserted_at", "created_at", "expires_at", "view_hash", "view_binding_hash", "read_only",
         ];
         await using var look = cluster.AsSuperuser();
         string[] membershipColumns = [.. membershipWritten.Concat(membershipRefused).Order(StringComparer.Ordinal)];

@@ -41,10 +41,14 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
             ("team", team)
         );
 
-    [Fact]
-    public async Task EnteredForATeamEveryTeamTableShowsThatTeamsRowsAndNoOther()
+    [Theory]
+    [InlineData("enter", "browser")]
+    [InlineData("enter_cli", "cli")]
+    public async Task EnteredForATeamEveryTeamTableShowsThatTeamsRowsAndNoOther(string entry, string kind)
     {
         var (a, b) = await TwoTeams();
+        a = a with { Hash = await World.SignInAsync(cluster, a.Team, a.User, Cancel, kind) };
+        b = b with { Hash = await World.SignInAsync(cluster, b.Team, b.User, Cancel, kind) };
         await using var look = cluster.AsSuperuser();
         var tables = await World.TeamTablesAsync(look, Cancel);
         Assert.Contains("membership", tables);
@@ -62,17 +66,17 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
             if (table == "device")
             {
                 var denied = await Assert.ThrowsAsync<PostgresException>(() =>
-                    World.AsServerAsync(cluster, a.Hash, connection => Rows(connection, table, a.Team), Cancel)
+                    World.AsServerAsync(cluster, a.Hash, connection => Rows(connection, table, a.Team), Cancel, entry)
                 );
                 Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, denied.SqlState);
                 continue;
             }
 
-            var seen = await World.AsServerAsync(cluster, a.Hash, connection => Rows(connection, table, a.Team), Cancel);
+            var seen = await World.AsServerAsync(cluster, a.Hash, connection => Rows(connection, table, a.Team), Cancel, entry);
             Assert.True(seen.Own > 0, $"team.{table}: an entered request sees none of its own team's rows.");
             Assert.Equal(0, seen.Others);
 
-            var other = await World.AsServerAsync(cluster, b.Hash, connection => Rows(connection, table, b.Team), Cancel);
+            var other = await World.AsServerAsync(cluster, b.Hash, connection => Rows(connection, table, b.Team), Cancel, entry);
             Assert.True(other.Own > 0);
             Assert.Equal(0, other.Others);
         }
@@ -215,6 +219,7 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
             {
                 "select count(*) from team.person",
                 "select * from guard.enter(sha256('x'))",
+                "select * from guard.enter_cli(sha256('x'))",
                 $"set role {Roles.SignIn}",
                 $"set role {Roles.Migrator}",
                 $"set role {Roles.GuardOwner}",
@@ -355,6 +360,7 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
             var statement in new[]
             {
                 "select * from guard.enter(@hash)",
+                "select * from guard.enter_cli(@hash)",
                 "select guard.team_id()",
                 "update team.audit_outbox set detail = 'nothing happened'",
                 "delete from team.audit_outbox",
