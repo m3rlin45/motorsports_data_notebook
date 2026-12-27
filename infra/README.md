@@ -521,7 +521,7 @@ Ownership handover changes both roles in one transaction and writes audit rows. 
 membership and the scope of an invitation constrain access independently of its role.
 
 When staging uploads are enabled, unscoped owners, admins and engineers can also manage **Upload helpers**.
-The Windows uploader generates its credential locally. The Team page accepts the corresponding
+Such a helper is an older Windows uploader, which generates its credential locally. The Team page accepts the corresponding
 43-character base64url SHA-256 approval digest in `/team#uploader=…` or as a pasted code.
 The page clears the fragment on entry. It carries a pending approval through sign-in for at
 most five minutes in the sign-in origin's tab storage, removes it on return and asks for a
@@ -1408,8 +1408,14 @@ just cloud-infra-check   # OpenTofu plans, shell checks and deploy tests
 
 ## Windows uploader (#436, milestone 2)
 
-Start in staging. The [Windows app](../uploader/README.md) uses the same upload endpoints,
-storage verifier and original namespace as the browser. For a device, the staging server
+Start in staging. The [Windows app](../uploader/README.md) is a [linked program](#linked-clients) of kind
+`uploader`: it links on the link page and sends [the client's form](#a-client-on-the-data-routes) to
+`upload/init` and `upload/commit`, the two routes that admit it. It uses the same storage verifier, original
+namespace, quota and [retention rules](#raw-upload-storage) as the browser. A file the team already has is
+answered as stored without its bytes, and one deleted, purged or refused is skipped. The app takes a `401` or `403` as its
+access ended and pauses its queue.
+
+A build from before it is still served as a device. For one, the staging server
 also maps `POST /api/upload/device` with an empty JSON object. Its bearer token is the
 base64url encoding of a random 32-byte secret. Contact returns only the grant ID and the
 team's ID and display name. Both upload calls require the same token and the approved
