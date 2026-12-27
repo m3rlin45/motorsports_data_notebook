@@ -21,7 +21,7 @@ public sealed record ChannelResult(Guid RecordingId, string Standard, string? Ra
 public sealed record PitProposal(Guid Id, DateTime? Start, DateTime? End, Guid[] Candidates, Guid[] Active,
     string Status, bool Disputed, string? Serial);
 
-public sealed class ReviewData
+public sealed partial class ReviewData
 {
     public required IReadOnlyList<LoggedData> Recordings { get; init; }
     public required IReadOnlyList<RecordingClaim> Sources { get; init; }
@@ -93,6 +93,7 @@ public sealed class ReviewData
         Digest = Hash(new
         {
             s.DataVersion,
+            Observations,
             Sources,
             Recordings,
             Fragments,
@@ -174,10 +175,9 @@ public partial record RaceSnapshot
 
 public partial class RaceStore
 {
-    private async Task LoadReviewAsync(RaceSnapshot state)
+    private async Task LoadReviewAsync(RaceSnapshot state, bool forTelemetry)
     {
-        if (!state.CanPlan) return;
-        var claims = (await db.ReadAsync(ReviewSql.Claims, None.Value)).ToArray();
+        var claims = (await db.ReadAsync(ReviewSql.Claims, new ReviewFiles(forTelemetry))).ToArray();
         var recordings = claims.Select(s => s.RecordingId).ToHashSet();
         var data = new ReviewData
         {
@@ -185,6 +185,7 @@ public partial class RaceStore
                 .Select(r => new LoggedData(r.Id, r.Fingerprint, r.DeviceSerial, r.T0Utc, r.ClockSource, r.DurationMs, r.Samples,
                     r.ChannelNames.Cast<string>().ToArray(), r.ChannelUnits.Cast<string>().ToArray())).ToArray(),
             Sources = claims,
+            Observations = state.CanPlan ? await db.ReadAsync(ReviewSql.Periods, None.Value) : [],
             Loggers = await db.ReadAsync(ReviewSql.ReadRaceLogger, None.Value),
             Assignments = await db.ReadAsync(ReviewSql.ReadStintLogger, None.Value),
             Periods = await db.ReadAsync(ReviewSql.ReadPitPeriod, None.Value),
@@ -200,6 +201,7 @@ public partial class RaceStore
             Overrides = await db.ReadAsync(ReviewSql.ReadChannelOverride, None.Value),
         };
         data.Build(state);
+        if (data.Observations.Count != 0) data.Detect(state);
         state.Review = data;
     }
 
@@ -223,6 +225,8 @@ public partial class RaceStore
         var file = d.Recordings.FirstOrDefault(f => f.Id == id);
         switch (w.Kind)
         {
+            case "review.detect":
+                return await ImportPeriodAsync(state, d, w);
             case "review.clock":
                 if (file == null) return "denied";
                 if ((d.Clock(id)?.Revision ?? 0) != revision - 1) return "conflict";

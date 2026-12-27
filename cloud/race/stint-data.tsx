@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
+import { LapTimes } from "./lap-times";
 import { X, Pencil, Upload, Link2 } from "lucide-react";
 import type { Desk, Row } from "./sync";
 import { find, name, when, localTime, instant, ref } from "./ui";
@@ -463,8 +464,9 @@ export function StintData(props: Context) {
         ? "Check car"
         : "Confirm logger data"
       : "Add stint data";
+  const { rows, status, retry } = useContext(LapTimes);
   const laps =
-    d.laps
+    (d.laps ?? rows)
       ?.filter((l) => l.stintId === run.id && l.durationMs > 0)
       .sort((a, b) => a.number - b.number) ?? [];
   const best = laps.reduce(
@@ -573,7 +575,12 @@ export function StintData(props: Context) {
             )}
           </div>
         ) : (
-          <small>Lap times unavailable</small>
+          status && (
+            <small role="status">
+              {status}
+              {retry && <button onClick={retry}>Retry lap times</button>}
+            </small>
+          )
         ))}
       <dialog
         ref={dialog}

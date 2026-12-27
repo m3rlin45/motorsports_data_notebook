@@ -97,7 +97,7 @@ frame = tel.using(SIM).frame(channels, laps, hz=20)
 car = tel.only(laps["session_id"].to_pylist())
 ~~~
 
-`tel.sql(query, parameters)` runs one DuckDB `SELECT` over `recordings`, `laps`,
+On a local archive or pin, `tel.sql(query, parameters)` runs one DuckDB `SELECT` over `recordings`, `laps`,
 `verdicts` and `catalog`, and returns an Arrow table. It needs the `tire-etl` extra.
 `laps` also carries its session's `car`, `vehicle`, `layout_id` and `date`. The query
 sees only the reader's selected sessions and cannot open files. It has no sample
@@ -133,3 +133,137 @@ key = train.fingerprint()
 `Settings(threads=..., memory_mb=..., temp_dir=...)` configures a reader.
 The memory budget limits concurrent sessions based on a 128 MB working
 estimate per session. The returned Arrow table must fit in memory.
+
+## Querying a service selection
+
+An online reader runs GoogleSQL through the authenticated service. For example,
+
+~~~python
+train = Telemetry(post=post).only(training_ids)
+keys = train.sql("""
+    SELECT session_id, lap_num FROM laps
+    WHERE lap_type = 'full' ORDER BY session_id, lap_num
+""")
+frame = train.frame(["speed_ms", "brake_bar"], keys)
+~~~
+
+Use one SELECT with scalar columns from the team's authorized views.
+`samples_raw` exposes logged channels and `samples` exposes resolved values.
+The server checks team membership and recording windows. M0 receives query
+results without storage credentials. Online SQL takes no local parameters.
+A refused query fails without retrying in DuckDB. Local archives and pins
+keep their existing DuckDB metadata queries.
+
+## Running a fit from a service selection
+
+An authenticated caller supplies `post(payload)` yielding decompressed NDJSON lines
+from `/api/telemetry`. Open a new reader when the authorized selection changes.
+Select the training sessions before materializing the input. Each job gets a
+private, empty directory. Keep the returned SHA-256 digest in the job record.
+
+~~~python
+train = Telemetry(post=post).only(training_ids).using(SIM)
+digest = train.pin(job_directory, ["speed_ms", "brake_bar"])
+offline = Telemetry.pinned(job_directory, digest, corrections=SIM)
+frame = offline.frame(["speed_ms", "brake_bar"], offline.laps)
+~~~
+
+The job receives one `telemetry.arrow` file containing the selected sessions'
+metadata, bindings, verdicts, vehicle settings and native samples including
+correction dependencies. Opening verifies the digest before decoding and runs
+SQL against the pinned tables locally. Reopening needs no credentials or local
+sample archive. `offline.using(RAW).native(sid, "gps")` retains tied readings on
+their own clocks. Use `offline.fingerprint()` in fit caches to include the
+selection, saved input and correction code. Allocate a new job directory and
+digest after a scope, input, channel or calibration change.
+
+## Layouts, timing gates and the M1 survey
+
+`circuits` has one row per selected `(session_id, layout_id)`. `gates` is
+ordered JSON with timing gate names and latitude and longitude in degrees,
+start/finish first. A registered layout such as `fuji_short` keeps its gate
+when `surveyed` is false. Unregistered layouts have null gates. Lap timing
+and raw GPS clocks still work. `tel.circuit(layout_id)` returns `None` for
+an unsurveyed layout in the selection. A different or damaged version fails
+the digest check.
+
+For a surveyed layout, `ver` is M1 and `fingerprint` is the SHA-256 of its
+numeric survey file. `stations`, `ds_m` (map metres), `length_m` (reference
+line metres) and `scale` (ground/map) describe its grid. Keep `provenance`
+and `licence` with derived assets. The reviewed index in
+[cloud/Service/M1.json](../../cloud/Service/M1.json) uses the gates in
+`tire_etl.layouts` and the credits on the first line of the corresponding
+[survey tables](../lapsim/survey/README.md).
+
+~~~python
+circuit = tel.circuit(layout_id)
+if circuit is not None:
+    from motorsports_data_notebook.tire_model.lapsim.circuit import at, to_circuit
+    s, d, angle = to_circuit(circuit, lat, lon, course_rad)
+    road = at(circuit, s, d, angle)
+~~~
+
+Keep the original GPS fixes and course in logged order. Course disambiguates
+the two roads at Suzuka's crossing. `at` and `along` use the existing M1
+surface, bank, grade, vertical curvature and legal limits. A job's pin carries
+its survey arrays and provenance, so later runs reuse the same surface with
+no checkout or network. Learn the driven line from the training fold only.
+
+For a local operator handoff, the trusted job host supplies
+`metadata, npz = tel.geometry_copy(layout_id, authorize=verify_grant)`.
+The verifier must confirm a current explicit team grant for that layout and
+source fingerprint. Record the decision separately. Store the public credit,
+licence and both source and output digests with the independent geometry copy.
+Only the four M1 arrays enter the file. The operator copy survives deletion
+of the originating team. This helper prepares the copy in memory. The host
+owns grant verification, persistence and publication.
+
+## Rehearse team 1 migration and recovery (#437 E6, #435)
+
+Use a frozen, authorized copy of the original date directories. Keep the
+crosswalk in private job storage. The command requires the source tree and
+the Rust `cloud-parser` binary on PATH. The optional second pass reads and compares the
+archived native clocks, values, supplements, added channels and indexes
+using the existing backfill tolerances. It never fills gaps in the archive.
+
+~~~sh
+expected=b9c04afc33333c892094c907b8bdbf175ef2a3a152334afc13ebabd1db691e64
+uv run --extra tire-etl python -m motorsports_data_notebook.tire_etl.inventory \
+  "$ORIGINALS" --expect "$expected" --out "$JOB/inputs.json"
+uv run --extra tire-etl python -m motorsports_data_notebook.tire_etl.inventory \
+  "$ORIGINALS" --expect "$expected" --replay
+~~~
+
+The digest pins M0 at `997c35789dfd`: 899 archive, calibration, correction and
+notes inputs under `data/telemetry` and `data/tire_dataset`. The later tyre
+model and warmup table are derived outputs. Keep them separate. Each source
+key retains both upload digests (435 XRK, 435 XRZ), manifest status, M0
+recording, session, effective profile and clock shift. The extra manifest
+entry resolves to the same recording by native clock/value fingerprint, despite
+a byte change. The 434 recordings cover 335 timelines, 99 nonzero offsets,
+333 timelines with laps and 3,756 intervals. The catalog counts 38,784
+channels and 1,009,086,695 readings. Investigate every drift before import.
+
+1. In isolation, restore the ledger, recordings, assignments, profile revisions,
+   signed-off corrections and reasons, M1 surveys, input pins and parser/query
+   versions. Keep traffic, imports and fits stopped. Replay confirmed deletions
+   and revocations through the recovery point. Incomplete coverage keeps access
+   closed. Exclude purged originals from each replay and reject stale attempts.
+2. Recreate the empty team datasets, permissions and caches through the managed
+   provisioning path. Feed surviving originals through normal upload and
+   import jobs. Join the private source hashes to the returned upload and
+   recording keys. Resolve aliases against the observed parser fingerprints.
+   Retain each legacy offset and the reason for a different approved origin.
+3. Verify one known recording's sample counts and native clocks, intervals
+   and motion decisions. Compare the README selection, timestamp and null
+   masks and all seven values. Repeat deletion, surviving-copy, scoped-member
+   and second-team isolation checks. Record elapsed time, recovery point,
+   missing inputs, billed bytes, incremental cost and cleanup before reopening.
+
+## Checking the cloud reader against the archive
+
+Run `uv run --extra tire-etl python tests/tire_etl/replay_telemetry.py --help`
+for the fixture layout. The replay compares full-lap keys and seven frame
+channels with the archive. Supply an empty directory with `--pin` to check
+a second fit without service requests. The fixture reads local parser outputs
+on the simulated server. It cannot measure live HTTP latency or verify IAM.

@@ -773,7 +773,8 @@ ReviewSql.AddStintLogger
 
 ReviewSql.Claims
   file Data/ReviewSql.cs
-  arguments None
+  arguments ReviewFiles
+    @PublishedOnly boolean
     @team uuid
   row RecordingClaim
     id uuid
@@ -781,7 +782,13 @@ ReviewSql.Claims
     raw_file_id uuid
     vehicle text
   text
-    | select s.id, s.recording_id, s.raw_file_id, s.vehicle from team.recording_source s join team.raw_file f on f.team_id = @team and s.raw_file_id = f.id where s.team_id = @team and f.deleted_at is null and f.state = 'stored' order by s.id
+    | select s.id, s.recording_id, s.raw_file_id, s.vehicle
+    | from team.recording_source s
+    | join team.raw_file f on f.team_id = @team and f.id = s.raw_file_id
+    | join team.recording r on r.team_id = @team and r.id = s.recording_id
+    | where s.team_id = @team and f.deleted_at is null and f.state = 'stored'
+    |     and (not @PublishedOnly or f.import_state = 'loaded' and r.removed_at is null)
+    | order by s.id
 
 ReviewSql.Data
   file Data/ReviewSql.cs
@@ -799,6 +806,23 @@ ReviewSql.Data
     channel_units text[]
   text
     | select id, fingerprint, device_serial, t0_utc, clock_source, duration_ms, samples, channel_names, channel_units from team.recording where team_id = @team order by id
+
+ReviewSql.Periods
+  file Data/ReviewSql.cs
+  arguments None
+    @team uuid
+  row RecordedWindow
+    recording_id uuid
+    part integer
+    start_ms bigint
+    limit_ms bigint
+    proof integer
+  text
+    | select distinct s.recording_id, n as part, s.pit_starts[n] as start_ms, s.pit_limits[n] as limit_ms, s.pit_proof[n] as proof
+    | from team.recording_source s join team.raw_file f on f.team_id=@team and f.id=s.raw_file_id
+    | cross join lateral generate_subscripts(s.pit_starts, 1) n
+    | where s.team_id=@team and f.deleted_at is null and f.state='stored' and f.import_state='loaded'
+    | order by recording_id, part, start_ms, limit_ms, proof
 
 ReviewSql.ReadCarProfile
   file Data/ReviewSql.cs

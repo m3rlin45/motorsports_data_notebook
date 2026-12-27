@@ -760,8 +760,21 @@ own key. A manual decision needs a reason. The team anchor, row versions and
 operation receipts also cover logger assignment, clock correction and channel
 profiles.
 
-#437 has yet to establish detector completeness, so suggestions require human
-acceptance. Fixture intervals exercise the same placement path as manual entry.
+The worker groups contiguous native laps by logger session and pit edges.
+A native boundary supplies a review proposal with no trusted GPS proof.
+Each source stores half-open recording ticks and proof bits for pit exit,
+pit return, a full lap and the GPS trace (migration 0029). Older imports
+stay available for manual observation. During normal online sync a planner
+with an empty queue submits one outstanding period per refresh through
+`review.detect`. The server rechecks membership, the review digest and all
+evidence. GPS v1 keys use the team, opening recording and period ordinal.
+Exact adjacent boundaries on the same serial can join across files.
+
+Automatic acceptance requires a reliable GPS clock, continuous speed
+coverage, both slow pit edges, a full lap, one containing planned stint,
+a confirmed logger/car assignment and matching vehicle claims for every
+piece. Competing plans or periods, incomplete evidence and clock edits
+require review. Holds and manual placements take precedence.
 A disputed or changed source stays out of a confirmed stint until reviewed.
 Retaining earlier approved fragments depends on each fragment's identity, the
 logger serial on the accepted stint and that recording's absolute clock revision.
@@ -782,10 +795,17 @@ engine reads the original samples, with their validity and ordering, from the
 existing recording dataset. Resolve each standard key independently using
 `review.bindings`. Only a resolved binding permits `raw * factor + offset`.
 The web review reads the catalogue and approved windows. Rendering sample traces
-and inferring pit times from them belong to #437. The schedule can show
-numbered lap times and the best lap when the review supplies them. The
-current API supplies windows only. The browser test uses sample laps to
-exercise that display without inferring lap times from the pit interval.
+and inferring pit times from them belong to #437.
+
+On **Schedule**, one signed-in telemetry read covers all linked stints in the
+selected event. The server selects complete full laps inside approved windows,
+ordered by their start. Each stint shows the timeline lap numbers and fastest
+time. Missing crossings leave the list empty. The display never estimates a lap
+from pit times. An incomplete or oversized reply (over 2,000 laps) is discarded.
+The viewer clears times on a changed review, pending link edit, loss of online
+access or expired membership. It cancels the old read when the selection changes.
+An environment with the route disabled omits the panel. Responses stay in this
+view's memory and never enter the offline snapshot or operation queue.
 
 To reproduce the review journey on both desktop and phone after the app build,
 run `npm test -- -g 'Review a proposed'` under `cloud/race`. Set
@@ -918,35 +938,89 @@ the raw store:
   account, `importer`, which can do nothing but call the worker. A file may be queued twice: the worker takes it once.
   When adding fails, the upload is stored all the same and the hourly job adds it. That job also
   marks an import that stopped part way as failed. A file the parser refused is not tried again.
-- **The worker** is the services' image and signs in to the database as `worker_role`. It gives the parser a
-  link that reads one original for ten minutes, which it signs as its own account, and stores what comes back
-  as Parquet in `<project>-samples`, which BigQuery reads in place (`cloud/Worker/Warehouse.cs`). It
-  can read an original by name but not list them, and add to the samples or remove from them but not replace
-  any. In BigQuery it owns the datasets it makes, one a team.
-- **The parser** is Python, with an image of its own
-  (`src/motorsports_data_notebook/cloud_etl/Dockerfile`), built again only when `src` or the lock changes. It
-  takes one file at a time and its account has no role: the link is all it is given.
+- **The worker** runs as `worker_role`. It claims the import in PostgreSQL and signs
+  three ten-minute links with its own identity, a GET for one original and two
+  create-only PUTs in `<project>-samples`. Each PUT requires
+  `x-goog-if-generation-match: 0`. The attempt UUID names the recording on a first
+  import. Only the worker can register that UUID or mark the import loaded.
+- **The parser** is the Rust binary in `cloud/Parser`. Its Cloud Run account has no
+  IAM roles. The supervisor downloads one input, runs a fresh decoder process with
+  the input on stdin and uploads both Parquet objects directly. It returns a bounded
+  JSON report to the worker. No signed URL goes to the decoder. Cloud Run
+  authenticates calls to the worker and the parser.
 
-Neither service answers a caller Cloud Run does not know. The pipeline's checks ask with an identity token
-for the service's own address, and require a request with none to be refused.
+**Recording format** (#437). Each `parsed/logger/recording_id=<uuid>/samples.parquet`
+holds one row per reading on its own clock. The columns are `channel`, `ord`,
+`tick_ms`, `f`, `i` and `facts`. Equal ticks retain their logged order. Both value
+columns are null for invalid readings. Only the first row carries the JSON facts,
+including the native channel definitions, clock, venue and fingerprint.
+The Rust writer flushes each channel separately.
 
-The samples' bucket keeps nothing deleted, since the originals can be parsed again, and drops names that
-end in `.unchecked` after a day: files stored only for BigQuery to check them.
+The companion `parsed/laps/recording_id=<uuid>/laps.parquet` has required
+columns `ord` (zero-based decoder order), `session` (native session index),
+`num` (logged number), `kind`, `start_ms` and exclusive `end_ms`. The first three
+are INT32, kind is a string and the times are INT64 on the same logger clock.
+Even an empty file carries scalar metadata `inferno.version=1` and
+`inferno.fingerprint`. Rust writes laps first. The worker checks the sample
+object and reads the typed laps before releasing the pair. See #1212 for upgrades.
+
+BigLake reads the distinct prefixes through `sample_file` and `lap_file`.
+The `recording` and `structure` views combine facts, laps and default aliases
+from the M0 registry. Publishing a new definition is versioned. Imports
+do not run a validation query. A corrupt sample object can affect team queries.
+Test the writer against real fixtures before rollout and check that the parser
+cannot list, replace or remove objects. Leave the old cloud layout unused.
 
 **A refused file** (#1118) keeps its row, with why. A day later its original is no longer counted and the
 hourly cleanup removes it when it comes by. The same bytes are then refused at once, to a browser with the
 reason, until someone purges the row. An import that failed can be tried again from **Files**, one file at a time.
 
 **Deleting a file** (#1117). The server queues a deleted, restored or purged file like a new one. When none of
-a recording's files can be seen, the worker removes its Parquet and BigQuery no longer shows it, a few
+a recording's files can be seen, the worker removes both objects and BigQuery no longer shows it, a few
 seconds later. A restored file is imported again from its original, and the recording keeps its id. When the
 last file is purged, by a person or after 14 days, the recording's row goes too. The worker holds the team's
 upload lock while it removes, so a file restored meanwhile is imported after it. It also leaves a Parquet file of no
-rows, `recording_id=none`, because BigQuery fails a query over a folder with no file (#1143).
+rows in each prefix, `recording_id=none`, because BigQuery fails a query over a folder with no file (#1143).
 
 **Leftovers.** Each hour the job queues every team that still has a recording to remove, and a twenty-fourth of
 the others. For each the worker compares the team's recordings with what is stored. It removes Parquet that no
 recording keeps, and has a recording that is not whole imported again. It logs how many of each.
+
+**Repair** (#437 E6). A duplicate fingerprint keeps its existing recording ID.
+The worker asks Cloud Storage to fill a missing canonical object with a
+create-only copy, then removes the redundant upload. A live generation wins. Disagreeing lap rows fail the import.
+A failed upload or missing result never completes the ledger entry. The daily
+check skips in-flight attempts and removes unreferenced objects. A missing
+recording is rebuilt from its original through the normal queue.
+
+**Replay progress** (#437 E6). One team's check admits up to 100 missing
+recordings together. Each becomes a child on the existing recording row,
+with its request time and the same batch ID. Marking the recording absent
+closes reads immediately. A repeated request keeps the first parent and a
+second missing result reopens its own child while any sibling is unfinished.
+An original or another verified source can restore a child. Completion
+requires every retained child to have committed its load. A file tombstone
+blocks its attempts and the last source's purge removes the child from the
+denominator. Purging the team removes the progress too. A completed child
+can join a later batch after its parent closes. The hourly job records at
+most 100 oldest unfinished or recently completed parents. The one-hour
+completion window is an operator report, independent of audit retention.
+
+New uploads go straight to the existing queue. The hourly repair scan
+alternates uploads and replay, one turn per team in each lane. A dispatch
+lost before delivery becomes eligible again in 15 minutes. Team locks
+serialize scheduling with deletion. A new claim replaces the previous
+ticket and the parser and load callbacks check that ticket again.
+The hourly scan retries stopped replay attempts up to three starts in
+all. The queue can redeliver a task. An incomplete batch stays open when
+automatic retries end. Inspect the import alert and reconcile the verified
+original through the normal import path before continuing.
+
+`stored_at` is upload completion, `parsed_at` is the last committed parser
+result, and `loaded_at` is the last successful worker load. Old history
+can be unknown. The job reports elapsed replay time and observed delays
+between these stages. `available_at` stays unknown until the authorized lap
+reader supplies a serving observation. A warehouse load alone cannot establish it.
 
 ## Stored files
 
@@ -959,7 +1033,6 @@ whole team (#734) and of a test team (#980).
 | `incoming` | Not shown to anyone | The bucket drops it after two days | The bucket's own rule |
 | `raw` | Kept for 14 days, to be restored | The hourly job removes it, and Cloud Storage forgets it 14 days later | The hourly job lists the bucket, a page an hour |
 | `parsed` | The worker removes it with the last file seen | Gone already, and the recording's row goes | The worker compares each team once a day |
-| `unchecked` | Not shown to anyone | The bucket drops it after a day | The bucket's own rule |
 
 ## The master tool
 
@@ -1437,6 +1510,26 @@ group, field and position. A unique predecessor and a partial unique index on ro
 competing corrections and duplicate originals. The client can resolve environmental values
 per field from those observations without writing inferred values into the setup or group.
 
+### Setup and condition queries (#437)
+
+Telemetry uses the approved stint’s current race snapshot. A change to any returned
+cell changes the selection revision. Join on `session_id, stint_uuid`. Multiple files
+in the same stint produce one set of rows.
+
+- `setups` gives `setup_version_id, field_key, field_position, target, units`. Only
+  the version assigned to that stint contributes cells. Targets are decimal strings
+  in the canonical unit, choice codes or booleans. Free text stays private.
+- `measurements` gives the surviving value of each observed cell in each independent
+  group, plus the environmental observations used from its session. Read `reading`
+  in `units` (canonical or custom). `group_id, reading_id, source, measured_at, phase`
+  identify the observation, correction, stint or session origin, UTC instant and
+  optional run phase. An absent corner contributes no row.
+- `conditions` chooses one environmental reading per field, position and unit.
+  A direct stint reading wins. Otherwise the closest same-session reading to actual
+  pit-out wins, including later observations. Equal distances prefer earlier UTC,
+  then group ID. The reading is text to accommodate the separate `track_condition`
+  code, whose stint value overrides the session and has no group or observation time.
+
 ### Race data deletion and recovery (#438, #443 K8)
 
 Owners and admins use Delete, Restore within 336 hours or Purge on a marked
@@ -1467,6 +1560,110 @@ Retain the measured duration, recovery point, missing records and costs with
 the recovery log. PostgreSQL receipts alone cannot recover later deletions
 from an earlier backup. Keep access closed if independent evidence is missing.
 
+### Scoped telemetry proof (#437)
+
+On staging, POST `/api/telemetry` with the same signed-in cookie, origin, session
+mark and write header as `/api/race/read`. The relation and sessions are required, for
+example `{"relation":"laps","sessions":null}`. A session key joins the event
+session and car UUIDs with an underscore. Use `null` for all visible sessions
+on metadata reads or pass a list of permitted keys to narrow the selection.
+An empty selection gives no access. Unknown keys fail the request.
+
+For GoogleSQL, send a list of session keys and a query, for example
+`{"relation":"sql","sessions":["…"],"sql":"SELECT session_id, lap_num FROM laps"}`.
+The server supplies the default dataset, team and selected windows. A BigQuery
+dry run must resolve a SELECT with flat output against the team's published
+views. The server checks the resolved resources, routines and output schema
+before submitting the same SQL with the same identity and context. The browser
+requests `schedule` for the visible stints. The server reads only the small lap
+objects once per recording with the same reader as the worker. It applies the
+live windows, shifts, split rules and session numbering before returning full
+laps. No schedule request needs samples or a BigQuery job.
+
+The packed `samples` request takes one to 64 session keys and one to 32
+resolved channels. Each authorized interval is half-open in logger milliseconds.
+It includes approved readings outside complete laps.
+
+#### Relations and clocks
+
+- `recordings` identifies each approved window by session, recording and
+  stint with `low` and exclusive `high` in logger milliseconds, corrected
+  `offset_ms` and recording origin `zero_utc`. `catalog` shows raw channels with samples inside the window,
+  logged units, storage type, interpolation, conversion factor, bias,
+  resolved unit and standard key
+  where available. Default aliases apply to AiM. Pin explicit bindings for IBT.
+  The online `verdicts` fields are null. M0 computes sensor decisions on read.
+- `samples_raw` keeps the original logger channel, tick and validity.
+  `samples` gives M0 the resolved measurements on their own clocks.
+  Conversion happens in BigQuery. Motion corrections and resampling happen
+  in M0. Each channel retains its native order, including tied ticks.
+- `stints` uses session and stint UUID. `pit_events` uses reviewed pit-out
+  and pit-in on both the UTC and session clocks. Those instants can differ
+  from the first and last authorized sample ticks.
+- `laps` keys complete half-open lap intervals by session and lap number.
+  Their clocks are session milliseconds. `crossings` gives the start of
+  each full or in lap. A sample outside a complete interval has null lap
+  number. `lap_figures` recomputes duration in milliseconds and minimum,
+  maximum, arithmetic sample mean and valid count of speed in m/s. Missing
+  speed leaves count zero and the three values null. The same lap query computes
+  speed in km/h, brake, throttle, logged distance and observed and moving
+  seconds. `motion_status` gates signed peak braking, absolute lateral
+  peak and total and corner heat in g²·s. Status `gps_channel` identifies
+  measured GPS acceleration interpolated on the speed clock inside the lap.
+  Missing support yields `missing` and null motion figures. Use M0 for IMU
+  selection, rotations, discard decisions and position-derived fallback.
+- `corner_figures` yields fl, fr, rl and rr for each lap, including
+  empty corners. Pressure (bar) and internal temperature (°C) include
+  first and last valid observations, minimum, maximum, mean and first
+  valid time in lap seconds. Pressure rise is the least-squares slope
+  in bar/min over at least one second. Surface temperature statistics
+  use the per-tick mean of up to eight zones on the longest zone clock.
+  Both named figure reports require an explicit selection of at most 64 sessions.
+
+The server builds half-open recording windows from current PostgreSQL membership,
+scopes, accepted fragments, live files, logger assignments and clock revisions.
+Those windows constrain samples and complete lap intervals before numbering or
+selection. Clock corrections align fragments to the first approved file. Overlap
+refuses the read. A profile pin replaces the default alias for each covered
+standard, including unresolved choices. Its resolved bindings include overrides
+and conversion to the pinned unit. Partial windows and scoped memberships omit whole-file fingerprints.
+
+#### Access and rollout
+
+Staging provisions a BigLake connection. The worker delegates reads of
+`team_<id>.sample_file` and `lap_file` through that connection. It creates `telemetry_<id>`,
+authorizes that dataset's views on
+the source dataset and publishes them during import or repair. Allow only
+trusted publishers to change those views. The worker can delegate the
+connection and update the source ACL. The server can submit queries and
+read the named telemetry views across teams. It has no direct read grant
+on the source tables. Its bucket grant permits only named lap object GETs
+across teams, so the server must authorize every recording. It cannot list
+objects or read samples. Production keeps this path disabled.
+
+The server supplies the team and live windows through BigQuery's Preview
+[SECURE_CONTEXT](https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/security_functions#secure_context).
+Each view checks its own team and filters on those windows. Keep secrets
+out of context because views can read it. Query timing, failures and bytes
+processed can reveal information about excluded rows. Recheck the session
+and authorization revision on every page. The limits are 1 GiB billed for
+metadata and 32 GiB for SQL or sample scans, 50 seconds of job time,
+55 seconds overall and 768 MiB of uncompressed output.
+
+The compressed NDJSON response starts with column names, ordered types,
+a revision of the approved windows and BigQuery bytes processed. Each sample
+row carries the session key, channel and parallel arrays of session times
+in milliseconds and values. Equal ticks retain logger order. A missing
+reading keeps its time and a null value. A final `{"complete":true}` marks
+success. Discard partial results or a change of revision.
+
+Verify the server identity and two teams on staging. Check a recording shared
+between drivers, a membership change between pages and an unauthorized
+session key. Check that the server cannot read a source table or sample object,
+that a different team's view returns no rows, and that a caller cannot
+supply the context. Verify missing context fails and a repair preserves
+unrelated dataset grants. Repeat after changing membership.
+
 ### Entered facts beside the recordings (#438 F9)
 
 PostgreSQL is authoritative. A successful race write advances the team's
@@ -1480,7 +1677,7 @@ explanations, feedback, open drafts and private text cells have no export path.
 
 **Environments.** The staging raw store enables `INFERNO_ENTERED_PROJECT` on
 the server and hourly job. A deployment without that setting streams nothing.
-The server can look up dataset and log metadata and stream to team logs only.
+For entered facts the server can look up dataset and log metadata and stream to team logs only.
 The job can make a dataset, maintain views, read the inputs to the approved
 window view and compare and repair the entered log.
 The import worker can still install the external views if the job made the

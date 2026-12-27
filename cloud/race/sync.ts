@@ -57,6 +57,7 @@ export type Desk = {
   refresh: typeof refresh;
   admin: boolean;
   edit: boolean;
+  online: boolean;
   write: boolean;
   notify: typeof notify;
 };
@@ -227,16 +228,23 @@ export function discard(e: Entry) {
     reviewQueue();
   }
 }
-async function request(route: string, data: unknown) {
+export async function lapQuery(
+  data: unknown,
+  signal: AbortSignal,
+): Promise<string | null> {
+  return request("telemetry", data, signal);
+}
+async function request(route: string, data: unknown, signal?: AbortSignal) {
   if (!active()) throw Error();
   const result = await post(
-    "/api/race/" + route,
+    route === "telemetry" ? "/api/telemetry" : "/api/race/" + route,
     data,
     mark!,
-    AbortSignal.timeout(30000),
+    signal ?? AbortSignal.timeout(30000),
   );
-  if (!active()) throw Error();
+  if (!active() || signal?.aborted) throw Error();
 
+  if (route === "telemetry" && result.status === 404) return null;
   if (result.status === 401 || result.status === 403) {
     clearRead();
     throw Error();
@@ -378,6 +386,25 @@ async function sync() {
         notify("Needs your input");
       } else throw Error();
       await read();
+    }
+    // Only a current, unscoped planner can reconcile imported evidence.
+    // A failed automatic write is recomputed from the next authoritative
+    // snapshot. It never leaves a stale command in the offline queue.
+    const evidence = current().review;
+    if (!pending().length && evidence?.nextDetection) {
+      const { teamId, membershipId, personId } = current();
+      const result = await request("write", {
+        teamId,
+        membershipId,
+        personId,
+        operationId: crypto.randomUUID(),
+        kind: "review.detect",
+        id: evidence.nextDetection,
+        expectedVersion: 0,
+        data: { digest: evidence.digest },
+      });
+      if (result.status === "stored" || result.status === "conflict")
+        await read();
     }
   } catch {
     if (active() && view.state && !view.status.includes("expired"))

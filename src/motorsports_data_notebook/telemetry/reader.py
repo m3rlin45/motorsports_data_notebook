@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 import tempfile
 from types import CodeType
-from typing import Any, Callable, Iterable
+from typing import TYPE_CHECKING, Any, Callable, Iterable
 
 import numpy as np
 import pyarrow as pa
@@ -27,6 +27,7 @@ from .. import profiles
 from ..tire_etl.dataset import validate_timeseries_schema
 from ..tire_etl.kinematics import KINEMATICS_COLUMNS, KinematicsVerdict
 from ..tire_etl.paths import default_dataset_root
+from . import pins, service, surveys
 from .corrections import (
     DEFAULT,
     RAW,
@@ -182,8 +183,16 @@ def _fix_code(fn, seen: set) -> list[str]:
     return out
 
 
+if TYPE_CHECKING:
+    from ..tire_model.lapsim.circuit import Circuit
+
+
 class Telemetry:
-    """A metadata snapshot with an immutable session selection."""
+    """A metadata snapshot with an immutable session selection.
+
+    Pass an authenticated post(payload) yielding decoded NDJSON lines for
+    /api/telemetry to use the service. A changed selection requires reopening.
+    """
 
     def __init__(
         self,
@@ -192,23 +201,38 @@ class Telemetry:
         corrections: Corrections = DEFAULT,
         settings: Settings | None = None,
         telemetry_root: Path | None = None,
+        post: service.Post | pins.Snapshot | None = None,
     ):
-        root = Path(root) if root is not None else default_dataset_root()
-        self.tire_root, self.root = _roots(root, telemetry_root)
         self.settings = settings or Settings()
         self.corrections = corrections
-        self._temp = tempfile.TemporaryDirectory(
-            prefix=f"telemetry-{os.getpid()}-", dir=self.settings.temp_dir
+        self._pin = post if isinstance(post, pins.Snapshot) else None
+        self._service = service.Selection(post) if callable(post) else self._pin
+        if self._pin is not None:
+            self.temp_dir = self.root = self.tire_root = self._pin.directory
+        else:
+            root = Path(root) if root is not None else default_dataset_root()
+            self.tire_root, self.root = _roots(root, telemetry_root)
+            self._temp = tempfile.TemporaryDirectory(
+                prefix=f"telemetry-{os.getpid()}-", dir=self.settings.temp_dir
+            )
+            self.temp_dir = Path(self._temp.name)
+
+        def read(name):
+            if self._service is not None:
+                return self._service.query(name)
+            return pq.read_table(self.root / f"{name}.parquet")
+
+        self._recordings, self._laps, self._verdicts, self._catalog = map(
+            read, ("recordings", "laps", "verdicts", "catalog")
         )
-        self.temp_dir = Path(self._temp.name)
-        self._recordings = pq.read_table(self.root / "recordings.parquet")
-        self._laps = pq.read_table(self.root / "laps.parquet")
-        self._verdicts = pq.read_table(self.root / "verdicts.parquet")
-        self._catalog = pq.read_table(self.root / "catalog.parquet")
         self._sessions = frozenset(self._recordings["session_id"].to_pylist())
         self._rows_cache: dict[tuple[int, str], pa.Table] = {}
-        self.registry = yaml.safe_load(_metadata_paths(self.root)[4].read_text())
-        prof = profiles.load_profile_definitions()
+        self.registry = (
+            self._pin.info["registry"]
+            if self._pin
+            else yaml.safe_load(_metadata_paths(self.root)[4].read_text())
+        )
+        prof = {} if self._pin else profiles.load_profile_definitions()
         self._profiles = {**prof, **{p.name: p for p in prof.values()}}
         self._validate_laps()
         self._session_corrections = {
@@ -240,14 +264,22 @@ class Telemetry:
         return self._profiles.get(next(iter(vehicles)))
 
     def _vehicle_settings(self, sid: str) -> dict:
-        profile = self._profile(sid) if self.corrections.use_vehicle_profile else None
+        if not self.corrections.use_vehicle_profile:
+            return {}
+        if self._pin is not None:
+            return dict(self._pin.info["vehicles"][sid])
+        profile = self._profile(sid)
         return profile.corrections if profile else {}
 
     def _catalog_matches(self, sid, name, rows):
         key = self.registry[name]["key"]
         profile = self._profile(sid)
         native = profile.channel_names.get(key, key) if profile else key
-        return [row for row in rows if row["key"] == key or row["channel"] in (key, native, name)]
+        return [
+            row
+            for row in rows
+            if row["key"] in (key, name) or row["channel"] in (key, native, name)
+        ]
 
     @classmethod
     def open(cls, root: Path | str | None = None) -> Telemetry:
@@ -272,8 +304,35 @@ class Telemetry:
     def catalog(self) -> pa.Table:
         return _select(self._catalog, "session_id", self._sessions)
 
+    @property
+    def circuits(self) -> pa.Table:
+        """One row per authorized session and layout, including unsurveyed gates."""
+        if self._service is not None:
+            return _select(
+                self._service.query("circuits", sorted(self._sessions)),
+                "session_id",
+                self._sessions,
+            )
+        return surveys.relation(self.recordings)
+
+    def circuit(self, layout_id: str) -> Circuit | None:
+        """Resolve the approved M1 version for this selection, or None if unsurveyed."""
+        from ..tire_model.lapsim.circuit import read_circuit
+
+        data = surveys.asset(layout_id, self.circuits, self._pin)
+        return read_circuit(layout_id, data) if data else None
+
+    def geometry_copy(self, layout_id: str, *, authorize):
+        """Produce an independent operator handoff only with the caller's verified grant."""
+        return surveys.handoff(self, layout_id, authorize)
+
     def sql(self, query: str, parameters: Any = None) -> pa.Table:
-        """Run one SELECT over this selection's recordings, laps, verdicts and catalog."""
+        """Run GoogleSQL online or a local metadata SELECT on an archive or offline pin."""
+        if isinstance(self._service, service.Selection):
+            if parameters is not None:
+                raise ValueError("Online SQL does not accept local DuckDB parameters")
+            return self._service.query("sql", sorted(self._sessions), sql=query)
+
         import duckdb
 
         config: dict[str, Any] = {
@@ -284,12 +343,15 @@ class Telemetry:
         with duckdb.connect(config=config) as con:
             for name in ("recordings", "verdicts", "catalog"):
                 con.register(name, getattr(self, name))
-            con.register("lap_intervals", self.laps)
-            con.execute(
-                "CREATE VIEW laps AS SELECT * FROM lap_intervals LEFT JOIN "
-                "(SELECT DISTINCT session_id, car, vehicle, layout_id, date FROM recordings) "
-                "USING (session_id)"
-            )
+            if self._service is not None:
+                con.register("laps", self.laps)
+            else:
+                con.register("lap_intervals", self.laps)
+                con.execute(
+                    "CREATE VIEW laps AS SELECT * FROM lap_intervals LEFT JOIN "
+                    "(SELECT DISTINCT session_id, car, vehicle, layout_id, date FROM recordings) "
+                    "USING (session_id)"
+                )
             con.execute("SET lock_configuration = true")
             statements = con.extract_statements(query)
             if [s.type for s in statements] != [duckdb.StatementType.SELECT]:
@@ -337,18 +399,40 @@ class Telemetry:
                 raise ValueError(
                     f"Unregistered channel {name}; add it to channels.yaml and run just telemetry-add {name}"
                 )
-            if not entry.get("family") and not (self.root / "channels" / name).is_dir():
+            if (
+                self._service is None
+                and not entry.get("family")
+                and not (self.root / "channels" / name).is_dir()
+            ):
                 raise FileNotFoundError(
                     f"Channel {name} is not stored; run just telemetry-add {name}"
                 )
         return names
 
-    def _samples(self, sid: str, names: tuple[str, ...], include_supplements: bool) -> pa.Table:
-        corrections = self._session_corrections[sid]
+    def _dependencies(self, sid, names):
         wanted = set(names)
-        for fix in corrections.fixes:
+        for fix in self._session_corrections[sid].fixes:
             wanted.update(self._channels(getattr(fix, "channels", ())))
-        motion = best_motion in corrections.fixes and bool(wanted.intersection(MOTION))
+        return wanted
+
+    def _batch(self, sessions, names):
+        if self._service is None or not sessions:
+            return None
+        wanted = self._wanted(sessions, names)
+        return self._service.samples(sessions, wanted)
+
+    def _wanted(self, sessions, names):
+        wanted = set()
+        for sid in sessions:
+            channels = self._dependencies(sid, names)
+            if best_motion in self._session_corrections[sid].fixes and channels.intersection(
+                MOTION
+            ):
+                channels.update(KINEMATICS_COLUMNS)
+            wanted.update(channels)
+        return wanted
+
+    def _local_parts(self, sid, wanted, motion, include_supplements):
         base, supplement = self._paths(sid)
         raw, base_kin = _part(base, sid, wanted, motion) if base is not None else (concat([]), None)
         outside, outside_kin = (
@@ -377,11 +461,31 @@ class Telemetry:
                     )
                 t_ms = array(tbl, "t_ms") + rec["offset_ms"]
                 parts.append(samples_for(sid, name, t_ms, tbl["value"]))
-        samples = concat(parts)
+        return concat(parts), raw, base_kin, outside_kin
+
+    def _samples(self, sid, names, include_supplements, batch=None):
+        self._require(sid)
+        corrections = self._session_corrections[sid]
+        wanted = self._dependencies(sid, names)
+        motion = best_motion in corrections.fixes and bool(wanted.intersection(MOTION))
+        recordings = self._rows(self._recordings, sid)
         laps = self._rows(self._laps, sid)
-        context = CorrectionContext(
-            sid, laps, recordings, *self._verdict(sid), raw, (base_kin, outside_kin)
-        )
+        if self._service is None:
+            samples, raw, base_kin, outside_kin = self._local_parts(
+                sid, wanted, motion, include_supplements
+            )
+            verdict = self._verdict(sid)
+        else:
+            if batch is None:
+                batch = self._batch([sid], names)
+            raw, outside, base_kin, outside_kin = service.parts(
+                sid, batch[sid], wanted, motion, laps, self.registry
+            )
+            samples = concat([raw, outside]) if include_supplements else raw
+            verdict = service.verdicts(self._rows(self._verdicts, sid), base_kin, outside_kin, laps)
+            if not include_supplements:
+                outside_kin = None
+        context = CorrectionContext(sid, laps, recordings, *verdict, raw, (base_kin, outside_kin))
         for fix in corrections.fixes:
             if fix is best_motion and not motion:
                 continue
@@ -398,8 +502,9 @@ class Telemetry:
     def samples(self, channels: Iterable[str], *, include_supplements: bool = True) -> pa.Table:
         names = self._channels(channels)
         sessions = sorted(self._sessions)
+        batch = self._batch(sessions, names)
         return concat(
-            self._map(lambda sid: self._samples(sid, names, include_supplements), sessions)
+            self._map(lambda sid: self._samples(sid, names, include_supplements, batch), sessions)
         )
 
     def in_laps(self, samples: pa.Table) -> pa.Table:
@@ -430,6 +535,21 @@ class Telemetry:
         if channels is None:
             channels = [k for k, v in self.registry.items() if v.get("family") == family]
         names = set(self._channels(channels))
+        if self._service is not None:
+            self._require(sid)
+            names = {k for k in names if self.registry[k].get("family") == family}
+            if not names:
+                return None
+            rows = self._rows(self._verdicts, sid)
+            laps = self._rows(self._laps, sid)
+            if len(rows) == 1 and rows["verdict"][0].as_py() is not None:
+                blocks = self._batch([sid], names)[sid]
+                verdicts = self._verdict(sid)
+            else:
+                blocks = self._batch([sid], names.union(KINEMATICS_COLUMNS))[sid]
+                _, _, base, outside = service.parts(sid, blocks, set(), True, laps, self.registry)
+                verdicts = service.verdicts(rows, base, outside, laps)
+            return service.native(sid, blocks, names, family, laps, verdicts, include_supplements)
         paths = self._paths(sid)
         verdicts = self._verdict(sid)
         parts = []
@@ -527,6 +647,9 @@ class Telemetry:
             self._require(row["session_id"])
             ids.setdefault(row["session_id"], set()).add(row["lap_num"])
 
+        batch = self._batch(ids, names)
+        raw = self.only(ids).using(RAW)
+
         def build(sid):
             available = self._rows(self._laps, sid)
             selected = [r for r in available.to_pylist() if r["lap_num"] in ids[sid]]
@@ -535,10 +658,10 @@ class Telemetry:
             pieces = [np.arange(row["start_ms"], row["end_ms"], 1000 / hz) for row in selected]
             t = np.concatenate(pieces)
             cols = {"session_id": pa.repeat(pa.scalar(sid), len(t)), "t_ms": t}
-            samples = self._samples(sid, names, True)
+            samples = self._samples(sid, names, True, batch)
             cols.update(self._fill_channels(sid, names, t / 1000, samples))
             if "speed_ms" in names and best_motion in self._session_corrections[sid].fixes:
-                native = self.only([sid]).using(RAW).samples(["speed_ms"]).sort_by("t_ms")
+                native = raw._samples(sid, ("speed_ms",), True, batch).sort_by("t_ms")
                 clock = array(native, "t_ms") / 1000
                 hold = self._session_corrections[sid].hold_seconds("speed_ms")
                 support = _fill(t / 1000, clock, array(native, "value"), hold, True)
@@ -555,16 +678,30 @@ class Telemetry:
             return assign_laps(pa.table(cols), self._laps.slice(0, 0))
         return pa.concat_tables(parts)
 
+    def pin(self, prefix: Path, channels: Iterable[str]) -> str:
+        """Write this service selection once to an existing job directory. Return its digest."""
+        return pins.write(self, prefix, self._channels(channels))
+
+    @classmethod
+    def pinned(cls, prefix: Path, digest: str, *, corrections: Corrections = DEFAULT) -> Telemetry:
+        """Verify a job's digest before loading its offline metadata and native readings."""
+        return cls(post=pins.Snapshot(prefix, digest), corrections=corrections)
+
     def fingerprint(self) -> str:
-        files = _metadata_paths(self.root)
-        for sid in sorted(self._sessions):
-            files.extend(p for p in self._paths(sid) if p is not None)
-        recording_ids = set(self.recordings["recording_id"].to_pylist())
-        files += [p for p in self.root.glob("channels/*/*.parquet") if p.stem in recording_ids]
         digest = hashlib.sha256()
-        entries = {(f"{p.parent.name}/{p.name}", _file_digest(p)) for p in files}
-        for name, token in sorted(entries):
-            digest.update(f"{name}:{token}\n".encode())
+        for row in sorted(repr(_stable(r)) for r in self.circuits.to_pylist()):
+            digest.update(row.encode())
+        if self._service is not None:
+            digest.update(str(self._service.revision).encode())
+            digest.update(repr(_stable(self.registry)).encode())
+            for table in (self.recordings, self.laps, self.catalog, self.verdicts):
+                for row in sorted(repr(_stable(r)) for r in table.to_pylist()):
+                    digest.update(row.encode())
+            if self._pin is not None:
+                digest.update(self._pin.digest.encode())
+        else:
+            self._archive_digest(digest)
+
         seen: set = set()
         for sid in sorted(self._sessions):
             corrections = self._session_corrections[sid]
@@ -574,6 +711,16 @@ class Telemetry:
                 for source in _fix_code(fix, seen):
                     digest.update(source.encode())
         return digest.hexdigest()
+
+    def _archive_digest(self, digest):
+        files = _metadata_paths(self.root)
+        for sid in sorted(self._sessions):
+            files.extend(p for p in self._paths(sid) if p is not None)
+        recording_ids = set(self.recordings["recording_id"].to_pylist())
+        files += [p for p in self.root.glob("channels/*/*.parquet") if p.stem in recording_ids]
+        entries = {(f"{p.parent.name}/{p.name}", _file_digest(p)) for p in files}
+        for name, token in sorted(entries):
+            digest.update(f"{name}:{token}\n".encode())
 
 
 def _roots(root: Path, archive: Path | None = None) -> tuple[Path, Path]:

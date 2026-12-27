@@ -19,6 +19,7 @@ from motorsports_data_notebook.telemetry import (
     Telemetry,
     hash_fold,
 )
+from motorsports_data_notebook.telemetry.service import Selection
 from motorsports_data_notebook.telemetry.corrections import assign_laps
 from motorsports_data_notebook.telemetry.reader import _fill
 from motorsports_data_notebook.tire_etl.dataset import timeseries_summary, write_timeseries
@@ -391,3 +392,293 @@ def test_frame_masks_gps_speed_gap_without_changing_alignment(dataset):
     assert np.isnan(speed[gap]).all()
     assert np.isfinite(speed[~gap]).all()
     assert np.isfinite(frame["long_g"].to_numpy()[gap]).all()
+
+
+@pytest.fixture
+def telemetry_service(dataset):
+    local = Telemetry(dataset)
+    sent: list[dict] = []
+    version = {"revision": "v1"}
+    tables = {sid: [pq.read_table(path) for path in local._paths(sid)] for sid in local._sessions}
+
+    def post(request):
+        sent.append(request)
+        name = request["relation"]
+        tel = local if request["sessions"] is None else local.only(request["sessions"])
+        if name == "samples":
+            assert set(request) == {"relation", "sessions", "channels"}
+            yield json.dumps(
+                {**version, "columns": ["session_id", "channel", "t_session_ms", "readings"]}
+            )
+            for sid in request["sessions"]:
+                for table in tables[sid]:
+                    for channel in request["channels"]:
+                        if channel not in table.column_names:
+                            continue
+                        series = table.select(["t_session_s", channel]).drop_null()
+                        ticks = np.rint(series["t_session_s"].to_numpy() * 1000).astype(int)
+                        yield json.dumps(
+                            [sid, channel, ticks.tolist(), series[channel].to_pylist()]
+                        )
+        else:
+            if name == "sql":
+                assert set(request) == {"relation", "sessions", "sql"}
+                assert request["sql"] == "SELECT session_id, lap_num FROM laps ORDER BY session_id"
+                table = tel.laps.select(["session_id", "lap_num"]).sort_by("session_id")
+                types = ["STRING", "INT64"]
+            else:
+                assert set(request) == {"relation", "sessions"}
+                table = getattr(tel, name)
+                types = ["STRING"] * len(table.column_names)
+            yield json.dumps({**version, "columns": table.column_names, "types": types})
+            for row in table.to_pylist():
+                yield json.dumps([None if v is None else str(v) for v in row.values()])
+        yield '{"complete":true}'
+
+    return local, post, sent, version
+
+
+def test_service_batch_matches_local_motion_and_respects_selection(
+    dataset, telemetry_service, monkeypatch
+):
+    local, post, sent, version = telemetry_service
+    remote = Telemetry(dataset, post=post)
+    train = remote.only(["a"])
+    query = "SELECT session_id, lap_num FROM laps ORDER BY session_id"
+    assert train.sql(query).to_pylist() == [{"session_id": "a", "lap_num": 1}]
+    assert sent[-1] == {"relation": "sql", "sessions": ["a"], "sql": query}
+    with pytest.raises(ValueError, match="selection"):
+        train.frame(["gear"], remote.laps)
+    keys = remote.sql(query)
+    names = ["speed_ms", "gear"]
+    with monkeypatch.context() as patch:
+
+        def deny(*args, **kwargs):
+            pytest.fail("Client opened Parquet")
+
+        patch.setattr(pq, "ParquetFile", deny)
+        patch.setattr(pq, "read_table", deny)
+        got = remote.frame(names, keys)
+    expected = local.frame(names, keys)
+    assert got.select(["session_id", "lap_num", "t_ms"]).equals(
+        expected.select(["session_id", "lap_num", "t_ms"])
+    )
+    for name in names:
+        np.testing.assert_array_equal(got[name].to_numpy(), expected[name].to_numpy())
+    assert [req["sessions"] for req in sent if req["relation"] == "samples"] == [["a", "b"]]
+
+    with pytest.raises(ValueError, match="Incomplete"):
+        Telemetry(dataset, post=lambda req: list(post(req))[:-1])
+
+    version["revision"] = "v2"
+    with pytest.raises(ValueError, match="changed"):
+        train.sql(query)
+
+
+def test_online_sql_is_passed_verbatim_and_never_falls_back(telemetry_service, monkeypatch):
+    import duckdb
+
+    _, post, _, _ = telemetry_service
+    calls = []
+
+    def server(payload):
+        if payload["relation"] != "sql":
+            yield from post(payload)
+            return
+        calls.append(payload)
+        if len(calls) > 1:
+            raise PermissionError("Query denied")
+        yield '{"columns":["lap_num","n"],"revision":"v1","types":["STRING","INT64"]}'
+        yield '["full","17"]'
+        yield '{"complete":true}'
+
+    reader = Telemetry(post=server).only(["b"])
+    monkeypatch.setattr(duckdb, "connect", lambda *a, **kw: pytest.fail("Online SQL opened DuckDB"))
+    query = "SELECT lap_type AS lap_num, COUNTIF(lap_num > 0) AS n FROM laps GROUP BY 1"
+    assert reader.sql(query).to_pylist() == [{"lap_num": "full", "n": 17}]
+    for refused in ("SELECT * FROM unknown", "SELECT 1"):
+        with pytest.raises(PermissionError, match="denied"):
+            reader.sql(refused)
+    with pytest.raises(ValueError, match="parameters"):
+        reader.sql("SELECT ?", [1])
+    assert calls == [
+        dict(relation="sql", sessions=["b"], sql=q)
+        for q in (query, "SELECT * FROM unknown", "SELECT 1")
+    ]
+
+
+def test_service_rejects_unscoped_or_incomplete_samples():
+    def post(payload):
+        yield '{"columns":["session_id","channel","t_session_ms","readings"],"revision":"1"}'
+        yield '["a","gear",[1,1],[2,null]]'
+
+    selection = Selection(post)
+    with pytest.raises(ValueError, match="outside"):
+        selection.query("samples", ["b"], ["gear"])
+    with pytest.raises(ValueError, match="outside"):
+        selection.query("samples", ["a"], ["speed_ms"])
+    with pytest.raises(ValueError, match="Incomplete"):
+        selection.query("samples", ["a"], ["gear"])
+
+
+def test_pin_freezes_clock_dependencies_and_selection(
+    dataset, telemetry_service, tmp_path, monkeypatch
+):
+    local, post, sent, version = telemetry_service
+    train = Telemetry(dataset, post=post).only(["a"])
+    key = train.fingerprint()
+    now = train.using(RAW).native("a", "gps", ["speed_ms", "gps_lat"])
+    ref = local.using(RAW).native("a", "gps", ["speed_ms", "gps_lat"])
+    assert now.select(["speed_ms", "gps_lat", "t_ms", "discard"]).equals(
+        ref.select(["speed_ms", "gps_lat", "t_ms", "discard"])
+    )
+    destination = tmp_path / "training"
+    destination.mkdir()
+    digest = train.pin(destination, ["speed_ms"])
+    assert sent[-1]["sessions"] == ["a"] and sent[-1]["relation"] == "samples"
+
+    n = len(sent)
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            pq, "read_table", lambda *a, **kw: pytest.fail("Offline reader accessed the archive")
+        )
+        patch.setattr(
+            profiles, "load_profile_definitions", lambda: pytest.fail("Reloaded a local profile")
+        )
+        stored = Telemetry.pinned(destination, digest)
+    assert stored.sql("select count(*) from recordings")[0][0].as_py() == 1
+    assert stored.recordings["session_id"].to_pylist() == ["a"]
+    with pytest.raises(ValueError, match="selection"):
+        stored.using(RAW).native("b", "gps")
+    with pytest.raises(ValueError, match="Unregistered|pin"):
+        stored.samples(["gear"])
+    assert stored.using(RAW).native("a", "gps", ["speed_ms", "gps_lat"]).equals(now)
+    expected = local.only(["a"]).frame(["speed_ms"], stored.laps)
+    got = stored.frame(["speed_ms"], stored.laps)
+    np.testing.assert_array_equal(got["speed_ms"].to_numpy(), expected["speed_ms"].to_numpy())
+    assert len(sent) == n
+    with pytest.raises(ValueError, match="match"):
+        Telemetry.pinned(destination, "00" * 32)
+    with pytest.raises(FileExistsError):
+        train.pin(destination, ["speed_ms"])
+    version["revision"] = "v2"
+    assert Telemetry(dataset, post=post).only(["a"]).fingerprint() != key
+    fresh = tmp_path / "fresh"
+    fresh.mkdir()
+    with pytest.raises(ValueError, match="changed"):
+        train.pin(fresh, ["speed_ms"])
+    assert not list(fresh.iterdir())
+    link = tmp_path / "unsafe"
+    link.symlink_to(destination)
+    with pytest.raises(OSError):
+        Telemetry.pinned(link, digest)
+
+
+def test_service_typed_sql_clocks_and_missing_values():
+    def post(payload):
+        yield '{"columns":["session_id","utc","value","discard"],"revision":"1","types":["STRING","TIMESTAMP","FLOAT64","BOOLEAN"]}'
+        yield '["s","1.700000000000001E9",null,"false"]'
+        yield '{"complete":true}'
+
+    result = Selection(post).query("pit_events")
+    assert result["utc"].cast(pa.int64()).to_pylist() == [1700000000000001]
+    assert result["value"].type == pa.float64() and result["value"].null_count == 1
+    assert result["discard"].to_pylist() == [False]
+
+
+def test_circuits_keep_public_timing_scope_and_verified_geometry(
+    dataset, telemetry_service, tmp_path, monkeypatch
+):
+    from io import BytesIO
+    import hashlib
+    from motorsports_data_notebook.telemetry import surveys
+    from motorsports_data_notebook.tire_model.lapsim.circuit import load_circuit
+
+    local, post, _, _ = telemetry_service
+
+    def use(layouts):
+        rows = local._recordings
+        local._recordings = rows.set_column(
+            rows.schema.get_field_index("layout_id"), "layout_id", pa.array(layouts)
+        )
+
+    use(["tsukuba_2000", "fuji_short"])
+    reader = Telemetry(dataset, post=post)
+    rows = reader.circuits.sort_by("session_id").to_pylist()
+    assert [r["surveyed"] for r in rows] == [True, False]
+    assert json.loads(rows[1]["gates"])[0]["name"] == "sf"
+    assert reader.circuit("fuji_short") is None
+    assert reader.only(["b"]).circuits["layout_id"].to_pylist() == ["fuji_short"]
+    selected = reader.only(["a"])
+    with pytest.raises(ValueError, match="selection"):
+        selected.circuit("fuji_short")
+    with pytest.raises(PermissionError):
+        selected.geometry_copy("tsukuba_2000", authorize=lambda name, version: False)
+    expected = load_circuit("tsukuba_2000")
+
+    def grant(name, version):
+        return name == expected.layout_id and version == expected.fingerprint
+
+    metadata, data = selected.geometry_copy(expected.layout_id, authorize=grant)
+    assert set(metadata) == {
+        "layout_id",
+        "fingerprint",
+        "source_fingerprint",
+        "licence",
+        "provenance",
+    }
+    assert metadata["source_fingerprint"] == expected.fingerprint
+    assert metadata["fingerprint"] == hashlib.sha256(data).hexdigest()
+    with np.load(BytesIO(data), allow_pickle=False) as saved:
+        assert set(saved.files) == {"surface", "gps", "ds", "scale"}
+        np.testing.assert_array_equal(saved["surface"], expected.surface)
+        np.testing.assert_array_equal(saved["gps"], expected.gps)
+    job = tmp_path / "job"
+    job.mkdir()
+    digest = selected.pin(job, ["gear"])
+    with monkeypatch.context() as patch:
+        patch.setattr(surveys, "repo_root", lambda: tmp_path)
+        missing = tmp_path / "data/lapsim/survey"
+        missing.mkdir(parents=True)
+        (missing / "tsukuba_2000.npz").write_bytes(b"changed")
+        with pytest.raises(ValueError, match="digest"):
+            selected.circuit(expected.layout_id)
+        patch.setattr(surveys, "INDEX", tmp_path / "absent")
+        stored = Telemetry.pinned(job, digest)
+        pinned = stored.circuit(expected.layout_id)
+        assert pinned.fingerprint == expected.fingerprint
+        np.testing.assert_array_equal(pinned.gps, expected.gps)
+        with pytest.raises(PermissionError):
+            stored.geometry_copy(expected.layout_id, authorize=grant)
+    use(["../../fake", "/tmp/invalid"])
+    assert local.circuit("../../fake") is None
+    assert load_circuit("../../fake", tmp_path) is None
+
+
+def test_approved_survey_headers_match_the_layout_register_and_numeric_assets():
+    from motorsports_data_notebook.telemetry.surveys import index
+    from motorsports_data_notebook.tire_etl.layouts import VENUES
+    from motorsports_data_notebook.tire_etl.paths import repo_root
+    from motorsports_data_notebook.tire_model.lapsim.circuit import load_circuit
+
+    catalog = index()
+    shapes = repo_root() / "data/lapsim/survey"
+    for venue in VENUES.values():
+        for layout in venue.layouts:
+            r = catalog[layout.layout_id]
+            assert r["gates"] == [vars(venue.gates[k]) for k in layout.gates]
+            c = load_circuit(layout.layout_id)
+            if c is None:
+                assert "fingerprint" not in r
+                continue
+            assert c.fingerprint == r["fingerprint"]
+            assert (len(c.surface), c.ds, c.scale, c.length) == (
+                r["stations"],
+                r["ds_m"],
+                r["scale"],
+                r["length_m"],
+            )
+            source = (
+                (shapes / f"{layout.layout_id}.csv").read_text(encoding="utf-8").splitlines()[0]
+            )
+            assert r["provenance"].startswith(source.removeprefix("# ")) and r["licence"]

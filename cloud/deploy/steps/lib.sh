@@ -163,7 +163,7 @@ command_of() {
     jobs) echo "jobs/InfernoCloud.Jobs.dll,run" ;;
     break-glass) echo "signin/InfernoCloud.SignIn.dll,break-glass" ;;
     master) echo "master/InfernoCloud.Master.dll" ;;
-    parser) echo "motorsports_data_notebook.cloud_etl.serve" ;;
+    parser) echo "serve" ;;
     worker) echo "worker/InfernoCloud.Worker.dll" ;;
     # Temporary staging proof of the mail key restrictions.
     prove-mail) echo "signin/InfernoCloud.SignIn.dll,prove-mail" ;;

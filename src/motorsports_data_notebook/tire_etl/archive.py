@@ -287,6 +287,8 @@ def build_session(
     laps: pa.Table,
     base: pa.Table,
     verdict: dict,
+    *,
+    verify_only: bool = False,
 ) -> dict[str, list[dict]]:
     """Write one supplement and return its index rows."""
     from .added_channels import store_channel
@@ -323,6 +325,8 @@ def build_session(
         supplement = stored_supplement
     # Check all existing sample files before writing any missing channels.
     pending = [args for args in added if store_channel(*args, verify_only=True)]
+    if verify_only and (not has_supplement or pending):
+        raise SampleMismatchError(f"{sid}: missing archived readings")
     if not has_supplement:
         write_timeseries(
             supplement, path, summary=timeseries_summary(supplement), compression_level=15
@@ -456,7 +460,7 @@ def prune_archive(dataset_root: Path) -> None:
             path.unlink()
 
 
-def _backfill_one(args: tuple) -> dict[str, list[dict]]:
+def _backfill_one(args: tuple, *, verify_only: bool = False) -> dict[str, list[dict]]:
     root, paths, session, laps, sample_path = args
     sid = session["session_id"]
     logs = [load_and_correct_session(path)[0] for path in paths]
@@ -469,7 +473,7 @@ def _backfill_one(args: tuple) -> dict[str, list[dict]]:
         log = MergedLogFile(logs, offsets_ms=offsets)
     base = pq.read_table(sample_path) if sample_path is not None else pa.table({})
     verdict = timeseries_metadata(sample_path)["kinematics"] if sample_path is not None else {}
-    return build_session(root, paths, log, session, laps, base, verdict)
+    return build_session(root, paths, log, session, laps, base, verdict, verify_only=verify_only)
 
 
 def _backfill_checked(args: tuple) -> tuple[dict[str, list[dict]] | None, str | None]:

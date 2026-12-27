@@ -29,7 +29,10 @@ public sealed partial class SystemDatabase
             return batch.Ids.Select((id, index) => new RawStoredFile(batch.TeamIds[index], id, batch.Hashes[index])).ToArray();
         }, cancel);
 
-    /// <summary>Fails the imports that stopped part way and answers the files still waiting to be parsed or loaded, oldest first.</summary>
+    public Task<string> ImportProgressAsync(CancellationToken cancel) =>
+        database.InTransactionAsync(Role, tx => tx.WayInAsync<string>("select guard.import_progress()", null), cancel);
+
+    /// <summary>Fails the imports that stopped part way and answers the files still waiting to be parsed or loaded, in team order within each round.</summary>
     public Task<IReadOnlyList<(Guid Team, Guid File)>> OverdueImportsAsync(int limit, CancellationToken cancel) =>
         database.InTransactionAsync<IReadOnlyList<(Guid Team, Guid File)>>(Role, async tx =>
         {

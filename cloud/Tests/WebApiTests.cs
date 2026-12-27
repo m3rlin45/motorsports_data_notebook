@@ -311,11 +311,48 @@ public sealed partial class WebApiTests(TestCluster cluster)
         }
 
         var (all, create) = await Told(Deployment.Staging, database);
-        Assert.Equal(["/api/race/push-key", "/api/race/read", "/api/race/write", WebApi.CreatePath, WebApi.EndPath, WebApi.ReadPath, WebApi.SignInHostPath, "/health", "/version"], all);
+        Assert.Equal(["/api/race/push-key", "/api/race/read", "/api/race/write", WebApi.CreatePath, WebApi.EndPath, WebApi.ReadPath, WebApi.SignInHostPath, "/api/telemetry", "/health", "/version"], all);
         Assert.Equal(HttpStatusCode.BadRequest, create);
     }
 
-    private static readonly string[] Paths = ["/api/race/push-key", "/api/race/read", "/api/race/write", WebApi.SignInHostPath, WebApi.CreatePath, WebApi.ReadPath, WebApi.EndPath];
+    private static readonly string[] Paths = ["/api/race/push-key", "/api/race/read", "/api/race/write", WebApi.SignInHostPath, WebApi.CreatePath, WebApi.ReadPath, WebApi.EndPath, "/api/telemetry"];
+
+    [Fact]
+    public async Task TelemetryValidatesSqlAndSampleRequestShapes()
+    {
+        await using var web = new WebSite(cluster, PlantedSignIn.Down(), database: cluster.Service(TestCluster.Logins.Server, signedIn: false));
+        var token = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+        var session = new WebSession(token, Session.MarkOf(Base64Url.DecodeFromChars(token)));
+        foreach (var body in new[]
+        {
+            """{"sql":"SELECT * FROM laps","sessions":null,"channels":null}""",
+            """{"relation":"laps","sessions":null,"sql":"SELECT * FROM samples"}""",
+            """{"relation":"laps","sessions":null,"channels":[]}""",
+            """{"relation":"samples","sessions":["one"],"path":"gs://elsewhere/","channels":["speed_ms"]}""",
+            """{"relation":"samples","sessions":["one"]}""",
+            """{"relation":"samples","sessions":["one"],"channels":[]}""",
+            """{"relation":"sql","sessions":null,"sql":"SELECT * FROM laps"}""",
+            """{"relation":"sql","sessions":["one"],"sql":"SELECT * FROM laps","secureContext":{}}""",
+            """{"relation":"sql","sessions":["one"],"sql":"SELECT * FROM laps","queryParameters":[]}""",
+            """{"relation":"files","sessions":null}""",
+            """{"relation":"sample_file","sessions":["one"]}"""
+        })
+        {
+            var reply = await web.PostAsync("/api/telemetry", body, cookie: session.Cookie, mark: session.Mark);
+            Assert.Equal((HttpStatusCode.BadRequest, Refused, Private), (reply.Status, reply.Body, reply.CacheControl));
+        }
+        // This test server has no analytics service. Valid requests reach that check.
+        foreach (var body in new[]
+        {
+            """{"relation":"schedule","sessions":["one"]}""",
+            """{"relation":"sql","sessions":["one"],"sql":"SELECT * FROM laps"}""",
+            """{"relation":"samples","sessions":["one"],"channels":["speed_ms"]}"""
+        })
+        {
+            var reply = await web.PostAsync("/api/telemetry", body, cookie: session.Cookie, mark: session.Mark);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, reply.Status);
+        }
+    }
 
     public static readonly TheoryData<string, string?> NotTheWebApp = new()
     {
