@@ -14,7 +14,10 @@ public sealed partial class TeamDatabase(MainDatabase database)
 
     internal const string GuardRefused = "guard: refused";
 
-    private const string Enter = "select person_id, role, scoped, fresh from guard.enter(@Hash)";
+    private const string Enter = "select person_id, role, scoped, fresh, null::text as client, false as read_only from guard.enter(@Hash)";
+
+    // A linked client's way in (#972): the guard admits a browser's sign-in by the one and a client's by the other.
+    private const string EnterClient = "select person_id, role, scoped, fresh, cli as client, read_only from guard.enter_cli(@Hash)";
 
     private const string Entered = "select guard.team_id() as team_id, guard.team_name() as team_name";
 
@@ -22,10 +25,13 @@ public sealed partial class TeamDatabase(MainDatabase database)
     // then the team it resolves to and the team's name), then `work` with what the guard answered. Committed when
     // the work returns (the guard writes the sign-in's last use, at most once a day), rolled back when it throws.
     // What the work answered; or that the hash admits to nothing (signed out), and the work was not run. Nothing
-    // is written then. `asks`: the route's declaration, held to here alone: a member it does not admit is forbidden
-    // before the work, and so before anything the route does outside the database.
-    // DatabaseException: The database refused otherwise, or could not be reached.
-    public Task<Entry<T>> InRequestAsync<T>(byte[] hash, Permission asks, Func<TeamRequest, Task<T>> work, CancellationToken cancel) =>
+    // is written then. `client`: the request had a linked client's form. `asks`: the route's declaration, held to here
+    // alone: a client that only reads is refused a change, and a member it does not admit is forbidden, both before the
+    // work, and so before anything the route does outside the database.
+    // DatabaseException: The database refused otherwise, could not be reached, or the client only reads (`IsReadOnly`).
+    public Task<Entry<T>> InRequestAsync<T>(
+        byte[] hash, Permission asks, Func<TeamRequest, Task<T>> work, CancellationToken cancel, bool client = false
+    ) =>
         database.InTransactionAsync<Entry<T>>(
             Role,
             async transaction =>
@@ -33,7 +39,9 @@ public sealed partial class TeamDatabase(MainDatabase database)
                 Admission admission;
                 try
                 {
-                    admission = await transaction.WayInAsync<Admission>(Enter, new GuardEntry(hash));
+                    admission = client
+                        ? await transaction.WayInAsync<Admission>(EnterClient, new GuardEntry(hash))
+                        : await transaction.WayInAsync<Admission>(Enter, new GuardEntry(hash));
                 }
                 catch (PostgresException refused) when (refused.SqlState == GuardState && refused.MessageText == GuardRefused)
                 {
@@ -46,6 +54,11 @@ public sealed partial class TeamDatabase(MainDatabase database)
                 {
                     transaction.Abandon();
                     return Entry<T>.SignedOut.Instance;
+                }
+
+                if (asks.Changes && admission.ReadOnly)
+                {
+                    throw new DatabaseException("the client was linked read-only", PostgresErrorCodes.ReadOnlySqlTransaction);
                 }
 
                 var request = new TeamRequest(transaction, team, name, admission);
@@ -86,6 +99,7 @@ public sealed class TeamRequest
         Role = admission.Role;
         Scoped = admission.Scoped;
         Fresh = admission.Fresh;
+        Client = admission.Client;
     }
 
     public Guid Team { get; }
@@ -100,7 +114,10 @@ public sealed class TeamRequest
 
     public bool Fresh { get; }
 
-    public bool May(Permission asks) => asks.Admits(Role, Scoped);
+    // The linked client's name; null in a browser's request.
+    public string? Client { get; }
+
+    public bool May(Permission asks) => asks.Admits(Role, Scoped, Client is null ? Kinds.Browser : Kinds.Cli);
 
     public Task<int> RunAsync<TArguments>(Statement<TArguments, None> statement, TArguments arguments)
         where TArguments : notnull => transaction.RunAsync(statement, arguments, Team);
@@ -118,6 +135,6 @@ public sealed class TeamRequest
 
 internal sealed record GuardEntry(byte[] Hash);
 
-internal sealed record Admission(Guid PersonId, string Role, bool Scoped, bool Fresh);
+internal sealed record Admission(Guid PersonId, string Role, bool Scoped, bool Fresh, string? Client, bool ReadOnly);
 
 internal sealed record EnteredTeam(Guid? TeamId, string? TeamName);

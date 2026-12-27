@@ -24,7 +24,7 @@ public static partial class WebApi
 
         async Task<IResult> ContactAsync(HttpContext http, CancellationToken cancel)
         {
-            if (DeviceHash(http.Request) is not { } hash || http.Request.Headers.ContainsKey(ApiRoutes.DeviceUpload.IdHeader))
+            if (ApiRoutes.BearerHash(http.Request) is not { } hash || http.Request.Headers.ContainsKey(ApiRoutes.DeviceUpload.IdHeader))
             {
                 return Error(401);
             }
@@ -75,10 +75,12 @@ public static partial class WebApi
         {
             var route = start ? "upload/init" : "upload/commit";
             byte[] hash;
+            var client = false;
             Guid device = Guid.Empty;
-            if (http.Request.Headers.ContainsKey("Authorization"))
+            // The grant's id beside a bearer is what tells the uploader's from a linked client's.
+            if (http.Request.Headers.ContainsKey(ApiRoutes.DeviceUpload.IdHeader))
             {
-                if (DeviceHash(http.Request) is not { } credential ||
+                if (ApiRoutes.BearerHash(http.Request) is not { } credential ||
                     http.Request.Headers[ApiRoutes.DeviceUpload.IdHeader] is not [{ } id] ||
                     !Guid.TryParseExact(id, "D", out device) || device == Guid.Empty)
                 {
@@ -89,7 +91,7 @@ public static partial class WebApi
             }
             else
             {
-                (hash, var stranger) = CallerOf(http, logger, route);
+                (hash, client, var stranger) = CallerOf(http, logger, route);
                 if (stranger is not null)
                 {
                     return stranger;
@@ -123,7 +125,7 @@ public static partial class WebApi
             }
             catch (DatabaseException failed)
             {
-                return Unavailable(logger, failed);
+                return Unavailable(logger, failed, client);
             }
             catch (UploadStorageFailed)
             {
@@ -132,8 +134,9 @@ public static partial class WebApi
             }
 
             // Never hold a database connection while waiting on Cloud Storage. Each transaction
-            // derives the team again from the same session, including after the external call.
-            Task<Entry<T>> InTeamAsync<T>(Func<TeamRequest, Task<T>> work) => teams.InRequestAsync(hash, ApiRoutes.PermissionOf(http), work, cancel);
+            // derives the team again from the same sign-in, including after the external call, and the
+            // first refuses a client that only reads.
+            Task<Entry<T>> InTeamAsync<T>(Func<TeamRequest, Task<T>> work) => teams.InRequestAsync(hash, ApiRoutes.PermissionOf(http), work, cancel, client);
 
             async Task<IResult> StartAsync(UploadFile file)
             {
@@ -158,6 +161,7 @@ public static partial class WebApi
                     return Error(reservation.Status switch
                     {
                         "quota" => 413,
+                        "forbidden" => 403,
                         _ => 409,
                     });
                 }

@@ -89,29 +89,33 @@ public sealed partial class CustomerRoutesTests
     // The uploader's own route is in none of the three: nobody else calls it (#969).
     private const string TheUploaders = "/api/upload/device";
 
-    // Who may ask, where it is not any member.
+    // Who may ask, where it is not any member, and whether it changes something, which refuses a read-only client.
     private static readonly Dictionary<string, string> Rules = new()
     {
-        ["/api/upload/init"] = "Owner, Admin, Engineer, Driver; unscoped",
-        ["/api/upload/commit"] = "Owner, Admin, Engineer, Driver; unscoped",
+        ["/api/upload/init"] = "Owner, Admin, Engineer, Driver; unscoped; changes",
+        ["/api/upload/commit"] = "Owner, Admin, Engineer, Driver; unscoped; changes",
         ["/api/files/list"] = "Any; unscoped",
-        ["/api/files/delete"] = "Owner, Admin, Engineer; unscoped",
-        ["/api/files/restore"] = "Owner, Admin, Engineer; unscoped",
-        ["/api/files/retry"] = "Owner, Admin, Engineer; unscoped",
+        ["/api/files/delete"] = "Owner, Admin, Engineer; unscoped; changes",
+        ["/api/files/restore"] = "Owner, Admin, Engineer; unscoped; changes",
+        ["/api/files/retry"] = "Owner, Admin, Engineer; unscoped; changes",
         ["/api/files/purge"] = "Owner, Admin; unscoped",
+        ["/api/race/write"] = "Any; changes",
         ["/api/view/team"] = "Owner, Admin, Engineer",
         ["/api/view/audit"] = "Owner, Admin",
         ["/api/view/devices"] = "Owner, Admin, Engineer; unscoped",
         ["/api/members/read"] = "Owner, Admin, Engineer",
         ["/api/members/audit"] = "Owner, Admin",
-        ["/api/members/invitation/revoke"] = "Owner, Admin, Engineer",
-        ["/api/members/remove"] = "Owner, Admin",
-        ["/api/members/role"] = "Owner, Admin",
-        ["/api/members/invite"] = "Owner, Admin, Engineer",
-        ["/api/members/hand-over"] = "Owner",
-        ["/api/members/support/grant"] = "Owner, Admin",
-        ["/api/members/device/approve"] = "Owner, Admin, Engineer; unscoped",
-        ["/api/members/device/revoke"] = "Owner, Admin, Engineer; unscoped",
+        ["/api/members/invitation/revoke"] = "Owner, Admin, Engineer; changes",
+        ["/api/members/remove"] = "Owner, Admin; changes",
+        ["/api/members/role"] = "Owner, Admin; changes",
+        ["/api/members/invite"] = "Owner, Admin, Engineer; changes",
+        ["/api/members/hand-over"] = "Owner; changes",
+        ["/api/members/support/grant"] = "Owner, Admin; changes",
+        ["/api/members/device/approve"] = "Owner, Admin, Engineer; unscoped; changes",
+        ["/api/members/device/revoke"] = "Owner, Admin, Engineer; unscoped; changes",
+        ["/api/cli/end"] = "Any; changes",
+        ["/api/account/restore-team"] = "Any; changes",
+        ["/api/account/purge-team-now"] = "Any; changes",
     };
 
     private const string Here = "cloud/Tests/CustomerRoutesTests.cs";
@@ -182,7 +186,7 @@ public sealed partial class CustomerRoutesTests
     public void EveryCustomerRouteIsInThePinnedListOfItsMark()
     {
         var pinned = Commands
-            .Select(path => LineOf(path, new(Kinds.Browser)))
+            .Select(path => LineOf(path, new(Kinds.Browser | Kinds.Cli)))
             .Concat(ForTheBrowser.Select(pin => LineOf(pin.Key, new(Kinds.Browser, Why: pin.Value))))
             .Concat(NoCommandYet.Select(pin => LineOf(pin.Key, new(Kinds.Browser, Issue: pin.Value))))
             .Append(LineOf(TheUploaders, new(Kinds.Uploader)))
@@ -209,7 +213,7 @@ public sealed partial class CustomerRoutesTests
             from service in Services
             from route in service.Routes
             let asks = MarkOf(route)
-            let rules = $"{asks.Members}{(asks.Unscoped ? "; unscoped" : "")}"
+            let rules = $"{asks.Members}{(asks.Unscoped ? "; unscoped" : "")}{(asks.Changes ? "; changes" : "")}"
             where rules != "Any"
             let line = $"{route.RoutePattern.RawText}: {rules}"
             orderby line

@@ -39,6 +39,12 @@ public static class UploadCatalog
         TeamRequest request, string sha256, long size, string name, long? modifiedMs, long quotaBytes, bool reimport = false
     )
     {
+        // Nothing a linked client does is past undoing: a purged file's re-import is the browser's, as a purge is (#969).
+        if (reimport && request.Client is not null)
+        {
+            return new("forbidden");
+        }
+
         if (size <= 0 || quotaBytes < 0 || name.Length is < 1 or > 255 ||
             sha256.Length != 64 || !sha256.All(character => character is >= '0' and <= '9' or >= 'a' and <= 'f'))
         {
@@ -108,6 +114,12 @@ public static class UploadCatalog
             "retry" => await request.ReadOptionalAsync(TeamSql.FailedImport, at) is null ? 0 : 1,
             _ => 0,
         };
+        if (changed == 1 && action is "delete" or "restore")
+        {
+            var by = request.Client is { } client ? $"by cli {client}: file " : "file ";
+            await request.RunAsync(TeamSql.AuditFile, new FileAudit(Guid.CreateVersion7(), request.Person, $"file {action}d", id, by));
+        }
+
         return changed == 1 ? "ok" : "missing";
 
         async Task<int> PurgeAsync()

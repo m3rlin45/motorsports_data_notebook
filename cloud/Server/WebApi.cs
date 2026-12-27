@@ -72,8 +72,8 @@ public static partial class WebApi
             }
         );
 
-        // The pages' writes come from the web app's own origin.
-        app.UseApiChecks(deployment.WebOrigin);
+        // The pages' writes come from the web app's own origin; a linked client's come from none.
+        app.UseApiChecks(deployment.WebOrigin, deployment.LinksClients);
 
         var api = app.MapPagesGroup();
         MapRace(api, teams, logger, app.Services.GetService<EnteredCopy>());
@@ -192,12 +192,14 @@ public static partial class WebApi
         return Refused;
     }
 
-    // Who asks: a page, by its session. For none, the answer.
-    private static (byte[] Hash, IResult? Stranger) CallerOf(HttpContext http, ILogger logger, string route) =>
-        Session.Read(http.Request) switch
+    // Who asks, by the form the route's check admitted: a linked client by its bearer (#972), or a page by its session.
+    // The guard then admits that kind of sign-in alone. For neither, the answer.
+    private static (byte[] Hash, bool IsClient, IResult? Stranger) CallerOf(HttpContext http, ILogger logger, string route) =>
+        ApiRoutes.ClientHash(http.Request) is { } client ? (client, true, null)
+        : Session.Read(http.Request) switch
         {
-            Session.Held.Token held => (SHA256.HashData(held.Bytes), null),
-            var none => ([], HoldsNone(http, logger, route, (Session.Held.None)none)),
+            Session.Held.Token held => (SHA256.HashData(held.Bytes), false, null),
+            var none => ([], false, HoldsNone(http, logger, route, (Session.Held.None)none)),
         };
 
     // A team's route: who asks, then the body by `read`, then `work` in one transaction of theirs, then `answer` once that
@@ -208,7 +210,7 @@ public static partial class WebApi
     )
         where TBody : class
     {
-        var (hash, stranger) = CallerOf(http, logger, route);
+        var (hash, client, stranger) = CallerOf(http, logger, route);
         if (stranger is not null)
         {
             return stranger;
@@ -221,12 +223,12 @@ public static partial class WebApi
 
         try
         {
-            var entry = await teams.InRequestAsync(hash, ApiRoutes.PermissionOf(http), request => work(request, body), cancel);
+            var entry = await teams.InRequestAsync(hash, ApiRoutes.PermissionOf(http), request => work(request, body), cancel, client);
             return entry is Entry<T>.Admitted admitted ? await answer(admitted.Answer) : NotLetIn(http, logger, route, entry, ended);
         }
         catch (DatabaseException failed)
         {
-            return Unavailable(logger, failed);
+            return Unavailable(logger, failed, client);
         }
     }
 
@@ -236,7 +238,8 @@ public static partial class WebApi
 
     private static IResult SignedOut(HttpContext http, ILogger logger, string route, string why, bool clear)
     {
-        if (clear)
+        // A client has no cookie to clear.
+        if (clear && ApiRoutes.ClientHash(http.Request) is null)
         {
             logger.LogInformation("A request of the web app's API was signed out at {Route}: {Why}.", route, why);
             http.Response.Headers.Append(HeaderNames.SetCookie, Session.Cleared);
@@ -282,8 +285,16 @@ public static partial class WebApi
         return Results.Json(Refusal.Unavailable, ApiJson.Strict.Refusal, statusCode: StatusCodes.Status503ServiceUnavailable);
     }
 
-    private static IResult Unavailable(ILogger logger, DatabaseException failed)
+    // Also the plain refusal of a change by a linked client that only reads: its link goes on. A browser or an
+    // uploader takes a 403 as its access ended, so theirs stays unavailable.
+    private static IResult Unavailable(ILogger logger, DatabaseException failed, bool client = false)
     {
+        if (client && failed.IsReadOnly)
+        {
+            logger.LogWarning("A linked client that only reads was refused a change.");
+            return Error(StatusCodes.Status403Forbidden);
+        }
+
         logger.LogError(failed, "The database failed a request of the web app's API.");
         return Results.Json(Refusal.Unavailable, ApiJson.Strict.Refusal, statusCode: StatusCodes.Status503ServiceUnavailable);
     }
