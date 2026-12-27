@@ -24,6 +24,7 @@ import {
 } from "./ui";
 import { Brief, BriefEditor } from "./brief";
 import { StintData } from "./stint-data";
+import { EventLaps } from "./lap-times";
 import { Checks, Setups } from "./sheets";
 
 type EditorProps = { desk: Desk; row?: Row; close: () => void };
@@ -802,9 +803,11 @@ export function Events({ desk }: { desk: Desk }) {
               close={() => set("")}
             />
           )}
-          {sessions.map((s) => (
-            <Session key={s.id} desk={desk} row={s} event={event} />
-          ))}
+          <EventLaps desk={desk} sessions={sessions}>
+            {sessions.map((s) => (
+              <Session key={s.id} desk={desk} row={s} event={event} />
+            ))}
+          </EventLaps>
           <details>
             <summary>Event notes</summary>
             <Notes desk={desk} kind="event" row={event} zone={event.timeZone} />

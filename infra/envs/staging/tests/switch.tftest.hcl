@@ -613,7 +613,7 @@ run "the_database_is_as_declared" {
 
   assert {
     condition = output.settings == join(" ", [
-      "server=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENTERED_PROJECT=example,INFERNO_ENVIRONMENT=staging,INFERNO_IMPORTS=${google_cloud_tasks_queue.imports[0].id},INFERNO_RAW_BUCKET=example-raw",
+      "server=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENTERED_PROJECT=example,INFERNO_ENVIRONMENT=staging,INFERNO_IMPORTS=${google_cloud_tasks_queue.imports[0].id},INFERNO_RAW_BUCKET=example-raw,INFERNO_SAMPLES=example-samples",
       "signin=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging,INFERNO_RAW_BUCKET=example-raw,MAIL_KEY_SECRET=projects/example/secrets/resend-api-key",
       "master=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging,OPERATOR_ACTION_JOB=projects/example/locations/asia-northeast1/jobs/operator-action",
       "worker=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging,INFERNO_PARSER=${google_cloud_run_v2_service.parser[0].uri},INFERNO_PROJECT=example,INFERNO_RAW_BUCKET=example-raw,INFERNO_SAMPLES=example-samples,INFERNO_TELEMETRY_CONNECTION=example.asia-northeast1.telemetry",
@@ -966,6 +966,11 @@ run "an_import_gives_each_account_its_part_alone" {
   assert {
     condition = (
       google_project_iam_member.server_queries[0].member == "serviceAccount:server@example.iam.gserviceaccount.com"
+      && toset(google_project_iam_custom_role.lap_read[0].permissions) == toset(["storage.objects.get"])
+      && google_storage_bucket_iam_member.server_laps[0].bucket == "example-samples"
+      && google_storage_bucket_iam_member.server_laps[0].role == google_project_iam_custom_role.lap_read[0].id
+      && google_storage_bucket_iam_member.server_laps[0].member == "serviceAccount:${google_service_account.server.email}"
+      && google_storage_bucket_iam_member.server_laps[0].condition[0].expression == "resource.type == 'storage.googleapis.com/Object' && resource.name.extract('/objects/t/{team}/parsed/laps/recording_id=') != '' && resource.name.endsWith('/laps.parquet')"
       && toset(google_project_iam_custom_role.telemetry_job[0].permissions) == toset(["bigquery.jobs.create"])
       && toset(google_project_iam_custom_role.telemetry_read[0].permissions) == toset(["bigquery.tables.get", "bigquery.tables.getData"])
       && google_project_iam_member.server_telemetry[0].condition[0].expression == "resource.type == 'bigquery.googleapis.com/Table' && resource.name.startsWith('projects/example/datasets/telemetry_') && resource.name.extract('/tables/{table}') in ${jsonencode([

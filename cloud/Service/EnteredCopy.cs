@@ -12,15 +12,15 @@ namespace InfernoCloud.Service;
 /// The jobs service provisions missing destinations and checks them against PostgreSQL.
 /// The same insertAll request handles an after-commit send, gap repair and complete rebuild.
 /// </summary>
-public sealed partial class EnteredCopy(GoogleApi api, string project)
+public sealed partial class EnteredCopy(GoogleApi api, string project, string? samples = null)
 {
     public const string Variable = "INFERNO_ENTERED_PROJECT";
     private const string Location = "asia-northeast1";
     private const string Log = "entered_rows";
     private readonly string root = $"https://bigquery.googleapis.com/bigquery/v2/projects/{project}";
 
-    public static EnteredCopy? From(string? project, HttpClient http) =>
-        string.IsNullOrEmpty(project) ? null : new EnteredCopy(new GoogleApi(http, new MetadataIdentity(http)), project);
+    public static EnteredCopy? From(string? project, HttpClient http, string? samples = null) =>
+        string.IsNullOrEmpty(project) ? null : new EnteredCopy(new GoogleApi(http, new MetadataIdentity(http)), project, samples);
 
     public static string Dataset(Guid team) => $"team_{team:N}";
 
