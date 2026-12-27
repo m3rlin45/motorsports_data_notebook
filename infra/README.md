@@ -561,6 +561,31 @@ cookie for an ended session with a matching mark or for duplicate cookies. Missi
 marks must not clear a newer session. The server calls the configured sign-in host's
 `/server/token` and `/server/revoke` with a ten-second limit, no cookies and no redirects.
 
+### The command line: inferno (#974)
+
+`cloud/Cli` is `inferno`, a linked client. Linking, the kept token and the upload are `uploader/Transport`'s
+(`Inferno.Client`), which the Windows uploader uses too. It sends exactly the client's form above. Its table of commands
+(`CommandLine.Commands`) names the customer routes each calls, and `CustomerRoutesTests` holds them to the routes' declarations.
+
+| Command | Calls |
+|---|---|
+| `link [--name NAME]` | Prints the link page's address on standard error, reads the pasted text without echo or from redirected standard input, then `/server/token`. `NAME` is this computer's name unless given |
+| `unlink` | `/server/revoke`, then forgets the token |
+| `whoami` | `session/read` |
+| `files list [--deleted] [--before ID]`, `files delete ID`, `files restore ID`, `files retry ID` | `files/…` |
+| `upload FILE` | `upload/init`, the bytes to storage from where they stopped, `upload/commit` |
+| `team`, `audit [--before ID]` | `view/team`, `view/audit` |
+
+`--json` prints the answer byte for byte, and without it one printer makes text of any answer. `link` and `upload`,
+whose answers are credentials, print `{"linked":true}` and `{"id":"…","status":"stored"}` of their own. Errors go to
+standard error. Exit codes: 0 done, 1 refused, 2 usage or a file of this computer, 3 signed out or not linked,
+4 unavailable. The views answer an ended link with `400`, so there it is 1, and `whoami` tells.
+
+The token, the view and the host are kept under `%LOCALAPPDATA%\inferno`, protected by Windows' data protection for the
+user, or elsewhere under `~/.config/inferno` in a file created with mode 0600. The hosts are compiled in: staging, or
+a desk's with `-p:CliEnvironment=Local`. There is no production build. `build-cloud.yml` keeps the staging builds for
+Linux and Windows as Actions artifacts for 30 days, and no release carries them.
+
 ### What each customer route accepts
 
 Every customer route of the web server and the sign-in host is mapped with its one declaration, a line of
@@ -576,8 +601,8 @@ the browser alone (one of four reasons) or the issue that will give it a command
 - The `cli_` and `uploader_` policies: a program's route lists the tables it touches, how, and on which rows. One
   missing is refused by the database.
 
-`cloud/Tests/CustomerRoutesTests.cs` pins by hand each route's list, roles and changes, and fails when a page, the race
-desk's sources included, calls a path its service does not map.
+`cloud/Tests/CustomerRoutesTests.cs` pins by hand each route's list, roles and changes, takes the routes with a command from
+the CLI, and fails when a page, the race desk's sources included, calls a path its service does not map.
 A sign-in route that takes a pass is mapped by `PassRoutes` (`cloud/SignIn/SignInApi.cs`), which checks the pass;
 `/api/account/address/ask` and `/api/cli/link`, which refuse before they read the body, do that themselves.
 The master tool's routes carry no declaration.
@@ -1402,7 +1427,9 @@ The acceptance run makes two teams, uploads random bytes from the page in a head
 with the uploader's own linking and sender. The log sent again is answered as stored with none of its bytes sent, and the
 uploader's token is refused the list of files. On staging it waits until the log is imported and the bytes are refused
 ([imports](#imports)). It checks that the second team reaches neither file. After a failure
-too, it purges the files and ends the uploader, which is then refused. The empty teams stay with their owners until a
+too, it purges the files and ends the uploader, which is then refused. It also runs [`inferno`](#the-command-line-inferno-974)'s own commands
+as a second member of the first team, whom the owner first makes an admin since the audit log opens for no engineer, approving the link as the page does: it reads, uploads, deletes and restores, and finds
+the client in the audit log; a read-only client is refused a change; an unlinked one and both of a removed member are refused. The empty teams stay with their owners until a
 route marks a team for deletion (#980, #731). It does not prove real mail, a real authenticator,
 the sign-up page in a browser, or the Windows uploader above its transport. With
 `INFERNO_TEST_CHROME=PATH`, `just cloud-test` uses that Chrome in place of a stand-in.
