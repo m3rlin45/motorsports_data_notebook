@@ -222,7 +222,9 @@ public sealed class SupportAgeTests(TestCluster cluster)
                 + ")"
             )
             .ToArray();
-        Assert.Equal(27, others.Length);
+        Assert.Equal(29, others.Length);
+        Assert.Contains("select guard.import_scope(null::uuid, null::uuid)", others);
+        Assert.Contains("select guard.import_replay(null::uuid, null::uuid, null::uuid[])", others);
         Assert.Contains("select guard.entered_commit(null::text)", others);
         Assert.Contains("select guard.entered_sync(null::uuid, null::text, null::boolean)", others);
         string[] refused =
