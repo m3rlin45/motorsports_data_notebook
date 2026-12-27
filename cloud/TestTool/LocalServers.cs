@@ -1,6 +1,6 @@
 namespace InfernoCloud.TestTool;
 
-/// <summary>Sends what the uploader and the page ask of staging's fixed addresses to the servers of a local run, and all else nowhere.</summary>
+/// <summary>Lets a local run ask the servers of this machine alone.</summary>
 public sealed class LocalServers(HttpMessageHandler servers) : DelegatingHandler(servers)
 {
     private const string Testbench = "http://127.0.0.1:18736";
@@ -26,16 +26,6 @@ public sealed class LocalServers(HttpMessageHandler servers) : DelegatingHandler
         }
     }
 
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-    {
-        var asked = request.RequestUri!;
-        var origin = asked.GetLeftPart(UriPartial.Authority);
-        origin = origin == Site.Staging.Web ? Site.Local.Web
-            : origin == Site.Storage ? Testbench
-            : asked.IsLoopback ? origin
-            : throw new Failure("a local run asked for an address that is not local");
-        _ = origin == Testbench && request.Headers.Remove("Origin"); // It refuses any but its own.
-        request.RequestUri = new Uri(origin + asked.PathAndQuery);
-        return base.SendAsync(request, cancellationToken);
-    }
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        request.RequestUri!.IsLoopback ? base.SendAsync(request, cancellationToken) : throw new Failure("a local run asked for an address that is not local");
 }

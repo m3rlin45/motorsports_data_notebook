@@ -17,5 +17,5 @@ installation and every operation already there within the retention window
 must match the source. A refused run leaves the target transaction rolled back.
 
 After replay, keep the target isolated until fresh authorized sign-ins and
-team boundaries pass validation. All restored uploader grants are revoked.
-Owners must approve their uploaders again.
+team boundaries pass validation. Every restored sign-in ends, an uploader's
+too, and people link their uploaders again.
