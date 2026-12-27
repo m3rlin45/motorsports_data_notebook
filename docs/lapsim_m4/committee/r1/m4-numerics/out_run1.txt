@@ -1,0 +1,85 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+reproduced pooled training RMSE 4.018194491067955 saved 4.018194491067955 x [14.0576  0.122   2.     45.      1.1232 33.8332  1.2498 31.4788  1.3069
+ 25.0697]
+steady u=20.0 steer=30.0: sim r=14.4862 deg/s, law r=14.4898, g=0.516, v/u=0.0055
+steady u=30.0 steer=25.0: sim r=14.3002 deg/s, law r=75.3322, g=0.764, v/u=-0.0065
+steady u=40.0 steer=12.0: sim r=8.1742 deg/s, law r=85.9437, g=0.582, v/u=-0.0085
+steady u=25.0 steer=60.0: sim r=23.6926 deg/s, law r=23.7556, g=1.054, v/u=-0.0035
+Inferno 86 A formula scale 2421.6 extra 4.312 tau 0.043 -> implied ratio 16.45 | bicycle ratio 14.06 scale 2070.0 K_lin 5.91 deg/g front 23.81 rear 17.90 deg/g mu_f 1.123
+Inferno 86 B formula scale 2524.3 extra 4.395 tau 0.068 -> implied ratio 17.14 | bicycle ratio 14.06 scale 2070.0 K_lin 7.69 deg/g front 25.59 rear 17.90 deg/g mu_f 1.250
+Inferno 86 C formula scale 2533.7 extra 9.787 tau 0.020 -> implied ratio 17.21 | bicycle ratio 14.06 scale 2070.0 K_lin 14.23 deg/g front 32.13 rear 17.90 deg/g mu_f 1.307
+all training turns fold 0: 10483 samples 2121845 extreme turns at saved fit 1
+pooled training RMSE by kind (all training turns, not just the 96):
+                     e2     s2
+kind                          
+direction change  5.948  6.695
+gentle            1.808  1.358
+medium            2.253  2.325
+near limit        3.171  3.330
+                            e2     s2
+kind             period              
+direction change A       6.554  7.682
+                 B       6.408  7.022
+                 C       3.945  4.740
+gentle           A       1.816  1.601
+                 B       1.888  0.967
+                 C       1.213  1.027
+medium           A       2.199  2.555
+                 B       2.408  2.057
+                 C       1.890  1.998
+near limit       A       3.171  3.696
+                 B       3.347  3.199
+                 C       2.608  3.025
+sign-aligned mean yaw error on steady samples (deg/s): model, formula
+                  model  simple
+kind                           
+direction change -0.294   0.464
+gentle            1.225   0.046
+medium            0.627   0.321
+near limit       -0.159   0.448
+        model        simple       
+         mean  count   mean  count
+period                            
+A       1.239  43764  0.068  43764
+B       1.317  29717  0.010  29717
+C       0.605   5294  0.068   5294
+steady + |effort|<0.1 g: aligned yaw error and steering shortfall (measured steer minus steady-law steer, deg; + means model law asks for LESS steer than driver used => model over-responds)
+            model  simple  steer_res  steer_res0  steer_res_formula   speed      n
+gbin                                                                              
+(0.0, 0.2]  1.051   0.230      2.660       2.561              0.455  16.564  10477
+(0.2, 0.4]  1.342   0.273      3.121       2.987              0.466  20.554  31163
+(0.4, 0.6]  1.207   0.281      3.048       2.852              0.389  24.025  49971
+(0.6, 0.8]  0.955   0.579      3.127       2.762              1.079  25.885  63319
+(0.8, 1.0]  0.511   1.296      3.607       2.736              3.482  25.908  74548
+(1.0, 1.2] -0.574   1.401     -7.776     -13.524              6.539  25.284  68067
+(1.2, 2.0] -2.855  -1.066    -82.280    -115.130             -1.877  28.309  19538
+                   model  simple  steer_res  steer_res_formula
+period gbin                                                   
+A      (0.0, 0.2]  1.077   0.317      2.663              0.644
+       (0.2, 0.4]  1.399   0.305      3.151              0.541
+       (0.4, 0.6]  1.298   0.279      3.233              0.379
+       (0.6, 0.8]  1.035   0.593      3.345              1.063
+       (0.8, 1.0]  0.410   1.460      3.120              3.641
+       (1.0, 1.2] -1.500   1.410    -29.807              5.293
+       (1.2, 2.0] -5.151  -1.545   -148.554             -2.816
+B      (0.0, 0.2]  1.063   0.149      2.841              0.321
+       (0.2, 0.4]  1.328   0.180      3.245              0.265
+       (0.4, 0.6]  1.171   0.173      2.965              0.143
+       (0.6, 0.8]  0.903   0.445      2.938              0.740
+       (0.8, 1.0]  0.498   0.969      3.544              2.565
+       (1.0, 1.2] -0.192   1.425      3.668              7.082
+       (1.2, 2.0] -2.577  -0.875    -75.681              1.511
+C      (0.0, 0.2]  0.818   0.169      1.586              0.062
+       (0.2, 0.4]  1.000   0.554      2.207              1.014
+       (0.4, 0.6]  0.935   0.678      2.532              1.328
+       (0.6, 0.8]  0.788   0.989      2.836              2.359
+       (0.8, 1.0]  0.946   1.718      5.709              5.832
+       (1.0, 1.2]  0.214   1.321      5.050              7.529
+       (1.2, 2.0] -1.939  -1.191    -52.467             -9.309
+          model  simple  steer_res  steer_res_formula      g
+vbin                                                        
+(8, 20]   1.323   0.201      3.320              1.164  0.647
+(20, 28]  0.438   1.114     -5.113              3.667  0.819
+(28, 36] -0.449   0.750     -7.416              2.219  0.819
+(36, 45] -1.210   0.423    -19.911              0.678  0.943
+(45, 70]  0.264   0.931      0.627              1.752  0.496

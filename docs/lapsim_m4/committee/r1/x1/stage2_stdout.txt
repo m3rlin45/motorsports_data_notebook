@@ -1,0 +1,204 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+      0 s start 201 tasks, 0 already done; no new fit after 45.0 minutes
+      1 s done ('formula', 1) 0 s 
+     23 s done ('std', 1, 'a', 2) 22 s rmse 3.3350 nfev 14 status 2
+     29 s done ('std', 1, 'b', 2) 27 s rmse 3.3193 nfev 13 status 2
+     48 s done ('std', 1, 'a', 3) 25 s rmse 3.3350 nfev 15 status 2
+     59 s done ('std', 1, 'b', 3) 30 s rmse 3.3193 nfev 13 status 2
+     95 s done ('std', 1, 'a', 0) 95 s rmse 3.3350 nfev 46 status 2
+    106 s done ('std', 1, 'b', 0) 106 s rmse 3.4371 nfev 53 status 2
+    109 s done ('std', 1, 'a', 1) 108 s rmse 3.3350 nfev 51 status 2
+    133 s done ('std', 1, 'b', 1) 133 s rmse 3.4371 nfev 71 status 2
+    133 s done ('std', 1, 'a', 4) 85 s rmse 3.3350 nfev 40 status 2
+    133 s done ('std', 1, 'a', 6) 24 s rmse 3.3350 nfev 12 status 2
+    158 s done ('std', 1, 'b', 4) 98 s rmse 3.4370 nfev 46 status 2
+    159 s done ('formula', 2) 0 s 
+    162 s done ('std', 1, 'a', 7) 28 s rmse 3.3350 nfev 13 status 2
+    163 s done ('std', 1, 'b', 6) 30 s rmse 3.3193 nfev 12 status 2
+    163 s done ('std', 1, 'b', 7) 30 s rmse 3.3193 nfev 12 status 2
+    189 s done ('std', 1, 'a', 5) 94 s rmse 3.3350 nfev 45 status 2
+    202 s done ('prof', 1, 'a', 2.0, 0) 13 s rmse 3.3350 nfev 9 status 2
+    207 s done ('prof', 1, 'a', 2.0, 1) 4 s rmse 3.3350 nfev 2 status 2
+    219 s done ('std', 1, 'b', 5) 113 s rmse 3.4370 nfev 52 status 2
+    227 s done ('prof', 1, 'b', 2.0, 0) 8 s rmse 3.3193 nfev 6 status 2
+    232 s done ('prof', 1, 'b', 2.0, 1) 4 s rmse 3.3193 nfev 2 status 2
+    249 s done ('prof', 1, 'a', 2.5, 0) 17 s rmse 3.2974 nfev 7 status 2
+    252 s done ('prof', 1, 'a', 1.8, 0) 45 s rmse 3.4104 nfev 20 status 2
+    267 s done ('prof', 1, 'b', 2.5, 0) 15 s rmse 3.2941 nfev 6 status 2
+    293 s done ('std', 2, 'b', 1) 129 s rmse 3.6579 nfev 58 status 2
+    296 s done ('std', 2, 'a', 0) 136 s rmse 5.9635 nfev 67 status 2
+    300 s done ('prof', 1, 'b', 1.8, 0) 51 s rmse 3.3606 nfev 19 status 2
+    305 s done ('prof', 1, 'a', 2.5, 1) 12 s rmse 3.2974 nfev 5 status 2
+    309 s done ('prof', 1, 'b', 2.5, 1) 9 s rmse 3.2941 nfev 5 status 2
+    311 s done ('std', 2, 'b', 0) 149 s rmse 3.6578 nfev 65 status 2
+    311 s done ('prof', 1, 'a', 1.8, 1) 43 s rmse 3.4104 nfev 20 status 2
+    326 s done ('prof', 1, 'b', 4.0, 0) 14 s rmse 3.2827 nfev 6 status 2
+    327 s done ('prof', 1, 'a', 4.0, 0) 17 s rmse 3.2841 nfev 7 status 2
+    337 s done ('prof', 1, 'a', 4.0, 1) 10 s rmse 3.2841 nfev 5 status 2
+    341 s done ('prof', 1, 'b', 1.8, 1) 45 s rmse 3.3606 nfev 17 status 2
+    344 s done ('prof', 1, 'b', 4.0, 1) 7 s rmse 3.2827 nfev 5 status 2
+    346 s done ('std', 2, 'a', 1) 182 s rmse 3.5221 nfev 77 status 2
+    362 s done ('prof', 1, 'a', 8.0, 0) 16 s rmse 3.2806 nfev 7 status 2
+    369 s done ('prof', 1, 'a', 1.6, 1) 43 s rmse 3.6378 nfev 29 status 2
+    377 s done ('prof', 1, 'b', 8.0, 0) 8 s rmse 3.2794 nfev 6 status 2
+    382 s done ('prof', 1, 'a', 8.0, 1) 5 s rmse 3.2806 nfev 3 status 2
+    386 s done ('prof', 1, 'b', 8.0, 1) 4 s rmse 3.2794 nfev 3 status 2
+    388 s done ('prof', 1, 'b', 1.6, 1) 47 s rmse 3.4826 nfev 28 status 2
+    390 s done ('prof', 1, 'a', 1.6, 0) 85 s rmse 3.6603 nfev 40 status 2
+    411 s done ('prof', 1, 'b', 1.6, 0) 99 s rmse 3.4825 nfev 49 status 2
+    501 s done ('prof', 1, 'b', 1.4, 0) 139 s rmse 24.2643 nfev 61 status 2
+    514 s done ('prof', 1, 'b', 1.2, 0) 126 s rmse 14.6431 nfev 83 status 2
+    531 s done ('prof', 1, 'b', 1.4, 1) 120 s rmse 3.7709 nfev 63 status 2
+    532 s done ('prof', 1, 'a', 1.4, 0) 188 s rmse 15.5421 nfev 100 status 0
+    544 s done ('prof', 1, 'a', 1.2, 0) 158 s rmse 21.7526 nfev 86 status 2
+    576 s done ('prof', 1, 'a', 1.4, 1) 186 s rmse 6.2397 nfev 100 status 0
+    582 s done ('evalstd', 1, 'a') 81 s 
+    583 s done ('evalstd', 1, 'b') 69 s 
+    585 s done ('evalprof', 1, 'b', 2.0) 41 s 
+    596 s done ('evalprof', 1, 'a', 2.0) 64 s 
+    616 s done ('evalprof', 1, 'a', 2.5) 33 s 
+    620 s done ('evalprof', 1, 'b', 1.8) 34 s 
+    637 s done ('evalprof', 1, 'a', 1.8) 55 s 
+    648 s done ('evalprof', 1, 'a', 1.6) 32 s 
+    651 s done ('evalprof', 1, 'a', 4.0) 31 s 
+    654 s done ('evalprof', 1, 'b', 2.5) 58 s 
+    681 s done ('evalprof', 1, 'b', 4.0) 32 s 
+    685 s done ('evalprof', 1, 'a', 1.4) 33 s 
+    689 s done ('prof', 1, 'b', 1.2, 1) 158 s rmse 9.6606 nfev 71 status 2
+    695 s done ('evalprof', 1, 'b', 1.6) 57 s 
+    710 s done ('evalprof', 1, 'a', 8.0) 56 s 
+    715 s done ('evalprof', 1, 'b', 1.4) 34 s 
+    716 s done ('evalprof', 1, 'b', 8.0) 31 s 
+    734 s done ('std', 2, 'b', 3) 17 s rmse 3.4916 nfev 12 status 2
+    735 s done ('prof', 1, 'a', 1.2, 1) 159 s rmse 13.5720 nfev 100 status 0
+    740 s done ('std', 2, 'b', 2) 30 s rmse 3.4916 nfev 16 status 2
+    747 s done ('evalprof', 1, 'b', 1.2) 58 s 
+    755 s done ('std', 2, 'a', 2) 60 s rmse 3.5221 nfev 28 status 2
+    758 s done ('std', 2, 'a', 3) 43 s rmse 3.5221 nfev 30 status 2
+    794 s done ('evalprof', 1, 'a', 1.2) 58 s 
+    795 s done ('std', 2, 'a', 6) 37 s rmse 3.5221 nfev 27 status 2
+    811 s done ('std', 2, 'a', 4) 77 s rmse 5.9637 nfev 55 status 2
+    820 s done ('std', 2, 'b', 6) 26 s rmse 3.4916 nfev 13 status 2
+    821 s done ('formula', 3) 0 s 
+    829 s done ('std', 2, 'b', 7) 17 s rmse 3.4916 nfev 11 status 2
+    836 s done ('std', 2, 'a', 7) 41 s rmse 3.5221 nfev 29 status 2
+    844 s done ('std', 2, 'b', 4) 103 s rmse 4.0273 nfev 49 status 2
+    877 s done ('std', 3, 'b', 0) 48 s rmse 3.9481 nfev 33 status 2
+    884 s done ('std', 3, 'a', 0) 63 s rmse 3.9583 nfev 30 status 2
+    885 s done ('std', 3, 'a', 1) 49 s rmse 3.9583 nfev 33 status 2
+    893 s done ('std', 3, 'a', 2) 16 s rmse 3.9583 nfev 12 status 2
+    902 s done ('std', 3, 'a', 3) 16 s rmse 3.9388 nfev 10 status 2
+    905 s done ('std', 2, 'a', 5) 158 s rmse 3.5221 nfev 77 status 2
+    911 s done ('std', 3, 'b', 2) 26 s rmse 3.9481 nfev 10 status 2
+    915 s done ('prof', 2, 'a', 2.0, 1) 4 s rmse 3.5221 nfev 2 status 2
+    915 s done ('std', 3, 'b', 3) 23 s rmse 3.9304 nfev 11 status 2
+    925 s done ('prof', 2, 'a', 2.5, 0) 10 s rmse 3.4818 nfev 8 status 2
+    935 s done ('std', 3, 'b', 1) 91 s rmse 3.9481 nfev 40 status 2
+    952 s done ('prof', 2, 'a', 2.0, 0) 47 s rmse 3.5221 nfev 22 status 2
+    952 s done ('std', 3, 'a', 4) 50 s rmse 3.9583 nfev 27 status 2
+    954 s done ('prof', 2, 'a', 4.0, 0) 19 s rmse 3.4652 nfev 8 status 2
+    958 s done ('prof', 2, 'a', 2.5, 1) 6 s rmse 3.4818 nfev 5 status 2
+    963 s done ('prof', 2, 'a', 4.0, 1) 5 s rmse 3.4652 nfev 4 status 2
+    965 s done ('std', 2, 'b', 5) 211 s rmse 3.6578 nfev 93 status 2
+    967 s done ('prof', 2, 'a', 1.8, 0) 52 s rmse 4.3768 nfev 36 status 2
+    970 s done ('prof', 2, 'b', 2.0, 1) 3 s rmse 3.4916 nfev 4 status 2
+    973 s done ('prof', 2, 'a', 8.0, 0) 10 s rmse 3.4604 nfev 9 status 2
+    977 s done ('prof', 2, 'b', 2.0, 0) 11 s rmse 3.4916 nfev 8 status 2
+    983 s done ('prof', 2, 'b', 2.5, 0) 10 s rmse 3.4667 nfev 8 status 2
+    989 s done ('prof', 2, 'b', 2.5, 1) 6 s rmse 3.4667 nfev 5 status 2
+    992 s done ('prof', 2, 'a', 1.8, 1) 40 s rmse 3.5958 nfev 23 status 2
+    997 s done ('prof', 2, 'b', 1.8, 1) 20 s rmse 3.5291 nfev 13 status 2
+   1000 s done ('prof', 2, 'b', 1.8, 0) 30 s rmse 3.5291 nfev 18 status 2
+   1005 s done ('prof', 2, 'b', 4.0, 0) 13 s rmse 3.4540 nfev 7 status 2
+   1014 s done ('prof', 2, 'b', 4.0, 1) 8 s rmse 3.4540 nfev 4 status 2
+   1033 s done ('prof', 2, 'a', 1.6, 0) 107 s rmse 3.7723 nfev 82 status 2
+   1047 s done ('prof', 2, 'b', 8.0, 0) 14 s rmse 3.4501 nfev 8 status 2
+   1052 s done ('prof', 2, 'b', 1.6, 1) 51 s rmse 3.6439 nfev 28 status 2
+   1053 s done ('prof', 2, 'a', 8.0, 1) 6 s rmse 3.4604 nfev 3 status 2
+   1059 s done ('prof', 2, 'b', 8.0, 1) 7 s rmse 3.4501 nfev 6 status 2
+   1062 s done ('prof', 2, 'a', 1.6, 1) 64 s rmse 3.7723 nfev 35 status 2
+   1068 s done ('prof', 2, 'b', 1.6, 0) 78 s rmse 3.6439 nfev 66 status 2
+   1102 s done ('prof', 2, 'a', 1.4, 0) 147 s rmse 12.2589 nfev 87 status 2
+   1137 s done ('prof', 2, 'b', 1.4, 1) 69 s rmse 4.0326 nfev 58 status 2
+   1151 s done ('prof', 2, 'a', 1.4, 1) 89 s rmse 4.1855 nfev 52 status 2
+   1173 s done ('evalstd', 2, 'a') 71 s 
+   1178 s done ('evalstd', 2, 'b') 41 s 
+   1197 s done ('prof', 2, 'b', 1.4, 0) 184 s rmse 18.2438 nfev 100 status 0
+   1211 s done ('evalprof', 2, 'b', 2.0) 33 s 
+   1226 s done ('prof', 2, 'a', 1.2, 0) 173 s rmse 15.5014 nfev 100 status 0
+   1227 s done ('evalprof', 2, 'a', 2.0) 54 s 
+   1240 s done ('prof', 2, 'b', 1.2, 0) 180 s rmse 15.3578 nfev 100 status 0
+   1244 s done ('evalprof', 2, 'a', 1.8) 33 s 
+   1270 s done ('evalprof', 2, 'a', 2.5) 44 s 
+   1284 s done ('evalprof', 2, 'b', 1.8) 57 s 
+   1289 s done ('evalprof', 2, 'a', 1.6) 45 s 
+   1298 s done ('prof', 2, 'b', 1.2, 1) 100 s rmse 8.1323 nfev 56 status 3
+   1302 s done ('evalprof', 2, 'b', 2.5) 62 s 
+   1312 s done ('evalprof', 2, 'a', 4.0) 41 s 
+   1324 s done ('evalprof', 2, 'b', 4.0) 35 s 
+   1330 s done ('evalprof', 2, 'b', 1.6) 46 s 
+   1334 s done ('prof', 2, 'a', 1.2, 1) 182 s rmse 8.5601 nfev 100 status 0
+   1345 s done ('evalprof', 2, 'b', 1.4) 33 s 
+   1351 s done ('evalprof', 2, 'a', 1.4) 53 s 
+   1355 s done ('evalprof', 2, 'b', 8.0) 31 s 
+   1360 s done ('evalprof', 2, 'a', 8.0) 58 s 
+   1375 s done ('std', 3, 'a', 6) 14 s rmse 3.9583 nfev 9 status 2
+   1380 s done ('std', 3, 'b', 4) 35 s rmse 3.9481 nfev 27 status 2
+   1384 s done ('evalprof', 2, 'b', 1.2) 54 s 
+   1390 s done ('evalprof', 2, 'a', 1.2) 56 s 
+   1390 s done ('std', 3, 'a', 7) 10 s rmse 3.9388 nfev 8 status 2
+   1391 s done ('std', 3, 'b', 5) 36 s rmse 3.9481 nfev 28 status 2
+   1392 s done ('std', 3, 'b', 6) 17 s rmse 3.9481 nfev 9 status 2
+   1395 s done ('std', 3, 'a', 5) 43 s rmse 3.9583 nfev 27 status 2
+   1399 s done ('prof', 3, 'a', 2.0, 1) 4 s rmse 3.9388 nfev 2 status 2
+   1400 s done ('std', 3, 'b', 7) 16 s rmse 3.9304 nfev 8 status 2
+   1402 s done ('prof', 3, 'a', 2.0, 0) 7 s rmse 3.9388 nfev 6 status 2
+   1404 s done ('prof', 3, 'b', 2.0, 1) 2 s rmse 3.9304 nfev 2 status 2
+   1405 s done ('prof', 3, 'a', 2.5, 0) 10 s rmse 3.9248 nfev 7 status 2
+   1409 s done ('prof', 3, 'a', 1.8, 0) 14 s rmse 3.9736 nfev 13 status 2
+   1413 s done ('prof', 3, 'a', 4.0, 0) 14 s rmse 3.9211 nfev 7 status 2
+   1413 s done ('prof', 3, 'b', 2.0, 0) 12 s rmse 3.9304 nfev 7 status 2
+   1415 s done ('prof', 3, 'b', 2.5, 0) 9 s rmse 3.9217 nfev 7 status 2
+   1420 s done ('prof', 3, 'a', 2.5, 1) 7 s rmse 3.9248 nfev 5 status 2
+   1420 s done ('prof', 3, 'b', 1.8, 0) 16 s rmse 3.9501 nfev 15 status 2
+   1421 s done ('prof', 3, 'a', 1.8, 1) 12 s rmse 3.9882 nfev 11 status 2
+   1424 s done ('prof', 3, 'b', 2.5, 1) 9 s rmse 3.9217 nfev 5 status 2
+   1428 s done ('prof', 3, 'b', 4.0, 0) 8 s rmse 3.9188 nfev 7 status 2
+   1430 s done ('prof', 3, 'b', 1.8, 1) 17 s rmse 3.9589 nfev 10 status 2
+   1432 s done ('prof', 3, 'a', 4.0, 1) 8 s rmse 3.9211 nfev 5 status 2
+   1434 s done ('prof', 3, 'b', 4.0, 1) 5 s rmse 3.9188 nfev 5 status 2
+   1439 s done ('prof', 3, 'a', 1.6, 1) 18 s rmse 4.0950 nfev 16 status 2
+   1441 s done ('prof', 3, 'a', 8.0, 0) 7 s rmse 3.9195 nfev 7 status 2
+   1444 s done ('prof', 3, 'a', 1.6, 0) 50 s rmse 4.0950 nfev 27 status 2
+   1449 s done ('prof', 3, 'b', 8.0, 0) 8 s rmse 3.9174 nfev 7 status 2
+   1454 s done ('prof', 3, 'a', 8.0, 1) 5 s rmse 3.9195 nfev 3 status 2
+   1458 s done ('prof', 3, 'b', 1.6, 1) 27 s rmse 4.0121 nfev 16 status 2
+   1458 s done ('prof', 3, 'b', 8.0, 1) 4 s rmse 3.9174 nfev 3 status 2
+   1479 s done ('prof', 3, 'b', 1.6, 0) 59 s rmse 4.0121 nfev 37 status 2
+   1498 s done ('prof', 3, 'b', 1.4, 0) 59 s rmse 5.1199 nfev 52 status 2
+   1520 s done ('prof', 3, 'b', 1.2, 0) 61 s rmse 29.7446 nfev 57 status 3
+   1541 s done ('evalstd', 3, 'a') 42 s 
+   1541 s done ('prof', 3, 'a', 1.4, 1) 97 s rmse 4.5658 nfev 54 status 2
+   1556 s done ('prof', 3, 'b', 1.4, 1) 76 s rmse 4.3102 nfev 40 status 2
+   1561 s done ('evalstd', 3, 'b') 40 s 
+   1573 s done ('evalprof', 3, 'a', 2.0) 32 s 
+   1593 s done ('evalprof', 3, 'a', 1.8) 32 s 
+   1597 s done ('prof', 3, 'a', 1.4, 0) 164 s rmse 12.9077 nfev 100 status 0
+   1601 s done ('evalprof', 3, 'b', 2.0) 59 s 
+   1606 s done ('evalprof', 3, 'a', 2.5) 32 s 
+   1610 s done ('prof', 3, 'a', 1.2, 0) 152 s rmse 19.6782 nfev 100 status 0
+   1627 s done ('evalprof', 3, 'b', 1.8) 34 s 
+   1640 s done ('evalprof', 3, 'a', 1.6) 34 s 
+   1648 s done ('prof', 3, 'b', 1.2, 1) 92 s rmse 5.2409 nfev 75 status 2
+   1659 s done ('evalprof', 3, 'b', 1.6) 32 s 
+   1660 s done ('evalprof', 3, 'b', 2.5) 58 s 
+   1666 s done ('evalprof', 3, 'a', 4.0) 56 s 
+   1671 s done ('evalprof', 3, 'b', 4.0) 31 s 
+   1685 s done ('prof', 3, 'a', 1.2, 1) 88 s rmse 6.2540 nfev 48 status 2
+   1692 s done ('evalprof', 3, 'a', 8.0) 33 s 
+   1696 s done ('evalprof', 3, 'a', 1.4) 48 s 
+   1703 s done ('evalprof', 3, 'b', 1.2) 32 s 
+   1707 s done ('evalprof', 3, 'b', 1.4) 47 s 
+   1719 s done ('evalprof', 3, 'b', 8.0) 52 s 
+   1736 s done ('evalprof', 3, 'a', 1.2) 51 s 
+   1736 s finished; 201 tasks done; not run: none

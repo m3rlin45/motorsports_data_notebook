@@ -1,0 +1,93 @@
+
+== T0 minus V1, RMSE per date (deg/s): mean over dates, sd, dates, share of dates below zero, se
+                     mean     sd  dates  below     se
+gentle             -0.231  0.236   27.0  0.889  0.045
+medium             -0.382  0.224   27.0  0.926  0.043
+near limit         -0.802  0.327   26.0  1.000  0.064
+direction change   -2.420  1.669   26.0  0.962  0.327
+all                -1.264  0.854   27.0  1.000  0.164
+gripping           -0.607  0.362   27.0  0.926  0.070
+sliding            -4.376  1.851   26.0  1.000  0.363
+runs 0.3 s or more -6.719  2.818   23.0  1.000  0.588
+runs 0.12 to 0.3 s -3.104  1.263   25.0  1.000  0.253
+
+== T1 minus V1, RMSE per date (deg/s): mean over dates, sd, dates, share of dates below zero, se
+                     mean     sd  dates  below     se
+gentle             -0.251  0.237   27.0  0.889  0.046
+medium             -0.443  0.200   27.0  1.000  0.039
+near limit         -0.864  0.342   26.0  1.000  0.067
+direction change   -2.518  1.718   26.0  0.962  0.337
+all                -1.334  0.879   27.0  1.000  0.169
+gripping           -0.660  0.369   27.0  1.000  0.071
+sliding            -4.518  1.903   26.0  1.000  0.373
+runs 0.3 s or more -6.993  3.171   23.0  0.957  0.661
+runs 0.12 to 0.3 s -3.222  1.273   25.0  1.000  0.255
+
+== T2 minus V1, RMSE per date (deg/s): mean over dates, sd, dates, share of dates below zero, se
+                     mean     sd  dates  below     se
+gentle             -0.261  0.244   27.0  0.889  0.047
+medium             -0.475  0.260   27.0  0.963  0.050
+near limit         -0.953  0.437   26.0  0.962  0.086
+direction change   -2.870  1.871   26.0  1.000  0.367
+all                -1.517  0.969   27.0  1.000  0.187
+gripping           -0.770  0.411   27.0  0.963  0.079
+sliding            -5.263  1.984   26.0  1.000  0.389
+runs 0.3 s or more -7.969  3.938   23.0  1.000  0.821
+runs 0.12 to 0.3 s -3.776  1.127   25.0  1.000  0.225
+
+== placebo minus V1, RMSE per date (deg/s): mean over dates, sd, dates, share of dates below zero, se
+                     mean     sd  dates  below     se
+gentle              0.062  0.089   27.0  0.222  0.017
+medium              0.001  0.070   27.0  0.556  0.013
+near limit         -0.035  0.068   26.0  0.846  0.013
+direction change   -0.041  0.056   26.0  0.769  0.011
+all                -0.023  0.046   27.0  0.815  0.009
+gripping           -0.021  0.049   27.0  0.778  0.009
+sliding            -0.056  0.081   26.0  0.808  0.016
+runs 0.3 s or more -0.068  0.113   23.0  0.826  0.024
+runs 0.12 to 0.3 s -0.059  0.082   25.0  0.880  0.016
+
+== loco minus V1, RMSE per date (deg/s): mean over dates, sd, dates, share of dates below zero, se
+                     mean     sd  dates  below     se
+gentle              0.202  0.680   27.0  0.481  0.131
+medium              0.016  0.511   27.0  0.556  0.098
+near limit         -0.341  0.498   26.0  0.692  0.098
+direction change   -1.830  1.885   26.0  0.769  0.370
+all                -0.747  0.964   27.0  0.741  0.186
+gripping           -0.093  0.592   27.0  0.593  0.114
+sliding            -3.968  2.152   26.0  0.923  0.422
+runs 0.3 s or more -6.338  4.112   23.0  0.957  0.857
+runs 0.12 to 0.3 s -2.835  1.671   25.0  0.920  0.334
+
+== All turns by date, RMSE as % of that date's rms yaw rate
+              V1    T0    T1    T2  placebo  loco       circuit  turns  sliding turns
+date                                                                                 
+2025-03-08  17.5  11.0  10.7  10.6     17.5  13.6     sodegaura    375           12.0
+2025-03-16  10.4   8.0   7.6   7.3     10.4   8.6     sodegaura    144            2.0
+2025-03-20  10.1   8.4   8.2   8.2     10.2  10.4     sodegaura    229            1.0
+2025-03-24  11.6   8.0   7.8   7.8     11.3  12.7     sodegaura    207            NaN
+2025-03-29  11.8  11.1  10.6   9.2     11.7  11.3  tsukuba_2000    228            4.0
+2025-04-06  14.1  10.1   9.6   9.7     14.0  17.1     sodegaura    148            1.0
+2025-05-02  17.7  12.7  12.4  12.4     17.7  16.0     sodegaura    444           20.0
+2025-05-19  13.3  11.5  11.4   9.8     14.0  15.7       fuji_gp    121            2.0
+2025-05-24  28.7  13.9  13.5  12.3     28.6  16.8     sodegaura    450           34.0
+2025-06-09  22.3  12.5  12.1  10.6     22.1  14.6     sodegaura    345           18.0
+2025-07-07  23.3  11.6  11.1   9.5     23.2  15.9       fuji_gp    255           34.0
+2025-07-24  16.2  11.0  10.5   9.4     16.2  12.0     sodegaura    545           11.0
+2025-07-26   9.9   8.1   8.6   9.6      9.8   8.0  tsukuba_2000    293            2.0
+2025-10-05  13.4   9.0   8.6   7.4     13.5   9.4     sodegaura    979            8.0
+2025-10-25  22.7  11.7  10.8   8.9     22.6  11.8  tsukuba_2000    273           35.0
+2025-10-26  10.7   6.8   6.5   6.0     10.6   9.5  tsukuba_2000    322            8.0
+2025-11-01  21.8  11.2  10.4   8.8     21.8  15.0       fuji_gp    174           24.0
+2025-12-14  24.7  11.9  11.2  10.7     24.7  14.9  tsukuba_2000    200           37.0
+2026-01-05  25.9  14.7  14.6  13.0     25.8  20.2       fuji_gp    258           47.0
+2026-01-11  12.7  10.5  10.2   8.2     12.5  16.4       fuji_gp    110            4.0
+2026-01-12  22.8  13.2  12.8  11.0     22.5  14.1     sodegaura    351           26.0
+2026-02-07  20.8  11.5  11.1   9.0     20.3  11.6     sodegaura    288           22.0
+2026-04-06  14.5  10.4  10.1  10.6     14.7  18.3       fuji_gp     49            1.0
+2026-08-08  12.0  11.8  11.3   9.7     11.8  14.9       fuji_gp    193            3.0
+2026-08-15  16.8   9.8   9.9  10.2     16.3  11.0     sodegaura    410           17.0
+2026-10-23  16.1  10.9  10.1   8.1     15.8   9.3  tsukuba_2000     69            5.0
+2026-11-14  18.0  10.4  10.3   9.8     17.5  13.2     sodegaura    208           10.0
+
+dates where the arm is below V1: {'T0': 27, 'T1': 27, 'T2': 27, 'placebo': 22, 'loco': 20} of 27

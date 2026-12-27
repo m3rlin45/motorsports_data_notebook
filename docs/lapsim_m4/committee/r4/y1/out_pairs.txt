@@ -1,0 +1,11 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+chunk 0 of 160: 2217 pairs kept of 14761 tried, 7 s
+chunk 20 of 160: 57565 pairs kept of 363057 tried, 39 s
+chunk 40 of 160: 111559 pairs kept of 703402 tried, 78 s
+chunk 60 of 160: 164846 pairs kept of 1047569 tried, 116 s
+chunk 80 of 160: 219319 pairs kept of 1399709 tried, 155 s
+chunk 100 of 160: 278770 pairs kept of 1756816 tried, 199 s
+chunk 120 of 160: 334091 pairs kept of 2099142 tried, 242 s
+chunk 140 of 160: 391617 pairs kept of 2445955 tried, 315 s
+windows 7668 | candidate pairs tried 2757752 | kept (steering mismatch within 20% with or without the shift) 440352 | 419 s on 4 workers
+same date 126426 | other date 313926 | other date and a fit date of the reference's rotation 256749

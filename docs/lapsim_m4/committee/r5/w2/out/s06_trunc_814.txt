@@ -1,0 +1,15 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+rotation 1: numbers {'RN': [1.15, 150.0, 0.0, 1.0, 1.0, 0.0], 'RP': None, 'R0': None}
+   {'cuts': 102, 'a_fail': {'RN': 0, 'RP': 0, 'R0': 0}, 'b_state': {'RN': 0, 'RP': 0, 'R0': 0}, 'b_out': {'RN': 0, 'RP': 0, 'R0': 0}, 'b_v1': 0, 'v1_max': 0.005558422973102495, 'out_max': {'RN': 0.005558422973102495, 'RP': 0.005558422973102495, 'R0': 0.005558422973102495}, 'active_before_cut': {'RN': 2, 'RP': 0, 'R0': 0}}
+rotation 2: numbers {'RN': [0.6, 150.0, 0.0, 1.0, 1.0, 18.0], 'RP': None, 'R0': None}
+   {'cuts': 102, 'a_fail': {'RN': 0, 'RP': 0, 'R0': 0}, 'b_state': {'RN': 0, 'RP': 0, 'R0': 0}, 'b_out': {'RN': 0, 'RP': 0, 'R0': 0}, 'b_v1': 0, 'v1_max': 0.01172333590312924, 'out_max': {'RN': 0.01172333590312924, 'RP': 0.01172333590312924, 'R0': 0.01172333590312924}, 'active_before_cut': {'RN': 9, 'RP': 0, 'R0': 0}}
+rotation 3: numbers {'RN': [0.6, 150.0, 0.0, 1.0, 1.0, 3.0], 'RP': None, 'R0': None}
+   {'cuts': 102, 'a_fail': {'RN': 0, 'RP': 0, 'R0': 0}, 'b_state': {'RN': 0, 'RP': 0, 'R0': 0}, 'b_out': {'RN': 0, 'RP': 0, 'R0': 0}, 'b_v1': 0, 'v1_max': 0.006100562875250404, 'out_max': {'RN': 0.006100562875250404, 'RP': 0.006100562875250404, 'R0': 0.006100562875250404}, 'active_before_cut': {'RN': 4, 'RP': 0, 'R0': 0}}
+
+== T10. Truncation test, all rotations
+cuts: 306
+(a) Y3's saved V1 arrays cut after the fix, rules recomputed; cuts where output or state differs at any fix up to the cut: {'RN': 0, 'RP': 0, 'R0': 0}
+(b) inputs cut after the fix and V1 re-simulated; compared up to the fix before the cut:
+    largest difference of V1's yaw, deg/s: 0.01172 | cuts above 0.02: 0
+    cuts where a rule's state differs: {'RN': 0, 'RP': 0, 'R0': 0} | cuts where a rule's output differs by more than 0.02 deg/s: {'RN': 0, 'RP': 0, 'R0': 0} | largest: {'RN': 0.01172, 'RP': 0.01172, 'R0': 0.01172}
+    cuts with the rule active before the cut: {'RN': 15, 'RP': 0, 'R0': 0}

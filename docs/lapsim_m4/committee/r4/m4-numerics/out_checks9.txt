@@ -1,0 +1,50 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+H1. all-turns figure. rows: gripping level (V1's gripping error scaled); columns: sliding turns = measured yaw shifted by that many seconds, or V1 as is
+               V1 (40.4)    0.04 s     0.08 s     0.12 s     0.20 s     0.30 s
+gripping 12.4  17.2 (40)  11.9 (6)  12.3 (12)  13.0 (18)  14.4 (26)  15.9 (34)
+gripping 11.0  16.2 (40)  10.6 (6)  11.1 (12)  11.8 (18)  13.3 (26)  14.9 (34)
+gripping 10.0  15.6 (40)   9.6 (6)  10.2 (12)  11.0 (18)  12.5 (26)  14.2 (34)
+gripping 9.0   15.0 (40)   8.7 (6)   9.4 (12)  10.2 (18)  11.8 (26)  13.5 (34)
+gripping 8.0   14.4 (40)   7.8 (6)   8.5 (12)   9.4 (18)  11.1 (26)  12.9 (34)
+gripping 6.0   13.3 (40)   6.0 (6)   6.9 (12)   7.9 (18)   9.8 (26)  11.7 (34)
+
+H2. steering mismatch under 8%, speed under 2%, throttle rms difference under 0.15
+            kind  pairs  dates    v1  notrepeat  repeat  corr
+          gentle     18    8.0  9.81       6.36    7.47  0.58
+          medium     66   13.0 10.56       6.08    8.64  0.67
+      near limit      5    3.0  8.89       5.13    7.26  0.67
+direction change      0    NaN   NaN        NaN     NaN   NaN
+             all     92   15.0 10.18       5.86    8.32  0.67
+
+H3. steering under 12%, speed under 3%, throttle under 0.15
+            kind  pairs  dates    v1  notrepeat  repeat  corr
+          gentle     58     14 11.04       7.41    8.19  0.55
+          medium    509     23 10.95       6.24    9.00  0.68
+      near limit    180     20  9.59       5.39    7.93  0.68
+direction change      2      2 13.83       5.22   12.80  0.86
+             all    804     27 10.39       5.86    8.58  0.68
+
+H4. steering under 12%, speed under 3%, throttle not matched
+            kind  pairs  dates    v1  notrepeat  repeat  corr
+          gentle    106     16 11.55       7.52    8.76  0.58
+          medium    655     25 11.36       6.63    9.22  0.66
+      near limit    456     24  9.46       5.79    7.48  0.63
+direction change      3      3 13.09       5.23   12.00  0.84
+             all   1307     27 10.16       6.08    8.14  0.64
+
+H5. steering under 20%, speed under 4%, throttle under 0.2
+            kind  pairs  dates    v1  notrepeat  repeat  corr
+          gentle    150     19 11.81       8.44    8.25  0.49
+          medium   1933     26 11.65       7.54    8.87  0.58
+      near limit   1942     26 11.06       7.40    8.22  0.55
+direction change     87     16 10.70       6.69    8.35  0.61
+             all   4600     27 11.28       7.48    8.44  0.56
+
+H6. as H1, but only the 3 s around each slide are the shifted measurement; the rest of the sliding window keeps V1's error (scaled with the gripping level)
+                  0.00 s     0.04 s     0.08 s     0.12 s     0.20 s     0.30 s
+gripping 12.4  12.7 (13)  12.8 (14)  13.0 (17)  13.4 (20)  14.2 (26)  15.1 (31)
+gripping 11.0  11.3 (12)  11.4 (13)  11.7 (16)  12.0 (19)  12.9 (25)  13.9 (30)
+gripping 10.0  10.2 (11)  10.4 (12)  10.7 (15)  11.1 (18)  12.1 (24)  13.1 (30)
+gripping 9.0    9.2 (10)   9.3 (11)   9.7 (14)  10.1 (18)  11.2 (24)  12.3 (30)
+gripping 8.0     8.2 (9)   8.3 (10)   8.7 (13)   9.2 (17)  10.3 (23)  11.5 (29)
+gripping 6.0     6.1 (6)    6.3 (8)   6.8 (12)   7.4 (16)   8.7 (22)  10.0 (28)

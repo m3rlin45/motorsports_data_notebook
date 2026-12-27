@@ -1,0 +1,225 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+sweep rotation 1 RN: 12096 points in 62 s
+sweep rotation 1 RN: 12096 points in 62 s
+sweep rotation 1 RN: 12096 points in 63 s
+sweep rotation 1 RN: 12096 points in 63 s
+sweep rotation 2 RN: 12096 points in 74 s
+sweep rotation 3 RN: 12096 points in 64 s
+sweep rotation 2 RN: 12096 points in 72 s
+sweep rotation 2 RN: 12096 points in 73 s
+sweep rotation 2 RN: 12096 points in 72 s
+sweep rotation 1 R0: 25 points in 0 s
+sweep rotation 2 R0: 25 points in 0 s
+sweep rotation 3 R0: 25 points in 0 s
+sweep rotation 3 RN: 12096 points in 63 s
+sweep rotation 3 RN: 12096 points in 61 s
+sweep rotation 3 RN: 12096 points in 60 s
+sweeps done in 197 s
+
+===== rotation 1: fit frame 4498 turns, 16 dates, gripping 4268, flagged 230; dates by circuit {'sodegaura': 8, 'fuji_gp': 5, 'tsukuba_2000': 3}
+
+== rotation 1 RN: fitted numbers {'g_ref': 1.2, 'unwound': 150.0, 'raise_per_100': 0.0, 'cap': 1.0, 'still': 1.0, 'clip_fixes': 25.0}
+   fit dates, V1: all 17.15 gripping 12.04 sliding 39.79; points 48384, qualifying 3220; points below V1 on all turns 1313, of which qualifying 305
+   chosen: {'g_ref': 1.2, 'unwound': 150.0, 'raise_per_100': 0.0, 'cap': 1.0, 'still': 1.0, 'clip_fixes': 25.0, 'all': 16.952, 'gripping': 12.094, 'fire_grip': 0.023, 'fire_slide': 16.087, 'ok': True, 'sliding': 38.846} | at a grid edge: ['unwound', 'raise_per_100', 'cap', 'still', 'clip_fixes']
+   lowest all-turns figure of any point (no cap):
+      g_ref  unwound  raise_per_100   cap  still  clip_fixes     all  gripping  fire_grip  fire_slide     ok  sliding
+7438    1.2    100.0           0.00  1.15    1.0        12.0  16.852    12.303      0.726      35.652  False   38.233
+7522    1.2    100.0           0.00  1.50    1.0        12.0  16.852    12.303      0.726      35.652  False   38.233
+7564    1.2    100.0           0.25  1.00    1.0        12.0  16.852    12.303      0.726      35.652  False   38.233
+   lowest among qualifying points:
+      g_ref  unwound  raise_per_100   cap  still  clip_fixes     all  gripping  fire_grip  fire_slide    ok  sliding
+6054    1.2    150.0            0.0  1.00    1.0        25.0  16.952    12.094      0.023      16.087  True   38.846
+6096    1.2    150.0            0.0  1.15    1.0        25.0  16.952    12.094      0.023      16.087  True   38.846
+6180    1.2    150.0            0.0  1.50    1.0        25.0  16.952    12.094      0.023      16.087  True   38.846
+6138    1.2    150.0            0.0  1.30    1.0        25.0  16.952    12.094      0.023      16.087  True   38.846
+6558    1.2    150.0            1.0  1.00    1.0        25.0  16.952    12.094      0.023      16.087  True   38.846
+   fit-date diagnostic, cap at 2.0% instead of 1.25%: {'g_ref': 1.2, 'unwound': 150.0, 'raise_per_100': 0.0, 'cap': 1.0, 'still': 1.0, 'clip_fixes': 25.0, 'all': 16.952, 'gripping': 12.094, 'fire_grip': 0.023, 'fire_slide': 16.087, 'ok': True, 'sliding': 38.846}
+   fit-date diagnostic, cap at 5.0% instead of 1.25%: {'g_ref': 1.2, 'unwound': 150.0, 'raise_per_100': 0.0, 'cap': 1.0, 'still': 1.0, 'clip_fixes': 25.0, 'all': 16.952, 'gripping': 12.094, 'fire_grip': 0.023, 'fire_slide': 16.087, 'ok': True, 'sliding': 38.846}
+   fit-date diagnostic, value not raised (raise 0, cap 1): all 16.952 gripping 12.094 sliding 38.846 active in gripping 0.02% flagged 16.1%
+   fit-date diagnostic, no clip (clip_fixes 0): all 17.099 gripping 12.065 sliding 39.615 active in gripping 0.02% flagged 16.1%
+
+== rotation 1 R0: fitted numbers none: the arm never fires
+   fit dates, V1: all 17.15 gripping 12.04 sliding 39.79; points 25, qualifying 25; points below V1 on all turns 0, of which qualifying 0
+   lowest all-turns figure of any point (no cap):
+   length     all  gripping  fire_grip  fire_slide    ok  sliding
+0     1.0  18.218    13.509      13.59       100.0  True   40.167
+1     2.0  19.252    14.843      13.59       100.0  True   40.663
+2     3.0  20.262    16.073      13.59       100.0  True   41.282
+   whole table (length in fixes of 0.04 s):
+    length     all  gripping  fire_grip  fire_slide    ok  sliding
+0      1.0  18.218    13.509      13.59       100.0  True   40.167
+1      2.0  19.252    14.843      13.59       100.0  True   40.663
+2      3.0  20.262    16.073      13.59       100.0  True   41.282
+3      4.0  21.253    17.204      13.59       100.0  True   42.137
+4      5.0  22.208    18.251      13.59       100.0  True   43.046
+5      6.0  23.126    19.234      13.59       100.0  True   44.023
+6      7.0  24.016    20.164      13.59       100.0  True   45.025
+7      8.0  24.870    21.047      13.59       100.0  True   45.974
+8      9.0  25.684    21.875      13.59       100.0  True   46.902
+9     10.0  26.468    22.664      13.59       100.0  True   47.812
+10    11.0  27.215    23.414      13.59       100.0  True   48.695
+11    12.0  27.935    24.130      13.59       100.0  True   49.592
+12    13.0  28.628    24.819      13.59       100.0  True   50.454
+13    14.0  29.291    25.476      13.59       100.0  True   51.245
+14    15.0  29.930    26.106      13.59       100.0  True   52.010
+15    16.0  30.538    26.705      13.59       100.0  True   52.728
+16    17.0  31.108    27.265      13.59       100.0  True   53.403
+17    18.0  31.639    27.782      13.59       100.0  True   54.051
+18    19.0  32.148    28.276      13.59       100.0  True   54.672
+19    20.0  32.626    28.736      13.59       100.0  True   55.268
+20    21.0  33.076    29.165      13.59       100.0  True   55.861
+21    22.0  33.496    29.570      13.59       100.0  True   56.390
+22    23.0  33.888    29.944      13.59       100.0  True   56.905
+23    24.0  34.262    30.298      13.59       100.0  True   57.412
+24    25.0  34.604    30.617      13.59       100.0  True   57.895
+   fit-date diagnostic, the other reading (the run must have lasted min_fixes; the hold then lasts while the run lasts):
+   min_fixes     all  gripping  turns_changed
+0          1  39.486    35.146            843
+1          2  39.123    34.730            826
+2          3  38.737    34.283            810
+3          5  37.862    33.278            758
+4          8  36.297    31.608            645
+5         12  33.949    29.205            545
+6         18  30.283    25.444            412
+7         25  26.324    21.320            268
+
+===== rotation 2: fit frame 5693 turns, 18 dates, gripping 5434, flagged 259; dates by circuit {'sodegaura': 9, 'tsukuba_2000': 5, 'fuji_gp': 4}
+
+== rotation 2 RN: fitted numbers {'g_ref': 0.6, 'unwound': 150.0, 'raise_per_100': 0.0, 'cap': 1.0, 'still': 1.0, 'clip_fixes': 18.0}
+   fit dates, V1: all 16.27 gripping 11.89 sliding 38.41; points 48384, qualifying 3151; points below V1 on all turns 3298, of which qualifying 2053
+   chosen: {'g_ref': 0.6, 'unwound': 150.0, 'raise_per_100': 0.0, 'cap': 1.0, 'still': 1.0, 'clip_fixes': 18.0, 'all': 15.881, 'gripping': 11.979, 'fire_grip': 0.037, 'fire_slide': 22.008, 'ok': True, 'sliding': 37.404} | at a grid edge: ['g_ref', 'unwound', 'raise_per_100', 'cap', 'still']
+   lowest all-turns figure of any point (no cap):
+       g_ref  unwound  raise_per_100   cap  still  clip_fixes     all  gripping  fire_grip  fire_slide     ok  sliding
+42384    0.6    150.0           0.00  1.15    1.0        25.0  15.874    11.995      0.037      22.008  False   37.384
+42468    0.6    150.0           0.00  1.50    1.0        25.0  15.874    11.995      0.037      22.008  False   37.384
+42510    0.6    150.0           0.25  1.00    1.0        25.0  15.874    11.995      0.037      22.008  False   37.384
+   lowest among qualifying points:
+       g_ref  unwound  raise_per_100   cap  still  clip_fixes     all  gripping  fire_grip  fire_slide    ok  sliding
+42383    0.6    150.0            0.0  1.15    1.0        18.0  15.881    11.979      0.037      22.008  True   37.404
+42341    0.6    150.0            0.0  1.00    1.0        18.0  15.881    11.979      0.037      22.008  True   37.404
+42425    0.6    150.0            0.0  1.30    1.0        18.0  15.881    11.979      0.037      22.008  True   37.404
+42677    0.6    150.0            0.5  1.00    1.0        18.0  15.881    11.979      0.037      22.008  True   37.404
+42467    0.6    150.0            0.0  1.50    1.0        18.0  15.881    11.979      0.037      22.008  True   37.404
+   fit-date diagnostic, cap at 2.0% instead of 1.25%: {'g_ref': 0.6, 'unwound': 150.0, 'raise_per_100': 0.0, 'cap': 1.15, 'still': 1.0, 'clip_fixes': 18.0, 'all': 15.881, 'gripping': 11.979, 'fire_grip': 0.037, 'fire_slide': 22.008, 'ok': True, 'sliding': 37.404}
+   fit-date diagnostic, cap at 5.0% instead of 1.25%: {'g_ref': 0.6, 'unwound': 150.0, 'raise_per_100': 0.0, 'cap': 1.15, 'still': 1.0, 'clip_fixes': 18.0, 'all': 15.881, 'gripping': 11.979, 'fire_grip': 0.037, 'fire_slide': 22.008, 'ok': True, 'sliding': 37.404}
+   fit-date diagnostic, value not raised (raise 0, cap 1): all 15.881 gripping 11.979 sliding 37.404 active in gripping 0.04% flagged 22.0%
+   fit-date diagnostic, no clip (clip_fixes 0): all 16.081 gripping 11.934 sliding 37.998 active in gripping 0.04% flagged 22.0%
+
+== rotation 2 R0: fitted numbers none: the arm never fires
+   fit dates, V1: all 16.27 gripping 11.89 sliding 38.41; points 25, qualifying 25; points below V1 on all turns 0, of which qualifying 0
+   lowest all-turns figure of any point (no cap):
+   length     all  gripping  fire_grip  fire_slide    ok  sliding
+0     1.0  17.237    13.152     12.091       100.0  True   38.692
+1     2.0  18.171    14.308     12.091       100.0  True   39.091
+2     3.0  19.086    15.388     12.091       100.0  True   39.598
+   whole table (length in fixes of 0.04 s):
+    length     all  gripping  fire_grip  fire_slide    ok  sliding
+0      1.0  17.237    13.152     12.091       100.0  True   38.692
+1      2.0  18.171    14.308     12.091       100.0  True   39.091
+2      3.0  19.086    15.388     12.091       100.0  True   39.598
+3      4.0  19.982    16.391     12.091       100.0  True   40.292
+4      5.0  20.843    17.324     12.091       100.0  True   41.038
+5      6.0  21.672    18.207     12.091       100.0  True   41.824
+6      7.0  22.464    19.044     12.091       100.0  True   42.567
+7      8.0  23.234    19.844     12.091       100.0  True   43.354
+8      9.0  23.976    20.606     12.091       100.0  True   44.162
+9     10.0  24.682    21.327     12.091       100.0  True   44.939
+10    11.0  25.360    22.011     12.091       100.0  True   45.606
+11    12.0  26.006    22.662     12.091       100.0  True   46.253
+12    13.0  26.630    23.287     12.091       100.0  True   46.882
+13    14.0  27.222    23.875     12.091       100.0  True   47.498
+14    15.0  27.781    24.430     12.091       100.0  True   48.087
+15    16.0  28.302    24.948     12.091       100.0  True   48.631
+16    17.0  28.799    25.443     12.091       100.0  True   49.152
+17    18.0  29.268    25.910     12.091       100.0  True   49.658
+18    19.0  29.703    26.341     12.091       100.0  True   50.143
+19    20.0  30.111    26.741     12.091       100.0  True   50.589
+20    21.0  30.492    27.113     12.091       100.0  True   51.023
+21    22.0  30.841    27.458     12.091       100.0  True   51.411
+22    23.0  31.165    27.772     12.091       100.0  True   51.795
+23    24.0  31.465    28.063     12.091       100.0  True   52.137
+24    25.0  31.738    28.323     12.091       100.0  True   52.468
+   fit-date diagnostic, the other reading (the run must have lasted min_fixes; the hold then lasts while the run lasts):
+   min_fixes     all  gripping  turns_changed
+0          1  35.397    31.570            955
+1          2  35.058    31.177            933
+2          3  34.695    30.752            916
+3          5  33.879    29.803            843
+4          8  32.416    28.220            712
+5         12  30.211    25.921            621
+6         18  26.725    22.323            475
+7         25  23.074    18.455            313
+
+===== rotation 3: fit frame 5145 turns, 20 dates, gripping 4858, flagged 287; dates by circuit {'sodegaura': 11, 'fuji_gp': 5, 'tsukuba_2000': 4}
+
+== rotation 3 RN: fitted numbers {'g_ref': 0.6, 'unwound': 150.0, 'raise_per_100': 0.0, 'cap': 1.0, 'still': 1.0, 'clip_fixes': 3.0}
+   fit dates, V1: all 17.05 gripping 12.06 sliding 41.98; points 48384, qualifying 1952; points below V1 on all turns 607, of which qualifying 82
+   chosen: {'g_ref': 0.6, 'unwound': 150.0, 'raise_per_100': 0.0, 'cap': 1.0, 'still': 1.0, 'clip_fixes': 3.0, 'all': 16.798, 'gripping': 12.148, 'fire_grip': 0.041, 'fire_slide': 24.042, 'ok': True, 'sliding': 41.1} | at a grid edge: ['g_ref', 'unwound', 'raise_per_100', 'cap', 'still']
+   lowest all-turns figure of any point (no cap):
+       g_ref  unwound  raise_per_100  cap  still  clip_fixes     all  gripping  fire_grip  fire_slide     ok  sliding
+36796    0.8    150.0            1.0  1.0    1.0        12.0  16.739    12.186      0.041      24.042  False   41.151
+36418    0.8    150.0            0.0  1.5    1.0        12.0  16.739    12.186      0.041      24.042  False   41.151
+36628    0.8    150.0            0.5  1.0    1.0        12.0  16.739    12.186      0.041      24.042  False   41.151
+   lowest among qualifying points:
+       g_ref  unwound  raise_per_100   cap  still  clip_fixes     all  gripping  fire_grip  fire_slide    ok  sliding
+42505    0.6    150.0           0.25  1.00    1.0         3.0  16.798    12.148      0.041      24.042  True     41.1
+42421    0.6    150.0           0.00  1.30    1.0         3.0  16.798    12.148      0.041      24.042  True     41.1
+42379    0.6    150.0           0.00  1.15    1.0         3.0  16.798    12.148      0.041      24.042  True     41.1
+42337    0.6    150.0           0.00  1.00    1.0         3.0  16.798    12.148      0.041      24.042  True     41.1
+42841    0.6    150.0           1.00  1.00    1.0         3.0  16.798    12.148      0.041      24.042  True     41.1
+   fit-date diagnostic, cap at 2.0% instead of 1.25%: {'g_ref': 0.6, 'unwound': 150.0, 'raise_per_100': 0.25, 'cap': 1.0, 'still': 1.0, 'clip_fixes': 3.0, 'all': 16.798, 'gripping': 12.148, 'fire_grip': 0.041, 'fire_slide': 24.042, 'ok': True, 'sliding': 41.1}
+   fit-date diagnostic, cap at 5.0% instead of 1.25%: {'g_ref': 0.6, 'unwound': 150.0, 'raise_per_100': 0.25, 'cap': 1.0, 'still': 1.0, 'clip_fixes': 3.0, 'all': 16.798, 'gripping': 12.148, 'fire_grip': 0.041, 'fire_slide': 24.042, 'ok': True, 'sliding': 41.1}
+   fit-date diagnostic, value not raised (raise 0, cap 1): all 16.798 gripping 12.148 sliding 41.100 active in gripping 0.04% flagged 24.0%
+   fit-date diagnostic, no clip (clip_fixes 0): all 16.889 gripping 12.135 sliding 41.355 active in gripping 0.04% flagged 24.0%
+
+== rotation 3 R0: fitted numbers none: the arm never fires
+   fit dates, V1: all 17.05 gripping 12.06 sliding 41.98; points 25, qualifying 25; points below V1 on all turns 0, of which qualifying 0
+   lowest all-turns figure of any point (no cap):
+   length     all  gripping  fire_grip  fire_slide    ok  sliding
+0     1.0  17.891    13.185     11.918       100.0  True   42.121
+1     2.0  18.718    14.232     11.918       100.0  True   42.353
+2     3.0  19.533    15.212     11.918       100.0  True   42.672
+   whole table (length in fixes of 0.04 s):
+    length     all  gripping  fire_grip  fire_slide    ok  sliding
+0      1.0  17.891    13.185     11.918       100.0  True   42.121
+1      2.0  18.718    14.232     11.918       100.0  True   42.353
+2      3.0  19.533    15.212     11.918       100.0  True   42.672
+3      4.0  20.344    16.134     11.918       100.0  True   43.202
+4      5.0  21.140    16.998     11.918       100.0  True   43.859
+5      6.0  21.916    17.826     11.918       100.0  True   44.580
+6      7.0  22.673    18.620     11.918       100.0  True   45.291
+7      8.0  23.415    19.388     11.918       100.0  True   46.037
+8      9.0  24.146    20.132     11.918       100.0  True   46.837
+9     10.0  24.853    20.842     11.918       100.0  True   47.638
+10    11.0  25.534    21.518     11.918       100.0  True   48.368
+11    12.0  26.197    22.171     11.918       100.0  True   49.105
+12    13.0  26.837    22.803     11.918       100.0  True   49.784
+13    14.0  27.451    23.404     11.918       100.0  True   50.465
+14    15.0  28.030    23.972     11.918       100.0  True   51.113
+15    16.0  28.576    24.508     11.918       100.0  True   51.690
+16    17.0  29.093    25.015     11.918       100.0  True   52.242
+17    18.0  29.581    25.496     11.918       100.0  True   52.762
+18    19.0  30.039    25.943     11.918       100.0  True   53.276
+19    20.0  30.474    26.366     11.918       100.0  True   53.761
+20    21.0  30.887    26.768     11.918       100.0  True   54.225
+21    22.0  31.262    27.132     11.918       100.0  True   54.679
+22    23.0  31.612    27.468     11.918       100.0  True   55.098
+23    24.0  31.937    27.779     11.918       100.0  True   55.492
+24    25.0  32.232    28.056     11.918       100.0  True   55.879
+   fit-date diagnostic, the other reading (the run must have lasted min_fixes; the hold then lasts while the run lasts):
+   min_fixes     all  gripping  turns_changed
+0          1  36.391    31.833            914
+1          2  36.108    31.491            888
+2          3  35.803    31.120            866
+3          5  35.112    30.291            790
+4          8  33.853    28.914            670
+5         12  31.874    26.856            592
+6         18  28.557    23.469            450
+7         25  24.954    19.687            287
+84928559612602a32156a98ac333f4f46aa0142003859deb4f3c8fbf589028b7  815_r1_RN.json
+eb990106c57f45708bbae9bdf35c4ed723a6d6e7ceca62ce0dee016af471326f  815_r1_R0.json
+06007036a4a7907384919eabe1730308210e614a3e208f8a81fb56874c65eccd  815_r2_RN.json
+e5e9b120bd61d31c5152bf75d7b0af777eb7b51ff19f95c7492b512a25eba506  815_r2_R0.json
+cd89899078075af772cc6305280c60027fb2d5411e093231add8ddee70324cfa  815_r3_RN.json
+5f673893ff16afa80ff94df00ec8c2ddc19ebdb3ac27563d7ee46f8dfd81a23d  815_r3_R0.json
+

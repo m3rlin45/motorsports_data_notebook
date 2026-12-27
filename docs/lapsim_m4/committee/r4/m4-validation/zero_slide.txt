@@ -1,0 +1,34 @@
+all flagged turns at zero error
+  gripping   9.0: all 8.47
+  gripping   9.5: all 8.94
+  gripping  10.0: all 9.41
+  gripping  10.5: all 9.88
+  gripping  10.6: all 9.98
+  gripping  10.7: all 10.07
+  gripping  10.8: all 10.16
+  gripping  10.9: all 10.26
+  gripping  11.0: all 10.35
+  gripping  11.5: all 10.82
+  gripping  12.0: all 11.29
+  gripping  12.4: all 11.67
+  gripping  12.5: all 11.76
+  gripping  12.8: all 12.05
+  gripping  13.0: all 12.23
+  gripping  13.5: all 12.70
+runs of 0.3 s or more at zero error, shorter runs as V1
+  gripping   9.0: all 11.13
+  gripping   9.5: all 11.51
+  gripping  10.0: all 11.89
+  gripping  10.5: all 12.28
+  gripping  10.6: all 12.36
+  gripping  10.7: all 12.43
+  gripping  10.8: all 12.51
+  gripping  10.9: all 12.59
+  gripping  11.0: all 12.67
+  gripping  11.5: all 13.07
+  gripping  12.0: all 13.47
+  gripping  12.4: all 13.79
+  gripping  12.5: all 13.87
+  gripping  12.8: all 14.12
+  gripping  13.0: all 14.28
+  gripping  13.5: all 14.69

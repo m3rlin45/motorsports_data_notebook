@@ -1,0 +1,445 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+arms with saved starts: [('pooled', '2.0', 'tanh'), ('balanced', '2.0', 'tanh'), ('balanced', '2.0', 'fourth'), ('pooled', 'tied', 'tanh'), ('pooled', 'free', 'tanh')] 
+arms not run: [('pooled', '2.0', 'fourth'), ('pooled', 'tied', 'fourth'), ('pooled', 'free', 'fourth'), ('balanced', 'tied', 'tanh'), ('balanced', 'free', 'tanh'), ('balanced', 'tied', 'fourth'), ('balanced', 'free', 'fourth')]
+
+================ arm: weights pooled, rear grip 2.0, curve tanh ================
+-- rotation 1: 4 of 4 starts within 0.01% of the best objective; spread of their parameters [0.     0.     0.0002 0.     0.0001 0.     0.0001]; at bounds (index) []; nonfinite 0; starts stopped at the evaluation cap 0
+    start (16.0, 1.6, 20.0) None objective/n 6.403196 nfev 11 status 2 [15.8654  1.217  35.5835  1.2266 38.822   1.2574 30.2645] 21s
+    start (16.0, 1.283, 30.0) None objective/n 6.403196 nfev 9 status 2 [15.8654  1.217  35.5836  1.2266 38.822   1.2574 30.2645] 16s
+    start (13.0, 1.283, 30.0) None objective/n 6.403196 nfev 8 status 2 [15.8654  1.217  35.5835  1.2266 38.8221  1.2574 30.2645] 17s
+    start (13.0, 1.6, 20.0) None objective/n 6.403196 nfev 12 status 2 [15.8653  1.217  35.5834  1.2266 38.8219  1.2574 30.2644] 19s
+   ratio 15.865 front grip [1.217 1.227 1.257] front stiffness [35.58 38.82 30.26] rear grip [2. 2. 2.] K [5.35 3.21 9.84]
+   law RMSE fit 2.5305 check 2.5609; type-balanced RMSE fit 2.3749 check 2.4841; capped fit 0.00% check 0.00% by type {'gentle': 0.0, 'medium': 0.0, 'near limit': 0.0, 'direction change': 0.0}
+   steady bias on check dates:
+ setup                 A      B      C    all
+kind                                        
+direction change -1.060 -0.139  0.029 -0.542
+gentle           -0.002  0.479  0.944  0.303
+medium           -0.371  0.575  0.556  0.143
+near limit       -1.315 -0.337  0.116 -0.740
+   standard errors:
+ setup                 A      B   C    all
+kind                                     
+direction change  0.283  0.186 NaN  0.208
+gentle            0.282  0.271 NaN  0.193
+medium            0.336  0.235 NaN  0.229
+near limit        0.546  0.202 NaN  0.301
+   fit-frame bias:
+ setup                 A      B      C    all
+kind                                        
+direction change  0.061 -0.272  0.070 -0.115
+gentle            0.316  0.881  0.374  0.613
+medium            0.304  0.591  0.372  0.465
+near limit       -0.083 -0.279 -0.301 -0.246
+-- rotation 2: 4 of 4 starts within 0.01% of the best objective; spread of their parameters [0.     0.     0.0002 0.     0.0001 0.     0.0001]; at bounds (index) []; nonfinite 0; starts stopped at the evaluation cap 0
+    start (16.0, 1.283, 30.0) None objective/n 6.347376 nfev 9 status 2 [15.7378  1.139  38.9456  1.2237 38.375   1.2712 29.2069] 22s
+    start (13.0, 1.283, 30.0) None objective/n 6.347376 nfev 8 status 2 [15.7378  1.139  38.9455  1.2237 38.3749  1.2712 29.2069] 24s
+    start (16.0, 1.6, 20.0) None objective/n 6.347376 nfev 15 status 2 [15.7378  1.139  38.9454  1.2237 38.3749  1.2712 29.2069] 38s
+    start (13.0, 1.6, 20.0) None objective/n 6.347376 nfev 15 status 2 [15.7378  1.139  38.9456  1.2237 38.375   1.2712 29.2069] 35s
+   ratio 15.738 front grip [1.139 1.224 1.271] front stiffness [38.95 38.37 29.21] rear grip [2. 2. 2.] K [ 3.12  3.46 10.84]
+   law RMSE fit 2.5194 check 2.5756; type-balanced RMSE fit 2.4125 check 2.4382; capped fit 0.00% check 0.00% by type {'gentle': 0.0, 'medium': 0.0, 'near limit': 0.0, 'direction change': 0.0}
+   steady bias on check dates:
+ setup                 A      B      C    all
+kind                                        
+direction change  0.638 -0.257 -0.322 -0.049
+gentle            0.735  0.833  0.406  0.706
+medium            0.882  0.793  0.354  0.725
+near limit        0.439 -0.394 -0.133 -0.121
+   standard errors:
+ setup                 A      B      C    all
+kind                                        
+direction change  0.496  0.132  0.022  0.187
+gentle            0.373  0.082  0.290  0.136
+medium            0.539  0.329  0.302  0.223
+near limit        0.466  0.314  0.649  0.246
+   fit-frame bias:
+ setup                 A      B      C    all
+kind                                        
+direction change -0.705 -0.232  0.153 -0.325
+gentle            0.486  0.708  0.317  0.569
+medium            0.280  0.488  0.142  0.361
+near limit       -0.878 -0.285 -0.480 -0.515
+-- rotation 3: 4 of 4 starts within 0.01% of the best objective; spread of their parameters [0.     0.     0.0002 0.     0.0001 0.     0.0001]; at bounds (index) []; nonfinite 0; starts stopped at the evaluation cap 0
+    start (16.0, 1.6, 20.0) None objective/n 6.440514 nfev 12 status 2 [15.6588  1.1463 37.5031  1.2335 37.5121  1.2984 29.1813] 29s
+    start (16.0, 1.283, 30.0) None objective/n 6.440514 nfev 9 status 2 [15.6588  1.1463 37.5033  1.2335 37.5122  1.2984 29.1813] 26s
+    start (13.0, 1.283, 30.0) None objective/n 6.440514 nfev 7 status 2 [15.6587  1.1463 37.5031  1.2335 37.512   1.2984 29.1812] 18s
+    start (13.0, 1.6, 20.0) None objective/n 6.440514 nfev 11 status 2 [15.6587  1.1463 37.503   1.2335 37.5121  1.2984 29.1813] 30s
+   ratio 15.659 front grip [1.146 1.233 1.298] front stiffness [37.5  37.51 29.18] rear grip [2. 2. 2.] K [ 3.99  3.98 10.81]
+   law RMSE fit 2.5378 check 2.5268; type-balanced RMSE fit 2.4435 check 2.3617; capped fit 0.00% check 0.00% by type {'gentle': 0.0, 'medium': 0.0, 'near limit': 0.0, 'direction change': 0.0}
+   steady bias on check dates:
+ setup                 A      B      C    all
+kind                                        
+direction change -0.694 -0.375  0.511 -0.167
+gentle            0.631  0.910  0.176  0.661
+medium            0.527  0.279  0.174  0.284
+near limit       -0.607 -0.268 -0.487 -0.379
+   standard errors:
+ setup              A      B      C    all
+kind                                     
+direction change NaN  0.254  0.283  0.234
+gentle           NaN  0.175  0.343  0.177
+medium           NaN  0.258  0.302  0.159
+near limit       NaN  0.157  0.598  0.164
+   fit-frame bias:
+ setup                 A      B      C    all
+kind                                        
+direction change -0.489 -0.241 -0.004 -0.295
+gentle            0.448  0.590  0.561  0.529
+medium            0.266  0.580  0.450  0.435
+near limit       -0.732 -0.419  0.117 -0.450
+
+================ arm: weights balanced, rear grip 2.0, curve tanh ================
+-- rotation 1: 4 of 4 starts within 0.01% of the best objective; spread of their parameters [0.     0.     0.0001 0.     0.0001 0.     0.0001]; at bounds (index) []; nonfinite 0; starts stopped at the evaluation cap 0
+    start (13.0, 1.6, 20.0) None objective/n 5.615747 nfev 10 status 2 [16.0904  1.217  35.933   1.2392 38.6258  1.2587 30.3839] 23s
+    start (13.0, 1.283, 30.0) None objective/n 5.615747 nfev 9 status 2 [16.0904  1.217  35.933   1.2392 38.6257  1.2587 30.3839] 20s
+    start (16.0, 1.283, 30.0) None objective/n 5.615747 nfev 9 status 2 [16.0904  1.217  35.9331  1.2392 38.6258  1.2587 30.384 ] 18s
+    start (16.0, 1.6, 20.0) None objective/n 5.615747 nfev 10 status 2 [16.0904  1.217  35.933   1.2392 38.6257  1.2587 30.3839] 22s
+   ratio 16.090 front grip [1.217 1.239 1.259] front stiffness [35.93 38.63 30.38] rear grip [2. 2. 2.] K [5.17 3.38 9.86]
+   law RMSE fit 2.5351 check 2.5730; type-balanced RMSE fit 2.3698 check 2.4941; capped fit 0.00% check 0.00% by type {'gentle': 0.0, 'medium': 0.0, 'near limit': 0.0, 'direction change': 0.0}
+   steady bias on check dates:
+ setup                 A      B      C    all
+kind                                        
+direction change -1.194 -0.256 -0.077 -0.666
+gentle           -0.105  0.322  0.885  0.179
+medium           -0.490  0.391  0.484 -0.001
+near limit       -1.439 -0.464  0.018 -0.863
+   standard errors:
+ setup                 A      B   C    all
+kind                                     
+direction change  0.290  0.188 NaN  0.213
+gentle            0.280  0.270 NaN  0.191
+medium            0.342  0.242 NaN  0.228
+near limit        0.562  0.213 NaN  0.308
+   fit-frame bias:
+ setup                 A      B      C    all
+kind                                        
+direction change -0.051 -0.371 -0.041 -0.219
+gentle            0.203  0.725  0.265  0.480
+medium            0.190  0.411  0.241  0.313
+near limit       -0.159 -0.392 -0.408 -0.350
+-- rotation 2: 4 of 4 starts within 0.01% of the best objective; spread of their parameters [0.     0.     0.0001 0.     0.0001 0.     0.0001]; at bounds (index) []; nonfinite 0; starts stopped at the evaluation cap 0
+    start (16.0, 1.6, 20.0) None objective/n 5.797013 nfev 10 status 2 [16.0299  1.1435 39.523   1.2348 38.5953  1.2756 29.5302] 34s
+    start (13.0, 1.283, 30.0) None objective/n 5.797013 nfev 8 status 2 [16.0299  1.1435 39.523   1.2348 38.5953  1.2756 29.5302] 26s
+    start (16.0, 1.283, 30.0) None objective/n 5.797013 nfev 8 status 2 [16.0299  1.1435 39.523   1.2348 38.5953  1.2756 29.5302] 27s
+    start (13.0, 1.6, 20.0) None objective/n 5.797013 nfev 11 status 2 [16.0299  1.1435 39.523   1.2348 38.5953  1.2756 29.5302] 32s
+   ratio 16.030 front grip [1.143 1.235 1.276] front stiffness [39.52 38.6  29.53] rear grip [2. 2. 2.] K [ 2.83  3.39 10.69]
+   law RMSE fit 2.5236 check 2.5709; type-balanced RMSE fit 2.4077 check 2.4269; capped fit 0.00% check 0.00% by type {'gentle': 0.0, 'medium': 0.0, 'near limit': 0.0, 'direction change': 0.0}
+   steady bias on check dates:
+ setup                 A      B      C    all
+kind                                        
+direction change  0.547 -0.322 -0.409 -0.127
+gentle            0.590  0.689  0.337  0.578
+medium            0.756  0.634  0.265  0.593
+near limit        0.403 -0.464 -0.209 -0.183
+   standard errors:
+ setup                 A      B      C    all
+kind                                        
+direction change  0.489  0.128  0.043  0.184
+gentle            0.376  0.090  0.351  0.137
+medium            0.564  0.323  0.349  0.227
+near limit        0.477  0.330  0.666  0.256
+   fit-frame bias:
+ setup                 A      B      C    all
+kind                                        
+direction change -0.811 -0.319  0.074 -0.418
+gentle            0.355  0.561  0.212  0.434
+medium            0.161  0.341  0.035  0.230
+near limit       -0.971 -0.387 -0.554 -0.609
+-- rotation 3: 4 of 4 starts within 0.01% of the best objective; spread of their parameters [0.0001 0.     0.0003 0.     0.0002 0.     0.0001]; at bounds (index) []; nonfinite 0; starts stopped at the evaluation cap 0
+    start (16.0, 1.6, 20.0) None objective/n 5.961669 nfev 10 status 2 [15.7178  1.1582 36.8819  1.2316 37.4871  1.2973 29.1598] 33s
+    start (16.0, 1.283, 30.0) None objective/n 5.961669 nfev 11 status 2 [15.7178  1.1582 36.8819  1.2316 37.4871  1.2973 29.1598] 32s
+    start (13.0, 1.6, 20.0) None objective/n 5.961669 nfev 12 status 2 [15.7177  1.1582 36.8818  1.2316 37.487   1.2973 29.1598] 34s
+    start (13.0, 1.283, 30.0) None objective/n 5.961669 nfev 7 status 2 [15.7178  1.1582 36.8821  1.2316 37.4872  1.2973 29.1598] 22s
+   ratio 15.718 front grip [1.158 1.232 1.297] front stiffness [36.88 37.49 29.16] rear grip [2. 2. 2.] K [ 4.4   4.01 10.87]
+   law RMSE fit 2.5396 check 2.5274; type-balanced RMSE fit 2.4417 check 2.3567; capped fit 0.00% check 0.00% by type {'gentle': 0.0, 'medium': 0.0, 'near limit': 0.0, 'direction change': 0.0}
+   steady bias on check dates:
+ setup                 A      B      C    all
+kind                                        
+direction change -0.741 -0.432  0.455 -0.223
+gentle            0.530  0.868  0.130  0.609
+medium            0.399  0.223  0.114  0.217
+near limit       -0.681 -0.328 -0.544 -0.440
+   standard errors:
+ setup              A      B      C    all
+kind                                     
+direction change NaN  0.254  0.278  0.233
+gentle           NaN  0.173  0.343  0.178
+medium           NaN  0.260  0.306  0.158
+near limit       NaN  0.160  0.599  0.166
+   fit-frame bias:
+ setup                 A      B      C    all
+kind                                        
+direction change -0.581 -0.302 -0.061 -0.366
+gentle            0.343  0.549  0.528  0.463
+medium            0.130  0.519  0.404  0.346
+near limit       -0.825 -0.480  0.064 -0.521
+
+================ arm: weights balanced, rear grip 2.0, curve fourth ================
+-- rotation 1: 4 of 4 starts within 0.01% of the best objective; spread of their parameters [0.     0.     0.0001 0.     0.0001 0.     0.0001]; at bounds (index) []; nonfinite 0; starts stopped at the evaluation cap 0
+    start (13.0, 1.6, 20.0) None objective/n 5.564762 nfev 12 status 2 [15.9615  1.1559 33.2006  1.2031 35.365   1.2096 27.8084] 24s
+    start (16.0, 1.283, 30.0) None objective/n 5.564762 nfev 13 status 2 [15.9615  1.1559 33.2006  1.2031 35.3649  1.2096 27.8084] 27s
+    start (16.0, 1.6, 20.0) None objective/n 5.564762 nfev 11 status 2 [15.9615  1.1559 33.2004  1.2031 35.3649  1.2096 27.8083] 26s
+    start (13.0, 1.283, 30.0) None objective/n 5.564762 nfev 8 status 2 [15.9615  1.1559 33.2006  1.2031 35.365   1.2096 27.8084] 19s
+   ratio 15.962 front grip [1.156 1.203 1.21 ] front stiffness [33.2  35.36 27.81] rear grip [2. 2. 2.] K [ 7.22  5.54 12.56]
+   law RMSE fit 2.5251 check 2.5698; type-balanced RMSE fit 2.3590 check 2.4875; capped fit 0.00% check 0.00% by type {'gentle': 0.0, 'medium': 0.0, 'near limit': 0.0, 'direction change': 0.0}
+   steady bias on check dates:
+ setup                 A      B      C    all
+kind                                        
+direction change -1.160 -0.275 -0.113 -0.662
+gentle           -0.231  0.124  0.584  0.004
+medium           -0.489  0.344  0.344 -0.035
+near limit       -1.393 -0.486 -0.088 -0.862
+   standard errors:
+ setup                 A      B   C    all
+kind                                     
+direction change  0.282  0.186 NaN  0.204
+gentle            0.287  0.256 NaN  0.182
+medium            0.360  0.257 NaN  0.230
+near limit        0.540  0.208 NaN  0.293
+   fit-frame bias:
+ setup                 A      B      C    all
+kind                                        
+direction change -0.019 -0.417 -0.052 -0.240
+gentle            0.087  0.548  0.031  0.304
+medium            0.190  0.377  0.174  0.280
+near limit       -0.158 -0.412 -0.435 -0.367
+-- rotation 2: 4 of 4 starts within 0.01% of the best objective; spread of their parameters [0.     0.     0.0001 0.     0.0001 0.     0.0001]; at bounds (index) []; nonfinite 0; starts stopped at the evaluation cap 0
+    start (13.0, 1.283, 30.0) None objective/n 5.749778 nfev 8 status 2 [15.9033  1.1062 35.9665  1.1995 35.3624  1.2271 27.0809] 26s
+    start (16.0, 1.283, 30.0) None objective/n 5.749778 nfev 9 status 2 [15.9033  1.1062 35.9665  1.1995 35.3624  1.2271 27.0809] 24s
+    start (16.0, 1.6, 20.0) None objective/n 5.749778 nfev 17 status 3 [15.9033  1.1062 35.9664  1.1995 35.3624  1.2271 27.0808] 34s
+    start (13.0, 1.6, 20.0) None objective/n 5.749778 nfev 9 status 2 [15.9033  1.1062 35.9664  1.1995 35.3623  1.2271 27.0808] 29s
+   ratio 15.903 front grip [1.106 1.2   1.227] front stiffness [35.97 35.36 27.08] rear grip [2. 2. 2.] K [ 5.09  5.52 13.4 ]
+   law RMSE fit 2.5186 check 2.5646; type-balanced RMSE fit 2.3979 check 2.4165; capped fit 0.00% check 0.00% by type {'gentle': 0.0, 'medium': 0.0, 'near limit': 0.0, 'direction change': 0.0}
+   steady bias on check dates:
+ setup                 A      B      C    all
+kind                                        
+direction change  0.599 -0.354 -0.320 -0.107
+gentle            0.445  0.520  0.059  0.393
+medium            0.738  0.635  0.158  0.563
+near limit        0.414 -0.470 -0.229 -0.189
+   standard errors:
+ setup                 A      B      C    all
+kind                                        
+direction change  0.463  0.123  0.015  0.186
+gentle            0.369  0.097  0.257  0.137
+medium            0.588  0.342  0.277  0.238
+near limit        0.433  0.329  0.612  0.249
+   fit-frame bias:
+ setup                 A      B      C    all
+kind                                        
+direction change -0.798 -0.344  0.049 -0.430
+gentle            0.205  0.376 -0.014  0.254
+medium            0.170  0.303 -0.036  0.202
+near limit       -0.937 -0.399 -0.564 -0.606
+-- rotation 3: 4 of 4 starts within 0.01% of the best objective; spread of their parameters [0.     0.     0.0002 0.     0.0002 0.     0.0001]; at bounds (index) []; nonfinite 0; starts stopped at the evaluation cap 0
+    start (13.0, 1.6, 20.0) None objective/n 5.92648 nfev 12 status 2 [15.6202  1.1095 33.9331  1.2    34.2287  1.2389 26.8943] 32s
+    start (13.0, 1.283, 30.0) None objective/n 5.92648 nfev 8 status 2 [15.6202  1.1095 33.933   1.2    34.2286  1.239  26.8942] 23s
+    start (16.0, 1.283, 30.0) None objective/n 5.92648 nfev 9 status 2 [15.6202  1.1095 33.9329  1.2    34.2286  1.2389 26.8942] 24s
+    start (16.0, 1.6, 20.0) None objective/n 5.92648 nfev 9 status 2 [15.6202  1.1095 33.9329  1.2    34.2285  1.2389 26.8942] 26s
+   ratio 15.620 front grip [1.11  1.2   1.239] front stiffness [33.93 34.23 26.89] rear grip [2. 2. 2.] K [ 6.49  6.26 13.39]
+   law RMSE fit 2.5373 check 2.5173; type-balanced RMSE fit 2.4344 check 2.3422; capped fit 0.00% check 0.00% by type {'gentle': 0.0, 'medium': 0.0, 'near limit': 0.0, 'direction change': 0.0}
+   steady bias on check dates:
+ setup                 A      B      C    all
+kind                                        
+direction change -0.803 -0.490  0.374 -0.288
+gentle            0.406  0.658 -0.053  0.419
+medium            0.465  0.143  0.083  0.172
+near limit       -0.694 -0.359 -0.560 -0.465
+   standard errors:
+ setup              A      B      C    all
+kind                                     
+direction change NaN  0.237  0.302  0.227
+gentle           NaN  0.166  0.337  0.171
+medium           NaN  0.258  0.296  0.160
+near limit       NaN  0.161  0.594  0.164
+   fit-frame bias:
+ setup                 A      B      C    all
+kind                                        
+direction change -0.551 -0.333 -0.042 -0.367
+gentle            0.208  0.333  0.258  0.272
+medium            0.144  0.464  0.295  0.311
+near limit       -0.790 -0.503 -0.002 -0.529
+
+================ arm: weights pooled, rear grip tied, curve tanh ================
+-- rotation 1: 4 of 4 starts within 0.01% of the best objective; spread of their parameters [0.     0.     0.0001 0.     0.     0.     0.    ]; at bounds (index) []; nonfinite 0; starts stopped at the evaluation cap 0
+    start (13.0, 1.6, 20.0) None objective/n 6.411687 nfev 13 status 2 [15.6527  1.115  32.2636  1.1537 34.4202  1.171  28.0668] 27s
+    start (16.0, 1.6, 20.0) None objective/n 6.411687 nfev 15 status 2 [15.6527  1.115  32.2636  1.1537 34.4202  1.171  28.0669] 38s
+    start (16.0, 1.283, 30.0) None objective/n 6.411687 nfev 8 status 2 [15.6527  1.115  32.2636  1.1537 34.4202  1.171  28.0668] 20s
+    start (13.0, 1.283, 30.0) None objective/n 6.411687 nfev 8 status 2 [15.6527  1.115  32.2635  1.1537 34.4201  1.171  28.0668] 21s
+   ratio 15.653 front grip [1.115 1.154 1.171] front stiffness [32.26 34.42 28.07] rear grip [1.115 1.154 1.171] K [ 7.87  6.13 12.02]
+   law RMSE fit 2.5321 check 2.5897; type-balanced RMSE fit 2.3684 check 2.4987; capped fit 0.29% check 0.38% by type {'gentle': 0.0, 'medium': 0.0, 'near limit': 0.82, 'direction change': 0.37}
+   steady bias on check dates:
+ setup                 A      B      C    all
+kind                                        
+direction change -1.061 -0.205 -0.021 -0.577
+gentle           -0.205  0.137  0.617  0.025
+medium           -0.499  0.387  0.358 -0.018
+near limit       -1.308 -0.408 -0.035 -0.783
+   standard errors:
+ setup                 A      B   C    all
+kind                                     
+direction change  0.294  0.179 NaN  0.203
+gentle            0.290  0.243 NaN  0.179
+medium            0.359  0.253 NaN  0.233
+near limit        0.533  0.198 NaN  0.288
+   fit-frame bias:
+ setup                 A      B      C    all
+kind                                        
+direction change  0.107 -0.375  0.050 -0.165
+gentle            0.139  0.562  0.175  0.359
+medium            0.186  0.416  0.280  0.324
+near limit       -0.126 -0.340 -0.347 -0.299
+-- rotation 2: 4 of 4 starts within 0.01% of the best objective; spread of their parameters [0.     0.     0.0001 0.     0.0001 0.     0.    ]; at bounds (index) []; nonfinite 0; starts stopped at the evaluation cap 0
+    start (16.0, 1.283, 30.0) None objective/n 6.426524 nfev 9 status 2 [15.4927  1.0634 34.0504  1.1537 34.0024  1.1893 27.1367] 28s
+    start (13.0, 1.6, 20.0) None objective/n 6.426524 nfev 12 status 2 [15.4927  1.0634 34.0504  1.1537 34.0024  1.1893 27.1367] 33s
+    start (13.0, 1.283, 30.0) None objective/n 6.426524 nfev 9 status 2 [15.4927  1.0634 34.0504  1.1537 34.0024  1.1893 27.1367] 28s
+    start (16.0, 1.6, 20.0) None objective/n 6.426524 nfev 12 status 2 [15.4927  1.0634 34.0503  1.1537 34.0023  1.1893 27.1367] 30s
+   ratio 15.493 front grip [1.063 1.154 1.189] front stiffness [34.05 34.   27.14] rear grip [1.063 1.154 1.189] K [ 6.34  6.38 12.99]
+   law RMSE fit 2.5351 check 2.5762; type-balanced RMSE fit 2.4135 check 2.4253; capped fit 0.37% check 0.30% by type {'gentle': 0.0, 'medium': 0.0, 'near limit': 0.37, 'direction change': 0.61}
+   steady bias on check dates:
+ setup                 A      B      C    all
+kind                                        
+direction change  0.744 -0.319 -0.208 -0.026
+gentle            0.480  0.537  0.170  0.436
+medium            0.738  0.673  0.217  0.593
+near limit        0.415 -0.427 -0.178 -0.154
+   standard errors:
+ setup                 A      B      C    all
+kind                                        
+direction change  0.432  0.134  0.029  0.198
+gentle            0.359  0.110  0.174  0.127
+medium            0.575  0.370  0.214  0.238
+near limit        0.385  0.322  0.573  0.237
+   fit-frame bias:
+ setup                 A      B      C    all
+kind                                        
+direction change -0.728 -0.304  0.111 -0.376
+gentle            0.206  0.389  0.134  0.286
+medium            0.166  0.307  0.048  0.217
+near limit       -0.872 -0.337 -0.502 -0.543
+-- rotation 3: 4 of 4 starts within 0.01% of the best objective; spread of their parameters [0.     0.     0.0001 0.     0.0001 0.     0.    ]; at bounds (index) []; nonfinite 0; starts stopped at the evaluation cap 0
+    start (16.0, 1.6, 20.0) None objective/n 6.51484 nfev 14 status 2 [15.4438  1.0612 33.3401  1.1638 33.3422  1.2046 27.2989] 31s
+    start (13.0, 1.6, 20.0) None objective/n 6.51484 nfev 11 status 2 [15.4438  1.0612 33.3401  1.1638 33.3422  1.2046 27.2989] 27s
+    start (13.0, 1.283, 30.0) None objective/n 6.51484 nfev 9 status 2 [15.4438  1.0612 33.3402  1.1638 33.3422  1.2046 27.2989] 27s
+    start (16.0, 1.283, 30.0) None objective/n 6.51484 nfev 10 status 2 [15.4438  1.0612 33.3402  1.1638 33.3422  1.2046 27.2989] 29s
+   ratio 15.444 front grip [1.061 1.164 1.205] front stiffness [33.34 33.34 27.3 ] rear grip [1.061 1.164 1.205] K [ 6.88  6.88 12.75]
+   law RMSE fit 2.5524 check 2.5334; type-balanced RMSE fit 2.4448 check 2.3573; capped fit 0.19% check 0.22% by type {'gentle': 0.0, 'medium': 0.0, 'near limit': 0.19, 'direction change': 0.58}
+   steady bias on check dates:
+ setup                 A      B      C    all
+kind                                        
+direction change -0.801 -0.500  0.413 -0.282
+gentle            0.416  0.586  0.064  0.412
+medium            0.508  0.037  0.133  0.132
+near limit       -0.690 -0.353 -0.503 -0.444
+   standard errors:
+ setup              A      B      C    all
+kind                                     
+direction change NaN  0.226  0.335  0.232
+gentle           NaN  0.160  0.322  0.145
+medium           NaN  0.256  0.284  0.163
+near limit       NaN  0.153  0.588  0.160
+   fit-frame bias:
+ setup                 A      B      C    all
+kind                                        
+direction change -0.474 -0.315  0.033 -0.318
+gentle            0.211  0.263  0.320  0.251
+medium            0.161  0.383  0.303  0.282
+near limit       -0.726 -0.490  0.027 -0.495
+
+================ arm: weights pooled, rear grip free, curve tanh ================
+-- rotation 1: 8 of 8 starts within 0.01% of the best objective; spread of their parameters [0.0001 0.     0.0003 0.     0.0002 0.     0.0001 0.    ]; at bounds (index) []; nonfinite 0; starts stopped at the evaluation cap 0
+    start (16.0, 1.283, 30.0) 1.9 objective/n 6.355816 nfev 8 status 2 [15.8105  1.1647 33.9683  1.1915 36.2804  1.211  28.8921  1.3004] 20s
+    start (13.0, 1.6, 20.0) 1.2 objective/n 6.355816 nfev 16 status 2 [15.8105  1.1647 33.9682  1.1915 36.2803  1.211  28.8921  1.3003] 50s
+    start (16.0, 1.6, 20.0) 1.9 objective/n 6.355816 nfev 11 status 2 [15.8105  1.1647 33.9683  1.1915 36.2804  1.211  28.8921  1.3003] 26s
+    start (13.0, 1.283, 30.0) 1.9 objective/n 6.355816 nfev 11 status 2 [15.8105  1.1647 33.9683  1.1915 36.2803  1.211  28.8921  1.3003] 29s
+    start (16.0, 1.6, 20.0) 1.2 objective/n 6.355816 nfev 13 status 2 [15.8104  1.1647 33.9682  1.1915 36.2802  1.211  28.892   1.3003] 30s
+    start (13.0, 1.283, 30.0) 1.2 objective/n 6.355816 nfev 23 status 2 [15.8105  1.1647 33.9682  1.1915 36.2802  1.211  28.8921  1.3003] 73s
+    start (13.0, 1.6, 20.0) 1.9 objective/n 6.355816 nfev 12 status 2 [15.8105  1.1647 33.9682  1.1915 36.2802  1.211  28.8921  1.3003] 28s
+    start (16.0, 1.283, 30.0) 1.2 objective/n 6.355816 nfev 23 status 2 [15.8104  1.1647 33.9681  1.1915 36.2802  1.211  28.892   1.3003] 61s
+   ratio 15.810 front grip [1.165 1.192 1.211] front stiffness [33.97 36.28 28.89] rear grip [1.3 1.3 1.3] K [ 6.54  4.84 11.22]
+   law RMSE fit 2.5211 check 2.5615; type-balanced RMSE fit 2.3623 check 2.4794; capped fit 0.00% check 0.00% by type {'gentle': 0.0, 'medium': 0.0, 'near limit': 0.0, 'direction change': 0.0}
+   steady bias on check dates:
+ setup                 A      B      C    all
+kind                                        
+direction change -1.063 -0.163  0.003 -0.557
+gentle           -0.105  0.278  0.753  0.147
+medium           -0.403  0.504  0.462  0.088
+near limit       -1.308 -0.366  0.034 -0.758
+   standard errors:
+ setup                 A      B   C    all
+kind                                     
+direction change  0.280  0.183 NaN  0.205
+gentle            0.286  0.258 NaN  0.184
+medium            0.349  0.251 NaN  0.232
+near limit        0.533  0.202 NaN  0.293
+   fit-frame bias:
+ setup                 A      B      C    all
+kind                                        
+direction change  0.066 -0.320  0.060 -0.141
+gentle            0.221  0.696  0.227  0.460
+medium            0.274  0.532  0.321  0.415
+near limit       -0.100 -0.301 -0.320 -0.266
+-- rotation 2: 8 of 8 starts within 0.01% of the best objective; spread of their parameters [0.0001 0.     0.0005 0.     0.0005 0.     0.0003 0.0001]; at bounds (index) []; nonfinite 0; starts stopped at the evaluation cap 0
+    start (16.0, 1.6, 20.0) 1.9 objective/n 6.319486 nfev 13 status 2 [15.7015  1.1162 37.1885  1.1973 36.3274  1.2343 28.122   1.3581] 37s
+    start (13.0, 1.6, 20.0) 1.9 objective/n 6.319486 nfev 13 status 2 [15.7014  1.1162 37.1883  1.1972 36.3272  1.2343 28.122   1.3581] 35s
+    start (13.0, 1.6, 20.0) 1.2 objective/n 6.319486 nfev 13 status 2 [15.7014  1.1162 37.1883  1.1972 36.3271  1.2343 28.1219  1.3581] 36s
+    start (13.0, 1.283, 30.0) 1.2 objective/n 6.319486 nfev 43 status 2 [15.7014  1.1162 37.1882  1.1972 36.3271  1.2343 28.1219  1.3581] 147s
+    start (13.0, 1.283, 30.0) 1.9 objective/n 6.319486 nfev 10 status 2 [15.7014  1.1162 37.1886  1.1973 36.3274  1.2343 28.1221  1.3581] 27s
+    start (16.0, 1.283, 30.0) 1.2 objective/n 6.319486 nfev 21 status 2 [15.7015  1.1162 37.1885  1.1972 36.3273  1.2343 28.122   1.3581] 66s
+    start (16.0, 1.6, 20.0) 1.2 objective/n 6.319486 nfev 18 status 2 [15.7014  1.1162 37.1885  1.1973 36.3274  1.2343 28.1221  1.3581] 55s
+    start (16.0, 1.283, 30.0) 1.9 objective/n 6.319486 nfev 9 status 2 [15.7014  1.1162 37.1881  1.1972 36.3269  1.2343 28.1218  1.3581] 29s
+   ratio 15.701 front grip [1.116 1.197 1.234] front stiffness [37.19 36.33 28.12] rear grip [1.358 1.358 1.358] K [ 4.2   4.77 12.  ]
+   law RMSE fit 2.5139 check 2.5682; type-balanced RMSE fit 2.4013 check 2.4267; capped fit 0.00% check 0.00% by type {'gentle': 0.0, 'medium': 0.0, 'near limit': 0.0, 'direction change': 0.0}
+   steady bias on check dates:
+ setup                 A      B      C    all
+kind                                        
+direction change  0.650 -0.281 -0.265 -0.045
+gentle            0.639  0.688  0.263  0.577
+medium            0.851  0.768  0.290  0.689
+near limit        0.432 -0.399 -0.145 -0.128
+   standard errors:
+ setup                 A      B      C    all
+kind                                        
+direction change  0.483  0.128  0.005  0.187
+gentle            0.369  0.089  0.248  0.134
+medium            0.554  0.343  0.268  0.230
+near limit        0.441  0.317  0.615  0.242
+   fit-frame bias:
+ setup                 A      B      C    all
+kind                                        
+direction change -0.718 -0.256  0.135 -0.345
+gentle            0.387  0.551  0.195  0.437
+medium            0.265  0.436  0.096  0.322
+near limit       -0.878 -0.302 -0.486 -0.524
+-- rotation 3: 7 of 8 starts within 0.01% of the best objective; spread of their parameters [0.     0.     0.0001 0.     0.0002 0.     0.0002 0.    ]; at bounds (index) []; nonfinite 0; starts stopped at the evaluation cap 1
+    start (13.0, 1.6, 20.0) 1.2 objective/n 6.419858 nfev 13 status 2 [15.6355  1.1226 36.1646  1.2097 35.6857  1.2565 28.2591  1.3911] 37s
+    start (16.0, 1.283, 30.0) 1.9 objective/n 6.419858 nfev 10 status 2 [15.6355  1.1226 36.1645  1.2097 35.6857  1.2565 28.2591  1.3911] 27s
+    start (16.0, 1.6, 20.0) 1.2 objective/n 6.419858 nfev 19 status 2 [15.6355  1.1226 36.1645  1.2097 35.6857  1.2565 28.2591  1.3911] 53s
+    start (16.0, 1.6, 20.0) 1.9 objective/n 6.419858 nfev 12 status 2 [15.6355  1.1226 36.1645  1.2097 35.6856  1.2565 28.259   1.3911] 32s
+    start (13.0, 1.6, 20.0) 1.9 objective/n 6.419858 nfev 11 status 2 [15.6355  1.1226 36.1646  1.2097 35.6858  1.2565 28.2591  1.3911] 30s
+    start (16.0, 1.283, 30.0) 1.2 objective/n 6.419858 nfev 17 status 2 [15.6355  1.1226 36.1645  1.2097 35.6856  1.2565 28.2591  1.3911] 54s
+    start (13.0, 1.283, 30.0) 1.9 objective/n 6.419858 nfev 10 status 2 [15.6355  1.1226 36.1644  1.2097 35.6855  1.2565 28.259   1.3911] 28s
+    start (13.0, 1.283, 30.0) 1.2 objective/n 6.809823 nfev 60 status 0 [15.5436  1.1964 31.9371  1.1355 33.9846  1.1395 28.1062  1.1355] 202s
+   ratio 15.635 front grip [1.123 1.21  1.256] front stiffness [36.16 35.69 28.26] rear grip [1.391 1.391 1.391] K [ 4.86  5.2  11.79]
+   law RMSE fit 2.5337 check 2.5173; type-balanced RMSE fit 2.4357 check 2.3475; capped fit 0.00% check 0.00% by type {'gentle': 0.0, 'medium': 0.0, 'near limit': 0.0, 'direction change': 0.0}
+   steady bias on check dates:
+ setup                 A      B      C    all
+kind                                        
+direction change -0.732 -0.418  0.467 -0.210
+gentle            0.558  0.763  0.083  0.540
+medium            0.542  0.209  0.150  0.240
+near limit       -0.623 -0.295 -0.491 -0.398
+   standard errors:
+ setup              A      B      C    all
+kind                                     
+direction change NaN  0.242  0.298  0.231
+gentle           NaN  0.168  0.339  0.168
+medium           NaN  0.258  0.301  0.161
+near limit       NaN  0.161  0.595  0.164
+   fit-frame bias:
+ setup                 A      B      C    all
+kind                                        
+direction change -0.490 -0.266  0.014 -0.304
+gentle            0.370  0.439  0.435  0.411
+medium            0.252  0.523  0.393  0.395
+near limit       -0.729 -0.440  0.083 -0.464

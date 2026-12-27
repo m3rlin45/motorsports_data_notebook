@@ -1,0 +1,15 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+V1 columns agree: 5.820766091346741e-11
+Y7 V1: all 17.16 gripping 12.37 sliding 40.39
+Y7 T0: all 10.82 gripping 9.28 sliding 20.86
+Y7 T1: all 10.47 gripping 9.02 sliding 20.22
+Y7 T2: all 9.55 gripping 8.45 sliding 16.90
+Y7 loco: all 13.41 gripping 11.90 sliding 22.68
+
+gripping turns from the Y7 arm in the row, flagged turns from the Y3 arm in the column: all turns (direction change)
+               V1           A0           A1            B            C
+V1    17.2 (24.7)  16.1 (22.3)  15.9 (21.7)  15.0 (19.4)  14.5 (18.4)
+T0    15.3 (23.5)  14.1 (21.0)  13.9 (20.5)  12.8 (18.0)  12.3 (17.0)
+T1    15.1 (23.5)  13.9 (20.9)  13.7 (20.4)  12.7 (17.9)  12.2 (16.9)
+T2    14.8 (23.2)  13.6 (20.6)  13.4 (20.1)  12.3 (17.6)  11.8 (16.5)
+loco  17.0 (25.0)  15.9 (22.5)  15.7 (22.0)  14.8 (19.6)  14.3 (18.6)

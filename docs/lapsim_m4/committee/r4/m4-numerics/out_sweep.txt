@@ -1,0 +1,30 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+rear grip 2.0 (V1): {'all': 17.2, 'gentle': 11.4, 'medium': 11.2, 'near limit': 12.9, 'direction change': 24.7, 'gripping': 12.4, 'sliding': 40.4}
+
+rear grip 1.6: figure {'all': 17.1, 'gentle': 11.7, 'medium': 11.5, 'near limit': 12.7, 'direction change': 24.7, 'gripping': 12.3, 'sliding': 40.3} | nonfinite 0
+   measured gripping: 7280 turns; simulated slide (opposing run 0.12 s, or sideslip over 8 deg, or extreme) in 0 (0.0%); extremes 0; squared error against V1: turns with a simulated slide x0.00, others x0.99
+   measured sliding: 388 turns; simulated slide (opposing run 0.12 s, or sideslip over 8 deg, or extreme) in 15 (3.9%); extremes 0; squared error against V1: turns with a simulated slide x1.00, others x1.00
+   sliding turns with a simulated opposing run: 15; simulated minus measured start of the run (s): quartiles [0.0, 0.34, 0.44, 0.48, 0.59]; within 0.2 s: 20%; better than V1 in 27% of them
+
+rear grip 1.45: figure {'all': 21.8, 'gentle': 11.9, 'medium': 12.0, 'near limit': 13.8, 'direction change': 30.3, 'gripping': 15.8, 'sliding': 50.2} | nonfinite 0
+   measured gripping: 7280 turns; simulated slide (opposing run 0.12 s, or sideslip over 8 deg, or extreme) in 67 (0.9%); extremes 17; squared error against V1: turns with a simulated slide x53.47, others x1.06
+   measured sliding: 388 turns; simulated slide (opposing run 0.12 s, or sideslip over 8 deg, or extreme) in 48 (12.4%); extremes 2; squared error against V1: turns with a simulated slide x3.54, others x1.01
+   sliding turns with a simulated opposing run: 46; simulated minus measured start of the run (s): quartiles [0.0, 0.29, 0.48, 0.76, 1.74]; within 0.2 s: 15%; better than V1 in 28% of them
+
+rear grip 1.35: figure {'all': 164.1, 'gentle': 12.1, 'medium': 15.6, 'near limit': 76.9, 'direction change': 211.5, 'gripping': 153.2, 'sliding': 246.7} | nonfinite 0
+   measured gripping: 7280 turns; simulated slide (opposing run 0.12 s, or sideslip over 8 deg, or extreme) in 869 (11.9%); extremes 555; squared error against V1: turns with a simulated slide x1476.35, others x1.25
+   measured sliding: 388 turns; simulated slide (opposing run 0.12 s, or sideslip over 8 deg, or extreme) in 171 (44.1%); extremes 64; squared error against V1: turns with a simulated slide x104.24, others x1.02
+   sliding turns with a simulated opposing run: 135; simulated minus measured start of the run (s): quartiles [-2.19, 0.0, 0.0, 0.66, 2.13]; within 0.2 s: 46%; better than V1 in 16% of them
+
+rear grip 1.25: figure {'all': 643.4, 'gentle': 12.6, 'medium': 92.0, 'near limit': 344.4, 'direction change': 902.9, 'gripping': 609.2, 'sliding': 819.7} | nonfinite 0
+   measured gripping: 7280 turns; simulated slide (opposing run 0.12 s, or sideslip over 8 deg, or extreme) in 3572 (49.1%); extremes 3266; squared error against V1: turns with a simulated slide x4567.17, others x1.43
+   measured sliding: 388 turns; simulated slide (opposing run 0.12 s, or sideslip over 8 deg, or extreme) in 308 (79.4%); extremes 288; squared error against V1: turns with a simulated slide x619.76, others x1.05
+   sliding turns with a simulated opposing run: 305; simulated minus measured start of the run (s): quartiles [-6.63, 0.0, 0.0, 0.0, 5.22]; within 0.2 s: 55%; better than V1 in 1% of them
+
+measured yaw against itself shifted in time (a perfect model that is late or early), figure rows sliding / direction change / all, V1 on the rest:
+   shift 0.04 s: sliding 6.4, direction change 11.1, all 11.8
+   shift 0.08 s: sliding 12.4, direction change 12.7, all 12.3
+   shift 0.12 s: sliding 17.8, direction change 14.5, all 13.0
+   shift 0.20 s: sliding 26.4, direction change 17.9, all 14.4
+   shift 0.30 s: sliding 34.2, direction change 21.3, all 15.8
+   shift 0.50 s: sliding 43.3, direction change 25.4, all 17.9
