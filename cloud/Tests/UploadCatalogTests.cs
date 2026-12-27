@@ -10,16 +10,16 @@ public sealed class UploadCatalogTests(TestCluster cluster)
     private static string Hash(char character) => new(character, 64);
 
     // Any member may ask, so what refuses here is the catalog's own.
-    private async Task<T> InRequest<T>(byte[] hash, Func<TeamRequest, Task<T>> work)
+    private async Task<T> InRequest<T>(byte[] hash, Func<TeamRequest, Task<T>> work, bool client = false)
     {
         await using var database = cluster.Service(TestCluster.Logins.Server);
-        return Assert.IsType<Entry<T>.Admitted>(await new TeamDatabase(database).InRequestAsync(hash, Permissions.SessionRead, work, Cancel)).Answer;
+        return Assert.IsType<Entry<T>.Admitted>(await new TeamDatabase(database).InRequestAsync(hash, Permissions.SessionRead, work, Cancel, client)).Answer;
     }
 
-    private async Task ForbiddenAsync(byte[] hash, Permission asks)
+    private async Task ForbiddenAsync(byte[] hash, Permission asks, bool client = false)
     {
         await using var database = cluster.Service(TestCluster.Logins.Server);
-        Assert.IsType<Entry<None>.Forbidden>(await new TeamDatabase(database).InRequestAsync(hash, asks, _ => Task.FromResult(None.Value), Cancel));
+        Assert.IsType<Entry<None>.Forbidden>(await new TeamDatabase(database).InRequestAsync(hash, asks, _ => Task.FromResult(None.Value), Cancel, client));
     }
 
     private Task<UploadReservation> Reserve(byte[] hash, char content, long size, long quota, string name = "one.xrk") =>
@@ -120,6 +120,32 @@ public sealed class UploadCatalogTests(TestCluster cluster)
         var retry = Assert.IsType<RawUpload>((await Reserve(team.Hash, 'a', 80, 100)).Upload);
         Assert.NotEqual(first.Id, retry.Id);
         Assert.Null(retry.SessionUrl);
+    }
+
+    [Fact]
+    public async Task AClientNeitherPurgesNorReimportsAndTheDatabaseHoldsOneThatOnlyReads()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var team = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var client = await World.SignInAsync(cluster, team.Team, team.User, Cancel, "cli");
+        var reader = await World.SignInAsync(cluster, team.Team, team.User, Cancel, "cli", readOnly: true);
+        var raw = Assert.IsType<RawUpload>((await Reserve(team.Hash, 'a', 80, 100)).Upload);
+        await InRequest(team.Hash, request => UploadCatalog.MarkStoredAsync(request, raw.Id));
+        Task<T> As<T>(byte[] hash, Func<TeamRequest, Task<T>> work) => InRequest(hash, work, client: true);
+
+        // No route says here that it changes anything, so it is the database that refuses.
+        foreach (var action in new[] { "delete", "restore", "retry" })
+        {
+            Assert.True((await Assert.ThrowsAsync<DatabaseException>(() => As(reader, request => UploadCatalog.ChangeFileAsync(request, raw.Id, action)))).IsReadOnly);
+        }
+
+        Assert.Single((await As(reader, request => UploadCatalog.ListAsync(request, null)))!.Files);
+        Assert.Equal("ok", await As(client, request => UploadCatalog.ChangeFileAsync(request, raw.Id, "delete")));
+        await ForbiddenAsync(client, Permissions.FilesPurge, client: true);
+        Assert.Equal("ok", await InRequest(team.Hash, request => UploadCatalog.ChangeFileAsync(request, raw.Id, "purge")));
+        Task<string> Again(bool reimport) =>
+            As(client, async request => (await UploadCatalog.ReserveAsync(request, Hash('a'), 80, "one.xrk", 321, 100, reimport)).Status);
+        Assert.Equal(("purged", "forbidden"), (await Again(false), await Again(true)));
     }
 
     [Fact]

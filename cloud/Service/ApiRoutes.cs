@@ -23,7 +23,8 @@ namespace InfernoCloud.Service;
 /// </para>
 /// <para>
 /// A customer route carries its <see cref="Permission"/>. One that <see cref="Kinds.Uploader"/> may ask also accepts the
-/// uploader's bearer-only request without an origin, session or cookie. No other page route accepts that form.
+/// uploader's bearer-only request without an origin, session or cookie, and one that <see cref="Kinds.Cli"/> may a linked
+/// client's, the same without <see cref="DeviceUpload.IdHeader"/>. No other page route accepts either form.
 /// The check belongs to the route, not to a path: it runs on every request whose route carries a
 /// mark, after routing has chosen the route (so whatever the letter case of the path that reached
 /// it) and before the route's handler binds or reads anything. A request that reaches no route is
@@ -62,7 +63,18 @@ public static class ApiRoutes
         public const string IdHeader = "X-Inferno-Device";
     }
 
+    // The hash of the request's bearer; null where it has none, or one that is no token of ours.
+    public static byte[]? BearerHash(HttpRequest request) =>
+        request.Headers.Authorization is [{ } bearer] && bearer.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+            ? Secret.HashOf(bearer[7..])
+            : null;
+
     public static Permission PermissionOf(HttpContext http) => http.GetEndpoint()!.Metadata.GetRequiredMetadata<Permission>();
+
+    // The hash of a linked client's token, or null for a page's request: any on a route no client may ask,
+    // where a page's bearer is passed over. One that is no token is empty, which no row's hash is, so it never reads as a page's.
+    public static byte[]? ClientHash(HttpRequest request) =>
+        PermissionOf(request.HttpContext).Kinds.HasFlag(Kinds.Cli) && request.Headers.ContainsKey("Authorization") ? BearerHash(request) ?? [] : null;
 
     public sealed class ServerChecked
     {
@@ -75,13 +87,13 @@ public static class ApiRoutes
 
     public static RouteGroupBuilder MapServerGroup(this WebApplication app) => app.MapGroup(ServerPrefix).WithMetadata(ServerChecked.Mark);
 
-    public static void UseApiChecks(this WebApplication app, string pageOrigin) =>
+    public static void UseApiChecks(this WebApplication app, string pageOrigin, bool linksClients = false) =>
         app.Use(
             async (context, next) =>
             {
                 var marks = context.GetEndpoint()?.Metadata;
                 if (
-                    (marks?.GetMetadata<PageChecked>() is not null && !Admits(marks.GetMetadata<Permission>()?.Kinds ?? Kinds.Browser, context.Request, pageOrigin))
+                    (marks?.GetMetadata<PageChecked>() is not null && !Admits(marks.GetMetadata<Permission>()?.Kinds ?? Kinds.Browser, context.Request, pageOrigin, linksClients))
                     || (marks?.GetMetadata<ServerChecked>() is not null && context.Request.Headers.Origin.Count != 0)
                 )
                 {
@@ -94,16 +106,19 @@ public static class ApiRoutes
             }
         );
 
-    private static bool Admits(Kinds kinds, HttpRequest request, string pageOrigin)
+    private static bool Admits(Kinds kinds, HttpRequest request, string pageOrigin, bool linksClients)
     {
         var uploader = kinds.HasFlag(Kinds.Uploader);
+        var client = kinds.HasFlag(Kinds.Cli);
         var headers = request.Headers;
-        if (!uploader || !headers.ContainsKey("Authorization"))
+        if (!uploader && !client || !headers.ContainsKey("Authorization"))
         {
             return !(uploader && headers.ContainsKey(DeviceUpload.IdHeader)) && IsPageWrite(request, pageOrigin);
         }
 
-        return headers.Authorization.Count == 1 && !headers.ContainsKey("Origin") &&
+        // The uploader names its grant beside its bearer, but on the route that is its alone; a client never does.
+        return (client && !headers.ContainsKey(DeviceUpload.IdHeader) ? linksClients : uploader) &&
+            headers.Authorization.Count == 1 && !headers.ContainsKey("Origin") &&
             !headers.ContainsKey("Cookie") && !headers.ContainsKey(WriteHeader) &&
             !headers.ContainsKey("X-Inferno-Session") && !headers.ContainsKey("Sec-Fetch-Site");
     }

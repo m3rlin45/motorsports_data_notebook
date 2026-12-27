@@ -149,6 +149,10 @@ public sealed class DatabaseException : Exception
 
     internal string? SqlState { get; }
 
+    // A change in a transaction that only reads: a linked client's, by the choice made when it was linked (#972),
+    // or a support person's in a team being deleted.
+    public bool IsReadOnly => SqlState == "25006";
+
     internal string? Constraint { get; }
 
     internal bool IsUniqueViolationOf(string constraint) => SqlState == "23505" && Constraint == constraint;

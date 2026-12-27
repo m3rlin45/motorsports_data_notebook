@@ -5,11 +5,6 @@ namespace InfernoCloud.Server;
 
 public static partial class WebApi
 {
-    private static byte[]? DeviceHash(HttpRequest request) =>
-        request.Headers.Authorization is [{ } bearer] && bearer.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
-            ? Secret.HashOf(bearer[7..])
-            : null;
-
     // No device ever receives the browser's team-wide hash lookup. Its own reservation is
     // resumable and the database only publishes a duplicate after the bytes were verified.
     private static async Task<IResult> DeviceStartAsync(

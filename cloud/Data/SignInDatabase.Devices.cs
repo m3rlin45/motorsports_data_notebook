@@ -2,7 +2,7 @@ namespace InfernoCloud.Data;
 
 public sealed partial class SignInDatabase
 {
-    public Task<ViewResult<IReadOnlyList<UploadDevice>>> ReadUploadDevicesAsync(Permission asks, byte[] view, byte[] binding, CancellationToken cancel) =>
+    public Task<ViewResult<IReadOnlyList<UploadDevice>>> ReadUploadDevicesAsync(Permission asks, byte[] view, byte[] binding, CancellationToken cancel, byte[]? client = null) =>
         ReadViewAsync<IReadOnlyList<UploadDevice>>(
             asks, view, binding,
             async (transaction, session, _) =>
@@ -10,7 +10,8 @@ public sealed partial class SignInDatabase
                     [.. (await transaction.ReadAsync(SignInSql.ListUploadDevices, new TeamAt(session.TeamId)))
                         .Select(row => new UploadDevice(row.Id, row.Name, Utc(row.CreatedAt), Utc(row.LastSeenAt)))]
                 ),
-            cancel
+            cancel,
+            client
         );
 
     /// <summary>Approve a new uploader, bound to the pass's current team and membership.</summary>
