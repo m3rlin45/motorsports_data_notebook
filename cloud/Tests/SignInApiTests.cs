@@ -57,10 +57,10 @@ public sealed class SignInApiTests(TestCluster cluster)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn, signedIn: false);
 
-        string?[] Told(Deployment? deployment, MainDatabase? given, bool uploadsEnabled = false)
+        string?[] Told(Deployment? deployment, MainDatabase? given)
         {
             using var factory = new WebApplicationFactory<SignInService>().WithWebHostBuilder(host =>
-                host.UseSetting(UploadStorage.Variable, uploadsEnabled ? "example-raw" : "").ConfigureTestServices(services =>
+                host.ConfigureTestServices(services =>
                 {
                     if (deployment is not null)
                     {
@@ -100,8 +100,6 @@ public sealed class SignInApiTests(TestCluster cluster)
                 SignInApi.AcceptPath,
                 SignInApi.OpenPath,
                 SignInApi.ReadAuditLogPath,
-                SignInApi.ApproveDevicePath,
-                SignInApi.RevokeDevicePath,
                 SignInApi.HandOverPath,
                 SignInApi.RevokeInvitationPath,
                 SignInApi.InviteMemberPath,
@@ -118,7 +116,6 @@ public sealed class SignInApiTests(TestCluster cluster)
                 SignInApi.TeamPath,
                 SignInApi.AccountViewPath,
                 SignInApi.AuditViewPath,
-                SignInApi.DeviceViewPath,
                 SignInApi.AccountEventsViewPath,
                 SignInApi.TeamViewPath,
                 SignInApi.WebAppPath,
@@ -128,13 +125,9 @@ public sealed class SignInApiTests(TestCluster cluster)
                 ApiRoutes.TokenPath,
                 "/version",
             ],
-            Told(Deployment.Staging, database, uploadsEnabled: true)
+            Told(Deployment.Staging, database)
         );
-        Assert.Equal(Told(Deployment.Staging, database, uploadsEnabled: true), Told(Deployment.Production, database, uploadsEnabled: true));
-        var disabled = Told(Deployment.Production, database);
-        Assert.DoesNotContain(SignInApi.ApproveDevicePath, disabled);
-        Assert.DoesNotContain(SignInApi.RevokeDevicePath, disabled);
-        Assert.DoesNotContain(SignInApi.DeviceViewPath, disabled);
+        Assert.Equal(Told(Deployment.Staging, database), Told(Deployment.Production, database));
     }
 
     private static readonly string[] PagesRoutes =
@@ -154,9 +147,6 @@ public sealed class SignInApiTests(TestCluster cluster)
         SignInApi.AskAddressPath,
         SignInApi.ConfirmAddressPath,
         SignInApi.ReadMembersPath,
-        SignInApi.ApproveDevicePath,
-        SignInApi.RevokeDevicePath,
-        SignInApi.DeviceViewPath,
         SignInApi.LinkClientPath,
         SignInApi.EndClientPath,
         SignInApi.RevokeInvitationPath,
@@ -732,12 +722,11 @@ public sealed class SignInPagesTests
     }
 
     /// <summary>
-    /// A team's words go into a page as text. Storage holds only the read-only view secret or the
-    /// non-bearer uploader approval digest (with its expiry, in one tab). The browser omits
-    /// credentials from the sign-in pages' API requests.
+    /// A team's words go into a page as text. Storage holds only the read-only view secret.
+    /// The browser omits credentials from the sign-in pages' API requests.
     /// </summary>
     [Fact]
-    public void TheScriptsPutTextInAsTextAndKeepOnlyTheReadOnlyViewAndUploaderDigest()
+    public void TheScriptsPutTextInAsTextAndKeepOnlyTheReadOnlyView()
     {
         var scripts = Directory.GetFiles(Pages, "*.js");
         Assert.NotEmpty(scripts);
@@ -749,20 +738,6 @@ public sealed class SignInPagesTests
             {
                 Assert.Contains("const viewKey = \"inferno.session.view\";", script);
                 script = Regex.Replace(script, @"\blocalStorage\.(?:getItem|removeItem)\(viewKey\)|\blocalStorage\.setItem\(viewKey, view\)", "");
-            }
-
-            if (Path.GetFileName(file) == "members.js")
-            {
-                // This digest cannot authenticate a device. Only its canonical code and original
-                // expiry are carried between sign-in pages, with no pass or credential in storage.
-                Assert.Contains("const pairingKey = \"inferno.uploader.approval\";", script);
-                const string get = "sessionStorage.getItem(pairingKey)";
-                const string remove = "sessionStorage.removeItem(pairingKey)";
-                const string set = "sessionStorage.setItem(pairingKey, JSON.stringify({ code: pairing.code, until: pairing.until }))";
-                Assert.Single(Regex.Matches(script, Regex.Escape(get)));
-                Assert.Equal(2, Regex.Matches(script, Regex.Escape(remove)).Count);
-                Assert.Single(Regex.Matches(script, Regex.Escape(set)));
-                script = script.Replace(get, "", StringComparison.Ordinal).Replace(remove, "", StringComparison.Ordinal).Replace(set, "", StringComparison.Ordinal);
             }
 
             Assert.DoesNotMatch(@"localStorage|sessionStorage|indexedDB|document\.cookie|caches\.", script);

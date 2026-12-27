@@ -20,8 +20,8 @@ internal sealed class WebServerSamples : SampleFile
             Writes(TeamSql.ExpireRawUpload, new RawHash(TwoTeams.ExpiredHash), 1),
             Writes(TeamSql.RetireRawUpload, new RawRetirement(world.Upload, world.OwnerPerson, false), 1),
             Reads(TeamSql.RawUploadByHash, new RawHashForPerson(TwoTeams.RawHash, world.OwnerPerson), upload),
-            Reads(TeamSql.RawQuota, new RawQuotaRequest(50, 195), new RawQuota(true))
-                .Or(new RawQuotaRequest(51, 195), new RawQuota(false)),
+            Reads(TeamSql.RawQuota, new RawQuotaRequest(50, 170), new RawQuota(true))
+                .Or(new RawQuotaRequest(51, 170), new RawQuota(false)),
             Writes(TeamSql.ReserveRawUpload, new RawReservation(world.First, new string('c', 64), 50, "new.xrk", 123,
                 world.OwnerPerson, world.When, world.When.AddHours(24)), 1),
             Reads(TeamSql.ReadRawUpload, new RawAccess(world.Upload, world.OwnerPerson), upload),

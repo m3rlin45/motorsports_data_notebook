@@ -147,15 +147,13 @@ public sealed partial class WebApiTests
     public async Task ARefusedFileSaysWhyAndItsOriginalGoesAfterADayWhileAFailedOneIsTriedAgain()
     {
         await World.DeployAsync(cluster, Cancel);
-        await using var site = new SignInSite(cluster, uploadsEnabled: true);
+        await using var site = new SignInSite(cluster);
         var (storage, imports) = (new CleanupStorage(), new TestQueue());
         await using var web = new WebSite(cluster, WebSite.Calling(site), services => services.AddSingleton<IUploadStorage>(storage).AddSingleton<IImportQueue>(imports));
         var owner = await EnrolAsync(site);
         var session = await SignInAsync(web, site, owner);
         var driver = await SignInAsync(web, site, await EnrolDriverAsync(site, owner));
-        var secret = Secret.New();
-        await ApproveAsync(site, owner, Base64Url.EncodeToString(secret.Hash));
-        var device = (await DevicePostAsync(web, secret, null, Contact)).Json.GetProperty("id").GetGuid();
+        var uploader = await LinkedAsync(owner, kind: "uploader");
         const long half = 100L * 1024 * 1024; // of what one file may be: any of a team's quota will do
         Task<WebAnswer> Send(string path, object body, WebSession? of = null) =>
             web.PostAsync(path, JsonSerializer.Serialize(body), cookie: (of ?? session).Cookie, mark: (of ?? session).Mark);
@@ -190,7 +188,7 @@ public sealed partial class WebApiTests
             .Select(file => $"{file.GetProperty("import")} {file.GetProperty("reason")}");
         Assert.Equal(["failed stopped", "rejected no_samples", "rejected unreadable"], listed);
         Assert.Equal("""{"status":"refused","reason":"unreadable"}""", (await Send(Init, Bytes('a'))).Body);
-        Assert.Equal(HttpStatusCode.Gone, (await DevicePostAsync(web, secret, device, Init, JsonSerializer.Serialize(Bytes('a')))).Status);
+        Assert.Equal("""{"status":"refused","reason":"unreadable"}""", (await ClientPostAsync(web, uploader, Init, JsonSerializer.Serialize(Bytes('a')))).Body);
 
         // What is gone is not counted.
         await using (var server = cluster.Service(TestCluster.Logins.Server))

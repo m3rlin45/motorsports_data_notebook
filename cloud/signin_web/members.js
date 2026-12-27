@@ -17,38 +17,6 @@ const messages = {
 
 const notActive = "Not active in the last 30 days";
 
-// Only the approval digest (never the uploader's credential) can cross the app
-// round trip, in this tab's sign-in-origin storage. Take it once, with its original
-// expiry, so signing in again cannot silently extend it.
-const pairingKey = "inferno.uploader.approval";
-const pairingLifetime = 5 * 60 * 1000;
-const isPairingCode = (code) => typeof code === "string" && /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(code);
-
-function takePairing() {
-  let carried = null;
-  try {
-    const stored = sessionStorage.getItem(pairingKey);
-    sessionStorage.removeItem(pairingKey);
-    carried = stored === null ? null : JSON.parse(stored);
-  } catch {
-    // The form accepts a code pasted from the uploader if storage is disabled.
-  }
-  const hash = new URLSearchParams(window.location.hash.slice(1));
-  const given = hash.getAll("uploader");
-  if (given.length !== 0) {
-    hash.delete("uploader");
-    const remaining = hash.toString();
-    window.history.replaceState(null, "", window.location.pathname + (remaining ? "#" + remaining : ""));
-    return given.length === 1 && isPairingCode(given[0]) ? { code: given[0], until: Date.now() + pairingLifetime } : null;
-  }
-  return isPairingCode(carried?.code) && Number.isSafeInteger(carried.until) &&
-    carried.until > Date.now() && carried.until <= Date.now() + pairingLifetime
-    ? { code: carried.code, until: carried.until }
-    : null;
-}
-
-let pairing = takePairing();
-
 const view = currentView();
 let opened = null;
 let leaving = false;
@@ -60,9 +28,6 @@ function closeTeam() {
   opened = null;
   showRestoreFiles();
   closeAudit();
-  document.getElementById("device-code").value = "";
-  document.getElementById("device-name").value = "";
-  document.getElementById("devices").replaceChildren();
   document.getElementById("clients").replaceChildren();
   show("team", false);
   show("no-team", false);
@@ -1072,48 +1037,6 @@ document.getElementById("audit-more").addEventListener("click", () => {
   readAudit(true);
 });
 
-function deviceItem(device) {
-  const item = document.createElement("li");
-  const name = document.createElement("strong");
-  name.textContent = device.name;
-  item.append(name, line(device.id), line("Linked ", time(device.createdAt)), line("Last contact ", time(device.lastSeenAt)));
-  item.append(stepButton("Revoke uploader", () => {
-    const team = opened?.team.name ?? "this team";
-    ask(item, "Revoke " + device.name + " (" + device.id + ") from " + team + "? Its future uploads will be refused.", "Revoke uploader",
-      ["revoke the uploader", "Revoking uploader…"],
-      (pass) => change(pass, "/api/members/device/revoke", { id: device.id }, "Uploader revoked."));
-  }, true));
-  return item;
-}
-
-async function loadDevices() {
-  const target = opened;
-  const list = document.getElementById("devices");
-  const status = document.getElementById("devices-status");
-  list.replaceChildren();
-  status.hidden = false;
-  status.textContent = "Loading upload helpers…";
-  const answered = await posted("/api/view/devices", view);
-  if (opened !== target || !checkView()) {
-    return;
-  }
-  if (answered?.status === 400) {
-    expired();
-    return;
-  }
-  if (answered?.status === 403) {
-    show("devices-part", false);
-    return;
-  }
-  if (answered?.status !== 200) {
-    status.textContent = "Couldn't load upload helpers. Reopen Team to try again.";
-    return;
-  }
-  list.replaceChildren(...answered.body.devices.map(deviceItem));
-  status.textContent = "No linked upload helpers.";
-  status.hidden = answered.body.devices.length > 0;
-}
-
 function showClients(clients) {
   document.getElementById("clients").replaceChildren(...clients.map((client) => {
     const item = clientItem(client, client.person === null ? "" : ", acts as " + client.person);
@@ -1124,56 +1047,8 @@ function showClients(clients) {
   show("clients-part", clients.length > 0);
 }
 
-function showDevices(page) {
-  const enabled = page.devicesEnabled === true;
-  show("devices-part", enabled);
-  const code = document.getElementById("device-code");
-  if (!enabled) {
-    pairing = null;
-    code.value = "";
-    document.getElementById("device-name").value = "";
-    document.getElementById("devices").replaceChildren();
-    return;
-  }
-  if (pairing !== null) {
-    if (pairing.until > Date.now()) {
-      code.value = pairing.code;
-    }
-    pairing = null;
-  }
-  loadDevices();
-}
-
-document.getElementById("device-form").addEventListener("submit", (event) => {
-  event.preventDefault();
-  if (opened === null || changing || !checkView()) {
-    return;
-  }
-  const form = document.getElementById("device-form");
-  const nameField = document.getElementById("device-name");
-  const codeField = document.getElementById("device-code");
-  const name = nameField.value.trim();
-  const code = codeField.value.trim();
-  if (name.length === 0 || !isPairingCode(code)) {
-    problem("Enter the uploader name and its 43-character pairing code.");
-    return;
-  }
-  problem(null);
-  ask(document.getElementById("device-entry"),
-    "Approve " + name + " to upload recordings to " + opened.team.name + "? Compare this pairing code with the code shown on that Windows PC: " +
-      code + ". Approve only if the codes match. You can revoke it from this page.",
-    "Approve uploader",
-    ["approve the uploader", "Approving uploader…"],
-    (pass) => change(pass, "/api/members/device/approve", { code, name }, () => {
-      codeField.value = "";
-      nameField.value = "";
-      note("Uploader approved. Return to the Windows uploader to confirm the team.");
-    }),
-    { sections: [form], focus: () => nameField.focus() });
-});
-
 // Use the app origin already obtained for Back to app. The restore route carries
-// no session binding, upload approval or team identifier across origins.
+// no session binding or team identifier across origins.
 function showRestoreFiles() {
   const app = document.getElementById("back-to-app");
   if (opened && !app.hidden) {
@@ -1196,7 +1071,6 @@ function showTeam(name, page) {
   show("no-invitations", page.invitations.length === 0);
   showInvite(page);
   showSupport(page);
-  showDevices(page);
   showClients(page.clis ?? []);
   showRestoreFiles();
   show("audit-part", hasMembers);
@@ -1216,19 +1090,7 @@ function start() {
 }
 
 async function openOnApp(signIn = false) {
-  if (pairing !== null && pairing.until > Date.now()) {
-    try {
-      sessionStorage.setItem(pairingKey, JSON.stringify({ code: pairing.code, until: pairing.until }));
-    } catch {
-      // The uploader's paste fallback remains available.
-    }
-  }
   if (!(await openViewFromApp("team", signIn))) {
-    try {
-      sessionStorage.removeItem(pairingKey);
-    } catch {
-      // The browser disallows storage.
-    }
     problem(messages.unavailable);
     show("retry", !signIn);
   }
