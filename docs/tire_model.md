@@ -640,6 +640,8 @@ and KK-F. All six power changes increased the two-second pull error.
 
 #### Steering on unseen dates (#792)
 
+See the [M4 handoff](lapsim_m4/README.md) for the paused accuracy experiments and saved fits.
+
 **Failed the Inferno 86 accuracy check in all four turn types.**
 The widest miss was near the limit, 9.494°/s against 3.192°/s.
 The three best starts differed by more than 1% in training RMSE in
