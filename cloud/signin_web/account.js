@@ -126,6 +126,7 @@ function showAccount(account) {
   document.getElementById("address").textContent = account.address;
   showEvents(account.events, account.moreEvents);
   showPasskeys(account.passkeys ?? []);
+  showClients(account.clis ?? []); // only the view answers them
   show("opening", false);
   show("ready", false);
   show("account", true);
@@ -174,6 +175,7 @@ function closeAccount() {
   closeAddressForm();
   showEvents([]);
   showPasskeys([]);
+  showClients([]);
   teamsDeleting = [];
   showTeamsDeleting();
   closeQuestions();
@@ -652,6 +654,7 @@ function closeQuestions() {
   closeRename();
   closeRemove();
   closeAdd();
+  closeUnlink();
 }
 
 
@@ -1237,6 +1240,57 @@ async function moveTeam(fresh, attempt) {
   }
   stop(messages.unavailable);
 }
+
+// --- Linked programs -------------------------------------------------------------------------
+const unlinkKeep = document.getElementById("unlink-keep");
+let unlinking = null;
+const unlinker = verifyChange({
+  button: document.getElementById("unlink-do"), draft: () => unlinking, answer: unlink,
+  busy: (busy) => (unlinkKeep.disabled = busy), words: () => ["unlink " + unlinking.name, "Unlinking…"],
+});
+
+function showClients(clients) {
+  document.getElementById("clients").replaceChildren(...clients.map((client) => {
+    const team = teamsById.get(client.team.toLowerCase());
+    const item = clientItem(client, team === undefined ? "" : " in " + team);
+    item.append(button("Unlink", () => {
+      closeQuestions();
+      said(null);
+      unlinking = client;
+      document.getElementById("unlink-what").textContent = client.name;
+      show("unlinking", true);
+      unlinker.renew();
+    }));
+    return item;
+  }));
+  show("clients-part", clients.length > 0);
+}
+
+function closeUnlink() {
+  unlinking = null;
+  unlinker.reset();
+  show("unlinking", false);
+}
+
+async function unlink(fresh, attempt) {
+  if (fresh.pass === undefined) {
+    problem(fresh.message);
+    unlinker.renew();
+    return;
+  }
+  const answered = await posted("/api/cli/end", { pass: fresh.pass, id: attempt.target.id });
+  if (!attempt.current()) {
+    return;
+  }
+  closeUnlink();
+  if (answered?.status !== 200) {
+    await refused("The program wasn't unlinked. Try again.");
+  } else if (await read()) {
+    said("Program unlinked.");
+  }
+}
+
+unlinkKeep.addEventListener("click", () => !unlinkKeep.disabled && closeUnlink());
 
 async function start() {
   show("retry", false);
