@@ -200,6 +200,9 @@ public sealed class ReviewTests(TestCluster cluster)
         Assert.Null(afternoonOnly.fingerprint);
         Assert.NotNull(afternoonOnly.RecordingFingerprint);
         Assert.DoesNotContain(afternoonOnly.RecordingFingerprint, JsonSerializer.Serialize(afternoonOnly), StringComparison.Ordinal);
+        Assert.Equal(noon, afternoonOnly.pitOut);
+        Assert.Equal(noon, afternoonOnly.zeroUtc.AddMilliseconds(afternoonOnly.first));
+        Assert.Equal(after.End, afternoonOnly.pitIn);
         var revoke = Write("scope", reader.Membership, new { scoped = true, scopes = Array.Empty<object>() },
             (await Read()).Members.Single(m => m.Id == reader.Membership).RowVersion);
         Assert.Equal("stored", await Submit(revoke));
