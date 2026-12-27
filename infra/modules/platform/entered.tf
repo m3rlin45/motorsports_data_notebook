@@ -158,14 +158,34 @@ resource "google_project_iam_member" "jobs_read_window_inputs" {
   }
 }
 
-# #437. The server can read only the authorized views. BigLake reads the
-# samples through its own connection, so the server needs no bucket grant.
+# #437. BigLake reads both files. The schedule gets only the typed lap files.
 locals {
   telemetry = local.raw_store_enabled && var.environment == "staging"
   telemetry_views = [
     "recordings", "laps", "verdicts", "catalog", "stints", "pit_events", "crossings",
     "setups", "measurements", "conditions", "circuits", "samples_raw", "samples", "lap_figures", "corner_figures",
   ]
+}
+
+resource "google_project_iam_custom_role" "lap_read" {
+  count = local.telemetry ? 1 : 0
+
+  project     = var.project_id
+  role_id     = "readLoggerLaps"
+  title       = "Read a recording's lap times"
+  permissions = ["storage.objects.get"]
+}
+
+resource "google_storage_bucket_iam_member" "server_laps" {
+  count = local.telemetry ? 1 : 0
+
+  bucket = google_storage_bucket.samples[0].name
+  role   = google_project_iam_custom_role.lap_read[0].id
+  member = "serviceAccount:${google_service_account.server.email}"
+  condition {
+    title      = "logger_laps_only"
+    expression = "resource.type == 'storage.googleapis.com/Object' && resource.name.extract('/objects/t/{team}/parsed/laps/recording_id=') != '' && resource.name.endsWith('/laps.parquet')"
+  }
 }
 
 resource "google_project_iam_custom_role" "telemetry_job" {

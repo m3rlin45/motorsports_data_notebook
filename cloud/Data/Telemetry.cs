@@ -6,6 +6,9 @@ public sealed partial record TelemetryWindow(string session, Guid recording, Gui
     long shift, long first, long stop, string? fingerprint, string? bindings, Guid? approval, long clock, Guid? pin,
     DateTime pitOut, DateTime pitIn, long pitOutMs, long pitInMs, DateTime zeroUtc)
 {
+    // Verify the private lap file even for a scoped window. The query context must hide the digest.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? RecordingFingerprint { get; init; }
     public string? context { get; init; }
 }
 
@@ -42,7 +45,7 @@ public partial class RaceStore
                 result.Add(new(id, w.RecordingId, w.StintId, car, vehicle, shift, w.FirstMs, w.LimitMs,
                     whole ? files[w.RecordingId].Fingerprint : null, mapping, review.Decision(w.PeriodId)?.Id, review.Clock(w.RecordingId)?.Revision ?? 0, w.ProfileVersionId,
                     w.Start, w.End, (long)(w.Start - origin).TotalMilliseconds, (long)(w.End - origin).TotalMilliseconds, Zero(w))
-                { context = contexts[w.StintId] });
+                { RecordingFingerprint = files[w.RecordingId].Fingerprint, context = contexts[w.StintId] });
             }
         }
         return [.. result.OrderBy(w => w.session, StringComparer.Ordinal).ThenBy(w => w.first + w.shift)];

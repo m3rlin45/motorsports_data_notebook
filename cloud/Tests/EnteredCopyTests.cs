@@ -94,7 +94,7 @@ public sealed class EnteredCopyTests(TestCluster cluster)
         Assert.False(new TelemetryQuery("laps", null, ["speed_ms"]).Valid());
         Assert.False(new TelemetryQuery("sql", null, Sql: "SELECT * FROM laps").Valid());
         Assert.False(new TelemetryQuery("sql", ["one"], ["speed_ms"], "SELECT * FROM laps").Valid());
-        var query = new TelemetryQuery("schedule", null);
+        var query = new TelemetryQuery("laps", null);
         var team = Guid.NewGuid();
         using var http = new HttpClient(new TwoPages(team));
         var copy = new EnteredCopy(new GoogleApi(http, new Account()), "test");
@@ -272,7 +272,7 @@ public sealed class EnteredCopyTests(TestCluster cluster)
                 var sql = (string)body["query"]!;
                 Assert.Equal($"telemetry_{team:N}", (string?)body["defaultDataset"]!["datasetId"]);
                 Assert.Equal(team.ToString("D"), (string?)body["secureContext"]!["secureParameterEntries"]!["team"]);
-                Assert.Contains("WHERE lap_type = 'full' ORDER BY start_ms LIMIT 2001", sql);
+                Assert.Equal("SELECT * FROM laps", sql);
                 Assert.Equal("1073741824", (string?)body["maximumBytesBilled"]);
                 return new(HttpStatusCode.OK) { Content = new StringContent("""
                     {"jobComplete":true,"jobReference":{"jobId":"read"},"totalBytesProcessed":"100","schema":{"fields":[{"name":"session_id","type":"STRING"},{"name":"lap_num","type":"INTEGER"}]},

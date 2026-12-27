@@ -9,8 +9,11 @@
 locals {
   # What each program is told. Empty where imports are off.
   import_settings = local.raw_store_enabled ? {
-    server = { INFERNO_IMPORTS = google_cloud_tasks_queue.imports[0].id, INFERNO_ENTERED_PROJECT = var.project_id }
-    jobs   = { INFERNO_IMPORTS = google_cloud_tasks_queue.imports[0].id, INFERNO_ENTERED_PROJECT = var.project_id }
+    server = merge({
+      INFERNO_IMPORTS         = google_cloud_tasks_queue.imports[0].id
+      INFERNO_ENTERED_PROJECT = var.project_id
+    }, local.telemetry ? { INFERNO_SAMPLES = google_storage_bucket.samples[0].name } : {})
+    jobs = { INFERNO_IMPORTS = google_cloud_tasks_queue.imports[0].id, INFERNO_ENTERED_PROJECT = var.project_id }
     worker = merge({
       INFERNO_PARSER     = google_cloud_run_v2_service.parser[0].uri
       INFERNO_PROJECT    = var.project_id

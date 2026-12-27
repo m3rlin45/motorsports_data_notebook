@@ -165,6 +165,7 @@ run "the_switch_and_the_slot_asked_for_make_one_slot" {
     condition = (
       length(google_project_iam_member.server_queries) == 0
       && length(google_project_iam_member.server_telemetry) == 0
+      && length(google_storage_bucket_iam_member.server_laps) == 0
       && length(google_bigquery_connection.telemetry) == 0
       && length(google_project_service.bigquery_connection) == 0
       && length(google_project_iam_member.worker_authorizes) == 0
