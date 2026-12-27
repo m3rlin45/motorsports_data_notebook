@@ -8,11 +8,11 @@ using InfernoCloud.Data;
 namespace InfernoCloud.Service;
 
 /// <summary>
-/// Only the server appends facts on save. It cannot query them or administer a dataset.
+/// Only the server appends facts on save. It cannot administer a dataset.
 /// The jobs service provisions missing destinations and checks them against PostgreSQL.
 /// The same insertAll request handles an after-commit send, gap repair and complete rebuild.
 /// </summary>
-public sealed class EnteredCopy(GoogleApi api, string project)
+public sealed partial class EnteredCopy(GoogleApi api, string project)
 {
     public const string Variable = "INFERNO_ENTERED_PROJECT";
     private const string Location = "asia-northeast1";

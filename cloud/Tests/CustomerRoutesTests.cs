@@ -79,6 +79,7 @@ public sealed partial class CustomerRoutesTests
         ["/api/members/device/revoke"] = 973,
         ["/api/account/restore-team"] = 973,
         ["/api/account/purge-team-now"] = 973,
+        ["/api/telemetry"] = 969,
         ["/api/race/read"] = 974,
         ["/api/race/write"] = 974,
         ["/api/race/push-key"] = 969,

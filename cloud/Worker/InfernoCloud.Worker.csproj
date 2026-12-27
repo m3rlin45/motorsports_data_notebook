@@ -5,6 +5,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Native.json" LogicalName="Native.json" />
     <ProjectReference Include="..\Service\InfernoCloud.Service.csproj" />
   </ItemGroup>
 

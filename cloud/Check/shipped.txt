@@ -22,3 +22,11 @@ Dapper
 # The web server signs the short-lived VAPID authorization for optional conflict alerts.
 WebPush
 BouncyCastle.Crypto     # WebPush's signing dependency
+
+# Read the logger's lap file on import and on the race schedule. Parquet.Net and its managed dependencies.
+Parquet
+CommunityToolkit.HighPerformance
+K4os.Compression.LZ4
+Microsoft.IO.RecyclableMemoryStream
+Snappier
+ZstdSharp

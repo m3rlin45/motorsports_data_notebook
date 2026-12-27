@@ -134,6 +134,26 @@ key = train.fingerprint()
 The memory budget limits concurrent sessions based on a 128 MB working
 estimate per session. The returned Arrow table must fit in memory.
 
+## Querying a service selection
+
+An online reader runs GoogleSQL through the authenticated service. For example,
+
+~~~python
+train = Telemetry(post=post).only(training_ids)
+keys = train.sql("""
+    SELECT session_id, lap_num FROM laps
+    WHERE lap_type = 'full' ORDER BY session_id, lap_num
+""")
+frame = train.frame(["speed_ms", "brake_bar"], keys)
+~~~
+
+Use one SELECT with scalar columns from the team's authorized views.
+`samples_raw` exposes logged channels and `samples` exposes resolved values.
+The server checks team membership and recording windows. M0 receives query
+results without storage credentials. Online SQL takes no local parameters.
+A refused query fails without retrying in DuckDB. Local archives and pins
+keep their existing DuckDB metadata queries.
+
 ## Running a fit from a service selection
 
 An authenticated caller supplies `post(payload)` yielding decompressed NDJSON lines
