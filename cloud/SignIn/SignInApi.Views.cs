@@ -35,7 +35,7 @@ public static partial class SignInApi
                     SignInJson.Strict.ViewRequest,
                     "view account",
                     logger,
-                    (_, view, binding) => signIn.ReadAccountViewAsync(view, binding, EventsShown, cancel),
+                    (_, view, binding) => signIn.ReadAccountViewAsync(ApiRoutes.PermissionOf(http), view, binding, EventsShown, cancel),
                     account => Results.Json(
                         new AccountViewAnswer(
                             account.Page.Account,
@@ -50,7 +50,7 @@ public static partial class SignInApi
                     ),
                     cancel
                 )
-        ).IsBrowserOnly(BrowserOnly.OwnAccount, Accepts.Session);
+        ).WithMetadata(Permissions.ViewAccount);
         api.MapPost(
             AccountEventsViewRoute,
             (HttpContext http, CancellationToken cancel) =>
@@ -59,11 +59,11 @@ public static partial class SignInApi
                     SignInJson.Strict.AccountEventsViewRequest,
                     "view events",
                     logger,
-                    (request, view, binding) => signIn.ReadAccountEventsViewAsync(view, binding, request.Before, EventsAtATime, cancel),
+                    (request, view, binding) => signIn.ReadAccountEventsViewAsync(ApiRoutes.PermissionOf(http), view, binding, request.Before, EventsAtATime, cancel),
                     AccountEventsAnswered,
                     cancel
                 )
-        ).IsBrowserOnly(BrowserOnly.OwnAccount, Accepts.Session);
+        ).WithMetadata(Permissions.ViewEvents);
         api.MapPost(
             TeamViewRoute,
             (HttpContext http, CancellationToken cancel) =>
@@ -72,11 +72,11 @@ public static partial class SignInApi
                     SignInJson.Strict.ViewRequest,
                     "view team",
                     logger,
-                    (_, view, binding) => signIn.ReadTeamViewAsync(view, binding, cancel),
+                    (_, view, binding) => signIn.ReadTeamViewAsync(ApiRoutes.PermissionOf(http), view, binding, cancel),
                     view => TeamViewAnswered(view, devicesEnabled),
                     cancel
                 )
-        ).HasCommand(Accepts.Session);
+        ).WithMetadata(Permissions.ViewTeam);
         api.MapPost(
             AuditViewRoute,
             (HttpContext http, CancellationToken cancel) =>
@@ -85,11 +85,11 @@ public static partial class SignInApi
                     SignInJson.Strict.AuditViewRequest,
                     "view audit",
                     logger,
-                    (request, view, binding) => signIn.ReadAuditViewAsync(view, binding, request.Before, cancel),
+                    (request, view, binding) => signIn.ReadAuditViewAsync(ApiRoutes.PermissionOf(http), view, binding, request.Before, cancel),
                     log => Results.Json(new AuditLogAnswer([.. log.Entries.Select(AuditEntryAnswer.Of)], log.More), SignInJson.Strict.AuditLogAnswer),
                     cancel
                 )
-        ).HasCommand(Accepts.Session);
+        ).WithMetadata(Permissions.ViewAudit);
     }
 
     private static async Task<IResult> ReadViewAsync<TRequest, TPage>(

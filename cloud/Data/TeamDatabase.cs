@@ -22,8 +22,10 @@ public sealed partial class TeamDatabase(MainDatabase database)
     // then the team it resolves to and the team's name), then `work` with what the guard answered. Committed when
     // the work returns (the guard writes the sign-in's last use, at most once a day), rolled back when it throws.
     // What the work answered; or that the hash admits to nothing (signed out), and the work was not run. Nothing
-    // is written then. DatabaseException: The database refused otherwise, or could not be reached.
-    public Task<Entry<T>> InRequestAsync<T>(byte[] hash, Func<TeamRequest, Task<T>> work, CancellationToken cancel) =>
+    // is written then. `asks`: the route's declaration, held to here alone: a member it does not admit is forbidden
+    // before the work, and so before anything the route does outside the database.
+    // DatabaseException: The database refused otherwise, or could not be reached.
+    public Task<Entry<T>> InRequestAsync<T>(byte[] hash, Permission asks, Func<TeamRequest, Task<T>> work, CancellationToken cancel) =>
         database.InTransactionAsync<Entry<T>>(
             Role,
             async transaction =>
@@ -46,7 +48,8 @@ public sealed partial class TeamDatabase(MainDatabase database)
                     return Entry<T>.SignedOut.Instance;
                 }
 
-                return new Entry<T>.Admitted(await work(new TeamRequest(transaction, team, name, admission)));
+                var request = new TeamRequest(transaction, team, name, admission);
+                return request.May(asks) ? new Entry<T>.Admitted(await work(request)) : new Entry<T>.Forbidden();
             },
             cancel
         );
@@ -57,6 +60,8 @@ public abstract record Entry<T>
     private Entry() { }
 
     public sealed record Admitted(T Answer) : Entry<T>;
+
+    public sealed record Forbidden : Entry<T>;
 
     public sealed record SignedOut : Entry<T>
     {
@@ -94,6 +99,8 @@ public sealed class TeamRequest
     public bool Scoped { get; }
 
     public bool Fresh { get; }
+
+    public bool May(Permission asks) => asks.Admits(Role, Scoped);
 
     public Task<int> RunAsync<TArguments>(Statement<TArguments, None> statement, TArguments arguments)
         where TArguments : notnull => transaction.RunAsync(statement, arguments, Team);

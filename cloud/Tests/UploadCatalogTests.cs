@@ -9,10 +9,17 @@ public sealed class UploadCatalogTests(TestCluster cluster)
 
     private static string Hash(char character) => new(character, 64);
 
+    // Any member may ask, so what refuses here is the catalog's own.
     private async Task<T> InRequest<T>(byte[] hash, Func<TeamRequest, Task<T>> work)
     {
         await using var database = cluster.Service(TestCluster.Logins.Server);
-        return Assert.IsType<Entry<T>.Admitted>(await new TeamDatabase(database).InRequestAsync(hash, work, Cancel)).Answer;
+        return Assert.IsType<Entry<T>.Admitted>(await new TeamDatabase(database).InRequestAsync(hash, Permissions.SessionRead, work, Cancel)).Answer;
+    }
+
+    private async Task ForbiddenAsync(byte[] hash, Permission asks)
+    {
+        await using var database = cluster.Service(TestCluster.Logins.Server);
+        Assert.IsType<Entry<None>.Forbidden>(await new TeamDatabase(database).InRequestAsync(hash, asks, _ => Task.FromResult(None.Value), Cancel));
     }
 
     private Task<UploadReservation> Reserve(byte[] hash, char content, long size, long quota, string name = "one.xrk") =>
@@ -132,7 +139,7 @@ public sealed class UploadCatalogTests(TestCluster cluster)
         Assert.NotNull(trash.DeletedAt);
         Assert.Equal("deleted", (await Reserve(team.Hash, 'a', 80, 100)).Status);
         Assert.Equal("quota", (await Reserve(team.Hash, 'b', 21, 100)).Status);
-        Assert.Equal("forbidden", await InRequest(engineerHash, request => UploadCatalog.ChangeFileAsync(request, raw.Id, "purge")));
+        await ForbiddenAsync(engineerHash, Permissions.FilesPurge);
         Assert.Equal("ok", await InRequest(engineerHash, request => UploadCatalog.ChangeFileAsync(request, raw.Id, "restore")));
         Assert.Equal(raw.Id, Assert.Single((await InRequest(team.Hash, request => UploadCatalog.ListAsync(request, null)))!.Files).Id);
 
@@ -193,10 +200,8 @@ public sealed class UploadCatalogTests(TestCluster cluster)
 
         foreach (var hash in new[] { viewerHash, driverHash })
         {
-            Assert.Equal("forbidden", (await Reserve(hash, 'a', 80, 100)).Status);
-            Assert.Null(await InRequest(hash, request => UploadCatalog.ReadAsync(request, raw.Id)));
-            Assert.Null(await InRequest(hash, request => UploadCatalog.AttachSessionAsync(request, raw.Id, "https://example.test/new")));
-            Assert.Null(await InRequest(hash, request => UploadCatalog.MarkStoredAsync(request, raw.Id)));
+            await ForbiddenAsync(hash, Permissions.UploadInit);
+            await ForbiddenAsync(hash, Permissions.UploadCommit);
         }
 
         var cancellation = new DeviceCancellation(team.Team, raw.Id, session);

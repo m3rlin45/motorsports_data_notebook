@@ -83,7 +83,7 @@ public sealed class TestTeamTests(TestCluster cluster)
             var pass = await SupportGrantTests.PassAsync(cluster, team.User, team.Team, Cancel);
             Task<SignInStep<Inviting>> InviteAsync(string address) =>
                 signIn.InviteMemberAsync(
-                    new MemberToInvite(pass, "viewer", address, "Val", null, World.MadeUp(), now.AddDays(7), Asks.DayOf(now), now - Invitations.Window, 100, 100, 100),
+                    Permissions.MembersInvite, new MemberToInvite(pass, "viewer", address, "Val", null, World.MadeUp(), now.AddDays(7), Asks.DayOf(now), now - Invitations.Window, 100, 100, 100),
                     _ => Task.CompletedTask,
                     Cancel
                 );

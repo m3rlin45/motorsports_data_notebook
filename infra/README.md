@@ -508,16 +508,21 @@ marks must not clear a newer session. The server calls the configured sign-in ho
 
 ### What each customer route accepts
 
-Every customer route of the web server and the sign-in host carries a `CustomerRoute` mark where
-it is mapped (`cloud/Service/ApiRoutes.cs`): the credential forms it accepts, and whether it has a
-command, is for the browser alone (with one of four reasons), or has no command yet (with the
-issue that will give it one). `cloud/Tests/CustomerRoutesTests.cs` pins the three lists, and also
-fails when a page, the race desk's sources included, calls a path its service does not map. The
-mark alone says where the uploader's form is taken. It admits nobody else: the checks above and the
-route's own reading of the credential do. A sign-in route that takes a pass is mapped by `PassRoutes`
-(`cloud/SignIn/SignInApi.cs`), which checks the pass and puts it in the mark; `/api/account/address/ask`,
-which refuses before it reads the body, does both itself.
-`/api/upload/device` is the uploader's alone. The master tool's routes carry no such mark.
+Every customer route of the web server and the sign-in host is mapped with its one declaration, a line of
+`cloud/Data/Permissions.cs`: which sign-ins may ask (browser, uploader), what the request shows (nothing, a
+session or a pass), the roles that may and whether a scoped member may, and why it is for the browser alone (one of
+four reasons) or the issue that will give it a command. Two things follow from it:
+
+- The request's form: the uploader's is taken only where it names it.
+- A member whose role or scope it does not admit gets `403` `{"error":"refused"}`, on the web app as soon as the guard has
+  answered, and on the sign-in host when the acting member is read. A rule that depends on a row or on the request's body
+  stays in the route's code, and on the sign-in host its refusal is a `400`.
+
+`cloud/Tests/CustomerRoutesTests.cs` pins by hand each route's list and roles, and fails when a page, the race desk's
+sources included, calls a path its service does not map.
+A sign-in route that takes a pass is mapped by `PassRoutes` (`cloud/SignIn/SignInApi.cs`), which checks the pass;
+`/api/account/address/ask`, which refuses before it reads the body, does that itself.
+`/api/upload/device` is the uploader's alone. The master tool's routes carry no declaration.
 
 ### Browser uploads (#436, milestone 1)
 

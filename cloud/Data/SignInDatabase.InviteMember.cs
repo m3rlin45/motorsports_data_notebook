@@ -2,7 +2,7 @@ namespace InfernoCloud.Data;
 
 public sealed partial class SignInDatabase
 {
-    public async Task<SignInStep<Inviting>> InviteMemberAsync(MemberToInvite invite, Func<Inviting.Made, Task> beforeCommit, CancellationToken cancel)
+    public async Task<SignInStep<Inviting>> InviteMemberAsync(Permission asks, MemberToInvite invite, Func<Inviting.Made, Task> beforeCommit, CancellationToken cancel)
     {
         // The transaction's own cancellation, which follows the caller's until it is let go.
         using var asker = new CancellationTokenSource();
@@ -16,12 +16,12 @@ public sealed partial class SignInDatabase
                     return Refuse<Inviting>("the pass is not a team's pass that is unexpired");
                 }
 
-                if (await transaction.ReadOptionalAsync(SignInSql.ActingMember, new MemberAt(team, reader)) is not { Role: "owner" or "admin" or "engineer" })
+                if (await ActingAsync(transaction, asks, team, reader) is null)
                 {
-                    return Refuse<Inviting>("the pass's account is no live owner, admin or engineer of its team");
+                    return Refuse<Inviting>("the account has no live membership of the pass's team");
                 }
 
-                if (await HoldMembersStepAsync(transaction, invite.Pass, []) is not { } actor)
+                if (await HoldMembersStepAsync(transaction, asks, invite.Pass, []) is not { } actor)
                 {
                     return Refuse<Inviting>("the pass or the actor's live membership did not hold under the step's locks");
                 }
