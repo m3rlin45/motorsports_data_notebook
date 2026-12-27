@@ -640,7 +640,24 @@ and KK-F. All six power changes increased the two-second pull error.
 
 #### Steering on unseen dates (#792)
 
-See the [M4 handoff](lapsim_m4/README.md) for the paused accuracy experiments and saved fits.
+Use the [M4 measurement procedure](lapsim_m4/measurement.md) for steering
+replay. Run `just tire-lapsim check-turns --classes measured` for the
+measured classes. This command scores held-out dates. Use the
+[development results](lapsim_m4/README.md) for experiments on the 27 development dates.
+
+Integrate squared yaw-rate error and squared measured yaw rate over
+each maneuver's timestamps using the trapezoidal rule. Sum the integrals
+within each reported group, keeping the same windows for both predictors.
+Yaw RMSE in °/s is the square root of the total error integral divided by
+total elapsed seconds. For the percentage, divide the error integral by
+the measured integral instead, take the square root and multiply by 100.
+Hold out entire dates when fitting. The four-class comparison to the
+formula uses duration-weighted yaw RMSE.
+
+##### Recorded experiment on 38 dates (#1140)
+
+The tables below use the original experiment's mean daily RMSE.
+Reproduce them at [the experiment commit](https://github.com/m3rlin45/motorsports_data_notebook/tree/98265ea6942175bf5c6d344059ebb45b69780dfa).
 
 **Failed the Inferno 86 accuracy check in all four turn types.**
 The widest miss was near the limit, 9.494°/s against 3.192°/s.
@@ -721,8 +738,8 @@ of up to 96 training turns, divided equally among setup periods, and
 eight starting points per fold. See `workspace/lapsim/turn_fits.csv` for
 the coefficients and the three lowest training errors.
 
-Compute root mean square error over the fixes of each date, then average
-dates equally. Use one error per turn for final heading, integrating the
+The experiment averaged daily root mean square errors over dates.
+Use one error per turn for final heading, integrating the
 yaw error over the turn. Compare lateral g to the accelerometer with
 both series smoothed over 0.5 s. Braking means any brake-on sample.
 The pedal row pairs the two yaw estimates only on turns that support
