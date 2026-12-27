@@ -314,7 +314,7 @@ public sealed class MembersTablesTests(TestCluster cluster)
         Assert.Equal(Named("membership", nameof(SignInSql.PromoteToOwner)), await RefusedWithout("guardian_consent_at", "team.membership"));
         Assert.Equal(Named("membership", nameof(SignInSql.PromoteToOwner)), await RefusedWithout("guardian_consent_by", "team.membership"));
         Assert.Equal(
-            Named("sign_in", nameof(SignInSql.EndSignIn), nameof(SignInSql.EndSignIns), nameof(SignInSql.EndTeamSignIns)),
+            Named("sign_in", nameof(SignInSql.EndClient), nameof(SignInSql.EndSignIn), nameof(SignInSql.EndSignIns), nameof(SignInSql.EndTeamSignIns)),
             await RefusedWithout("revoked_at", "account.sign_in")
         );
         Assert.Equal(

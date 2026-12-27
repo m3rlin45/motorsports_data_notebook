@@ -44,7 +44,8 @@ public static partial class SignInApi
                             account.Page.MoreEvents,
                             ListOf(account.Page.Passkeys),
                             [.. account.Teams.Select(TeamOf)],
-                            [.. account.DeletingTeams.Select(TeamBeingDeletedAnswer.Of)]
+                            [.. account.DeletingTeams.Select(TeamBeingDeletedAnswer.Of)],
+                            [.. account.Clients]
                         ),
                         SignInJson.Strict.AccountViewAnswer
                     ),
@@ -137,12 +138,13 @@ public static partial class SignInApi
                     [.. whole.Invitations.Select(InvitationAnswer.Of)],
                     [.. whole.People.Select(each => new PersonAnswer(each.Person, each.Name))],
                     [.. whole.SupportPeople.Select(each => new SupportPersonAnswer(each.Id, each.Name))],
+                    [.. view.Clients],
                     devicesEnabled
                 ),
                 SignInJson.Strict.TeamViewAnswer
             ),
             MembersPage.OwnInvitations own => Results.Json(
-                new EngineerViewAnswer(view.Account, team, own.Role, own.Scoped, [.. own.Invitations.Select(InvitationAnswer.Of)], devicesEnabled && !own.Scoped),
+                new EngineerViewAnswer(view.Account, team, own.Role, own.Scoped, [.. own.Invitations.Select(InvitationAnswer.Of)], [.. view.Clients], devicesEnabled && !own.Scoped),
                 SignInJson.Strict.EngineerViewAnswer
             ),
             _ => throw new InvalidOperationException("No answer for this Team view."),
@@ -163,7 +165,8 @@ internal sealed record AccountViewAnswer(
     bool MoreEvents,
     PasskeyAnswer[] Passkeys,
     TeamAnswer[] Teams,
-    TeamBeingDeletedAnswer[] DeletingTeams
+    TeamBeingDeletedAnswer[] DeletingTeams,
+    [property: JsonPropertyName("clis")] LinkedClient[] Clients
 );
 
 internal sealed record TeamViewAnswer(
@@ -174,10 +177,11 @@ internal sealed record TeamViewAnswer(
     InvitationAnswer[] Invitations,
     PersonAnswer[] People,
     SupportPersonAnswer[] SupportPeople,
+    [property: JsonPropertyName("clis")] LinkedClient[] Clients,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DevicesEnabled
 );
 
-internal sealed record EngineerViewAnswer(Guid Account, TeamAnswer Team, string Role, bool Scoped, InvitationAnswer[] Invitations,
+internal sealed record EngineerViewAnswer(Guid Account, TeamAnswer Team, string Role, bool Scoped, InvitationAnswer[] Invitations, [property: JsonPropertyName("clis")] LinkedClient[] Clients,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DevicesEnabled);
 
 [JsonSerializable(typeof(ViewRequest))]

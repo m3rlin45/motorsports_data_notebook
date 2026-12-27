@@ -306,7 +306,11 @@ internal sealed record TwoTeams(
                 values (@credential, @owner, 1, @credentialId, @publicKey, 5, true, '{internal}', @when);
                 insert into account.sign_in (id, user_id, team_id, kind, credential_hash, expires_at, view_hash, view_binding_hash)
                 values (@signIn, @owner, @team, 'browser', @signInHash, @later, @viewHash, @viewBindingHash);
-                insert into account.sign_in_use (sign_in_id, last_seen_at) values (@signIn, @when);
+                insert into account.sign_in (id, user_id, team_id, kind, device_name, read_only, credential_hash, created_at, expires_at)
+                values (@registration, @first, @team, 'cli', 'Client of ' || @name, true, @recoveryHash, @when, @later);
+                insert into account.auth_code (user_id, team_id, client, device_name, read_only, code_hash, pkce_challenge, expires_at, view_hash)
+                values (@first, @team, 'cli', 'Client of ' || @name, true, @addressChangeHash, @challenge, now() + interval '10 minutes', @viewHash);
+                insert into account.sign_in_use (sign_in_id, last_seen_at) values (@signIn, @when), (@registration, @when);
                 insert into account.page_pass (id, user_id, team_id, pass_hash, created_at, expires_at) values
                     (@accountPass, @owner, null, @accountPassHash, @when, @later),
                     (@teamPass, @owner, @team, @teamPassHash, @when, @later);

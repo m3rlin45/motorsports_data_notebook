@@ -95,7 +95,7 @@ public sealed partial class SignInDatabase
                 var account = new AccountInTeam(team, named.UserId);
                 var passes = await transaction.ReadAsync(SignInSql.RemoveTeamPasses, account);
                 var codes = await transaction.ReadAsync(SignInSql.EndTeamCodes, account);
-                var signIns = await transaction.ReadAsync(SignInSql.EndTeamSignIns, account);
+                var signIns = BrowsersOf(await transaction.ReadAsync(SignInSql.EndTeamSignIns, account));
                 var invitations = await transaction.ReadAsync(SignInSql.RevokeInvitationsOfMember, new MemberInvitations(team, target.PersonId, named.UserId));
                 foreach (var revoked in invitations)
                 {
@@ -119,7 +119,7 @@ public sealed partial class SignInDatabase
                 }
 
                 return new SignInStep<MemberRemoved>.Done(
-                    new MemberRemoved(team, membership, named.UserId, passes.Count, codes.Count, signIns.Count, invitations.Count)
+                    new MemberRemoved(team, membership, named.UserId, passes.Count, codes.Count, signIns, invitations.Count)
                 );
             },
             cancel

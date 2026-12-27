@@ -77,6 +77,7 @@ public static class Permissions
     public static readonly Permission SignInFinish = new(Browser, Proof.None, Why: BrowserOnly.SignIn);
     public static readonly Permission SignInTeam = new(Browser, Proof.Pass, Why: BrowserOnly.SignIn);
     public static readonly Permission SignInCode = new(Browser, Proof.Pass, Why: BrowserOnly.SignIn);
+    public static readonly Permission CliLink = new(Browser, Proof.Pass, Why: BrowserOnly.SignIn);
     public static readonly Permission PasskeysBegin = new(Browser, Proof.Pass, Why: BrowserOnly.SignIn);
     public static readonly Permission PasskeysFinish = new(Browser, Proof.Pass, Why: BrowserOnly.SignIn);
     public static readonly Permission InvitationOpen = new(Browser, Proof.None, Why: BrowserOnly.MailedLink);
@@ -107,6 +108,7 @@ public static class Permissions
     public static readonly Permission SupportGrant = new(Browser, Proof.Pass, Owner | Admin, Issue: 973);
     public static readonly Permission DeviceApprove = new(Browser, Proof.Pass, Owner | Admin | Engineer, Unscoped: true, Issue: 973);
     public static readonly Permission DeviceRevoke = new(Browser, Proof.Pass, Owner | Admin | Engineer, Unscoped: true, Issue: 973);
+    public static readonly Permission CliEnd = new(Browser, Proof.Pass, Issue: 973);
     public static readonly Permission TeamRestore = new(Browser, Proof.Pass, Issue: 973);
     public static readonly Permission TeamPurgeNow = new(Browser, Proof.Pass, Issue: 973);
 }

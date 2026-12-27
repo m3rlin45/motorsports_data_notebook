@@ -1010,6 +1010,7 @@ public static partial class SignInApi
         MapTeamDeletion(withPass, signIn, logger);
         var uploadsEnabled = app.Configuration[UploadStorage.Variable] is { Length: > 0 };
         MapViews(api, signIn, logger, uploadsEnabled);
+        MapClients(api, withPass, signIn, deployment, clock, logger);
         if (uploadsEnabled)
         {
             MapDevices(api, withPass, signIn, logger);
@@ -1053,7 +1054,7 @@ public static partial class SignInApi
             ApiRoutes.TokenRoute,
             async (HttpContext http, CancellationToken cancel) =>
             {
-                if (await StrictJson.ReadAsync(http.Request, ApiJson.Strict.TokenRequest, cancel) is not { } request)
+                if (await StrictJson.ReadAsync(http.Request, SignInJson.Strict.RedeemRequest, cancel) is not { } request)
                 {
                     return RefusedFor(logger, "token", NotTheRoutes);
                 }
@@ -1072,7 +1073,7 @@ public static partial class SignInApi
                 var redeemed = await signIn.RedeemCodeAsync(
                     code,
                     verifier,
-                    new SessionToMake(token.Hash, clock.GetUtcNow() + SessionLifetime, SessionSecrets.ViewBindingHashOf(token.Text)),
+                    new SessionToMake(token.Hash, clock.GetUtcNow() + SessionLifetime, SessionSecrets.ViewBindingHashOf(token.Text), request.Client),
                     cancel
                 );
                 return Answered(redeemed, "token", logger, _ => Results.Json(new TokenAnswer(token.Text), ApiJson.Strict.TokenAnswer));
@@ -1104,8 +1105,8 @@ public static partial class SignInApi
     private const string NotAPass = "the pass is not 32 bytes in base64url";
 
     // How a route that takes a pass is mapped: its handler is given the hash of a pass that is one, and a member whose role
-    // its declaration does not admit is refused. The one that refuses before it reads the body (AskAddressRoute) is mapped
-    // by hand, and any member may ask it.
+    // its declaration does not admit is refused. The two that refuse before they read the body (AskAddressRoute,
+    // LinkClientRoute) are mapped by hand, and any member may ask them.
     private sealed class PassRoutes(RouteGroupBuilder api, ILogger logger)
     {
         /// <param name="first">Why the request is refused before its pass is looked at; null where it is not.</param>

@@ -157,7 +157,7 @@ public sealed class SessionViewApiTests(TestCluster cluster)
         Assert.Equal("engineer", engineer.Json.GetProperty("role").GetString());
         Assert.Equal(team.Team, engineer.Json.GetProperty("team").GetProperty("id").GetGuid());
         Assert.Equal(
-            new[] { "account", "devicesEnabled", "invitations", "role", "scoped", "team" },
+            new[] { "account", "clis", "devicesEnabled", "invitations", "role", "scoped", "team" },
             engineer.Json.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal)
         );
         Assert.True(engineer.Json.GetProperty("devicesEnabled").GetBoolean());
@@ -339,14 +339,106 @@ public sealed class SessionViewApiTests(TestCluster cluster)
         ));
     }
 
-    private async Task<string> TeamPassAsync(Guid team, Guid user, bool fresh = true)
+    [Fact]
+    public async Task AClientIsLinkedByAFreshTouchAndIsNeverABrowser()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await using var site = new SignInSite(cluster);
+        await using var production = new SignInSite(cluster, Deployment.Production);
+        await using var look = cluster.AsSuperuser();
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var (_, driver) = await World.AddMemberAsync(cluster, alpha, "Driver", "driver", Cancel);
+        var (support, supporter) = await World.AddMemberAsync(cluster, alpha, "Support", "viewer", Cancel);
+        await look.RunAsync(
+            "update team.membership set support_reason = 'Looking into a report', by_operator = true, ends_at = created_at + interval '24 hours' where id = @id",
+            Cancel, ("id", support));
+        var pass = await TeamPassAsync(alpha.Team, driver);
+        var verifier = Secret.New().Text;
+        var challenge = Base64Url.EncodeToString(Pkce.ChallengeOf(verifier)!);
+        Task<Answer> Link(SignInSite at, string by, string origin = SignInSite.Origin) =>
+            at.PostAsync(SignInApi.LinkClientPath, JsonSerializer.Serialize(new { pass = by, challenge, name = " Laptop ", readOnly = true }), origin);
+        Task<Answer> Redeem(string code, bool client) =>
+            site.PostAsync(ApiRoutes.TokenPath, JsonSerializer.Serialize(new { code, verifier, cli = client }), origin: null, header: null);
+
+        Assert.Equal(Answer.RefusedBody, (await Link(site, await TeamPassAsync(alpha.Team, driver, fresh: false))).Body);
+        Assert.Equal(Answer.RefusedBody, (await Link(site, await TeamPassAsync(alpha.Team, supporter))).Body);
+        Assert.Equal(Answer.RefusedBody, (await Link(production, pass, Deployment.Production.SignInOrigin)).Body);
+        Assert.Equal(0L, await look.ScalarAsync<long>("select count(*) from account.auth_code where client = 'cli'", Cancel));
+
+        var paste = (await Link(site, pass)).Json.GetProperty("paste").GetString()!.Split('.');
+        var web = (await site.CodeAsync(pass, challenge)).Json.GetProperty("code").GetString()!;
+        Assert.Equal(Answer.RefusedBody, (await Redeem(paste[0], client: false)).Body);
+        Assert.Equal(Answer.RefusedBody, (await Redeem(web, client: true)).Body);
+        Assert.Equal(HttpStatusCode.OK, (await Redeem(web, client: false)).Status);
+        var token = (await Redeem(paste[0], client: true)).Json.GetProperty("token").GetString()!;
+        var hash = Secret.HashOf(token)!;
+
+        Task<Guid> Enter(string entry) => World.AsServerAsync(cluster, hash, each => each.ScalarAsync<Guid>("select guard.team_id()", Cancel), Cancel, entry);
+        Assert.Equal(alpha.Team, await Enter("enter_cli"));
+        await Assert.ThrowsAsync<Npgsql.PostgresException>(() => Enter("enter"));
+        Assert.Equal(HttpStatusCode.BadRequest, (await ReadAsync(site, SignInApi.AccountViewPath, paste[1], BindingOf(token))).Status);
+        Assert.Equal(HttpStatusCode.OK, (await site.RevokeAsync(token)).Status);
+        await Assert.ThrowsAsync<Npgsql.PostgresException>(() => Enter("enter_cli"));
+        Assert.Equal(
+            $"cli linked: to team {alpha.Team}, read-only: Laptop; signed in / cli linked by person: read-only: Laptop",
+            await look.ScalarAsync<string>(
+                "select string_agg(case kind when 'signed in' then kind else kind || ': ' || detail end, '; ' order by kind) || (select ' / ' || action || ' by ' || actor_kind || ': ' || detail from team.audit_outbox where target_kind = 'cli') from account.user_security_event where user_id = @user",
+                Cancel, ("user", driver)));
+        Assert.DoesNotContain(site.Log.Lines, line => paste.Append(token).Append(verifier).Append(pass).Any(line.Contains));
+    }
+
+    [Fact]
+    public async Task ClientsAreListedAndEndedByTheirPersonAndTheTeamsOwnerOrAdmin()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await using var site = new SignInSite(cluster);
+        await using var look = cluster.AsSuperuser();
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var bravo = await World.MakeTeamAsync(cluster, "bravo", Cancel);
+        var (membership, engineer) = await World.AddMemberAsync(cluster, alpha, "Engineer", "engineer", Cancel);
+        await World.JoinAsync(cluster, bravo.Team, engineer, "Engineer", "viewer", Cancel);
+        var (_, admin) = await World.AddMemberAsync(cluster, alpha, "Admin", "admin", Cancel);
+        async Task<Guid> SignedIn(Guid team, Guid user, string kind = "cli") =>
+            await look.ScalarAsync<Guid>("select id from account.sign_in where credential_hash = @hash", Cancel, ("hash", await World.SignInAsync(cluster, team, user, Cancel, kind)));
+        var owners = await SignedIn(alpha.Team, alpha.User);
+        var (inAlpha, inBravo, browser) = (await SignedIn(alpha.Team, engineer), await SignedIn(bravo.Team, engineer), await SignedIn(alpha.Team, engineer, "browser"));
+        await look.RunAsync("delete from account.sign_in_use where sign_in_id = @id", Cancel, ("id", browser));
+        var (ownersPass, engineersPass) = (await TeamPassAsync(alpha.Team, alpha.User), await TeamPassAsync(alpha.Team, engineer));
+        async Task<JsonElement> Seen(string pass, string path)
+        {
+            var (code, view, verifier) = await IssueAsync(site, pass);
+            return (await ReadAsync(site, path, view, BindingOf(await RedeemAsync(site, code, verifier)))).Json;
+        }
+        static IEnumerable<Guid> Ids(JsonElement page) => page.GetProperty("clis").EnumerateArray().Select(each => each.GetProperty("id").GetGuid());
+        async Task<HttpStatusCode> End(string pass, Guid id) =>
+            (await site.PostAsync(SignInApi.EndClientPath, JsonSerializer.Serialize(new { pass, id }))).Status;
+
+        var whole = await Seen(ownersPass, SignInApi.TeamViewPath);
+        Assert.Equal([owners, inAlpha], Ids(whole));
+        Assert.Equal("Engineer", whole.GetProperty("clis")[1].GetProperty("person").GetString());
+        Assert.Equal(JsonValueKind.Null, whole.GetProperty("members").EnumerateArray().Single(each => each.GetProperty("membership").GetGuid() == membership).GetProperty("lastActive").ValueKind);
+        Assert.Equal([inAlpha], Ids(await Seen(engineersPass, SignInApi.TeamViewPath)));
+        Assert.Equal([inAlpha, inBravo], Ids(await Seen(engineersPass, SignInApi.AccountViewPath)));
+
+        Assert.Equal(HttpStatusCode.BadRequest, await End(engineersPass, owners));
+        Assert.Equal(HttpStatusCode.BadRequest, await End(engineersPass, browser));
+        Assert.Equal(HttpStatusCode.BadRequest, await End(ownersPass, inBravo));
+        Assert.Equal(HttpStatusCode.OK, await End(await TeamPassAsync(alpha.Team, admin), inAlpha));
+        Assert.Equal(HttpStatusCode.OK, await End(await TeamPassAsync(null, engineer), inBravo));
+        Assert.Empty(Ids(await Seen(engineersPass, SignInApi.AccountViewPath)));
+        Assert.Equal(
+            $"{inAlpha} linked by {engineer}: A laptop; {inBravo} linked by {engineer}: A laptop",
+            await look.ScalarAsync<string>("select string_agg(target_id || ' ' || detail, '; ' order by at) from team.audit_outbox where action = 'cli unlinked'", Cancel));
+    }
+
+    private async Task<string> TeamPassAsync(Guid? team, Guid user, bool fresh = true)
     {
         var pass = Secret.New();
         await World.AsSignInAsync(
             cluster,
             connection => connection.RunAsync(
                 "insert into account.page_pass (user_id, team_id, pass_hash, expires_at) values (@user, @team, @pass, @ends)",
-                Cancel, ("user", user), ("team", team), ("pass", pass.Hash),
+                Cancel, ("user", user), ("team", (object?)team ?? DBNull.Value), ("pass", pass.Hash),
                 ("ends", DateTimeOffset.UtcNow.AddMinutes(fresh ? 5 : 1))
             ),
             Cancel
