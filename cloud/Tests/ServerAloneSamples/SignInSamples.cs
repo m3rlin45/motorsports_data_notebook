@@ -36,6 +36,7 @@ internal sealed class SignInSamples : SampleFile
             Reads(SignInSql.LinkedClients, new ClientsOf(a.Team, null, a.Team),
                 new ClientRow(a.Registration, a.Team, "cli", "Client of alpha", true, "First member of alpha", world.When, world.When)),
             Reads(SignInSql.EndClient, new ClientToEnd(a.Registration, a.Owner, a.Team), new EndedClient(world.First, a.Team, "cli", "Client of alpha")),
+            Writes(SignInSql.AuditByPerson, new PersonAudit(a.Team, Guid.CreateVersion7(), world.OwnerPerson, a.Registration, "cli", "cli unlinked", "{}"), 1),
             Writes(SignInSql.MakeSignInUse, new SignInId(Guid.CreateVersion7()), 1),
             Reads(SignInSql.ViewSession, new ViewAt(a.ViewHash, a.ViewBindingHash), new ViewSessionRow(a.Owner, a.Team, a.Name)),
             Writes(SignInSql.RecordSignIn, new SecurityEvent(Guid.CreateVersion7(), a.Owner, "{}"), 1),

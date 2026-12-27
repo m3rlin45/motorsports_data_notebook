@@ -68,7 +68,7 @@ const textOf = (shown) =>
 const answer = (status, body = null) => ({ status, ok: status >= 200 && status < 300, json: async () => body });
 
 // A page loaded: its elements, the requests it sent, and what it gave the passkey dialog.
-function load({ answers = {}, get = async () => credential, nativeGet = get, now = () => 0, initialView = view, binding = true, initialHash = "", storage = new Map() } = {}) {
+function load({ answers = {}, get = async () => credential, nativeGet = get, now = () => 0, initialView = view, binding = true } = {}) {
   const found = elements(read("team.html"));
   const sent = [];
   const replaced = [];
@@ -99,16 +99,11 @@ function load({ answers = {}, get = async () => credential, nativeGet = get, now
       },
       createElement: (tag) => node(tag),
     },
-    location: { hash: initialHash, pathname: "/team", replace: (url) => replaced.push(url) },
+    location: { hash: "", pathname: "/team", replace: (url) => replaced.push(url) },
     history: {
       replaceState(_state, _title, url) {
         context.location.hash = new URL(url, "https://auth.staging.inferno.racing").hash;
       },
-    },
-    sessionStorage: {
-      getItem: (key) => storage.get(key) ?? null,
-      setItem: (key, value) => storage.set(key, value),
-      removeItem: (key) => storage.delete(key),
     },
     navigator: {
       credentials: {
@@ -354,7 +349,6 @@ test("Restore files links to the app only for unscoped upload-capable owners, ad
       for (const devicesEnabled of [true, false]) {
         const page = await opened({
           "/api/view/team": answer(200, { ...own, role, scoped, devicesEnabled }),
-          "/api/view/devices": answer(200, { devices: [] }),
         });
         const allowed = ["owner", "admin", "engineer"].includes(role) && !scoped && devicesEnabled;
         assert.equal(page.shown("restore-files-link"), allowed);
@@ -366,7 +360,6 @@ test("Restore files links to the app only for unscoped upload-capable owners, ad
   for (const role of ["owner", "admin"]) {
     const page = await opened({
       "/api/view/team": answer(200, { ...whole, role, devicesEnabled: true }),
-      "/api/view/devices": answer(200, { devices: [] }),
     });
     assert.equal(page.shown("restore-files-link"), true);
   }
@@ -378,7 +371,6 @@ test("Restore files waits for a validated app origin and clears the link when au
   const invalidOrigin = await opened({
     "/api/web-app": answer(200, { webApp: "https://staging.inferno.racing/unexpected" }),
     "/api/view/team": answer(200, { ...own, scoped: false, devicesEnabled: true }),
-    "/api/view/devices": answer(200, { devices: [] }),
   });
   assert.equal(invalidOrigin.shown("restore-files-link"), false);
   assert.equal(invalidOrigin.found.get("restore-files-link").href, "");
@@ -386,7 +378,6 @@ test("Restore files waits for a validated app origin and clears the link when au
   let devicesEnabled = true;
   const page = await opened({
     "/api/view/team": () => answer(200, { ...own, scoped: false, devicesEnabled }),
-    "/api/view/devices": answer(200, { devices: [] }),
   });
   assert.equal(page.shown("restore-files-link"), true);
   devicesEnabled = false;
@@ -2010,78 +2001,6 @@ test("an open log is read again from its newest entry when the team is shown afr
   assert.deepEqual(page.paths().slice(-3), ["/api/members/remove", "/api/view/team", "/api/view/audit"]);
   assert.deepEqual(page.sent.at(-1).body, { ...view, before: null });
   assert.equal(page.text("done"), "Sam Support no longer has access to Alpha Racing.");
-});
-
-test("direct uploader approval carries only its digest across sign-in, clears the fragment and requires a fresh passkey", async () => {
-  const code = "U".repeat(42) + "w";
-  const storage = new Map();
-  const direct = load({ initialView: null, binding: false, initialHash: "#uploader=" + code, storage });
-  await settle();
-  assert.equal(direct.context.location.hash, "");
-  assert.deepEqual(direct.replaced, ["https://staging.inferno.racing/#open=team"]);
-  assert.deepEqual(JSON.parse(storage.get("inferno.uploader.approval")), { code, until: 5 * 60 * 1000 });
-  assert.equal(direct.sent.some((request) => JSON.stringify(request.body).includes(code)), false);
-
-  const uploader = { id: "u-1", name: "Track laptop", createdAt: "2026-12-21T12:00:00Z", lastSeenAt: "2026-12-21T13:00:00Z" };
-  const page = load({
-    storage,
-    answers: {
-      "/api/view/team": answer(200, { ...own, devicesEnabled: true, scoped: false }),
-      "/api/view/devices": answer(200, { devices: [uploader] }),
-      "/api/members/device/approve": answer(200, { done: true }),
-      "/api/members/device/revoke": answer(200, { done: true }),
-    },
-  });
-  await settle();
-  assert.equal(storage.size, 0);
-  assert.ok(page.shown("devices-part"));
-  assert.equal(page.found.get("device-code").value, code);
-  assert.match(page.text("devices"), /Track laptop/);
-  page.found.get("device-name").value = "New laptop";
-  page.found.get("device-form").fire("submit", { preventDefault() {} });
-  await settle();
-  assert.equal(page.paths().includes("/api/members/device/approve"), false);
-  const [words, yes] = question(page.found.get("device-entry")).children;
-  assert.match(words.textContent, /New laptop.*Alpha Racing/);
-  assert.ok(words.textContent.includes(code));
-  assert.match(words.textContent, /Compare this pairing code/);
-  yes.fire("click");
-  await settle();
-  assert.deepEqual(page.sent.find((request) => request.path === "/api/members/device/approve").body,
-    { code, name: "New laptop", pass: teamPass });
-  assert.equal(page.found.get("device-code").value, "");
-  assert.match(page.text("done"), /Uploader approved/);
-
-  const item = page.found.get("devices").children[0];
-  await pressIn(item, "Revoke uploader");
-  const [, revoke] = question(item).children;
-  revoke.fire("click");
-  await settle();
-  assert.deepEqual(page.sent.find((request) => request.path === "/api/members/device/revoke").body, { id: "u-1", pass: teamPass });
-});
-
-test("an expired approval digest is discarded and never shown for an ineligible team", async () => {
-  const code = "U".repeat(42) + "w";
-  const storage = new Map([["inferno.uploader.approval", JSON.stringify({ code, until: 1000 })]]);
-  const expired = load({
-    storage,
-    now: () => 1001,
-    answers: { "/api/view/team": answer(200, { ...own, devicesEnabled: true, scoped: false }),
-      "/api/view/devices": answer(200, { devices: [] }) },
-  });
-  await settle();
-  assert.equal(storage.size, 0);
-  assert.equal(expired.found.get("device-code").value, "");
-
-  const scoped = load({
-    initialHash: "#uploader=" + code,
-    answers: { "/api/view/team": answer(200, { ...own, scoped: true }) },
-  });
-  await settle();
-  assert.equal(scoped.context.location.hash, "");
-  assert.equal(scoped.shown("devices-part"), false);
-  assert.equal(scoped.found.get("device-code").value, "");
-  assert.equal(scoped.paths().includes("/api/view/devices"), false);
 });
 
 test("Team lists linked programs and ends one with a fresh team pass", async () => {
