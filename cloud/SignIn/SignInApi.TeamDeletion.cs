@@ -22,110 +22,51 @@ public static partial class SignInApi
 
     public const string PurgeTeamNowPath = ApiRoutes.PagesPrefix + PurgeTeamNowRoute;
 
-    private static void MapTeamDeletion(RouteGroupBuilder api, SignInDatabase signIn, ILogger logger)
+    private static void MapTeamDeletion(PassRoutes withPass, SignInDatabase signIn, ILogger logger)
     {
-        api.MapPost(
-            TeamsDeletingRoute,
-            async (HttpContext http, CancellationToken cancel) =>
-            {
-                if (await StrictJson.ReadAsync(http.Request, SignInJson.Strict.AccountRequest, cancel) is not { } request)
-                {
-                    return RefusedFor(logger, "teams deleting", NotTheRoutes);
-                }
-
-                if (Secret.HashOf(request.Pass) is not { } pass)
-                {
-                    return RefusedFor(logger, "teams deleting", "the pass is not 32 bytes in base64url");
-                }
-
-                try
-                {
-                    return Answered(
-                        await signIn.ReadTeamsDeletingAsync(pass, cancel),
-                        "teams deleting",
-                        logger,
-                        teams =>
-                            Results.Json(
-                                new TeamsDeletingAnswer([.. teams.Select(TeamBeingDeletedAnswer.Of)]),
-                                SignInJson.Strict.TeamsDeletingAnswer
-                            )
-                    );
-                }
-                catch (DatabaseException failed)
-                {
-                    return Unavailable(logger, failed);
-                }
-            }
-        ).IsBrowserOnly(BrowserOnly.OwnAccount, Accepts.Pass);
+        withPass.Map(
+            TeamsDeletingRoute, "teams deleting", SignInJson.Strict.AccountRequest,
+            async (call, _, pass, cancel) =>
+                call.Answered(
+                    await signIn.ReadTeamsDeletingAsync(pass, cancel),
+                    teams => Results.Json(new TeamsDeletingAnswer([.. teams.Select(TeamBeingDeletedAnswer.Of)]), SignInJson.Strict.TeamsDeletingAnswer)
+                )
+        ).IsBrowserOnly(BrowserOnly.OwnAccount);
 
         // The restore, given a pass the owner's passkey made within the last two minutes.
-        api.MapPost(
-            RestoreTeamRoute,
-            async (HttpContext http, CancellationToken cancel) =>
+        withPass.Map(
+            RestoreTeamRoute, "restore", SignInJson.Strict.RestoreTeamRequest,
+            async (call, request, pass, cancel) =>
             {
-                if (await StrictJson.ReadAsync(http.Request, SignInJson.Strict.RestoreTeamRequest, cancel) is not { } request)
+                var restored = await signIn.RestoreTeamAsync(pass, request.Team, cancel);
+                if (restored is SignInStep<MarkMoved>.Done { Made: var made })
                 {
-                    return RefusedFor(logger, "restore", NotTheRoutes);
+                    logger.LogInformation("Team {Team} was restored by its owner, account {Account}.", made.Team, made.Account);
                 }
 
-                if (Secret.HashOf(request.Pass) is not { } pass)
-                {
-                    return RefusedFor(logger, "restore", "the pass is not 32 bytes in base64url");
-                }
-
-                try
-                {
-                    var restored = await signIn.RestoreTeamAsync(pass, request.Team, cancel);
-                    if (restored is SignInStep<MarkMoved>.Done { Made: var made })
-                    {
-                        logger.LogInformation("Team {Team} was restored by its owner, account {Account}.", made.Team, made.Account);
-                    }
-
-                    return Answered(restored, "restore", logger, _ => Results.Json(new TeamMarkAnswer(true), SignInJson.Strict.TeamMarkAnswer));
-                }
-                catch (DatabaseException failed)
-                {
-                    return Unavailable(logger, failed);
-                }
+                return call.Answered(restored, _ => Results.Json(new TeamMarkAnswer(true), SignInJson.Strict.TeamMarkAnswer));
             }
-        ).HasNoCommandYet(973, Accepts.Pass);
+        ).HasNoCommandYet(973);
 
         // Purge now, given a pass the owner's passkey made within the last two minutes and the
         // team's name as typed.
-        api.MapPost(
-            PurgeTeamNowRoute,
-            async (HttpContext http, CancellationToken cancel) =>
+        withPass.Map(
+            PurgeTeamNowRoute, "purge now", SignInJson.Strict.PurgeTeamNowRequest,
+            async (call, request, pass, cancel) =>
             {
-                if (await StrictJson.ReadAsync(http.Request, SignInJson.Strict.PurgeTeamNowRequest, cancel) is not { } request)
+                var brought = await signIn.PurgeTeamNowAsync(pass, request.Team, request.Name, cancel);
+                if (brought is SignInStep<MarkMoved>.Done { Made: var made })
                 {
-                    return RefusedFor(logger, "purge now", NotTheRoutes);
+                    logger.LogInformation(
+                        "Team {Team} is to be purged at the job runner's next run, asked by its owner, account {Account}.",
+                        made.Team,
+                        made.Account
+                    );
                 }
 
-                if (Secret.HashOf(request.Pass) is not { } pass)
-                {
-                    return RefusedFor(logger, "purge now", "the pass is not 32 bytes in base64url");
-                }
-
-                try
-                {
-                    var brought = await signIn.PurgeTeamNowAsync(pass, request.Team, request.Name, cancel);
-                    if (brought is SignInStep<MarkMoved>.Done { Made: var made })
-                    {
-                        logger.LogInformation(
-                            "Team {Team} is to be purged at the job runner's next run, asked by its owner, account {Account}.",
-                            made.Team,
-                            made.Account
-                        );
-                    }
-
-                    return Answered(brought, "purge now", logger, _ => Results.Json(new TeamMarkAnswer(true), SignInJson.Strict.TeamMarkAnswer));
-                }
-                catch (DatabaseException failed)
-                {
-                    return Unavailable(logger, failed);
-                }
+                return call.Answered(brought, _ => Results.Json(new TeamMarkAnswer(true), SignInJson.Strict.TeamMarkAnswer));
             }
-        ).HasNoCommandYet(973, Accepts.Pass);
+        ).HasNoCommandYet(973);
     }
 }
 
@@ -147,9 +88,9 @@ internal sealed record TeamBeingDeletedAnswer(Guid Team, string Name, string Sta
         );
 }
 
-internal sealed record RestoreTeamRequest(string Pass, Guid Team);
+internal sealed record RestoreTeamRequest(string Pass, Guid Team) : IWithPass;
 
-internal sealed record PurgeTeamNowRequest(string Pass, Guid Team, string Name);
+internal sealed record PurgeTeamNowRequest(string Pass, Guid Team, string Name) : IWithPass;
 
 internal sealed record TeamMarkAnswer(bool Done);
 

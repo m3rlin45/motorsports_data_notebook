@@ -514,7 +514,9 @@ command, is for the browser alone (with one of four reasons), or has no command 
 issue that will give it one). `cloud/Tests/CustomerRoutesTests.cs` pins the three lists, and also
 fails when a page, the race desk's sources included, calls a path its service does not map. The
 mark alone says where the uploader's form is taken. It admits nobody else: the checks above and the
-route's own reading of the credential do.
+route's own reading of the credential do. A sign-in route that takes a pass is mapped by `PassRoutes`
+(`cloud/SignIn/SignInApi.cs`), which checks the pass and puts it in the mark; `/api/account/address/ask`,
+which refuses before it reads the body, does both itself.
 `/api/upload/device` is the uploader's alone. The master tool's routes carry no such mark.
 
 ### Browser uploads (#436, milestone 1)
