@@ -13,14 +13,14 @@ public static partial class WebApi
 
     private static void MapUploads(RouteGroupBuilder api, TeamDatabase teams, DeviceDatabase devices, IUploadStorage storage, IImportQueue? imports, ILogger logger)
     {
-        api.MapPost("/upload/device", ContactAsync).IsTheUploaders();
-        api.MapPost("/upload/init", (HttpContext http, CancellationToken cancel) => HandleAsync(http, true, cancel)).HasCommand(Accepts.Session | Accepts.Uploader);
-        api.MapPost("/upload/commit", (HttpContext http, CancellationToken cancel) => HandleAsync(http, false, cancel)).HasCommand(Accepts.Session | Accepts.Uploader);
-        api.MapPost("/files/list", ListFilesAsync).HasCommand(Accepts.Session);
-        api.MapPost("/files/delete", (HttpContext http, CancellationToken cancel) => ChangeFileAsync(http, "delete", cancel)).HasCommand(Accepts.Session);
-        api.MapPost("/files/restore", (HttpContext http, CancellationToken cancel) => ChangeFileAsync(http, "restore", cancel)).HasCommand(Accepts.Session);
-        api.MapPost("/files/purge", (HttpContext http, CancellationToken cancel) => ChangeFileAsync(http, "purge", cancel)).IsBrowserOnly(BrowserOnly.PermanentDeletion, Accepts.Session);
-        api.MapPost("/files/retry", (HttpContext http, CancellationToken cancel) => ChangeFileAsync(http, "retry", cancel)).HasCommand(Accepts.Session);
+        api.MapPost("/upload/device", ContactAsync).WithMetadata(Permissions.UploadDevice);
+        api.MapPost("/upload/init", (HttpContext http, CancellationToken cancel) => HandleAsync(http, true, cancel)).WithMetadata(Permissions.UploadInit);
+        api.MapPost("/upload/commit", (HttpContext http, CancellationToken cancel) => HandleAsync(http, false, cancel)).WithMetadata(Permissions.UploadCommit);
+        api.MapPost("/files/list", ListFilesAsync).WithMetadata(Permissions.FilesList);
+        api.MapPost("/files/delete", (HttpContext http, CancellationToken cancel) => ChangeFileAsync(http, "delete", cancel)).WithMetadata(Permissions.FilesDelete);
+        api.MapPost("/files/restore", (HttpContext http, CancellationToken cancel) => ChangeFileAsync(http, "restore", cancel)).WithMetadata(Permissions.FilesRestore);
+        api.MapPost("/files/purge", (HttpContext http, CancellationToken cancel) => ChangeFileAsync(http, "purge", cancel)).WithMetadata(Permissions.FilesPurge);
+        api.MapPost("/files/retry", (HttpContext http, CancellationToken cancel) => ChangeFileAsync(http, "retry", cancel)).WithMetadata(Permissions.FilesRetry);
 
         async Task<IResult> ContactAsync(HttpContext http, CancellationToken cancel)
         {
@@ -66,7 +66,6 @@ public static partial class WebApi
                     return file.Answer switch
                     {
                         "ok" => Results.Json(Nothing.Value, ApiJson.Strict.Nothing),
-                        "forbidden" => Error(403),
                         _ => Error(404),
                     };
                 },
@@ -134,16 +133,18 @@ public static partial class WebApi
 
             // Never hold a database connection while waiting on Cloud Storage. Each transaction
             // derives the team again from the same session, including after the external call.
+            Task<Entry<T>> InTeamAsync<T>(Func<TeamRequest, Task<T>> work) => teams.InRequestAsync(hash, ApiRoutes.PermissionOf(http), work, cancel);
+
             async Task<IResult> StartAsync(UploadFile file)
             {
-                var entry = await teams.InRequestAsync(hash, async request =>
+                var entry = await InTeamAsync(async request =>
                 {
                     var reservation = await UploadCatalog.ReserveAsync(request, file.Sha256, file.Size, file.Name, file.ModifiedMs, TeamStorageBytes, file.Reimport);
                     return (request.Team, reservation);
-                }, cancel);
+                });
                 if (entry is not Entry<(Guid Team, UploadReservation Reservation)>.Admitted admitted)
                 {
-                    return SignedOut(http, logger, route, "session ended", clear: true);
+                    return NotLetIn(http, logger, route, entry);
                 }
 
                 var (team, reservation) = admitted.Answer;
@@ -157,7 +158,6 @@ public static partial class WebApi
                     return Error(reservation.Status switch
                     {
                         "quota" => 413,
-                        "forbidden" => 403,
                         _ => 409,
                     });
                 }
@@ -168,7 +168,7 @@ public static partial class WebApi
                 }
 
                 var url = await storage.StartAsync(team, upload.Id, upload.Size, cancel);
-                var attached = await teams.InRequestAsync(hash, request => UploadCatalog.AttachSessionAsync(request, upload.Id, url), cancel);
+                var attached = await InTeamAsync(request => UploadCatalog.AttachSessionAsync(request, upload.Id, url));
                 var chosen = (attached as Entry<RawUpload?>.Admitted)?.Answer;
                 if (chosen?.SessionUrl != url)
                 {
@@ -176,15 +176,15 @@ public static partial class WebApi
                     await storage.CancelAsync(url, cancel);
                 }
 
-                return chosen is null ? Error(409) : Answer(chosen);
+                return chosen is null ? Error(attached is Entry<RawUpload?>.Forbidden ? 403 : 409) : Answer(chosen);
             }
 
             async Task<IResult> CommitAsync(Guid id)
             {
-                var entry = await teams.InRequestAsync(hash, async request => (request.Team, await UploadCatalog.ReadAsync(request, id)), cancel);
+                var entry = await InTeamAsync(async request => (request.Team, await UploadCatalog.ReadAsync(request, id)));
                 if (entry is not Entry<(Guid Team, RawUpload? File)>.Admitted admitted)
                 {
-                    return SignedOut(http, logger, route, "session ended", clear: true);
+                    return NotLetIn(http, logger, route, entry);
                 }
 
                 var (team, upload) = admitted.Answer;
@@ -210,10 +210,10 @@ public static partial class WebApi
                 catch (Exception failed) when (failed is UploadMismatch or UploadNotReady)
                 {
                     var empty = failed is UploadNotReady && await storage.CancelEmptyAsync(team, id, upload.SessionUrl, cancel);
-                    var retired = await teams.InRequestAsync(hash, request => UploadCatalog.RetireAsync(request, id, empty), cancel);
+                    var retired = await InTeamAsync(request => UploadCatalog.RetireAsync(request, id, empty));
                     if (retired is not Entry<RawUpload?>.Admitted authorized)
                     {
-                        return SignedOut(http, logger, route, "session ended", clear: true);
+                        return NotLetIn(http, logger, route, retired);
                     }
 
                     return authorized.Answer is { State: "stored" } finished
@@ -221,10 +221,10 @@ public static partial class WebApi
                         : Error(failed is UploadMismatch ? 422 : 409);
                 }
 
-                var stored = await teams.InRequestAsync(hash, request => UploadCatalog.MarkStoredAsync(request, id), cancel);
+                var stored = await InTeamAsync(request => UploadCatalog.MarkStoredAsync(request, id));
                 if (stored is not Entry<RawUpload?>.Admitted { Answer: { State: "stored" } result })
                 {
-                    return Error(409);
+                    return Error(stored is Entry<RawUpload?>.Forbidden ? 403 : 409);
                 }
 
                 await QueueAsync(team, id);

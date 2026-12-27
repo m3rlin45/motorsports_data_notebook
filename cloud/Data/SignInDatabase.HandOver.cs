@@ -15,7 +15,7 @@ public sealed partial class SignInDatabase
     /// their ids, the pass's shared and the member's held as a recovery holds it, since what the
     /// account may do in the team changes; the pass read again; the team's lock, which is the
     /// owner's own membership; the owner's membership, shared, with its role;</item>
-    /// <item>the pass, made by the passkey within two minutes; who acts, the owner; the membership
+    /// <item>who acts, the owner; the pass, made by the passkey within two minutes; the membership
     /// read again, still that account's, live, this team's, no support membership and not the
     /// owner's own;</item>
     /// <item>whether the account may own a team, 18 today by its stored birth date (#433, ruling 94;
@@ -47,11 +47,11 @@ public sealed partial class SignInDatabase
     /// <param name="today">Today's date (UTC), from which who is 18 is worked out.</param>
     /// <returns>The hand-over made, or that the member may not own a team (nothing written), or a refusal with its reason for the log.</returns>
     /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
-    public Task<SignInStep<HandOver>> HandOverAsync(byte[] pass, Guid membership, DateOnly today, CancellationToken cancel) =>
-        database.InTransactionAsync(Role, transaction => HandOverAsync(transaction, pass, membership, today), cancel);
+    public Task<SignInStep<HandOver>> HandOverAsync(Permission asks, byte[] pass, Guid membership, DateOnly today, CancellationToken cancel) =>
+        database.InTransactionAsync(Role, transaction => HandOverAsync(transaction, asks, pass, membership, today), cancel);
 
-    /// <summary>The hand-over, in a transaction of the sign-in service's (<see cref="HandOverAsync(byte[], Guid, DateOnly, CancellationToken)"/>).</summary>
-    internal static async Task<SignInStep<HandOver>> HandOverAsync(Transaction transaction, byte[] pass, Guid membership, DateOnly today)
+    /// <summary>The hand-over, in a transaction of the sign-in service's (<see cref="HandOverAsync(Permission, byte[], Guid, DateOnly, CancellationToken)"/>).</summary>
+    internal static async Task<SignInStep<HandOver>> HandOverAsync(Transaction transaction, Permission asks, byte[] pass, Guid membership, DateOnly today)
     {
         if (await transaction.ReadOptionalAsync(SignInSql.PassOf, new PassAt(pass)) is not { TeamId: { } team } named)
         {
@@ -68,7 +68,7 @@ public sealed partial class SignInDatabase
             return Refuse<HandOver>("the membership is the pass's account's own");
         }
 
-        if (await HoldMembersStepAsync(transaction, pass, [new AccountHold(seen.UserId, SignInSql.HoldAccount)]) is not { } actor)
+        if (await HoldMembersStepAsync(transaction, asks, pass, [new AccountHold(seen.UserId, SignInSql.HoldAccount)]) is not { } actor)
         {
             return Refuse<HandOver>("the locks found no live team pass, an account gone, or no live membership of the account");
         }
@@ -76,11 +76,6 @@ public sealed partial class SignInDatabase
         if (!(await transaction.ReadOneAsync(SignInSql.PassIsFresh, PassFreshness.Of(pass))).IsTaken)
         {
             return Refuse<HandOver>("the pass was not made by its passkey within the last two minutes: a hand-over takes the passkey again");
-        }
-
-        if (actor.Role != "owner")
-        {
-            return Refuse<HandOver>($"the account is {actor.Role} in the pass's team, and the owner alone hands the team over");
         }
 
         if (

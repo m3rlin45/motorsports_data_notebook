@@ -154,14 +154,14 @@ public sealed class SupportLockTests(TestCluster cluster)
         }
 
         Assert.IsType<SignInStep<RoleChanged>.Done>(await demoting.WaitAsync(Ends, Cancel));
-        Assert.IsType<SignInStep<SupportGranted>.Refused>(await granting.WaitAsync(Ends, Cancel));
+        await Assert.ThrowsAsync<RoleRefused>(() => granting.WaitAsync(Ends, Cancel));
         Assert.Equal(0L, await LiveAsync(sam.User, alpha.Team));
     }
 
     private async Task<SignInStep<RoleChanged>> ChangeRoleAsync(byte[] pass, Guid membership, string role)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
-        return await new SignInDatabase(database).ChangeRoleAsync(pass, membership, role, Cancel);
+        return await new SignInDatabase(database).ChangeRoleAsync(Permissions.MembersRole, pass, membership, role, Cancel);
     }
 
     [Fact]
@@ -187,7 +187,7 @@ public sealed class SupportLockTests(TestCluster cluster)
     private async Task<SignInStep<MemberRemoved>> RemoveAsync(byte[] pass, Guid membership)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
-        return await new SignInDatabase(database).RemoveMemberAsync(pass, membership, Cancel);
+        return await new SignInDatabase(database).RemoveMemberAsync(Permissions.MembersRemove, pass, membership, Cancel);
     }
 
     [Fact]

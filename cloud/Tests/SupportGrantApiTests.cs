@@ -106,7 +106,6 @@ public sealed class SupportGrantApiTests(TestCluster cluster)
             Body(pass, sam.Id, string.Concat(Enumerable.Repeat(char.ConvertFromUtf32(0x1F3CE), 5))),
             Body(pass, sam.Id, Secret, 0),
             Body(pass, sam.Id, Secret, 73),
-            Body(await PlantedPassAsync(driver.User, alpha.Team), sam.Id, Secret),
             Body(pass, Guid.CreateVersion7(), Secret),
         ];
 
@@ -115,6 +114,9 @@ public sealed class SupportGrantApiTests(TestCluster cluster)
             var refused = await site.PostAsync(SignInApi.GrantSupportPath, body);
             Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), (refused.Status, refused.Body));
         }
+
+        var drivers = await site.PostAsync(SignInApi.GrantSupportPath, Body(await PlantedPassAsync(driver.User, alpha.Team), sam.Id, Secret));
+        Assert.Equal((HttpStatusCode.Forbidden, Answer.RefusedBody), (drivers.Status, drivers.Body));
 
         Assert.Equal(0L, await Look<long>("select count(*) from team.membership where support_reason is not null"));
         Assert.All(site.Log.Lines, line => Assert.DoesNotContain("telemetry", line, StringComparison.OrdinalIgnoreCase));

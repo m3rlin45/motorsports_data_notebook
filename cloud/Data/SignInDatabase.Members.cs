@@ -2,7 +2,7 @@ namespace InfernoCloud.Data;
 
 public sealed partial class SignInDatabase
 {
-    public Task<SignInStep<MembersPage>> ReadMembersAsync(byte[] pass, CancellationToken cancel) =>
+    public Task<SignInStep<MembersPage>> ReadMembersAsync(Permission asks, byte[] pass, CancellationToken cancel) =>
         database.InTransactionAsync(
             Role,
             async transaction =>
@@ -12,14 +12,12 @@ public sealed partial class SignInDatabase
                     return Refuse<MembersPage>("the pass is not a team's pass that is unexpired");
                 }
 
-                if (await transaction.ReadOptionalAsync(SignInSql.ActingMember, new MemberAt(team, held.UserId)) is not { } actor)
+                if (await ActingAsync(transaction, asks, team, held.UserId) is not { } actor)
                 {
                     return Refuse<MembersPage>("the account has no live membership of the pass's team");
                 }
 
-                return actor.Role is "owner" or "admin" or "engineer"
-                    ? new SignInStep<MembersPage>.Done(await MembersPageAsync(transaction, team, actor))
-                    : Refuse<MembersPage>($"the account is {actor.Role} in the pass's team, for whom the members page does not open");
+                return new SignInStep<MembersPage>.Done(await MembersPageAsync(transaction, team, actor));
             },
             cancel
         );
@@ -74,6 +72,7 @@ public sealed partial class SignInDatabase
     /// <item>an invitation accepted by an account that exists takes the same order by its own steps (<see cref="AcceptWithAccountAsync"/>).</item>
     /// </list>
     /// </remarks>
+    /// <param name="asks">The declaration of the step's route, which the acting member is held to under the locks.</param>
     /// <param name="pass">The SHA-256 of the team's pass.</param>
     /// <param name="others">
     /// The other accounts the step holds, each once, with <see cref="SignInSql.HoldAccount"/> or
@@ -82,7 +81,7 @@ public sealed partial class SignInDatabase
     /// team's lock, would otherwise wait there on a step that holds the account first.
     /// </param>
     /// <returns>Who acts, or null where the pass is not a live team pass, an account named is gone, the team has no owner, or the account is no live member of it.</returns>
-    internal static async Task<ActingMember?> HoldMembersStepAsync(Transaction transaction, byte[] pass, IReadOnlyList<AccountHold> others)
+    internal static async Task<ActingMember?> HoldMembersStepAsync(Transaction transaction, Permission asks, byte[] pass, IReadOnlyList<AccountHold> others)
     {
         var at = new PassAt(pass);
         if (await transaction.ReadOptionalAsync(SignInSql.PassOf, at) is not { TeamId: { } team } named)
@@ -113,10 +112,19 @@ public sealed partial class SignInDatabase
             return null;
         }
 
-        return await transaction.ReadOptionalAsync(SignInSql.HoldActingMember, new MemberAt(team, named.UserId)) is { } actor
+        return Admitted(asks, await transaction.ReadOptionalAsync(SignInSql.HoldActingMember, new MemberAt(team, named.UserId))) is { } actor
             ? new ActingMember(named.UserId, team, actor.Id, actor.PersonId, actor.Role, actor.Scoped)
             : null;
     }
+
+    // Who acts, read without a lock; null where the account is no live member of the team.
+    private static async Task<ActingMemberRow?> ActingAsync(Transaction transaction, Permission asks, Guid team, Guid account) =>
+        Admitted(asks, await transaction.ReadOptionalAsync(SignInSql.ActingMember, new MemberAt(team, account)));
+
+    private static ActingMemberRow? Admitted(Permission asks, ActingMemberRow? actor) =>
+        actor is null || asks.Admits(actor.Role, actor.Scoped)
+            ? actor
+            : throw new RoleRefused($"the account is {actor.Role}{(actor.Scoped ? ", scoped," : "")} in the pass's team, whom the route does not admit");
 
     private static Member MemberOf(MemberRow row) =>
         new(

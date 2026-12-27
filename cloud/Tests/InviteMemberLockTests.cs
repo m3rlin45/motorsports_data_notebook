@@ -38,7 +38,7 @@ public sealed class InviteMemberLockTests(TestCluster cluster)
         var now = DateTimeOffset.UtcNow;
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
         return await new SignInDatabase(database).InviteMemberAsync(
-            new MemberToInvite(
+            Permissions.MembersInvite, new MemberToInvite(
                 pass,
                 role,
                 address,
@@ -214,13 +214,13 @@ public sealed class InviteMemberLockTests(TestCluster cluster)
     private async Task<SignInStep<MemberRemoved>> RemoveAsync(byte[] pass, Guid membership)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
-        return await new SignInDatabase(database).RemoveMemberAsync(pass, membership, Cancel);
+        return await new SignInDatabase(database).RemoveMemberAsync(Permissions.MembersRemove, pass, membership, Cancel);
     }
 
     private async Task<SignInStep<RoleChanged>> ChangeRoleAsync(byte[] pass, Guid membership, string role)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
-        return await new SignInDatabase(database).ChangeRoleAsync(pass, membership, role, Cancel);
+        return await new SignInDatabase(database).ChangeRoleAsync(Permissions.MembersRole, pass, membership, role, Cancel);
     }
 
     [Fact]
@@ -307,15 +307,14 @@ public sealed class InviteMemberLockTests(TestCluster cluster)
     {
         var (team, engineer, ownersPass, engineersPass) = await CrewAsync();
 
-        var (changed, inviting) = await RaceAsync(
+        var (changed, _) = await RaceAsync(
             TeamsAnchor,
             ("team", team.Team),
             () => ChangeRoleAsync(ownersPass, engineer.Membership, "viewer"),
-            () => InviteAsync(engineersPass, "driver", "dee@example.com")
+            () => Assert.ThrowsAsync<RoleRefused>(() => InviteAsync(engineersPass, "driver", "dee@example.com"))
         );
 
         Assert.IsType<SignInStep<RoleChanged>.Done>(changed);
-        Assert.IsType<SignInStep<Inviting>.Refused>(inviting);
         Assert.Equal("none", await InvitationsToAsync(team.Team, "dee@example.com"));
     }
 
