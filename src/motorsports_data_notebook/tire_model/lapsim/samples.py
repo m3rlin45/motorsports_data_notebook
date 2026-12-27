@@ -106,6 +106,9 @@ class Signals:
     long_acc: np.ndarray | None = None
     lat_tyre: np.ndarray | None = None
     grade: np.ndarray | None = None  # the circuit's at each fix, NaN off it
+    steer: np.ndarray | None = None
+    raw_yaw: np.ndarray | None = None
+    yaw: np.ndarray | None = None
 
     @property
     def lat_tyre_g(self) -> np.ndarray:
