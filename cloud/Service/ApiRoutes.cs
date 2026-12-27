@@ -37,8 +37,8 @@ public enum BrowserOnly
 }
 
 /// <summary>
-/// A customer route's mark (#970): what it accepts, and whether it has a command. It says so and
-/// checks nothing: a request is checked by the marks of <see cref="ApiRoutes"/> and by the route.
+/// A customer route's mark (#970): what it accepts, and whether it has a command. It alone says where the
+/// uploader's form is taken; anything else is checked by the marks of <see cref="ApiRoutes"/> and by the route.
 /// </summary>
 /// <param name="Accepts">The credential forms.</param>
 /// <param name="Why">The reason of a route for the browser alone.</param>
@@ -62,7 +62,7 @@ public sealed record CustomerRoute(Accepts Accepts, BrowserOnly? Why = null, int
 /// origin, ours included, reaches it. Either is refused with 403, <c>{"error":"forbidden"}</c>.
 /// </para>
 /// <para>
-/// Endpoints carrying <see cref="DeviceUpload"/> also accept a separate bearer-only
+/// Endpoints whose mark takes <see cref="Accepts.Uploader"/> also accept the uploader's bearer-only
 /// request without an origin, session or cookie. No other page route accepts that form.
 /// The check belongs to the route, not to a path: it runs on every request whose route carries a
 /// mark, after routing has chosen the route (so whatever the letter case of the path that reached
@@ -97,22 +97,9 @@ public static class ApiRoutes
 
     // Only the upload endpoints may accept a non-browser device credential. Never allow a
     // bearer request to fall back to a browser session, or a browser to reach the device path.
-    public sealed class DeviceUpload
+    public static class DeviceUpload
     {
         public const string IdHeader = "X-Inferno-Device";
-
-        internal static bool Accepts(HttpRequest request, string pageOrigin)
-        {
-            var headers = request.Headers;
-            if (!headers.ContainsKey("Authorization"))
-            {
-                return !headers.ContainsKey(IdHeader) && IsPageWrite(request, pageOrigin);
-            }
-
-            return headers.Authorization.Count == 1 && !headers.ContainsKey("Origin") &&
-                !headers.ContainsKey("Cookie") && !headers.ContainsKey(WriteHeader) &&
-                !headers.ContainsKey("X-Inferno-Session") && !headers.ContainsKey("Sec-Fetch-Site");
-        }
     }
 
     public sealed class ServerChecked
@@ -141,10 +128,7 @@ public static class ApiRoutes
             {
                 var marks = context.GetEndpoint()?.Metadata;
                 if (
-                    (marks?.GetMetadata<PageChecked>() is not null &&
-                        !(marks.GetMetadata<DeviceUpload>() is null
-                            ? IsPageWrite(context.Request, pageOrigin)
-                            : DeviceUpload.Accepts(context.Request, pageOrigin)))
+                    (marks?.GetMetadata<PageChecked>() is not null && !Admits(marks, context.Request, pageOrigin))
                     || (marks?.GetMetadata<ServerChecked>() is not null && context.Request.Headers.Origin.Count != 0)
                 )
                 {
@@ -156,6 +140,20 @@ public static class ApiRoutes
                 await next(context);
             }
         );
+
+    private static bool Admits(EndpointMetadataCollection marks, HttpRequest request, string pageOrigin)
+    {
+        var uploader = marks.GetMetadata<CustomerRoute>()?.Accepts.HasFlag(Accepts.Uploader) == true;
+        var headers = request.Headers;
+        if (!uploader || !headers.ContainsKey("Authorization"))
+        {
+            return !(uploader && headers.ContainsKey(DeviceUpload.IdHeader)) && IsPageWrite(request, pageOrigin);
+        }
+
+        return headers.Authorization.Count == 1 && !headers.ContainsKey("Origin") &&
+            !headers.ContainsKey("Cookie") && !headers.ContainsKey(WriteHeader) &&
+            !headers.ContainsKey("X-Inferno-Session") && !headers.ContainsKey("Sec-Fetch-Site");
+    }
 
     private static bool IsPageWrite(HttpRequest request, string pageOrigin) =>
         request.Headers.Origin is [{ } origin] && string.Equals(origin, pageOrigin, StringComparison.Ordinal)
