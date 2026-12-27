@@ -223,6 +223,8 @@ public sealed class ReviewTests(TestCluster cluster)
         Assert.Equal(continuous, afternoonOnly.recording);
         Assert.Equal(300000, afternoonOnly.first);
         Assert.Null(afternoonOnly.fingerprint);
+        Assert.NotNull(afternoonOnly.RecordingFingerprint);
+        Assert.DoesNotContain(afternoonOnly.RecordingFingerprint, JsonSerializer.Serialize(afternoonOnly), StringComparison.Ordinal);
         Assert.Equal(noon, afternoonOnly.pitOut);
         Assert.Equal(noon, afternoonOnly.zeroUtc.AddMilliseconds(afternoonOnly.first));
         Assert.Equal(after.End, afternoonOnly.pitIn);

@@ -15,7 +15,9 @@ public sealed partial record TelemetryQuery(string Relation, string[]? Sessions,
 
     public static string Dataset(Guid team) => $"telemetry_{team:N}";
 
-    public bool Valid() => Plan() != null;
+    public bool Valid() => Relation == "schedule"
+        ? Sql == null && Sessions is { Length: <= 512 } && Channels == null
+        : Plan() != null;
 
     public string? Plan() => Relation switch
     {
@@ -24,10 +26,6 @@ public sealed partial record TelemetryQuery(string Relation, string[]? Sessions,
         "samples" when Sessions is { Length: > 0 and <= 64 } && Channels is { Length: > 0 and <= 32 }
             && Channels.All(c => !string.IsNullOrWhiteSpace(c)) => Samples,
         _ when Channels != null || Relation is "samples" or "samples_raw" => null,
-        "schedule" => """
-            SELECT stint_uuid, lap_num, start_ms, end_ms FROM laps
-            WHERE lap_type = 'full' ORDER BY start_ms LIMIT 2001
-            """,
         _ when Reports.Contains(Relation) => $"SELECT * FROM {Relation}",
         _ => null
     };
@@ -138,11 +136,16 @@ public sealed partial class EnteredCopy
     public async Task QueryTelemetryAsync(Guid team, TelemetryWindow[] windows, TelemetryQuery question,
         string revision, Func<Task<bool>> current, Stream output, CancellationToken cancel)
     {
-        var plan = question.Plan() ?? throw new RaceRefused("invalid");
         var ids = question.Sessions?.ToHashSet(StringComparer.Ordinal);
         var selected = windows.Where(w => ids == null || ids.Contains(w.session)).ToArray();
         if (selected.Length > 1024 || ids != null && !ids.SetEquals(selected.Select(w => w.session)))
             throw new RaceRefused("denied");
+        if (question.Relation == "schedule" && question.Valid())
+        {
+            await ScheduleAsync(team, selected, revision, current, output, cancel);
+            return;
+        }
+        var plan = question.Plan() ?? throw new RaceRefused("invalid");
         var packed = question.Relation == "samples";
         var query = new JsonObject
         {

@@ -25,7 +25,7 @@ public sealed class WebServer
             );
             if (builder.Configuration[EnteredCopy.Variable] is { Length: > 0 } project)
             {
-                builder.Services.AddSingleton(services => EnteredCopy.From(project, services.GetRequiredService<HttpClient>())!);
+                builder.Services.AddSingleton(services => EnteredCopy.From(project, services.GetRequiredService<HttpClient>(), builder.Configuration[LoggerLap.BucketVariable])!);
             }
             if (builder.Configuration[ImportQueue.Variable] is { Length: > 0 } queue)
             {

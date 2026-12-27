@@ -36,6 +36,9 @@ async function post(path, body, mark = null, signal = undefined) {
     cache: "no-store",
     signal,
   });
+  if (response.ok && path === "/api/telemetry") {
+    return { status: response.status, body: await response.text() };
+  }
   return { status: response.status, body: response.ok ? await response.json() : null };
 }
 

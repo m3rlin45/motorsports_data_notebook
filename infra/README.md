@@ -782,10 +782,17 @@ engine reads the original samples, with their validity and ordering, from the
 existing recording dataset. Resolve each standard key independently using
 `review.bindings`. Only a resolved binding permits `raw * factor + offset`.
 The web review reads the catalogue and approved windows. Rendering sample traces
-and inferring pit times from them belong to #437. The schedule can show
-numbered lap times and the best lap when the review supplies them. The
-current API supplies windows only. The browser test uses sample laps to
-exercise that display without inferring lap times from the pit interval.
+and inferring pit times from them belong to #437.
+
+On **Schedule**, one signed-in telemetry read covers all linked stints in the
+selected event. The server selects complete full laps inside approved windows,
+ordered by their start. Each stint shows the timeline lap numbers and fastest
+time. Missing crossings leave the list empty. The display never estimates a lap
+from pit times. An incomplete or oversized reply (over 2,000 laps) is discarded.
+The viewer clears times on a changed review, pending link edit, loss of online
+access or expired membership. It cancels the old read when the selection changes.
+An environment with the route disabled omits the panel. Responses stay in this
+view's memory and never enter the offline snapshot or operation queue.
 
 To reproduce the review journey on both desktop and phone after the app build,
 run `npm test -- -g 'Review a proposed'` under `cloud/race`. Set
@@ -1526,7 +1533,10 @@ The server supplies the default dataset, team and selected windows. A BigQuery
 dry run must resolve a SELECT with flat output against the team's published
 views. The server checks the resolved resources, routines and output schema
 before submitting the same SQL with the same identity and context. The browser
-uses the fixed `schedule` query. M0 uses the same views for metadata and frames.
+requests `schedule` for the visible stints. The server reads only the small lap
+objects once per recording with the same reader as the worker. It applies the
+live windows, shifts, split rules and session numbering before returning full
+laps. No schedule request needs samples or a BigQuery job.
 
 The packed `samples` request takes one to 64 session keys and one to 32
 resolved channels. Each authorized interval is half-open in logger milliseconds.
@@ -1570,7 +1580,9 @@ the source dataset and publishes them during import or repair. Allow only
 trusted publishers to change those views. The worker can delegate the
 connection and update the source ACL. The server can submit queries and
 read the named telemetry views across teams. It has no direct read grant
-on the source tables or samples bucket. Production keeps this path disabled.
+on the source tables. Its bucket grant permits only named lap object GETs
+across teams, so the server must authorize every recording. It cannot list
+objects or read samples. Production keeps this path disabled.
 
 The server supplies the team and live windows through BigQuery's Preview
 [SECURE_CONTEXT](https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/security_functions#secure_context).
@@ -1590,7 +1602,7 @@ success. Discard partial results or a change of revision.
 
 Verify the server identity and two teams on staging. Check a recording shared
 between drivers, a membership change between pages and an unauthorized
-session key. Check that the server cannot read a source table or object,
+session key. Check that the server cannot read a source table or sample object,
 that a different team's view returns no rows, and that a caller cannot
 supply the context. Verify missing context fails and a repair preserves
 unrelated dataset grants. Repeat after changing membership.
