@@ -1450,9 +1450,10 @@ loopback through `/local-storage`, with the validated session URL in a header ou
 This run proves nothing of Google Cloud, such as IAM or storage's CORS answers.
 
 The acceptance run makes two teams, uploads random bytes from the page in a headless Chrome and a real log
-with the uploader's transport. On staging it waits until the log is imported and the bytes are refused
+with the uploader's own linking and sender. The log sent again is answered as stored with none of its bytes sent, and the
+uploader's token is refused the list of files. On staging it waits until the log is imported and the bytes are refused
 ([imports](#imports)). It checks that the second team reaches neither file. After a failure
-too, it purges the files and revokes the uploader. The empty teams stay with their owners until a
+too, it purges the files and ends the uploader, which is then refused. The empty teams stay with their owners until a
 route marks a team for deletion (#980, #731). It does not prove real mail, a real authenticator,
 the sign-up page in a browser, or the Windows uploader above its transport. With
 `INFERNO_TEST_CHROME=PATH`, `just cloud-test` uses that Chrome in place of a stand-in.

@@ -9,7 +9,7 @@ public sealed class Acceptance(Services services, Func<Services, TestUser, strin
 {
     private readonly List<TestUser> owners = [];
     private readonly List<Guid> files = [];
-    private string? uploader;
+    private TestUploader? uploader;
 
     public async Task<bool> RunAsync()
     {
@@ -40,19 +40,20 @@ public sealed class Acceptance(Services services, Func<Services, TestUser, strin
 
     private async Task<string> UploadFromAnUploaderAsync()
     {
-        var session = await services.SignInAsync(owners[0]);
-        var secret = DeviceApproval.CreateSecret();
-        uploader = DeviceApproval.Bearer(secret);
-        await services.PostAsync(services.Site.SignIn, "/api/members/device/approve", new { pass = session.Pass, code = DeviceApproval.PairingCode(secret), name = "Acceptance" });
-        if (await ContactAsync() is not { } grant || grant.TeamId != owners[0].Team)
+        uploader = await TestUploader.LinkAsync(services, owners[0], "Acceptance uploader");
+        var (name, log) = ($"uploader-{Guid.NewGuid()}.xrz", await File.ReadAllBytesAsync(RealLog()));
+        var (ended, read) = await uploader.SendAsync(name, log);
+        if (ended != SendResult.Stored)
         {
-            throw new Failure("the uploader is not admitted to the team that approved it");
+            throw new Failure($"the uploader ended with {ended}");
         }
 
-        var (name, content) = ($"uploader-{Guid.NewGuid()}.xrz", await File.ReadAllBytesAsync(RealLog()));
-        var (modified, hash) = (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Convert.ToHexStringLower(SHA256.HashData(content)));
-        var sent = await new DeviceSender(uploader, grant, services.Handler).SendAsync(new MemoryStream(content), name, modified, hash, CancellationToken.None);
-        return sent == SendResult.Stored ? await FoundAsync(session, name) : throw new Failure($"uploader {grant.Id} ended with {sent}");
+        var found = await FoundAsync(await services.SignInAsync(owners[0]), name);
+        var listed = await uploader.ListFilesAsync();
+        var again = await uploader.SendAsync(name, log);
+        return (read, listed, again, uploader.TeamName) == (log.Length, 401, (SendResult.Stored, 0), "Acceptance first")
+            ? $"{found} was stored for {uploader.TeamName}, then sent again with no bytes; files/list refused the token"
+            : throw new Failure($"{read} of {log.Length} bytes were read, files/list answered {listed}, the file sent again {again}, and the team's name is {uploader.TeamName}");
     }
 
     // The real log is imported and the page's random bytes are refused, by services that may have to start.
@@ -134,19 +135,7 @@ public sealed class Acceptance(Services services, Func<Services, TestUser, strin
         return clean;
     }
 
-    private async Task<string> RevokeAsync()
-    {
-        var id = (await ContactAsync())?.Id;
-        if (id is not null)
-        {
-            await services.PostAsync(services.Site.SignIn, "/api/members/device/revoke", new { pass = (await services.SignInAsync(owners[0])).Pass, id });
-        }
-
-        return await ContactAsync() is null ? $"uploader {id}" : throw new Failure($"uploader {id} is still admitted");
-    }
-
-    // Not disposed of, since that would take the run's handler with it.
-    private Task<DeviceGrant?> ContactAsync() => new DeviceApproval(services.Handler).ContactAsync(uploader!, CancellationToken.None);
+    private async Task<string> RevokeAsync() => $"uploader {await uploader!.EndAsync(await services.SignInAsync(owners[0]))}";
 
     private async Task<string> ChangeAsync(Session session, string change, Guid id, HttpStatusCode expected = HttpStatusCode.OK)
     {
