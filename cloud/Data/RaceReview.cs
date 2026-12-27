@@ -174,10 +174,9 @@ public partial record RaceSnapshot
 
 public partial class RaceStore
 {
-    private async Task LoadReviewAsync(RaceSnapshot state)
+    private async Task LoadReviewAsync(RaceSnapshot state, bool forTelemetry)
     {
-        if (!state.CanPlan) return;
-        var claims = (await db.ReadAsync(ReviewSql.Claims, None.Value)).ToArray();
+        var claims = (await db.ReadAsync(ReviewSql.Claims, new ReviewFiles(forTelemetry))).ToArray();
         var recordings = claims.Select(s => s.RecordingId).ToHashSet();
         var data = new ReviewData
         {

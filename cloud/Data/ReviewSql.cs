@@ -17,6 +17,7 @@ public sealed record PitApproval(Guid Id, Guid ReviewId, Guid FragmentId, long C
 
 public sealed record LoggedData(Guid Id, string Fingerprint, string? DeviceSerial, DateTime? T0Utc, string ClockSource, long DurationMs, long Samples, string[] ChannelNames, string[] ChannelUnits);
 public sealed record LoggedRow(Guid Id, string Fingerprint, string? DeviceSerial, DateTime? T0Utc, string ClockSource, long DurationMs, long Samples, Array ChannelNames, Array ChannelUnits);
+public sealed record ReviewFiles(bool PublishedOnly);
 public sealed record RecordingClaim(Guid Id, Guid RecordingId, Guid RawFileId, string? Vehicle);
 public static class ReviewSql
 {
@@ -102,6 +103,14 @@ public static class ReviewSql
     public static readonly Statement<None, LoggedRow> Data = Statement<None, LoggedRow>.Of(
         "select id, fingerprint, device_serial, t0_utc, clock_source, duration_ms, samples, channel_names, channel_units from team.recording where team_id = @team order by id");
 
-    public static readonly Statement<None, RecordingClaim> Claims = Statement<None, RecordingClaim>.Of(
-        "select s.id, s.recording_id, s.raw_file_id, s.vehicle from team.recording_source s join team.raw_file f on f.team_id = @team and s.raw_file_id = f.id where s.team_id = @team and f.deleted_at is null and f.state = 'stored' order by s.id");
+    public static readonly Statement<ReviewFiles, RecordingClaim> Claims = Statement<ReviewFiles, RecordingClaim>.Of(
+        """
+        select s.id, s.recording_id, s.raw_file_id, s.vehicle
+        from team.recording_source s
+        join team.raw_file f on f.team_id = @team and f.id = s.raw_file_id
+        join team.recording r on r.team_id = @team and r.id = s.recording_id
+        where s.team_id = @team and f.deleted_at is null and f.state = 'stored'
+            and (not @PublishedOnly or f.import_state = 'loaded' and r.removed_at is null)
+        order by s.id
+        """);
 }
