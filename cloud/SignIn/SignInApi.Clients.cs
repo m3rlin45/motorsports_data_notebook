@@ -28,6 +28,7 @@ public static partial class SignInApi
                 }
 
                 if (await StrictJson.ReadAsync(http.Request, SignInJson.Strict.LinkClientRequest, cancel) is not { } request ||
+                    request is not ({ Kind: "cli" } or { Kind: "uploader", ReadOnly: false }) ||
                     Secret.HashOf(request.Pass) is not { } pass ||
                     Pkce.Challenge(request.Challenge) is not { } challenge ||
                     PasskeyNames.Kept(request.Name) is not { } name)
@@ -38,7 +39,7 @@ public static partial class SignInApi
                 var (code, view) = (Secret.New(), Secret.New());
                 var made = new CodeToMake(code.Hash, challenge, clock.GetUtcNow() + ClientCodeLifetime);
                 return Answered(
-                    await signIn.MakeClientCodeAsync(ApiRoutes.PermissionOf(http), pass, made, view.Hash, name, request.ReadOnly, cancel),
+                    await signIn.MakeClientCodeAsync(ApiRoutes.PermissionOf(http), pass, made, view.Hash, request.Kind, name, request.ReadOnly, cancel),
                     route, logger, _ => Results.Json(new LinkClientAnswer($"{code.Text}.{view.Text}"), SignInJson.Strict.LinkClientAnswer));
             }
         ).WithMetadata(Permissions.CliLink);
@@ -47,10 +48,10 @@ public static partial class SignInApi
     }
 }
 
-internal sealed record LinkClientRequest(string Pass, string Challenge, string Name, bool ReadOnly);
+internal sealed record LinkClientRequest(string Pass, string Challenge, string Name, bool ReadOnly, string Kind = "cli");
 internal sealed record LinkClientAnswer(string Paste);
 
-// The web server sends the first two alone (TokenRequest); a linked client adds `"cli":true`.
+// The web server sends the first two alone (TokenRequest); a linked program of either kind adds `"cli":true`.
 internal sealed record RedeemRequest(string Code, string Verifier, [property: JsonPropertyName("cli")] bool Client = false);
 
 [JsonSerializable(typeof(LinkClientRequest))]

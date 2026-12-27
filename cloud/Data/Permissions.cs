@@ -5,9 +5,12 @@ using static InfernoCloud.Data.Members;
 
 namespace InfernoCloud.Data;
 
-/// <summary>The sign-ins that may ask: a page's, a linked client's (#972), and the Windows uploader's own request form.</summary>
+/// <summary>
+/// The sign-ins that may ask: a page's, a linked client's (#972) and a linked uploader's (#969), which asks in the client's
+/// form. Device is no sign-in: it is the older uploader's grant, with a request form of its own.
+/// </summary>
 [Flags]
-public enum Kinds { Browser = 1, Cli = 2, Uploader = 4 }
+public enum Kinds { Browser = 1, Cli = 2, Uploader = 4, Device = 8 }
 
 /// <summary>What the request shows: nothing where nobody is signed in yet, the sign-in, or a pass a passkey made in the page.</summary>
 public enum Proof { None, Session, Pass }
@@ -34,15 +37,26 @@ public enum BrowserOnly
 /// <summary>What a route does to a table. To lock is to take a row's lock and write nothing.</summary>
 public enum Does { Read, Insert, Update, Lock, Delete }
 
-public sealed record Touch(Does Does, params string[] Tables);
+public sealed record Touch(Does Does, params string[] Tables)
+{
+    /// <summary>The linked programs it opens a policy to, of those the route admits.</summary>
+    public Kinds For { get; init; } = Cli | Uploader;
+
+    /// <summary>The team's rows it may change; every one where null.</summary>
+    public string? Where { get; init; }
+
+    /// <summary>What a row must be once changed, beside the team's.</summary>
+    public string? Check { get; init; }
+}
 
 /// <summary>
 /// Who may do what on one customer route (#969). The request's form, the refusal of a read-only client, the member's role
-/// and the `cli_` policies are all read from it. A rule that depends on a row or on the request's body stays in the code.
+/// and the `cli_` and `uploader_` policies are all read from it. A rule that depends on a row or on the request's body stays
+/// in the code.
 /// </summary>
 /// <param name="Kinds">The sign-ins that may ask.</param>
 /// <param name="Proof">What the request shows.</param>
-/// <param name="Members">The roles that may. An uploader's member is held to its own guard's instead.</param>
+/// <param name="Members">The roles that may. A device's member is held to its own guard's instead.</param>
 /// <param name="Unscoped">A scoped member may not.</param>
 /// <param name="Changes">It changes something, so a client linked read-only is refused. Not said of a route for the browser alone.</param>
 /// <param name="Why">The reason of a route for the browser alone.</param>
@@ -52,8 +66,8 @@ public sealed record Permission(
 )
 {
     /// <summary>
-    /// The team's tables a linked client's request needs as the web server's role: each opens its policy, and one missing is
-    /// refused by the database. They do not narrow a browser, so a route no client may ask lists none.
+    /// The team's tables a linked program's request needs as the web server's role: each opens its policy, and one missing is
+    /// refused by the database. They do not narrow a browser, so a route no program may ask lists none.
     /// </summary>
     public Touch[] Touches { get; init; } = [];
 
@@ -67,19 +81,28 @@ public sealed class RoleRefused(string why) : Exception(why);
 /// <summary>Every customer route's declaration. A route is mapped with its own, and cloud/Tests/CustomerRoutesTests.cs pins them.</summary>
 public static class Permissions
 {
+    public const string Uploading = "state = 'uploading'";
+    public const string Undeleted = "deleted_at is null";
+
+    // An uploader changes an upload under way and nothing else, so neither a stored file nor a deleted one.
+    private static readonly Touch[] MovesUploads =
+    [
+        new(Update, "raw_file") { For = Cli }, new(Update, "raw_file") { For = Uploader, Where = Uploading, Check = Undeleted },
+    ];
+
     // The web app.
     public static readonly Permission SignInHost = new(Browser, Proof.None, Why: BrowserOnly.SignIn);
     public static readonly Permission SessionCreate = new(Browser, Proof.None, Why: BrowserOnly.SignIn);
     public static readonly Permission SessionEnd = new(Browser, Why: BrowserOnly.SignIn);
     public static readonly Permission SessionRead = new(Browser | Cli) { Touches = [new(Read, "person")] };
-    public static readonly Permission UploadDevice = new(Uploader);
-    public static readonly Permission UploadInit = new(Browser | Cli | Uploader, Members: Owner | Admin | Engineer | Driver, Unscoped: true, Changes: true)
+    public static readonly Permission UploadDevice = new(Device);
+    public static readonly Permission UploadInit = new(Browser | Cli | Uploader | Device, Members: Owner | Admin | Engineer | Driver, Unscoped: true, Changes: true)
     {
-        Touches = [new(Read, "team", "raw_file", "raw_purge", "device_upload"), new(Does.Lock, "team"), new(Insert, "raw_file"), new(Update, "raw_file")],
+        Touches = [new(Read, "team", "raw_file", "raw_purge", "device_upload"), new(Does.Lock, "team"), new(Insert, "raw_file"), .. MovesUploads],
     };
-    public static readonly Permission UploadCommit = new(Browser | Cli | Uploader, Members: Owner | Admin | Engineer | Driver, Unscoped: true, Changes: true)
+    public static readonly Permission UploadCommit = new(Browser | Cli | Uploader | Device, Members: Owner | Admin | Engineer | Driver, Unscoped: true, Changes: true)
     {
-        Touches = [new(Read, "team", "raw_file", "raw_purge"), new(Does.Lock, "team"), new(Update, "raw_file"), new(Delete, "raw_purge")],
+        Touches = [new(Read, "team", "raw_file", "raw_purge"), new(Does.Lock, "team"), .. MovesUploads, new(Delete, "raw_purge") { For = Cli }],
     };
     public static readonly Permission FilesList = new(Browser | Cli, Unscoped: true) { Touches = [new(Read, "raw_file", "person", "recording", "recording_source")] };
     public static readonly Permission FilesDelete = new(Browser | Cli, Members: Owner | Admin | Engineer, Unscoped: true, Changes: true)

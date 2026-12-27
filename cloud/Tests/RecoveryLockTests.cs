@@ -93,7 +93,7 @@ public sealed class RecoveryLockTests(TestCluster cluster)
         {
             "pick" => await signIn.PickTeamAsync(made.Pass, team.Team, makes, Cancel),
             "code" => await signIn.MakeCodeAsync(made.TeamPass, new CodeToMake(makes, made.Challenge, DateTimeOffset.UtcNow.AddSeconds(60)), Cancel),
-            "link" => await signIn.MakeClientCodeAsync(Permissions.CliLink, made.TeamPass, new CodeToMake(makes, made.Challenge, DateTimeOffset.UtcNow.AddMinutes(5)), World.MadeUp(), "Laptop", false, Cancel),
+            "link" => await signIn.MakeClientCodeAsync(Permissions.CliLink, made.TeamPass, new CodeToMake(makes, made.Challenge, DateTimeOffset.UtcNow.AddMinutes(5)), World.MadeUp(), "cli", "Laptop", false, Cancel),
             "redeem" => await signIn.RedeemCodeAsync(made.Code, made.Challenge, new SessionToMake(makes, DateTimeOffset.UtcNow.AddDays(90)), Cancel),
             _ => throw new ArgumentOutOfRangeException(nameof(step)),
         };

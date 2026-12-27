@@ -529,7 +529,7 @@ internal static class World
                 await connection.RunAsync(
                     """
                     insert into account.sign_in (id, user_id, team_id, kind, device_name, read_only, credential_hash, expires_at)
-                    values (@id, @user, @team, @kind, case @kind when 'cli' then 'A laptop' end, @only, @hash, now() + interval '90 days')
+                    values (@id, @user, @team, @kind, case when @kind <> 'browser' then 'A laptop' end, @only, @hash, case @kind when 'uploader' then 'infinity' else now() + interval '90 days' end)
                     """,
                     cancel,
                     ("kind", kind),

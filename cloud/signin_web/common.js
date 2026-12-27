@@ -301,13 +301,13 @@ function credentialJson(credential) {
 
 class BeginBusy extends Error {}
 
-// A linked client's line in a list (#971); whose says where or as whom it acts.
+// A linked program's line in a list (#971); whose says where or as whom it acts.
 function clientItem(client, whose) {
   const name = document.createElement("strong");
   name.textContent = client.name;
   const [linked, used] = [client.linkedAt, client.lastUsedAt].map((at) => new Date(at).toLocaleString());
   const detail = Object.assign(document.createElement("span"), { className: "detail",
-    textContent: `${client.readOnly ? "Read-only" : "Full role"}${whose}. Linked ${linked}, last used ${used}` });
+    textContent: `${client.kind === "uploader" ? "Uploader" : client.readOnly ? "Command line, read-only" : "Command line, full role"}${whose}. Linked ${linked}, last used ${used}` });
   const item = document.createElement("li");
   item.append(name, detail);
   return item;
