@@ -1,0 +1,28 @@
+best offset per session (s), chosen on gripping turns: quartiles [-0.06, -0.02, 0.02, 0.02, 0.1] | sd 0.036 | sessions 72
+best offset per date: quartiles [-0.04, -0.02, 0.02, 0.02, 0.1] | sd 0.036
+by setup period, median offset per session: {'Inferno 86 A': 0.04, 'Inferno 86 B': 0.0, 'Inferno 86 C': -0.02} | sd within period: {'Inferno 86 A': 0.037, 'Inferno 86 B': 0.023, 'Inferno 86 C': 0.016}
+one gain per sid, chosen on gripping turns: quartiles [0.883, 0.995, 1.014, 1.036, 1.132] | sd 0.036
+one gain per date, chosen on gripping turns: quartiles [0.938, 1.0, 1.018, 1.032, 1.112] | sd 0.032
+                    V1  one shift per session  one shift per date  one gain per session  one gain per date  shift per turn  gain per turn  shift and gain per turn
+all               17.2                   17.0                17.0                  16.7               16.8            16.1           15.9                     14.7
+gentle            11.4                   11.3                11.4                  11.3               11.4            10.4            7.6                      6.6
+medium            11.2                   11.0                11.1                  10.8               10.9            10.5            8.8                      7.9
+near limit        12.9                   12.6                12.6                  12.1               12.2            12.3           11.4                     10.6
+direction change  24.7                   24.4                24.4                  24.4               24.4            22.8           23.5                     21.7
+gripping          12.4                   12.1                12.2                  11.8               11.9            11.8           11.0                     10.3
+sliding           40.4                   40.0                40.0                  40.4               40.4            36.2           38.9                     35.1
+per-session offset chosen on odd turns, scored on even turns: gripping 12.2 against 12.4 | all 16.8 against 17.0
+               sliding 40  sliding 35  sliding 30  sliding 25  sliding 20  sliding 15  sliding 10
+gripping 12.4        17.2        16.0        15.1        14.1        13.3        12.6        12.1
+gripping 11.5        16.6        15.4        14.4        13.5        12.6        11.9        11.3
+gripping 11.0        16.2        15.1        14.0        13.1        12.2        11.5        10.9
+gripping 10.5        15.9        14.7        13.7        12.7        11.8        11.0        10.4
+gripping 10.0        15.6        14.4        13.3        12.3        11.4        10.6        10.0
+gripping 9.0         15.0        13.7        12.6        11.6        10.6         9.8         9.1
+gripping 8.5         14.7        13.4        12.3        11.2        10.2         9.4         8.7
+gripping 8.0         14.4        13.1        11.9        10.9         9.9         9.0         8.2
+runs of 0.3 s or more scaled to 1.00 of their error, rest unchanged: all 17.2, sliding row 40.4
+runs of 0.3 s or more scaled to 0.75 of their error, rest unchanged: all 15.8, sliding row 34.6
+runs of 0.3 s or more scaled to 0.50 of their error, rest unchanged: all 14.7, sliding row 29.5
+runs of 0.3 s or more scaled to 0.25 of their error, rest unchanged: all 14.0, sliding row 25.7
+direction changes without the flag: 568 turns, V1 13.3 oracle 11.6 | flagged direction changes 356 | flagged other types {'near limit': 21, 'medium': 9, 'gentle': 2}

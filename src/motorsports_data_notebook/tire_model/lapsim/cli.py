@@ -89,6 +89,19 @@ def main(argv: list[str] | None = None) -> int:
         help="Gate C2: the car model from the sample tables, and through the solver.",
     )
     sub.add_parser("check-replay", help="Write held-out speed errors to docs/tire_model.md.")
+    turns = sub.add_parser("check-turns", help="Score steering replay on held-out dates.")
+    turns.add_argument("--workers", type=int, default=1)
+    turns.add_argument(
+        "--experiment",
+        choices=["stable", "curve"],
+        help="Use fixed fit starts for Inferno 86 only.",
+    )
+    turns.add_argument(
+        "--classes",
+        choices=["measured"],
+        help="Class turns by the measured steering and yaw rate: slides apart and unfitted, "
+        "direction changes only with a yaw reversal. The report and fits get their own names.",
+    )
     blind = sub.add_parser(
         "check-blind", help="Day-best laps without a supplied time, and with it."
     )
@@ -428,6 +441,12 @@ def _run(
         from . import replay_score
 
         report = replay_score.check_replay(root, workspace / "cache", tracks)
+    elif args.cmd == "check-turns":
+        from . import turn_score
+
+        report = turn_score.check_turns(
+            root, workspace, tracks, args.workers, args.experiment, args.classes
+        )
     elif args.cmd == "check-blind":
         from . import blind
 
