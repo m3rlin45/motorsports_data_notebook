@@ -135,8 +135,8 @@ internal static class SystemSql
 
     // A sign-in ended over 30 days ago (`SystemDatabase.SignInKept`), revoked (signed out, or ended by a recovery,
     // a removal or an account's step) or past its end: the oldest by id. The account's security events say when it
-    // signed in and out. One that only went unused, which the guard refuses 30 days after its last use, waits for
-    // its end, at most 90 days after it was made, so the role reads no last use. Neither time moves back once
+    // signed in and out. One that only went unused, which the guard refuses after its idle days, waits for its
+    // end, at most 90 days after it was made, so the role reads no last use; an uploader's has no end and stays. Neither time moves back once
     // past: no step clears a revocation or moves an end later. The trigger on the table (sign_in_delete) refuses
     // the role any other sign-in. Nothing holds a key to a sign-in; a pass is the account's and goes by its own
     // age. Its last use, which has no key to it, goes by the next kind in the same run: deleted here too, the

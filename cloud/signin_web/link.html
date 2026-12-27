@@ -17,8 +17,11 @@
         <p>A program on some computer, calling itself <strong id="name"></strong>, will act as you in one team. Continue only if you started this yourself.</p>
         <label for="team">Team</label>
         <select id="team"></select>
-        <label class="check"><input id="read-only" type="radio" name="access" checked> Read-only</label>
-        <label class="check"><input id="full" type="radio" name="access"> Everything your role there allows</label>
+        <div id="access">
+          <label class="check"><input id="read-only" type="radio" name="access" checked> Read-only</label>
+          <label class="check"><input id="full" type="radio" name="access"> Everything your role there allows</label>
+        </div>
+        <p id="uploads" hidden>This links an uploader, which only uploads files to the team.</p>
       </section>
       <button id="approve" type="button" hidden>Sign in to link a program</button>
       <section id="linked" class="asking" hidden>

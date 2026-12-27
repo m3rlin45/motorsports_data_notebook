@@ -273,6 +273,7 @@ public sealed class GuardEntryTests(TestCluster cluster)
     [InlineData("browser", "enter", "enter")]
     [InlineData("cli", "enter_cli", "enter_cli")]
     [InlineData("cli", "enter_cli", "enter")]
+    [InlineData("uploader", "enter_uploader", "enter")]
     public async Task ARequestEntersOnce(string kind, string entry, string again)
     {
         await World.DeployAsync(cluster, Cancel);
@@ -380,32 +381,58 @@ public sealed class GuardEntryTests(TestCluster cluster)
         }
     }
 
-    private Task<long> PeopleKept(string mark, byte[] hash) =>
+    // The one row of the team that every kind of sign-in may read.
+    private static Task<long> Teams(NpgsqlConnection connection) =>
+        connection.ScalarAsync<long>("select count(*) from team.team", Cancel);
+
+    private Task<long> TeamsKept(string mark, byte[] hash) =>
         World.AsServerAsync(
             cluster,
             null,
             async connection =>
             {
                 await World.KeepAsync(connection, mark, hash, Cancel);
-                return await People(connection);
+                return await Teams(connection);
             },
             Cancel
         );
 
     [Theory]
-    [InlineData("enter", "browser", "", "cli|")]
-    [InlineData("enter_cli", "cli", "cli|", "")]
-    public async Task AnEntryAdmitsItsOwnKindAloneAndSoDoesWhatItKeeps(string entry, string kind, string mark, string otherMark)
+    [InlineData("enter", "browser", "", "cli|", "cli")]
+    [InlineData("enter", "browser", "", "uploader|", "uploader")]
+    [InlineData("enter_cli", "cli", "cli|", "", "browser")]
+    [InlineData("enter_cli", "cli", "cli|", "uploader|", "uploader")]
+    [InlineData("enter_uploader", "uploader", "uploader|", "", "browser")]
+    [InlineData("enter_uploader", "uploader", "uploader|", "cli|", "cli")]
+    public async Task AnEntryAdmitsItsOwnKindAloneAndSoDoesWhatItKeeps(string entry, string kind, string mark, string otherMark, string otherKind)
     {
         var team = await OneTeam();
         var own = await World.SignInAsync(cluster, team.Team, team.User, Cancel, kind);
-        var other = await World.SignInAsync(cluster, team.Team, team.User, Cancel, kind == "cli" ? "browser" : "cli");
+        var other = await World.SignInAsync(cluster, team.Team, team.User, Cancel, otherKind);
 
-        Assert.Equal(1, await World.AsServerAsync(cluster, own, People, Cancel, entry));
-        var refused = await Assert.ThrowsAsync<PostgresException>(() => World.AsServerAsync(cluster, other, People, Cancel, entry));
+        Assert.Equal(1, await World.AsServerAsync(cluster, own, Teams, Cancel, entry));
+        var refused = await Assert.ThrowsAsync<PostgresException>(() => World.AsServerAsync(cluster, other, Teams, Cancel, entry));
         Assert.Equal(("28000", "guard: refused"), (refused.SqlState, refused.MessageText));
 
-        Assert.Equal((1, 0, 0), (await PeopleKept(mark, own), await PeopleKept(otherMark, own), await PeopleKept(mark, other)));
+        Assert.Equal((1, 0, 0), (await TeamsKept(mark, own), await TeamsKept(otherMark, own), await TeamsKept(mark, other)));
+    }
+
+    [Theory]
+    [InlineData("enter", "browser", 30)]
+    [InlineData("enter_cli", "cli", 30)]
+    [InlineData("enter_uploader", "uploader", 180)]
+    public async Task ASignInIsRefusedOnceItsKindsIdleDaysArePast(string entry, string kind, int days)
+    {
+        var team = await OneTeam();
+        var hash = await World.SignInAsync(cluster, team.Team, team.User, Cancel, kind);
+        await using var look = cluster.AsSuperuser();
+        async Task<bool> AdmittedAfter(int idle)
+        {
+            await look.RunAsync($"update account.sign_in_use set last_seen_at = now() - interval '{idle} days'", Cancel);
+            return await Record.ExceptionAsync(() => World.AsServerAsync(cluster, hash, _ => Task.FromResult(0), Cancel, entry)) is null;
+        }
+
+        Assert.Equal((true, false), (await AdmittedAfter(days - 1), await AdmittedAfter(days + 1)));
     }
 
     [Theory]
