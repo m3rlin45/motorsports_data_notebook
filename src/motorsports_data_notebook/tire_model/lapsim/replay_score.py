@@ -47,7 +47,9 @@ def _runs(root, cache, sessions):
     ratios = mw.day_gears(root, cache)
     windows = mw.maneuver_windows(root, cache_dir=cache).to_pandas()
     windows = windows[
-        windows.reason.isna() & windows.layout_id.isin(["fuji_gp", "tsukuba_2000", "sodegaura"])
+        ~windows.kind.eq("turn")
+        & windows.reason.isna()
+        & windows.layout_id.isin(["fuji_gp", "tsukuba_2000", "sodegaura"])
     ]
     for sid, group in windows.groupby("session_id"):
         s = sessions.loc[sid]
