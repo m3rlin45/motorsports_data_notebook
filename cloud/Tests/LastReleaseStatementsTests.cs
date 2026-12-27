@@ -67,7 +67,7 @@ public sealed class LastReleaseStatementsTests(TestCluster cluster)
     [InlineData(
         "a column dropped",
         "alter table team.person drop column name",
-        "RaceSql.InsertPerson|RaceSql.People|RaceSql.UpdatePerson|SignInSql.AuditLog|SignInSql.AuditNames|SignInSql.InvitablePeople|SignInSql.InvitablePerson|SignInSql.InvitationToAccept|SignInSql.MakePerson|SignInSql.MakeSupportTeamPerson|SignInSql.MembersOfTeam|SignInSql.NamesOf|SignInSql.PendingInvitations|SignInSql.PendingInvitationsBy|TeamSql.ListRawFiles|TeamSql.PersonName",
+        "RaceSql.InsertPerson|RaceSql.People|RaceSql.UpdatePerson|SignInSql.AuditLog|SignInSql.AuditNames|SignInSql.InvitablePeople|SignInSql.InvitablePerson|SignInSql.InvitationToAccept|SignInSql.LinkedClients|SignInSql.MakePerson|SignInSql.MakeSupportTeamPerson|SignInSql.MembersOfTeam|SignInSql.NamesOf|SignInSql.PendingInvitations|SignInSql.PendingInvitationsBy|TeamSql.ListRawFiles|TeamSql.PersonName",
         "42703"
     )]
     [InlineData(
@@ -97,7 +97,7 @@ public sealed class LastReleaseStatementsTests(TestCluster cluster)
     [InlineData(
         "a type narrowed on a column a row answers, and missed where it is only written (SignInSql.MakePerson)",
         "alter table team.person alter column name type character varying(80)",
-        "RaceSql.People|SignInSql.AuditLog|SignInSql.AuditNames|SignInSql.InvitablePeople|SignInSql.InvitablePerson|SignInSql.InvitationToAccept|SignInSql.MembersOfTeam|SignInSql.NamesOf|SignInSql.PendingInvitations|SignInSql.PendingInvitationsBy|TeamSql.ListRawFiles|TeamSql.PersonName",
+        "RaceSql.People|SignInSql.AuditLog|SignInSql.AuditNames|SignInSql.InvitablePeople|SignInSql.InvitablePerson|SignInSql.InvitationToAccept|SignInSql.LinkedClients|SignInSql.MembersOfTeam|SignInSql.NamesOf|SignInSql.PendingInvitations|SignInSql.PendingInvitationsBy|TeamSql.ListRawFiles|TeamSql.PersonName",
         "TeamSql.PersonName (Data/TeamSql.cs): its row was (name text) and is (name character varying(80))"
     )]
     public async Task AChangeTheReleaseBeforeCannotRunOnIsFound(string what, string change, string broken, string said)

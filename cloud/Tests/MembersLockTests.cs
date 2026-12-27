@@ -40,7 +40,7 @@ public sealed class MembersLockTests(TestCluster cluster)
             SignInDatabase.Role,
             async transaction =>
             {
-                var actor = await SignInDatabase.HoldMembersStepAsync(transaction, Permissions.SessionRead, pass, others);
+                var actor = await SignInDatabase.HoldMembersStepAsync(transaction, Permissions.CliEnd, pass, others);
                 took?.TrySetResult(actor);
                 if (until is not null)
                 {
