@@ -259,3 +259,11 @@ channels and 1,009,086,695 readings. Investigate every drift before import.
    masks and all seven values. Repeat deletion, surviving-copy, scoped-member
    and second-team isolation checks. Record elapsed time, recovery point,
    missing inputs, billed bytes, incremental cost and cleanup before reopening.
+
+## Checking the cloud reader against the archive
+
+Run `uv run --extra tire-etl python tests/tire_etl/replay_telemetry.py --help`
+for the fixture layout. The replay compares full-lap keys and seven frame
+channels with the archive. Supply an empty directory with `--pin` to check
+a second fit without service requests. The fixture reads local parser outputs
+on the simulated server. It cannot measure live HTTP latency or verify IAM.
