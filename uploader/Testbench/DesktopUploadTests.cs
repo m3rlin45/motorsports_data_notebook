@@ -1,9 +1,10 @@
+using Inferno.Client;
 using Inferno.Uploader;
 using System.Security.Cryptography;
 using System.Net;
 using System.Text.Json;
 using InfernoCloud.Service;
-using InfernoCloud.Jobs;
+using InfernoCloud.SignIn;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace InfernoCloud.Tests;
@@ -61,9 +62,9 @@ public sealed partial class WebApiTests
     {
         await World.DeployAsync(cluster, Cancel);
         using var storage = new LocalObjectStore();
-        using var client = new HttpClient(storage);
+        using var provider = new HttpClient(storage);
         await using var site = new SignInSite(cluster, uploadsEnabled: true);
-        await using var web = new WebSite(cluster, WebSite.Calling(site), svc => svc.AddSingleton<IUploadStorage>(new UploadStorage(client, Bucket, WebSite.Origin)));
+        await using var web = new WebSite(cluster, WebSite.Calling(site), svc => svc.AddSingleton<IUploadStorage>(new UploadStorage(provider, Bucket, WebSite.Origin)));
         var owner = await EnrolAsync(site);
         var session = await SignInAsync(web, site, owner);
         var dir = Directory.CreateTempSubdirectory();
@@ -74,15 +75,19 @@ public sealed partial class WebApiTests
             var queue = UploadQueue.Create(state, owner.Team, folder, false);
             var source = Directory.GetFiles(Environment.GetEnvironmentVariable("SOURCE_DIR")!, "*.xrz").Single();
             File.Copy(source, Path.Combine(folder, "test.xrz"));
-            var secret = DeviceApproval.CreateSecret();
-            var token = DeviceApproval.Bearer(secret);
-            using var approval = new DeviceApproval(new Bridge(web) { Online = true });
-            Assert.Null(await approval.ContactAsync(token, Cancel));
-            await ApproveAsync(site, owner, DeviceApproval.PairingCode(secret));
-            var grant = Assert.IsType<DeviceGrant>(await approval.ContactAsync(token, Cancel));
-            Assert.Equal(owner.Team, grant.TeamId);
-            var bridge = new Bridge(web);
-            using var sender = new DeviceSender(token, grant, bridge);
+            var bridge = new Bridge(site, web) { Online = true };
+            var client = new ServiceClient(Hosts.Built, bridge);
+            var linking = new Linking(client, "Track laptop", Linking.Uploader);
+            var fragment = System.Web.HttpUtility.ParseQueryString(new Uri(linking.Address).Fragment[1..]);
+            var begun = await site.BeginAsync();
+            var signed = await site.FinishAsync(begun.Ceremony, owner.Key.Assert(begun.Options, SignInSite.Origin));
+            var pass = (await site.TeamAsync(signed.Json.GetProperty("pass").GetString()!, owner.Team)).Json.GetProperty("pass").GetString();
+            var approved = await site.PostAsync(SignInApi.LinkClientPath, JsonSerializer.Serialize(
+                new { pass, challenge = fragment["challenge"], name = fragment["name"], readOnly = false, kind = fragment["kind"] }));
+            var linked = Assert.IsType<Linked>(await linking.RedeemAsync(approved.Json.GetProperty("paste").GetString(), Cancel));
+            Assert.Equal(owner.Team, linked.Team);
+            var sender = new LinkedSender(client, linked);
+            bridge.Online = false;
             async Task StepUntil(Func<bool> done)
             {
                 for (int i = 0; i < 35 && !done(); i++)
@@ -116,23 +121,11 @@ public sealed partial class WebApiTests
             var stored = await local.GetByteArrayAsync($"{Local}/storage/v1/b/{Bucket}/o/{key}?alt=media", Cancel);
             Assert.True(bytes.AsSpan().SequenceEqual(stored));
             Assert.True(File.Exists(Path.Combine(folder, "test.xrz")));
-            // Leave a second transfer open when the approval ends. Check that the job
-            // cancels the provider session as well as retiring the database record.
-            var credential = new Secret(token, SHA256.HashData(secret));
-            var pending = await DevicePostAsync(web, credential, grant.Id, Init, FileBody("second.xrk"));
-            Assert.Equal(HttpStatusCode.OK, pending.Status);
-            var url = new Uri(pending.Json.GetProperty("url").GetString()!);
-            Assert.Equal("storage.googleapis.com", url.Host);
-            await RevokeAsync(site, owner, grant.Id);
-            Assert.Null(await approval.ContactAsync(token, Cancel));
-            await using var database = cluster.Service(TestCluster.Logins.Jobs, pool: InfernoCloud.Data.ConnectionBudget.Job);
-            var jobs = new InfernoCloud.Data.SystemDatabase(database);
-            Assert.True(await DeviceCleanup.RunAsync(jobs, new UploadStorage(client, Bucket, WebSite.Origin), Cancel));
-            Assert.Empty(await jobs.DeviceCancellationsAsync(Cancel));
-            using var probe = new ByteArrayContent([]);
-            probe.Headers.ContentRange = new System.Net.Http.Headers.ContentRangeHeaderValue(100);
-            using var gone = await local.PutAsync(Local + url.PathAndQuery, probe, Cancel);
-            Assert.Equal(HttpStatusCode.NotFound, gone.StatusCode);
+            // Ended, it stops the queue at the next file.
+            await client.UnlinkAsync(linked, Cancel);
+            File.WriteAllBytes(Path.Combine(folder, "second.xrk"), [1, 2, 3]);
+            await StepUntil(() => bridge.Calls[^1] == Init + " 401");
+            Assert.True((await queue.RunOnceAsync(sender, false, Cancel)).Revoked);
         }
         finally
         {
@@ -140,9 +133,8 @@ public sealed partial class WebApiTests
         }
     }
 
-    // Use the in-process application for first-party requests. Preserve the device headers
-    // and deliberately omit browser credentials. Storage requests must carry neither.
-    private sealed class Bridge(WebSite web) : DelegatingHandler(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false })
+    // Use the in-process services for first-party requests. Storage requests must carry no credential.
+    private sealed class Bridge(SignInSite site, WebSite web) : DelegatingHandler(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false })
     {
         public bool Online, OfflineSeen, Dropped;
         public int FirstChunks;
@@ -150,6 +142,8 @@ public sealed partial class WebApiTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
         {
             var uri = request.RequestUri!;
+            if (uri.Host == "auth.staging.inferno.racing")
+                return await new HttpMessageInvoker(site.Handler()).SendAsync(request, cancel);
             if (uri.Host == "staging.inferno.racing")
             {
                 Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
@@ -159,21 +153,13 @@ public sealed partial class WebApiTests
                     Calls.Add("offline");
                     throw new HttpRequestException();
                 }
-                Assert.True(uri.AbsolutePath is Contact or Init or Commit);
-                var reply = await web.PostAsync(uri.AbsolutePath, await request.Content!.ReadAsStringAsync(cancel),
-                    origin: null, header: null, dress: forwarded =>
-                    {
-                        foreach (var header in request.Headers)
-                        {
-                            forwarded.Headers.TryAddWithoutValidation(header.Key, header.Value);
-                        }
-                    });
-                Calls.Add(uri.AbsolutePath + " " + (int)reply.Status);
-                return new HttpResponseMessage(reply.Status) { Content = new StringContent(reply.Body, System.Text.Encoding.UTF8, "application/json") };
+                Assert.True(uri.AbsolutePath is Init or Commit);
+                var reply = await new HttpMessageInvoker(web.Handler()).SendAsync(request, cancel);
+                Calls.Add(uri.AbsolutePath + " " + (int)reply.StatusCode);
+                return reply;
             }
             Assert.Equal("storage.googleapis.com", uri.Host);
             Assert.Null(request.Headers.Authorization);
-            Assert.False(request.Headers.Contains(ApiRoutes.DeviceUpload.IdHeader));
             request.RequestUri = new Uri(Local + uri.PathAndQuery);
             var res = await base.SendAsync(request, cancel);
             var range = request.Content!.Headers.ContentRange!;
