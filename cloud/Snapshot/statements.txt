@@ -773,7 +773,8 @@ ReviewSql.AddStintLogger
 
 ReviewSql.Claims
   file Data/ReviewSql.cs
-  arguments None
+  arguments ReviewFiles
+    @PublishedOnly boolean
     @team uuid
   row RecordingClaim
     id uuid
@@ -781,7 +782,13 @@ ReviewSql.Claims
     raw_file_id uuid
     vehicle text
   text
-    | select s.id, s.recording_id, s.raw_file_id, s.vehicle from team.recording_source s join team.raw_file f on f.team_id = @team and s.raw_file_id = f.id where s.team_id = @team and f.deleted_at is null and f.state = 'stored' order by s.id
+    | select s.id, s.recording_id, s.raw_file_id, s.vehicle
+    | from team.recording_source s
+    | join team.raw_file f on f.team_id = @team and f.id = s.raw_file_id
+    | join team.recording r on r.team_id = @team and r.id = s.recording_id
+    | where s.team_id = @team and f.deleted_at is null and f.state = 'stored'
+    |     and (not @PublishedOnly or f.import_state = 'loaded' and r.removed_at is null)
+    | order by s.id
 
 ReviewSql.Data
   file Data/ReviewSql.cs

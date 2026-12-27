@@ -38,6 +38,6 @@ internal sealed class ReviewSamples : SampleFile
         yield return Writes(ReviewSql.AddPitApproval, new PitApproval(next, rec, id, 1L, null), 1);
 
         yield return Reads(ReviewSql.Data, None.Value, new LoggedRow(rec, TwoTeams.StoredHash, null, null, "gps", 1000, 10, Array.Empty<string>(), Array.Empty<string>()));
-        yield return Reads(ReviewSql.Claims, None.Value, new RecordingClaim(rec, rec, rec, null));
+        yield return Reads(ReviewSql.Claims, new ReviewFiles(false), new RecordingClaim(rec, rec, rec, null));
     }
 }
