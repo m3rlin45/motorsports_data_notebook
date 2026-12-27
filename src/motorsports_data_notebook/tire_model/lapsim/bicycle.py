@@ -4,6 +4,7 @@ inside the integrator, logged steering and yaw rate in degrees and degrees/s.
 
 import math
 from dataclasses import dataclass
+from itertools import product
 from typing import NamedTuple
 
 import numpy as np
@@ -182,7 +183,25 @@ def predict(turn, tire, car_name, pedals=None):
     )
 
 
-def fit(turns, car_name):
+def _starts(rng, count, car_name, experiment):
+    if experiment:
+        from .turns import MU
+
+        if car_name != "Inferno 86" or experiment != "stable":
+            raise ValueError(f"Unsupported steering experiment {experiment} for {car_name}")
+        for ratio, rear, stiffness in product([12.0, 16.0], [1.6, 1.9], [25.0, 40.0]):
+            yield np.array(
+                [ratio, 0.075, rear, stiffness] + [MU[car_name], 0.75 * stiffness] * count
+            )
+    else:
+        for _ in range(8):
+            yield rng.uniform(
+                [7.0, 0.0, 1.0, 8.0] + [1.0, 8.0] * count,
+                [18.0, 0.15, 1.6, 25.0] + [1.6, 25.0] * count,
+            )
+
+
+def fit(turns, car_name, experiment=None):
     """Joint fit of car and period parameters. Stiffnesses can trade off at similar cost."""
     from scipy.optimize import least_squares
     from threadpoolctl import threadpool_limits  # type: ignore[import-untyped]
@@ -237,11 +256,7 @@ def fit(turns, car_name):
     upper = [30.0, 0.3, 2.0, 45.0] + [2.0, 45.0] * len(periods)
     fits = []
     with threadpool_limits(limits=1, user_api="blas"):
-        for _ in range(8):
-            start = rng.uniform(
-                [7.0, 0.0, 1.0, 8.0] + [1.0, 8.0] * len(periods),
-                [18.0, 0.15, 1.6, 25.0] + [1.6, 25.0] * len(periods),
-            )
+        for start in _starts(rng, len(periods), car_name, experiment):
             fits.append(
                 least_squares(
                     residual,
