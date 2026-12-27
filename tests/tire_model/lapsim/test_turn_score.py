@@ -38,7 +38,8 @@ def test_every_stage_uses_only_other_folds_and_delays_only_the_reference(monkeyp
         ]
     )
 
-    def fit_bicycle(examples, name):
+    def fit_bicycle(examples, name, experiment):
+        assert experiment is None
         [example] = examples
         np.testing.assert_allclose(example.yaw, t / 0.8)
         return {"A": score.bicycle.Tire(8, 0, 1, 10, 1, 10)}, [1, 1, 1]

@@ -105,11 +105,11 @@ def _errors(row, tire, formula, pedals):
     return out
 
 
-def _score(data, fold, controls):
+def _score(data, fold, controls, experiment=None):
     started = monotonic()
     family = data.car.iloc[0]
     train, held = _split(data, fold)
-    tires, losses = bicycle.fit(list(train.turn), family)
+    tires, losses = bicycle.fit(list(train.turn), family, experiment)
     params = {}
     for period in tires:
         examples = [w for w in train.turn if w.period == period]
@@ -195,13 +195,15 @@ def _part(root, cache, tracks, extra, part, workers, frame):
     return controls
 
 
-def check_turns(root, workspace, tracks, workers):
+def check_turns(root, workspace, tracks, workers, experiment=None):
     cache = workspace / "cache"
     extra: list[dict] = []
     with track.keeping_traces(store=cache / "traces"):
         data = pd.DataFrame(_windows(root, cache, extra))
         logging.info("%d turns, preparing M3 windows", len(data))
         mw.maneuver_windows(root, cache_dir=cache)
+    if experiment:
+        data = data[data.car == "Inferno 86"].copy()
     data["fold"] = hash_fold(data.date, k=10, seed=0)
     with ProcessPoolExecutor(workers, mp_context=get_context("spawn")) as pool:
         tasks = [
@@ -210,11 +212,16 @@ def check_turns(root, workspace, tracks, workers):
         ]
         controls = {sid: model for task in tasks for sid, model in task.result().items()}
         jobs = [
-            pool.submit(_score, group, fold, controls)
+            pool.submit(_score, group, fold, controls, experiment)
             for _, group in data.groupby("car")
             for fold in group.fold.unique()
         ]
         scores, fits = zip(*(job.result() for job in jobs))
     results = pd.DataFrame(fits)
-    results.to_csv(workspace / "turn_fits.csv", index=False)
-    return _report(pd.DataFrame(sum(scores, [])), results)
+    filename = f"turn_fits_{experiment}.csv" if experiment else "turn_fits.csv"
+    results.to_csv(workspace / filename, index=False)
+    report = _report(pd.DataFrame(sum(scores, [])), results)
+    if experiment:
+        report.tag = f"__{experiment}"
+        report.notes.insert(0, f"Inferno 86 steering experiment: {experiment}")
+    return report
