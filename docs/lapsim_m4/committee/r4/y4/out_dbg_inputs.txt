@@ -1,0 +1,90 @@
+debug turns 192 dates 16 sessions 39
+fixes 42921 gear counts {3.0: 22198, 2.0: 9238, 4.0: 6572, 0.0: 4778, 5.0: 118, 1.0: 17}
+speed range 11.638881468674995 48.73182185571009 rpm range 600.0 8051.0
+throttle range 0.0 1.0 brake range 0.0 105.78600311279297
+light fixes 11920
+rho by gear, light fixes:
+       count    mean    std     min      5%     50%     95%     max
+gear                                                               
+1.0      3.0  426.90  10.65  415.16  416.60  429.63  435.29  435.92
+2.0   2673.0  286.61   9.92  261.26  273.78  286.06  304.05  327.00
+3.0   6777.0  201.28   5.51  177.02  191.69  202.55  209.26  226.31
+4.0   2465.0  159.53   3.07  146.18  151.77  160.13  163.28  169.08
+5.0      2.0  130.93   0.16  130.82  130.83  130.93  131.04  131.05
+rho by gear and period, light fixes (median, n):
+                   median  count
+period       gear               
+Inferno 86 A 2.0   293.94    736
+             3.0   205.10   2566
+             4.0   160.60   1431
+Inferno 86 B 2.0   288.70    839
+             3.0   202.76   2063
+             4.0   161.01    328
+Inferno 86 C 1.0   429.63      3
+             2.0   277.23   1098
+             3.0   194.31   2148
+             4.0   158.47    706
+             5.0   130.93      2
+gear 0 fixes 4778 in turns 116 of 192 sessions 35 of 39
+gear 0: speed {'count': 4778.0, 'mean': 25.1, 'std': 6.8, 'min': 12.5, '25%': 20.1, '50%': 24.4, '75%': 28.8, 'max': 47.2}
+gear 0: thr {'count': 4778.0, 'mean': 0.24, 'std': 0.36, 'min': 0.0, '25%': 0.0, '50%': 0.0, '75%': 0.42, 'max': 1.0}
+gear 0: brk {'count': 4778.0, 'mean': 16.0, 'std': 19.8, 'min': 0.0, '25%': 0.0, '50%': 9.1, '75%': 27.4, 'max': 105.8}
+gear 0: rpm {'count': 4778.0, 'mean': 5407.0, 'std': 1082.0, 'min': 600.0, '25%': 4852.0, '50%': 5457.0, '75%': 6065.0, 'max': 8051.0}
+ gear 0 fixes with rho within 5% of gear 1.0 : 7
+ gear 0 fixes with rho within 5% of gear 2.0 : 1248
+ gear 0 fixes with rho within 5% of gear 3.0 : 1337
+ gear 0 fixes with rho within 5% of gear 4.0 : 518
+ gear 0 fixes with rho within 5% of gear 5.0 : 69
+share of a turn's fixes at gear 0: quantiles {0.5: 0.09, 0.75: 0.19, 0.9: 0.28, 0.95: 0.41, 1.0: 0.85} turns entirely 0: 0
+gear-0 run lengths (fixes): n 191 quantiles [ 8. 17. 25. 33. 40. 95.]
+gear transitions {(np.float64(0.0), np.float64(4.0)): 30, (np.float64(4.0), np.float64(0.0)): 17, (np.float64(0.0), np.float64(3.0)): 69, (np.float64(3.0), np.float64(0.0)): 54, (np.float64(0.0), np.float64(2.0)): 62, (np.float64(2.0), np.float64(0.0)): 41, (np.float64(5.0), np.float64(0.0)): 1, (np.float64(0.0), np.float64(5.0)): 3, (np.float64(1.0), np.float64(0.0)): 1}
+into a gear (from any) | fixes relative to the change: median slip, 10%, 90%, n
+    +0: -0.007 -0.046 +0.017 164
+    +1: -0.008 -0.044 +0.019 163
+    +2: -0.008 -0.046 +0.022 162
+    +3: -0.005 -0.047 +0.018 161
+    +4: -0.005 -0.049 +0.022 160
+    +5: -0.005 -0.046 +0.021 160
+    +6: -0.003 -0.050 +0.018 157
+    +7: -0.004 -0.050 +0.023 157
+    +8: -0.003 -0.049 +0.021 156
+    +9: -0.004 -0.048 +0.020 156
+   +10: -0.003 -0.047 +0.022 154
+   +11: -0.004 -0.048 +0.026 152
+   +12: -0.003 -0.046 +0.027 150
+out of a gear (to any) | fixes relative to the change: median slip, 10%, 90%, n
+   -12: +0.002 -0.042 +0.042 105
+   -11: +0.003 -0.042 +0.037 105
+   -10: -0.000 -0.042 +0.038 106
+    -9: +0.000 -0.042 +0.036 108
+    -8: +0.000 -0.041 +0.035 108
+    -7: +0.003 -0.043 +0.034 108
+    -6: +0.002 -0.042 +0.036 108
+    -5: +0.001 -0.042 +0.034 109
+    -4: +0.000 -0.043 +0.035 109
+    -3: -0.002 -0.058 +0.032 109
+    -2: -0.007 -0.062 +0.028 112
+    -1: -0.012 -0.070 +0.027 114
+slip by throttle band, valid fixes:
+                count   mean    std    min     1%     5%    50%    95%    99%    max
+thrband                                                                             
+(-1.0, 0.05]   9711.0 -0.017  0.026 -0.107 -0.074 -0.062 -0.011  0.020  0.035  0.084
+(0.05, 0.3]   10253.0  0.003  0.029 -0.126 -0.056 -0.047  0.005  0.049  0.089  0.148
+(0.3, 0.6]     5698.0  0.023  0.035 -0.071 -0.050 -0.037  0.021  0.083  0.128  0.230
+(0.6, 2.0]    10539.0  0.008  0.029 -0.144 -0.045 -0.039  0.011  0.050  0.081  0.252
+slip under braking over 5 bar:
+count    3966.000
+mean       -0.019
+std         0.026
+min        -0.101
+1%         -0.078
+5%         -0.064
+50%        -0.013
+95%         0.019
+99%         0.030
+max         0.197
+Name: slip, dtype: float64
+per session light-throttle median slip (session offset): n sessions {'count': 38.0, 'mean': -0.0031, 'std': 0.0244, 'min': -0.0542, '25%': -0.0074, '50%': 0.004, '75%': 0.0127, 'max': 0.0299}
+within session-gear scatter (5-95%) of light slip, median over cells with 50+: 0.03481075462623981
+valid share of fixes: 0.8434332844062347
+speed<8 share 0.0 rpm<1500 share 0.0013047226299480442

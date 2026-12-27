@@ -1,0 +1,20 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+    180s ('control', 3) draw rmse 3.9388 (fit said 3.9388) nonfinite 0/0 mismatch 7.1e-11 176s
+    194s ('A', 3) draw rmse 3.8831 (fit said 3.8831) nonfinite 0/0 mismatch 2.9e-10 190s
+    200s ('control', 1) draw rmse 3.3350 (fit said 3.3350) nonfinite 0/0 mismatch 5.8e-11 196s
+    224s ('A', 1) draw rmse 3.2453 (fit said 3.2453) nonfinite 0/0 mismatch 6.5e-11 221s
+    232s ('control', 2) draw rmse 3.5221 (fit said 3.5221) nonfinite 0/0 mismatch 7.6e-11 228s
+    262s ('B', 1) draw rmse 3.2505 (fit said 3.2505) nonfinite 0/0 mismatch 2.9e-11 82s
+    274s ('B', 2) draw rmse 3.4261 (fit said 3.4261) nonfinite 0/0 mismatch 1.5e-11 80s
+    279s ('A', 2) draw rmse 3.4153 (fit said 3.4153) nonfinite 0/0 mismatch 1.7e-10 275s
+    292s ('S0', 1) draw rmse 3.2987 (fit said 3.2987) nonfinite 0/0 mismatch 7.3e-12 68s
+    331s ('S0', 3) draw rmse 3.9028 (fit said 3.9028) nonfinite 0/0 mismatch 2.6e-10 69s
+    332s ('B', 3) draw rmse 3.8888 (fit said 3.8888) nonfinite 0/0 mismatch 1.1e-10 132s
+    336s ('S0', 2) draw rmse 3.4538 (fit said 3.4538) nonfinite 0/0 mismatch 2.9e-10 105s
+    357s ('C', 1) draw rmse 3.2384 (fit said 3.2384) nonfinite 0/0 mismatch 3.3e-11 83s
+    372s ('C', 3) draw rmse 3.8726 (fit said 3.8726) nonfinite 0/0 mismatch 1.7e-10 80s
+    381s ('C', 2) draw rmse 3.4077 (fit said 3.4077) nonfinite 0/0 mismatch 4.9e-10 103s
+    410s ('D', 1) draw rmse 3.2363 (fit said 3.2363) nonfinite 0/0 mismatch 2.9e-11 79s
+    454s ('D', 2) draw rmse 3.4085 (fit said 3.4085) nonfinite 0/0 mismatch 3.2e-10 122s
+    455s ('D', 3) draw rmse 3.8765 (fit said 3.8765) nonfinite 0/0 mismatch 1.5e-11 118s
+done 455 s

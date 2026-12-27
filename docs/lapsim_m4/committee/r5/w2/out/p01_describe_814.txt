@@ -1,0 +1,57 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+== P1. Fit dates: RN's lowest all-turns figure of any grid point, by the 'unwound' threshold (minus V1 on the same fit dates)
+rotation 1, unwound 120: points below V1 on all turns 35; smallest rise of the gripping row among them +0.701; lowest active in gripping turns 0.422%
+rotation 1, unwound 100: points below V1 on all turns 0
+rotation 1 (V1 all 17.11, gripping 12.03)
+ unwound  all - V1  gripping - V1  sliding - V1  active gripping %  active flagged %  g_ref  clip  qualifying: all - V1
+   150.0    -0.261          0.156        -1.031              0.047            26.087   1.00  12.0                -0.103
+   120.0    -0.055          0.866        -1.819              0.492            50.870   1.00   8.0                   NaN
+   100.0     0.175          0.883        -1.487              0.773            36.087   1.20   8.0                   NaN
+    80.0     0.217          0.414        -0.121              0.305            13.913   1.25   8.0                   NaN
+    60.0     0.276          0.553        -0.113              0.984            16.087   1.25   8.0                   NaN
+    50.0     0.510          0.737         0.482              1.640            16.957   1.25   8.0                   NaN
+    40.0     0.715          0.910         0.863              2.507            17.826   1.25   5.0                   NaN
+    30.0     1.054          1.253         1.212              3.655            18.696   1.25   0.0                   NaN
+    20.0     1.523          1.737         1.939              4.873            20.000   1.25   0.0                   NaN
+rotation 2, unwound 120: points below V1 on all turns 126; smallest rise of the gripping row among them +0.761; lowest active in gripping turns 0.442%
+rotation 2, unwound 100: points below V1 on all turns 0
+rotation 2 (V1 all 16.37, gripping 11.99)
+ unwound  all - V1  gripping - V1  sliding - V1  active gripping %  active flagged %  g_ref  clip  qualifying: all - V1
+   150.0    -0.396          0.102        -1.022              0.037            22.008   0.60  25.0                -0.389
+   120.0    -0.113          0.847        -2.272              0.442            41.699   0.60  12.0                 0.050
+   100.0     0.062          0.066         0.013              0.055             1.931   1.25   0.0                 0.062
+    80.0     0.224          0.245         0.010              0.129             1.931   1.25   0.0                   NaN
+    60.0     0.375          0.399         0.241              0.442             2.703   1.25   0.0                   NaN
+    50.0     0.463          0.511         0.320              0.662             2.703   1.25   0.0                   NaN
+    40.0     0.496          0.546         0.368              0.939             3.475   1.25   0.0                   NaN
+    30.0     0.636          0.712         0.421              1.491             3.861   1.25   0.0                   NaN
+    20.0     0.805          0.895         0.520              1.803             4.633   1.25   0.0                   NaN
+rotation 3, unwound 120: points below V1 on all turns 0
+rotation 3, unwound 100: points below V1 on all turns 0
+rotation 3 (V1 all 17.06, gripping 12.03)
+ unwound  all - V1  gripping - V1  sliding - V1  active gripping %  active flagged %  g_ref  clip  qualifying: all - V1
+   150.0    -0.328          0.129        -0.874              0.041            23.345   0.60  12.0                -0.256
+   120.0     0.122          0.054         0.223              0.103            17.770   1.20   5.0                 0.122
+   100.0     0.148          0.061         0.487              0.041             3.833   1.25   0.0                 0.148
+    80.0     0.297          0.224         0.492              0.082             3.833   1.25   0.0                   NaN
+    60.0     0.452          0.447         0.401              0.432             4.530   1.25   0.0                   NaN
+    50.0     0.532          0.480         0.580              0.597             4.530   1.25   0.0                   NaN
+    40.0     0.596          0.523         0.727              0.906             4.878   1.25   0.0                   NaN
+    30.0     0.737          0.672         0.871              1.379             6.272   1.25   0.0                   NaN
+    20.0     0.964          0.842         1.373              1.791             6.272   1.25   0.0                   NaN
+
+== P2. Check dates, seed 814: gripping turns in which RN is active
+                                           window_id       date             kind  samples  held_n_RN       sse_V1       sse_RN
+2026-08-08_141933_Inferno-86_fuji_a5338:turn:3006115 2026-08-08 direction change      987          6  6792.770431 25884.460494
+ 2026-04-06_090128_Inferno-86_fuji_a4813:turn:599063 2026-04-06 direction change      943         22  5360.212110 33082.379390
+ 2026-01-05_091730_Inferno-86_fuji_a3718:turn:738195 2026-01-05 direction change      920          8 13607.540912 34963.582909
+change of squared error on gripping turns: total 68170, on these turns 68170; gripping turns changed 3
+RN {'all': 17.06, 'gripping': 12.48, 'sliding': 39.86, 'direction change': 24.53, 'direction change, unflagged': 13.45}
+RN with V1's error on these turns {'all': 16.97, 'gripping': 12.37, 'sliding': 39.86, 'direction change': 24.41, 'direction change, unflagged': 13.26}
+
+== P3. Check dates, seed 814: flagged turns by run length
+              rows arm  turns  active  active, better than V1  active, worse than V1  change of squared error where better, % of V1's on the rows  where worse, %
+runs 0.3 s or more  A0    136     121                     117                      4                                                       -30.26            0.20
+runs 0.3 s or more  RN    136      51                      29                     22                                                       -10.36            2.62
+runs 0.12 to 0.3 s  A0    252     183                     156                     27                                                       -17.04            2.17
+runs 0.12 to 0.3 s  RN    252      25                      11                     14                                                        -1.36            8.11

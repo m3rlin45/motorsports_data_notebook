@@ -1,0 +1,44 @@
+median fix interval 0.03999999999996362 | base flag reproduces counter_s: True
+== membership of 'sliding' (run of 0.12 s or more) when the yaw clock or the thresholds move; V1 rows under that membership
+  base    : 388 turns; joined 0, left 0; sliding 40.4 gripping 12.4; at 0.3 s: 136 turns
+  shift-2 : 311 turns; joined 0, left 77; sliding 44.0 gripping 12.7; at 0.3 s: 110 turns
+  shift-1 : 355 turns; joined 0, left 33; sliding 42.6 gripping 12.5; at 0.3 s: 119 turns
+  shift+1 : 420 turns; joined 32, left 0; sliding 39.4 gripping 12.3; at 0.3 s: 148 turns
+  shift+2 : 435 turns; joined 47, left 0; sliding 38.6 gripping 12.3; at 0.3 s: 171 turns
+  s15_y6  : 463 turns; joined 75, left 0; sliding 38.3 gripping 12.1; at 0.3 s: 171 turns
+  s25_y10 : 333 turns; joined 0, left 55; sliding 42.4 gripping 12.6; at 0.3 s: 109 turns
+== what a leaked input scores (percent of turn rate; 'g' = with the best gain per turn)
+         turns    all  gripping  sliding  all g  gripping g  sliding g  median gain
+path    7668.0  12.62     11.02    22.33  12.55       10.96      22.11         1.00
+acc     7642.0  12.09     10.59    21.48  11.32        9.75      20.84         1.01
+course  7668.0  98.28     98.27    98.36  18.04       16.74      26.26        56.43
+rawyaw  7668.0  10.77     10.71    11.97   3.71        3.58       5.06         1.14
+dopp    7668.0  20.14     18.99    27.58  19.79       18.62      27.33         0.98
+tyre    7668.0  13.48     12.00    22.80  12.65       11.09      22.11         1.03
+== mu: distinct values per date {1: 27} | per session {1: 72} | values [np.float64(1.283)] ... n 1
+               count   mean  std    min    25%    50%    75%    max
+period                                                             
+Inferno 86 A  2346.0  1.283  0.0  1.283  1.283  1.283  1.283  1.283
+Inferno 86 B  4393.0  1.283  0.0  1.283  1.283  1.283  1.283  1.283
+Inferno 86 C   929.0  1.283  0.0  1.283  1.283  1.283  1.283  1.283
+rank correlation of the date's mu with the date's all-turns V1 pct: -0.33
+has_rpm 1.0 has_gear 1.0 throttle nan share 0.0 brake nan share 0.0
+              has_rpm  has_gear
+period                         
+Inferno 86 A      1.0       1.0
+Inferno 86 B      1.0       1.0
+Inferno 86 C      1.0       1.0
+== x, y frame: start positions by circuit and session (median, min, max)
+                 x0                   y0              
+                min median    max    min median    max
+circuit                                               
+fuji_gp      -550.0  144.0  614.0 -824.0 -221.0  452.0
+sodegaura    -121.0   89.0  310.0 -334.0 -150.0  133.0
+tsukuba_2000   37.0  121.0  434.0 -180.0   74.0  271.0
+                 x0                  y0             
+                min    max   std    min    max   std
+circuit                                             
+fuji_gp        54.1  148.8  32.6 -374.4 -205.9  39.2
+sodegaura      83.3   99.5   3.4 -159.2 -125.2   6.5
+tsukuba_2000  102.3  125.3   5.9    6.3  117.7  32.4
+sessions 72 | sessions per date median 3.0

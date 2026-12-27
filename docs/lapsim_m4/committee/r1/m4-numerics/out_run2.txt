@@ -1,0 +1,78 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+one residual evaluation of the 96 turns: 3.887 s, rows 21500
+steady u=30.0 steer=25.0: sim r=14.3002, law r=14.3062 deg/s
+steady u=40.0 steer=12.0: sim r=8.1742, law r=8.1750 deg/s
+column norms of reference J (deg/s per unit): [ 132.5 2848.7  231.5   17.5  701.1   16.4  700.7   21.5  729.6   33.1]
+gradient J^T e: [    1.1    41.4 -9782.7  -432.      5.2     0.      1.3    -0.    -63.8    -0.3]
+relative column error of forward difference with ABSOLUTE step h against central relative 1e-4:
+     h  ratio  delay   mu_r    c_r  mu_fA  c_fA  mu_fB  c_fB  mu_fC   c_fC
+0.0000 0.0000 0.0000 0.0000 0.0000 0.0000   0.0 0.0000   0.0 0.0000 0.0000
+0.0000 0.0000 0.0000 0.0000 0.0000 0.0000   0.0 0.0000   0.0 0.0000 0.0000
+0.0000 0.0000 0.0000 0.0000 0.0000 0.0000   0.0 0.0000   0.0 0.0000 0.0000
+0.0000 0.0000 0.0001 0.0001 0.0000 0.0000   0.0 0.0000   0.0 0.0000 0.0000
+0.0001 0.0000 0.0010 0.0009 0.0000 0.0002   0.0 0.0001   0.0 0.0004 0.0000
+0.0010 0.0001 0.0034 0.0093 0.0001 0.0015   0.0 0.0008   0.0 0.0037 0.0002
+central rel 1e-3 vs 1e-4 relative column difference: [0.     0.0021 0.0004 0.     0.     0.     0.     0.     0.0001 0.    ]
+singular values of J*x (deg/s per unit relative change): [2174.05 1120.52  951.14  677.5   525.84  450.09  404.97  344.81  243.59   82.74] cond 26.3
+unit-column J: singular values [1.9141 1.3461 1.2844 1.0053 0.7929 0.6919 0.5933 0.5405 0.3139 0.1177] cond 16.3
+  weak direction -1 {'ratio': np.float64(0.114), 'delay': np.float64(0.041), 'mu_r': np.float64(-0.17), 'c_r': np.float64(0.654), 'mu_fA': np.float64(-0.049), 'c_fA': np.float64(0.391), 'mu_fB': np.float64(-0.059), 'c_fB': np.float64(0.426), 'mu_fC': np.float64(-0.065), 'c_fC': np.float64(0.428)}
+  weak direction -2 {'ratio': np.float64(-0.711), 'delay': np.float64(0.004), 'mu_r': np.float64(-0.366), 'c_r': np.float64(0.443), 'mu_fA': np.float64(-0.026), 'c_fA': np.float64(-0.207), 'mu_fB': np.float64(-0.055), 'c_fB': np.float64(-0.158), 'mu_fC': np.float64(-0.04), 'c_fC': np.float64(-0.304)}
+  weak direction -3 {'ratio': np.float64(0.106), 'delay': np.float64(0.004), 'mu_r': np.float64(0.007), 'c_r': np.float64(0.035), 'mu_fA': np.float64(-0.135), 'c_fA': np.float64(0.224), 'mu_fB': np.float64(-0.242), 'c_fB': np.float64(0.331), 'mu_fC': np.float64(0.66), 'c_fC': np.float64(-0.562)}
+column correlation (cosines) matrix:
+       ratio  delay  mu_r   c_r  mu_fA  c_fA  mu_fB  c_fB  mu_fC  c_fC
+ratio   1.00   0.01  0.29  0.80  -0.33 -0.53  -0.34 -0.50  -0.38 -0.53
+delay   0.01   1.00 -0.08 -0.07  -0.01 -0.02  -0.01 -0.02   0.02  0.01
+mu_r    0.29  -0.08  1.00  0.67  -0.10 -0.11  -0.16 -0.16  -0.51 -0.54
+c_r     0.80  -0.07  0.67  1.00  -0.27 -0.48  -0.33 -0.54  -0.45 -0.62
+mu_fA  -0.33  -0.01 -0.10 -0.27   1.00  0.63   0.00  0.00   0.00  0.00
+c_fA   -0.53  -0.02 -0.11 -0.48   0.63  1.00   0.00  0.00   0.00  0.00
+mu_fB  -0.34  -0.01 -0.16 -0.33   0.00  0.00   1.00  0.66   0.00  0.00
+c_fB   -0.50  -0.02 -0.16 -0.54   0.00  0.00   0.66  1.00   0.00  0.00
+mu_fC  -0.38   0.02 -0.51 -0.45   0.00  0.00   0.00  0.00   1.00  0.73
+c_fC   -0.53   0.01 -0.54 -0.62   0.00  0.00   0.00  0.00   0.73  1.00
+unit-column J without mu_r, c_r: cond 5.2
+naive relative std errors (%): {'ratio': np.float64(0.55), 'delay': np.float64(1.23), 'mu_r': np.float64(1.86), 'c_r': np.float64(2.94), 'mu_fA': np.float64(0.69), 'c_fA': np.float64(2.58), 'mu_fB': np.float64(0.65), 'c_fB': np.float64(2.28), 'mu_fC': np.float64(0.66), 'c_fC': np.float64(1.91)}
+column mu_r: top-5 turns carry 0.908 of the squared norm; kinds ['direction change', 'direction change', 'near limit', 'direction change', 'direction change'], braking [np.True_, np.True_, np.True_, np.True_, np.True_], circuit ['tsukuba_2000', 'fuji_gp', 'sodegaura', 'fuji_gp', 'fuji_gp']
+column c_r: top-5 turns carry 0.361 of the squared norm; kinds ['direction change', 'near limit', 'direction change', 'direction change', 'direction change'], braking [np.True_, np.True_, np.True_, np.True_, np.True_], circuit ['tsukuba_2000', 'sodegaura', 'fuji_gp', 'fuji_gp', 'fuji_gp']
+column ratio: top-5 turns carry 0.195 of the squared norm; kinds ['direction change', 'direction change', 'direction change', 'direction change', 'direction change'], braking [np.True_, np.True_, np.True_, np.True_, np.True_], circuit ['sodegaura', 'fuji_gp', 'fuji_gp', 'fuji_gp', 'fuji_gp']
+saved fit: extreme turns among the 96: 0 | top 5 turns carry 0.524 of SSE, top 10 0.706
+  SSE share by kind: {'direction change': 0.813, 'gentle': 0.064, 'medium': 0.041, 'near limit': 0.082} sample share: {'direction change': 0.494, 'gentle': 0.111, 'medium': 0.152, 'near limit': 0.244}
+saved fit pooled 4.0182 group 2.9844 {'dire': 5.154, 'gent': 3.06, 'medi': 2.089, 'near': 2.332}
+
+SLICE mu_r (others at saved fit):
+  mu_r= 1.10 pooled 407.2279 group 191.0867 extreme 47 median-turn rmse 24.5046 {'dire': 557.275, 'gent': 7.405, 'medi': 84.824, 'near': 215.761}
+  mu_r= 1.20 pooled 203.9736 group 84.6902 extreme 36 median-turn rmse 2.7461 {'dire': 276.604, 'gent': 3.686, 'medi': 2.263, 'near': 125.092}
+  mu_r= 1.30 pooled  75.0120 group 31.8322 extreme 20 median-turn rmse 2.3319 {'dire': 98.066, 'gent': 3.246, 'medi': 2.168, 'near': 59.928}
+  mu_r= 1.40 pooled  39.2744 group 16.3308 extreme  7 median-turn rmse 2.0183 {'dire': 49.84, 'gent': 3.168, 'medi': 2.133, 'near': 35.89}
+  mu_r= 1.50 pooled  27.3329 group 10.2518 extreme  4 median-turn rmse 1.9519 {'dire': 36.926, 'gent': 3.13, 'medi': 2.115, 'near': 17.169}
+  mu_r= 1.60 pooled  17.8730 group  6.1393 extreme  2 median-turn rmse 1.9335 {'dire': 25.301, 'gent': 3.106, 'medi': 2.105, 'near': 2.483}
+  mu_r= 1.70 pooled  11.7097 group  4.8392 extreme  1 median-turn rmse 1.9076 {'dire': 16.471, 'gent': 3.089, 'medi': 2.099, 'near': 2.382}
+  mu_r= 1.80 pooled   7.0098 group  3.8096 extreme  1 median-turn rmse 1.8871 {'dire': 9.658, 'gent': 3.077, 'medi': 2.094, 'near': 2.35}
+  mu_r= 1.90 pooled   4.5563 group  3.1750 extreme  0 median-turn rmse 1.8691 {'dire': 5.99, 'gent': 3.068, 'medi': 2.091, 'near': 2.338}
+  mu_r= 2.00 pooled   4.0182 group  2.9844 extreme  0 median-turn rmse 1.8787 {'dire': 5.154, 'gent': 3.06, 'medi': 2.089, 'near': 2.332}
+  mu_r= 2.25 pooled   4.0104 group  2.9778 extreme  0 median-turn rmse 1.8986 {'dire': 5.145, 'gent': 3.047, 'medi': 2.087, 'near': 2.328}
+  mu_r= 2.50 pooled   4.0101 group  2.9763 extreme  0 median-turn rmse 1.9119 {'dire': 5.145, 'gent': 3.038, 'medi': 2.085, 'near': 2.329}
+  mu_r= 3.00 pooled   4.0117 group  2.9760 extreme  0 median-turn rmse 1.9375 {'dire': 5.148, 'gent': 3.028, 'medi': 2.084, 'near': 2.333}
+  mu_r= 4.00 pooled   4.0145 group  2.9769 extreme  0 median-turn rmse 1.9670 {'dire': 5.153, 'gent': 3.019, 'medi': 2.084, 'near': 2.34}
+  mu_r= 8.00 pooled   4.0178 group  2.9786 extreme  0 median-turn rmse 1.9800 {'dire': 5.157, 'gent': 3.01, 'medi': 2.084, 'near': 2.348}
+SLICE c_r alone (others at saved fit), and c_r with each period's c_f moved so that 1/c_f - 1/c_r stays fixed (same linear steady state):
+  c_r=  25 alone pooled  6.7099 | compensated c_f=[21.1 20.2 17.3] pooled  4.5262 group 3.3515 extreme 0 | 2.5 ms pooled  4.5263 max|d yaw| 0.018 {'dire': 5.804, 'gent': 3.028, 'medi': 2.294, 'near': 2.888}
+  c_r=  35 alone pooled  4.6821 | compensated c_f=[27.9 26.2 21.6] pooled  4.1425 group 3.0895 extreme 0 | 2.5 ms pooled  4.1426 max|d yaw| 0.015 {'dire': 5.304, 'gent': 3.047, 'medi': 2.154, 'near': 2.506}
+  c_r=  45 alone pooled  4.0182 | compensated c_f=[33.8 31.5 25.1] pooled  4.0182 group 2.9844 extreme 0 | 2.5 ms pooled  4.0184 max|d yaw| 0.017 {'dire': 5.154, 'gent': 3.06, 'medi': 2.089, 'near': 2.332}
+  c_r=  60 alone pooled  4.1547 | compensated c_f=[41.7 38.2 29.1] pooled  3.9831 group 2.9349 extreme 0 | 2.5 ms pooled  3.9833 max|d yaw| 0.020 {'dire': 5.124, 'gent': 3.076, 'medi': 2.045, 'near': 2.233}
+  c_r=  90 alone pooled  4.5291 | compensated c_f=[54.2 48.4 34.7] pooled  3.9795 group 2.9138 extreme 0 | 2.5 ms pooled  3.9797 max|d yaw| 0.025 {'dire': 5.128, 'gent': 3.099, 'medi': 2.017, 'near': 2.189}
+  c_r= 150 alone pooled  4.9158 | compensated c_f=[71.4 61.7 41.1] pooled  3.9982 group 2.9194 extreme 0 | 2.5 ms pooled  3.9984 max|d yaw| 0.051 {'dire': 5.153, 'gent': 3.124, 'medi': 2.009, 'near': 2.197}
+  c_r= 250 alone pooled  5.1663 | compensated c_f=[88.2 73.8 46.2] pooled  4.0203 group 2.9344 extreme 0 | 2.5 ms pooled  4.0205 max|d yaw| 0.105 {'dire': 5.179, 'gent': 3.144, 'medi': 2.013, 'near': 2.223}
+  c_r= 400 alone pooled  5.3105 | compensated c_f=[101.7  83.   49.6] pooled  4.0371 group 2.9476 extreme 0 | 2.5 ms pooled  4.0373 max|d yaw| 0.197 {'dire': 5.198, 'gent': 3.157, 'medi': 2.019, 'near': 2.246}
+SLICE ratio x c_r at fixed K per period (pooled / gentle / near-limit RMSE on the 96):
+  c_r= 45 13.00: 4.096/3.373/2.400  14.06: 4.018/3.060/2.333  15.00: 4.075/2.932/2.446  16.00: 4.246/2.923/2.709  17.00: 4.503/3.014/3.068  18.00: 4.819/3.170/3.477
+  c_r= 90 13.00: 4.119/3.420/2.385  14.06: 3.979/3.098/2.189  15.00: 3.987/2.963/2.212  16.00: 4.118/2.948/2.420  17.00: 4.348/3.033/2.760  18.00: 4.651/3.185/3.171
+  c_r=250 13.00: 4.204/3.471/2.509  14.06: 4.020/3.143/2.223  15.00: 3.988/3.002/2.164  16.00: 4.080/2.980/2.306  17.00: 4.282/3.058/2.608  18.00: 4.565/3.204/3.003
+SLICE ratio alone (c_f, c_r as saved; K moves with ratio):
+  12.00: 4.502/4.068/2.830  13.00: 4.141/3.450/2.443  14.06: 4.018/3.060/2.333  15.00: 4.104/2.920/2.506  16.00: 4.353/2.942/2.891  17.00: 4.711/3.085/3.387  18.00: 5.134/3.299/3.928
+stable-grid start (12, 1.6, 25): cost over mu_r +-2e-4 in 1e-5 steps: min 5245553.0 max 5270077.3; finite-difference slope min -6.16e+07 median -6.13e+07 max -6.12e+07; sign changes 0
+   pooled rmse 22.116 extreme 4 top-3 turn share of SSE 0.925
+   d cost/d param (forward abs 1e-6, central rel 1e-3): {'ratio': (-510000.0, -510000.0), 'delay': (7900000.0, 7920000.0), 'mu_r': (-61300000.0, -62400000.0), 'c_r': (-622000.0, -622000.0), 'mu_fA': (32400000.0, 33100000.0), 'c_fA': (521000.0, 521000.0), 'mu_fB': (14500000.0, 14500000.0), 'c_fB': (182000.0, 182000.0), 'mu_fC': (42200000.0, 43100000.0), 'c_fC': (218000.0, 218000.0)}
+saved fit: cost over mu_r +-2e-4 in 1e-5 steps: min 173571.2 max 173575.2; finite-difference slope min -9.92e+03 median -9.88e+03 max -9.84e+03; sign changes 0
+   pooled rmse 4.018 extreme 0 top-3 turn share of SSE 0.391
+   d cost/d param (forward abs 1e-6, central rel 1e-3): {'ratio': (1.16, 1.04), 'delay': (44.7, 135.0), 'mu_r': (-9780.0, -9790.0), 'c_r': (-432.0, -432.0), 'mu_fA': (5.41, 4.7), 'c_fA': (0.0062, 0.000605), 'mu_fB': (1.49, 0.774), 'c_fB': (-0.0265, -0.0355), 'mu_fC': (-63.4, -62.1), 'c_fC': (-0.254, -0.206)}

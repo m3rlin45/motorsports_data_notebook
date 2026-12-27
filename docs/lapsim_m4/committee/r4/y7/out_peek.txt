@@ -1,0 +1,73 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+windows 7668 dates 27 fixes 1550950 columns ['window_id', 'date', 'kind', 'period', 'circuit', 'fold', 'samples', 'yaw2', 'counter_s', 'swing', 'group']
+samples per window quantiles [26.0, 60.0, 188.0, 331.0, 1043.0]
+                  dates  turns   fixes
+grp circuit                           
+1   fuji_gp           2    367   94129
+    sodegaura         6   2082  390488
+    tsukuba_2000      3    721  130391
+2   fuji_gp           3    425  110794
+    sodegaura         5   1277  247682
+    tsukuba_2000      1    273   57871
+3   fuji_gp           2    368   94542
+    sodegaura         3   1764  337002
+    tsukuba_2000      2    391   88051
+                  dates  turns
+grp period                    
+1   Inferno 86 A      5   1477
+    Inferno 86 B      5   1500
+    Inferno 86 C      1    193
+2   Inferno 86 A      3    494
+    Inferno 86 B      4   1224
+    Inferno 86 C      2    257
+3   Inferno 86 A      1    375
+    Inferno 86 B      4   1669
+    Inferno 86 C      2    479
+     dates  turns   fixes
+grp                      
+1       11   3170  615008
+2        9   1975  416347
+3        7   2523  519595
+dev columns ['window_id', 'car', 'date', 'sid', 'circuit', 'kind', 'period', 'samples', 'fold', 'installation', 'turn', 'braking']
+debug turns 200 dates 16
+extra columns ['date', 'sid', 'kind', 'lat_g', 'long_g', 'throttle', 'brake', 'rpm', 'gear', 'lat_acc', 'long_acc', 'lat_tyre', 'x', 'y', 'course', 'lap', 'lat_g_doppler', 'lat_g_position', 'raw_yaw', 'session_start', 'throttle_channel', 'brake_channel', 'has_rpm', 'has_gear', 'mu']
+turn fields ['bank', 'grade', 'period', 'speed', 'steer', 't', 'yaw']
+date date None 2025-03-08
+sid str None 2025-03-08_090934_Inferno-86_sodegaura_a0045
+kind str None medium
+lat_g ndarray (130,) [0.18142166 0.20642336 0.22757177 0.24561839 0.26899665]
+long_g ndarray (130,) [-0.0991263  -0.11400801 -0.11896479 -0.13236286 -0.12429278]
+throttle ndarray (130,) [0. 0. 0. 0. 0.]
+brake ndarray (130,) [0. 0. 0. 0. 0.]
+rpm ndarray (130,) [4024. 4024. 4045. 4045. 3991.]
+gear ndarray (130,) [3. 3. 3. 3. 3.]
+lat_acc ndarray (130,) [0.13973517 0.17693006 0.21358968 0.24211331 0.26182923]
+long_acc ndarray (130,) [-0.31161402 -0.30991664 -0.31351465 -0.32194946 -0.33260189]
+lat_tyre ndarray (130,) [0.17217651 0.19712661 0.21824711 0.23626055 0.25958196]
+x ndarray (130,) [74.17297998 74.55760679 74.94097924 75.32435175 75.72822647]
+y ndarray (130,) [ 97.58142318  98.26896315  98.95649561  99.64402806 100.32639111]
+course ndarray (130,) [-118.86865674 -118.86405673 -118.86257781 -118.86057515 -118.85587499]
+lap ndarray (130,) [0. 0. 0. 0. 0.]
+lat_g_doppler ndarray (130,) [0.19823954 0.23253869 0.07473644 0.10087894 0.23649717]
+lat_g_position ndarray (130,) [0.16973599 0.20335737 0.24304379 0.28115353 0.31270365]
+raw_yaw ndarray (130,) [3.52070313 4.29931641 5.24960938 6.15722656 7.05957031]
+session_start float64 () 1370.048
+throttle_channel str None throttle_pct
+brake_channel str None brake_bar
+has_rpm bool () True
+has_gear bool () True
+mu float64 () 1.283
+len t 130 dt unique [0.04] t0 [1370.048 1370.088 1370.128]
+dt quantiles over debug turns [0.032 0.04  0.04  0.04  0.079]
+nan counts {'throttle': 0, 'brake': 0, 'rpm': 0, 'gear': 0} lengths equal True
+gear values [0. 2. 3. 4. 5.]
+bank none 0 grade none 0
+steer range -259.89999583244014 154.4849998712541 speed range 11.970472513255936 45.437500795639274
+V1 eval keys ['fit', 'xs', 'check', 'train']
+xs {'Inferno 86 A': [np.float64(15.712235313510527), np.float64(0.06453242003300856), np.float64(2.0), np.float64(35.0), np.float64(1.334536311139763), np.float64(27.12821120577567)], 'Inferno 86 B': [np.float64(15.712235313510527), np.float64(0.06453242003300856), np.float64(2.0), np.float64(35.0), np.float64(1.3139400344601448), np.float64(29.722636832933794)], 'Inferno 86 C': [np.float64(15.712235313510527), np.float64(0.06453242003300856), np.float64(2.0), np.float64(35.0), np.float64(1.4365307594302985), np.float64(23.800586497994225)]}
+check columns ['window_id', 'date', 'circuit', 'kind', 'period', 'braking', 'samples', 'speed_drop', 'steady_n', 'sse', 'extreme', 'nonfinite', 'steady_sum', 'sse_ratio_0.9', 'extreme_ratio_0.9', 'sse_ratio_1.1', 'extreme_ratio_1.1', 'sse_front_grip_0.9', 'extreme_front_grip_0.9', 'sse_front_grip_1.1', 'extreme_front_grip_1.1', 'sse_formula', 'steady_sum_formula']
+debug turns: rms yaw 20.156406172312575 rms V1 residual 3.700411195359421
+k25 rms difference to V1 (finite turns) 3.1669148198887376 nonfinite 0 extreme 0 max |yaw| quantiles [28.8, 44.2, 46.9, 48.5] rms difference without extremes 3.1669148198887376
+k20 rms difference to V1 (finite turns) 5.984967844886176 nonfinite 0 extreme 0 max |yaw| quantiles [29.8, 45.7, 49.0, 50.8] rms difference without extremes 5.984967844886176
+k45 rms difference to V1 (finite turns) 1.5139948993403796 nonfinite 0 extreme 0 max |yaw| quantiles [24.5, 41.0, 43.8, 44.0] rms difference without extremes 1.5139948993403796
+g135 rms difference to V1 (finite turns) 56.23219450167951 nonfinite 0 extreme 22 max |yaw| quantiles [30.3, 67.0, 403.0, 474.9] rms difference without extremes 4.2974981181610366

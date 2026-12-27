@@ -1,0 +1,64 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+ weights rear  curve  rot  ratio   fgA   fgB   fgC  rear_grip    KA    KB     KC  rmse_fit  rmse_chk  bal_fit  bal_chk     gA    gB     gC  g_all     nA     nB     nC  n_all  m_all  d_all  cap_fit  cap_chk  cap_near hits same  nonfinite  fit_gA  fit_gB  fit_gC  fit_g  fit_n
+  pooled  2.0   tanh    1 15.865 1.217 1.227 1.257      2.000 5.346 3.215  9.835     2.530     2.561    2.375    2.484 -0.002 0.479  0.944  0.303 -1.315 -0.337  0.116 -0.740  0.143 -0.542    0.001    0.000     0.000   []  4/4          0   0.316   0.881   0.374  0.613 -0.246
+  pooled  2.0   tanh    2 15.738 1.139 1.224 1.271      2.000 3.115 3.459 10.835     2.519     2.576    2.413    2.438  0.735 0.833  0.406  0.706  0.439 -0.394 -0.133 -0.121  0.725 -0.049    0.000    0.001     0.002   []  4/4          0   0.486   0.708   0.317  0.569 -0.515
+  pooled  2.0   tanh    3 15.659 1.146 1.233 1.298      2.000 3.985 3.980 10.808     2.538     2.527    2.444    2.362  0.631 0.910  0.176  0.661 -0.607 -0.268 -0.487 -0.379  0.284 -0.167    0.000    0.001     0.000   []  4/4          0   0.448   0.590   0.561  0.529 -0.450
+balanced  2.0   tanh    1 16.090 1.217 1.239 1.259      2.000 5.169 3.381  9.855     2.535     2.573    2.370    2.494 -0.105 0.322  0.885  0.179 -1.439 -0.464  0.018 -0.863 -0.001 -0.666    0.001    0.000     0.001   []  4/4          0   0.203   0.725   0.265  0.480 -0.350
+balanced  2.0   tanh    2 16.030 1.143 1.235 1.276      2.000 2.828 3.387 10.692     2.524     2.571    2.408    2.427  0.590 0.689  0.337  0.578  0.403 -0.464 -0.209 -0.183  0.593 -0.127    0.001    0.000     0.000   []  4/4          0   0.355   0.561   0.212  0.434 -0.609
+balanced  2.0   tanh    3 15.718 1.158 1.232 1.297      2.000 4.405 4.011 10.871     2.540     2.527    2.442    2.357  0.530 0.868  0.130  0.609 -0.681 -0.328 -0.544 -0.440  0.217 -0.223    0.000    0.001     0.000   []  4/4          0   0.343   0.549   0.528  0.463 -0.521
+balanced  2.0 fourth    1 15.962 1.156 1.203 1.210      2.000 7.223 5.537 12.564     2.525     2.570    2.359    2.487 -0.231 0.124  0.584  0.004 -1.393 -0.486 -0.088 -0.862 -0.035 -0.662    0.000    0.000     0.000   []  4/4          0   0.087   0.548   0.031  0.304 -0.367
+balanced  2.0 fourth    2 15.903 1.106 1.200 1.227      2.000 5.086 5.519 13.398     2.519     2.565    2.398    2.417  0.445 0.520  0.059  0.393  0.414 -0.470 -0.229 -0.189  0.563 -0.107    0.000    0.000     0.000   []  4/4          0   0.205   0.376  -0.014  0.254 -0.606
+balanced  2.0 fourth    3 15.620 1.110 1.200 1.239      2.000 6.486 6.259 13.389     2.537     2.517    2.434    2.342  0.406 0.658 -0.053  0.419 -0.694 -0.359 -0.560 -0.465  0.172 -0.288    0.000    0.000     0.000   []  4/4          0   0.208   0.333   0.258  0.272 -0.529
+  pooled tied   tanh    1 15.653 1.115 1.154 1.171        NaN 7.867 6.126 12.024     2.532     2.590    2.368    2.499 -0.205 0.137  0.617  0.025 -1.308 -0.408 -0.035 -0.783 -0.018 -0.577    0.289    0.377     0.822   []  4/4          0   0.139   0.562   0.175  0.359 -0.299
+  pooled tied   tanh    2 15.493 1.063 1.154 1.189        NaN 6.343 6.380 12.985     2.535     2.576    2.413    2.425  0.480 0.537  0.170  0.436  0.415 -0.427 -0.178 -0.154  0.593 -0.026    0.366    0.298     0.374   []  4/4          0   0.206   0.389   0.134  0.286 -0.543
+  pooled tied   tanh    3 15.444 1.061 1.164 1.205        NaN 6.877 6.875 12.750     2.552     2.533    2.445    2.357  0.416 0.586  0.064  0.412 -0.690 -0.353 -0.503 -0.444  0.132 -0.282    0.189    0.216     0.193   []  4/4          0   0.211   0.263   0.320  0.251 -0.495
+  pooled free   tanh    1 15.810 1.165 1.192 1.211      1.300 6.538 4.838 11.223     2.521     2.561    2.362    2.479 -0.105 0.278  0.753  0.147 -1.308 -0.366  0.034 -0.758  0.088 -0.557    0.001    0.000     0.000   []  8/8          0   0.221   0.696   0.227  0.460 -0.266
+  pooled free   tanh    2 15.701 1.116 1.197 1.234      1.358 4.199 4.773 11.998     2.514     2.568    2.401    2.427  0.639 0.688  0.263  0.577  0.432 -0.399 -0.145 -0.128  0.689 -0.045    0.001    0.001     0.001   []  8/8          0   0.387   0.551   0.195  0.437 -0.524
+  pooled free   tanh    3 15.635 1.123 1.210 1.256      1.391 4.864 5.196 11.793     2.534     2.517    2.436    2.348  0.558 0.763  0.083  0.540 -0.623 -0.295 -0.491 -0.398  0.240 -0.210    0.000    0.001     0.000   []  7/8          0   0.370   0.439   0.435  0.411 -0.464
+
+means over rotations
+                       ratio    fgA    fgB    fgC  rear_grip     KA     KB      KC  rmse_fit  rmse_chk  bal_fit  bal_chk     gA     gB     gC  g_all     nA     nB     nC  n_all  m_all  d_all  cap_fit  cap_chk  cap_near  nonfinite  fit_gA  fit_gB  fit_gC  fit_g  fit_n
+weights  rear curve                                                                                                                                                                                                                                                        
+pooled   2.0  tanh    15.754  1.167  1.228  1.276       2.00  4.149  3.551  10.493     2.529     2.554    2.410    2.428  0.455  0.741  0.509  0.556 -0.495 -0.333 -0.168 -0.413  0.384 -0.253    0.000    0.001     0.001        0.0   0.417   0.726   0.417  0.570 -0.404
+balanced 2.0  tanh    15.946  1.173  1.235  1.277       2.00  4.134  3.593  10.473     2.533     2.557    2.406    2.426  0.338  0.626  0.451  0.455 -0.572 -0.419 -0.245 -0.496  0.270 -0.338    0.000    0.000     0.000        0.0   0.300   0.612   0.335  0.459 -0.493
+              fourth  15.828  1.124  1.201  1.225       2.00  6.265  5.771  13.117     2.527     2.551    2.397    2.415  0.207  0.434  0.196  0.272 -0.558 -0.438 -0.293 -0.505  0.234 -0.352    0.000    0.000     0.000        0.0   0.167   0.419   0.092  0.276 -0.501
+pooled   tied tanh    15.530  1.080  1.157  1.188        NaN  7.029  6.460  12.586     2.540     2.566    2.409    2.427  0.231  0.420  0.284  0.291 -0.527 -0.396 -0.239 -0.460  0.236 -0.295    0.282    0.297     0.463        0.0   0.185   0.405   0.209  0.298 -0.446
+         free tanh    15.716  1.135  1.199  1.234       1.35  5.200  4.936  11.672     2.523     2.549    2.400    2.418  0.364  0.576  0.367  0.421 -0.500 -0.353 -0.200 -0.428  0.339 -0.271    0.001    0.000     0.000        0.0   0.326   0.562   0.285  0.436 -0.418
+
+standard errors of gentle and near-limit bias on check dates (A / B / C), per arm and rotation
+('pooled', '2.0', 'tanh') r1 gentle 0.28/0.27/nan near 0.55/0.20/nan | r2 gentle 0.37/0.08/0.29 near 0.47/0.31/0.65 | r3 gentle nan/0.17/0.34 near nan/0.16/0.60
+('balanced', '2.0', 'tanh') r1 gentle 0.28/0.27/nan near 0.56/0.21/nan | r2 gentle 0.38/0.09/0.35 near 0.48/0.33/0.67 | r3 gentle nan/0.17/0.34 near nan/0.16/0.60
+('balanced', '2.0', 'fourth') r1 gentle 0.29/0.26/nan near 0.54/0.21/nan | r2 gentle 0.37/0.10/0.26 near 0.43/0.33/0.61 | r3 gentle nan/0.17/0.34 near nan/0.16/0.59
+('pooled', 'tied', 'tanh') r1 gentle 0.29/0.24/nan near 0.53/0.20/nan | r2 gentle 0.36/0.11/0.17 near 0.38/0.32/0.57 | r3 gentle nan/0.16/0.32 near nan/0.15/0.59
+('pooled', 'free', 'tanh') r1 gentle 0.29/0.26/nan near 0.53/0.20/nan | r2 gentle 0.37/0.09/0.25 near 0.44/0.32/0.61 | r3 gentle nan/0.17/0.34 near nan/0.16/0.59
+
+===== validation: balanced weights, rear grip 2.0 =====
+tanh A gentle [-0.105  0.59   0.53 ] mean 0.338 inside 0.3: False | near limit [-1.439  0.403 -0.681] mean -0.572 inside 0.5: False
+tanh B gentle [0.322 0.689 0.868] mean 0.626 inside 0.3: False | near limit [-0.464 -0.464 -0.328] mean -0.419 inside 0.5: True
+tanh C gentle [0.885 0.337 0.13 ] mean 0.451 inside 0.3: False | near limit [ 0.018 -0.209 -0.544] mean -0.245 inside 0.5: True
+tanh setups with near limit outside 0.5, by rotation: [['A'], [], ['A', 'C']] | every setup inside both bounds, by rotation: [False, False, False]
+fourth A gentle [-0.231  0.445  0.406] mean 0.207 inside 0.3: False | near limit [-1.393  0.414 -0.694] mean -0.558 inside 0.5: False
+fourth B gentle [0.124 0.52  0.658] mean 0.434 inside 0.3: False | near limit [-0.486 -0.47  -0.359] mean -0.438 inside 0.5: True
+fourth C gentle [ 0.584  0.059 -0.053] mean 0.196 inside 0.3: True | near limit [-0.088 -0.229 -0.56 ] mean -0.293 inside 0.5: True
+fourth setups with near limit outside 0.5, by rotation: [['A'], [], ['A', 'C']] | every setup inside both bounds, by rotation: [False, False, False]
+
+===== physics: pooled tanh, rear grip tied or free, against the control =====
+tied A gentle control [-0.002  0.735  0.631] arm [-0.205  0.48   0.416] reduction of |bias| % [-8909.2    34.7    34.1] of means % 49.3 of mean |bias| % 19.5
+tied B gentle control [0.479 0.833 0.91 ] arm [0.137 0.537 0.586] reduction of |bias| % [71.4 35.6 35.7] of means % 43.3 of mean |bias| % 43.3
+tied A near limit [-1.308  0.415 -0.69 ] mean -0.527 inside 0.5: False (control [-1.315  0.439 -0.607] )
+tied B near limit [-0.408 -0.427 -0.353] mean -0.396 inside 0.5: True (control [-0.337 -0.394 -0.268] )
+tied C near limit [-0.035 -0.178 -0.503] mean -0.239 inside 0.5: True (control [ 0.116 -0.133 -0.487] )
+tied law RMSE change % [0.066 0.622 0.575] mean 0.421 | check RMSE change % [1.123 0.022 0.261] | rear grip [nan nan nan] front grips [[1.115, 1.154, 1.171], [1.063, 1.154, 1.189], [1.061, 1.164, 1.205]]
+free A gentle control [-0.002  0.735  0.631] arm [-0.105  0.639  0.558] reduction of |bias| % [-4519.6    13.1    11.6] of means % 19.9 of mean |bias| % 4.9
+free B gentle control [0.479 0.833 0.91 ] arm [0.278 0.688 0.763] reduction of |bias| % [42.1 17.5 16.2] of means % 22.2 of mean |bias| % 22.2
+free A near limit [-1.308  0.432 -0.623] mean -0.5 inside 0.5: False (control [-1.315  0.439 -0.607] )
+free B near limit [-0.366 -0.399 -0.295] mean -0.353 inside 0.5: True (control [-0.337 -0.394 -0.268] )
+free C near limit [ 0.034 -0.145 -0.491] mean -0.2 inside 0.5: True (control [ 0.116 -0.133 -0.487] )
+free law RMSE change % [-0.371 -0.22  -0.16 ] mean -0.25 | check RMSE change % [ 0.023 -0.287 -0.378] | rear grip [1.3   1.358 1.391] front grips [[1.165, 1.192, 1.211], [1.116, 1.197, 1.234], [1.123, 1.21, 1.256]]
+
+===== side question: every arm against the control, gentle |bias| in A and B (% reduction per rotation), law RMSE change % =====
+('pooled', '2.0', 'tanh') {'A': [0.0, 0.0, 0.0], 'B': [0.0, 0.0, 0.0]} rmse fit % [0. 0. 0.] check % [0. 0. 0.] balanced rmse fit % [0. 0. 0.]
+('balanced', '2.0', 'tanh') {'A': [-4527.0, 20.0, 16.0], 'B': [33.0, 17.0, 5.0]} rmse fit % [0.18 0.16 0.07] check % [ 0.47 -0.18  0.02] balanced rmse fit % [-0.22 -0.2  -0.08]
+('balanced', '2.0', 'fourth') {'A': [-10074.0, 39.0, 36.0], 'B': [74.0, 38.0, 28.0]} rmse fit % [-0.21 -0.03 -0.02] check % [ 0.35 -0.43 -0.38] balanced rmse fit % [-0.67 -0.61 -0.37]
+('pooled', 'tied', 'tanh') {'A': [-8909.0, 35.0, 34.0], 'B': [71.0, 36.0, 36.0]} rmse fit % [0.07 0.62 0.58] check % [1.12 0.02 0.26] balanced rmse fit % [-0.27  0.04  0.05]
+('pooled', 'free', 'tanh') {'A': [-4520.0, 13.0, 12.0], 'B': [42.0, 17.0, 16.0]} rmse fit % [-0.37 -0.22 -0.16] check % [ 0.02 -0.29 -0.38] balanced rmse fit % [-0.53 -0.47 -0.32]

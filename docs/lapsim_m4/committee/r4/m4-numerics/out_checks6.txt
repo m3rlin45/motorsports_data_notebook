@@ -1,0 +1,20 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+/home/dev/worktrees/motorsports_data_notebook/m4-base/.venv/lib/python3.13/site-packages/numpy/_core/fromnumeric.py:3862: RuntimeWarning: Mean of empty slice
+  return _methods._mean(a, axis=axis, dtype=dtype,
+/home/dev/worktrees/motorsports_data_notebook/m4-base/.venv/lib/python3.13/site-packages/numpy/_core/_methods.py:142: RuntimeWarning: invalid value encountered in scalar divide
+  ret = ret.dtype.type(ret / rcount)
+E1. gripping: correlation of V1 residual (model - gyro) with (gyro - GPS path rate): -0.28; with (gyro - accelerometer path rate): -0.29
+    regression of V1 residual on (gyro - GPS path): slope -0.33, share of residual power 0.081
+    rms: V1 residual 2.56, gyro - GPS path 2.21, model - GPS path 2.86 deg/s
+
+E2. close pairs: steering mismatch under 8%, speed under 2% | pairs 165 dates 20
+   V1 residual                       :  10.5% of rms yaw; lap-to-lap correlation 0.67; part that does not repeat 6.0%
+   gyro - GPS path rate              :  10.0% of rms yaw; lap-to-lap correlation 0.46; part that does not repeat 7.3%
+   gyro - accelerometer path rate    :   9.7% of rms yaw; lap-to-lap correlation 0.63; part that does not repeat 5.9%
+   gyro - GPS path rate, 0.3 s mean  :   8.3% of rms yaw; lap-to-lap correlation 0.57; part that does not repeat 5.4%
+
+E2. steering mismatch under 12%, speed under 4% | pairs 1942 dates 27
+   V1 residual                       :   9.8% of rms yaw; lap-to-lap correlation 0.63; part that does not repeat 6.0%
+   gyro - GPS path rate              :   9.6% of rms yaw; lap-to-lap correlation 0.35; part that does not repeat 7.8%
+   gyro - accelerometer path rate    :   9.2% of rms yaw; lap-to-lap correlation 0.58; part that does not repeat 5.9%
+   gyro - GPS path rate, 0.3 s mean  :   8.0% of rms yaw; lap-to-lap correlation 0.42; part that does not repeat 6.1%
