@@ -55,17 +55,10 @@ def _drag(car: SolverCar, sig: smp.Signals) -> np.ndarray:
     return np.asarray(car.c_drag + car.k_corner_drag * yaw**2 / G_MS2)
 
 
-def replay(
-    car: SolverCar, sig: smp.Signals, closed: float, gain: float, *, full_power: bool = False
-) -> tuple[np.ndarray, np.ndarray]:
-    """Speed (m/s), distance (m) on the fixes of one window. Only its first speed seeds the run."""
+def _controls(car, sig, closed, gain, full_power=False):
     for name in ("throttle", "brake"):
         if not np.isfinite(getattr(sig, name)).all():
             raise Unsupported(f"missing {name}")
-    drag = _drag(car, sig)
-    slope = G_MS2 * sig.grade if sig.grade is not None else np.zeros_like(drag)
-    if not np.isfinite(drag + slope).all():
-        raise Unsupported("missing grade or lateral acceleration")
     ratios = _ratios(car, sig)
     opening = np.ones_like(sig.throttle) if full_power else np.clip(sig.throttle, 0, 1)
     pressure = np.where(sig.brake_on, np.maximum(sig.brake, 0), 0.0)
@@ -75,6 +68,18 @@ def replay(
         car.mu_b * G_MS2,
         closed * ((opening <= smp.CLOSED_THROTTLE) | sig.brake_on) + pressure * np.nan_to_num(gain),
     )
+    return ratios, opening, retard
+
+
+def replay(
+    car: SolverCar, sig: smp.Signals, closed: float, gain: float, *, full_power: bool = False
+) -> tuple[np.ndarray, np.ndarray]:
+    """Speed (m/s), distance (m) on the fixes of one window. Only its first speed seeds the run."""
+    ratios, opening, retard = _controls(car, sig, closed, gain, full_power)
+    drag = _drag(car, sig)
+    slope = G_MS2 * sig.grade if sig.grade is not None else np.zeros_like(drag)
+    if not np.isfinite(drag + slope).all():
+        raise Unsupported("missing grade or lateral acceleration")
     loss = slope + retard
     speed = np.empty(len(opening))
     speed[0] = sig.geom.speed[0]
