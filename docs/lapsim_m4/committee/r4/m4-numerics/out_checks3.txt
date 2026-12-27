@@ -1,0 +1,52 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+C0. gripping turns, pooled, % of rms yaw: gyro - GPS path rate 11.1; gyro - accelerometer path rate 10.6; GPS - accelerometer 6.9; correlation of the two (gyro - path) signals 0.80
+pairs 58217 dates 27 {'gripping': 51901, 'mixed': 5562, 'sliding': 754}
+
+C1. gripping pairs by steering mismatch (rms steering difference / rms steering). v1_pct: V1 residual, % of rms yaw on these pairs;
+    notrepeat_pct: sqrt(half the mean squared difference of the two residuals); share_notrepeat: that as a share of V1's squared error
+                pairs  dates    din  dspeed  v1_pct  notrepeat_pct  yawdiff_pct  share_notrepeat  res_corr
+din_band                                                                                                  
+(0.0, 0.05]      46.0   17.0  0.040   0.114  11.273          6.665        9.053            0.350     0.650
+(0.05, 0.08]    520.0   25.0  0.071   0.060   8.899          5.025        7.773            0.319     0.681
+(0.08, 0.12]   3266.0   27.0  0.105   0.068   9.236          6.074        9.471            0.432     0.568
+(0.12, 0.2]   16522.0   27.0  0.165   0.075  10.642          8.038       12.205            0.571     0.429
+(0.2, 0.4]    27771.0   27.0  0.275   0.091  13.935         11.638       16.486            0.698     0.302
+(0.4, 9.0]     3776.0   26.0  0.468   0.112  20.635         18.145       21.755            0.773     0.227
+
+C2. the same for pairs with speed mismatch under 2%, by steering mismatch
+               pairs  dates    din  dspeed  v1_pct  notrepeat_pct  yawdiff_pct  share_notrepeat  res_corr
+din_band                                                                                                 
+(0.0, 0.05]     11.0    8.0  0.039   0.014  13.358          7.295        8.502            0.298     0.702
+(0.05, 0.08]   134.0   19.0  0.071   0.013   9.907          5.786        7.407            0.341     0.659
+(0.08, 0.12]   572.0   26.0  0.103   0.013  11.323          6.770        8.840            0.357     0.643
+(0.12, 0.2]   2235.0   27.0  0.166   0.013  12.649          8.616       11.594            0.464     0.536
+(0.2, 0.4]    3089.0   27.0  0.266   0.014  15.962         11.358       14.794            0.506     0.494
+(0.4, 9.0]     415.0   21.0  0.476   0.014  23.782         18.234       19.822            0.588     0.412
+
+C3. close pairs (steering mismatch under 8%, speed under 2%): 145
+     pairs  dates   din  dspeed  v1_pct  notrepeat_pct  yawdiff_pct  share_notrepeat  res_corr
+all                                                                                           
+all  145.0   20.0  0.07   0.013   9.976          5.815        7.428             0.34      0.66
+            pairs  dates    din  dspeed  v1_pct  notrepeat_pct  yawdiff_pct  share_notrepeat  res_corr
+kind_a                                                                                                
+gentle       35.0   11.0  0.062   0.013  10.787          6.490        7.551            0.362     0.638
+medium       87.0   16.0  0.069   0.012  10.672          6.227        7.637            0.340     0.660
+near limit   12.0    3.0  0.075   0.015   7.574          4.434        6.506            0.343     0.657
+              pairs  dates    din  dspeed  v1_pct  notrepeat_pct  yawdiff_pct  share_notrepeat  res_corr
+same_session                                                                                            
+False          62.0   16.0  0.068   0.013  10.817          7.012        8.205            0.420     0.580
+True           83.0   17.0  0.070   0.013   9.638          5.291        7.110            0.301     0.699
+              pairs  dates    din  dspeed  v1_pct  notrepeat_pct  yawdiff_pct  share_notrepeat  res_corr
+circuit                                                                                                 
+fuji_gp        48.0    5.0  0.067   0.011  12.610          6.687        8.111            0.281     0.719
+sodegaura      61.0   11.0  0.068   0.012  11.634          7.787        8.964            0.448     0.552
+tsukuba_2000   36.0    4.0  0.073   0.015   8.118          4.062        6.231            0.250     0.750
+
+C4. regression of half the squared residual difference on mismatch (pairs with steering mismatch under 20%):
+    intercept 1.168 (deg/s)^2 = 5.5% of rms yaw; mean V1 squared residual on those pairs 4.568; intercept share 0.26
+    gentle: pairs 268, intercept 6.5% of rms yaw, V1 11.9%, share 0.30
+    medium: pairs 3199, intercept 6.4% of rms yaw, V1 11.7%, share 0.30
+    near limit: pairs 5330, intercept 5.7% of rms yaw, V1 10.6%, share 0.29
+    direction change: pairs 434, intercept 1.8% of rms yaw, V1 10.6%, share 0.03
+
+C5. pairs of a sliding lap with a gripping lap of the same corner: 5562 | steering mismatch quartiles [0.4, 0.5, 0.67] | gripping pairs: [0.17, 0.22, 0.29]

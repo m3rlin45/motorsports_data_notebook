@@ -1,0 +1,17 @@
+known answer: grip class reproduces the repo class on 6744 of 6744 turns that are not direction changes
+without slides: 7447
+today x D1
+D1                direction change  gentle  medium  near limit
+kind                                                          
+direction change               602       0      22          81
+gentle                          14     817       0           0
+medium                         145       0    2211           0
+near limit                     298       0       0        3257
+today x D2
+D2                direction change  gentle  medium  near limit
+kind                                                          
+direction change               602       0      22          81
+gentle                           0     831       0           0
+medium                           0       0    2356           0
+near limit                       0       0       0        3555
+slides (excluded) with rule D true: 132 of 221

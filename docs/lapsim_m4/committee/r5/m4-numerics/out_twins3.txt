@@ -1,0 +1,13 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+onset to run start, mine minus Y3's, s: largest |difference| 0.0050000000001000355 | equal on 300 of 388
+passes 48614 | base share flagged near the place: 5.1% | mean over slides: 6.4%
+
+share of matched passes that slide too, by how far the match runs past the onset place (pooled over passes; mean over slides; matched passes; slides with a match)
+   steering 20%, speed 4.0%: +0.00 s: 5% / 10% (5561; 118) | +0.16 s: 5% / 10% (4663; 115) | +0.32 s: 5% / 11% (3247; 102) | +0.48 s: 7% / 20% (1647; 83) | +0.64 s: 9% / 31% (838; 60)
+   steering 15%, speed 3.0%: +0.00 s: 5% / 10% (2029; 101) | +0.16 s: 5% / 11% (1536; 92) | +0.32 s: 7% / 12% (890; 74) | +0.48 s: 8% / 20% (359; 55) | +0.64 s: 11% / 26% (148; 33)
+   steering 10%, speed 3.0%: +0.00 s: 5% / 10% (710; 77) | +0.16 s: 5% / 11% (438; 65) | +0.32 s: 6% / 13% (186; 40) | +0.48 s: 3% / 4% (60; 20) | +0.64 s: 18% / 18% (17; 10)
+   steering 10%, speed 1.5%: +0.00 s: 10% / 14% (154; 53) | +0.16 s: 10% / 9% (96; 42) | +0.32 s: 12% / 10% (33; 20) | +0.48 s: 0% / 0% (9; 8) | +0.64 s: 0% / 0% (2; 2)
+   steering 7%, speed 1.5%: +0.00 s: 7% / 4% (43; 23) | +0.16 s: 12% / 10% (26; 15) | +0.32 s: 0% / 0% (2; 2) | +0.48 s: 0% / 0% (2; 1) | +0.64 s: none
+
+sliding pass minus its gripping lead-in twins (steering 15%, speed 3%), mean over 99 slides: speed +0.29% (share of slides faster: 66%), steering +1.2% of rms, throttle in the last 0.5 s +0.070 (share with more throttle: 62%)
+the same against every gripping pass of the place (no lead-in match), 135 slides: speed +3.22% (faster: 78%), steering -5.4%, throttle +0.022 (more: 53%)

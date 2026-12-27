@@ -1,0 +1,11 @@
+flagged turns 388 | same onset fix as physics's table: 388 | differences in fixes: [0]
+runs of 0.3 s or more: 136 | dates 23 | sessions 44 | by circuit {'sodegaura': 56, 'fuji_gp': 48, 'tsukuba_2000': 32} | by period {'Inferno 86 B': 99, 'Inferno 86 A': 29, 'Inferno 86 C': 8} | by check group {1: 49, 2: 56, 3: 31}
+shorter runs: 252 | dates 25
+onset to decision fix: 8 fixes; onset fix index (long) quantiles 0/5/25/50 %: [20.0, 39.0, 95.5, 146.0]
+sessions 72 | circuits ['fuji_gp', 'sodegaura', 'tsukuba_2000'] | dates per circuit {'sodegaura': 14, 'fuji_gp': 7, 'tsukuba_2000': 6}
+                                         sid       date       period   circuit  rot  cal_fixes    zero i  zero i pooled  zero ii  zero ii split-half
+     2026-04-06_090128_Inferno-86_fuji_a4813 2026-04-06 Inferno 86 C   fuji_gp    2       1681  5.506417      -0.188940      0.0            0.085368
+2026-08-15_104949_Inferno-86_sodegaura_a5428 2026-08-15 Inferno 86 C sodegaura    3       2210 -1.727409      -6.155987      0.0           -0.017134
+     2025-07-07_104956_Inferno-86_fuji_a0590 2025-07-07 Inferno 86 B   fuji_gp    2       1517  1.477655       1.584745      0.0           -0.075978
+2025-07-24_112919_Inferno-86_sodegaura_a0837 2025-07-24 Inferno 86 B sodegaura    1       2136  1.383137       1.522422      0.0            0.012554
+primary examples 19944 positives 135

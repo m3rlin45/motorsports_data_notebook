@@ -1,0 +1,73 @@
+flagged check turns 4 (runs of 0.3 s or more: 2), dates 2, fixes 2029; arms ['T0', 'U0', 'K0', 'P0']
+  unwinding reference 'highest steering since onset': onset to unwinding fix, s: 0.28 (0.24 to 0.32); unwinding fix to start of lock, s: 0.42 (0.38 to 0.57); turns with no unwinding fix before the lock starts 0, none by the end of the lock 0; turns with onset at or after the start of the lock 0, after its end 0
+  unwinding reference 'steering at onset': onset to unwinding fix, s: 0.28 (0.24 to 0.32); unwinding fix to start of lock, s: 0.42 (0.38 to 0.57); turns with no unwinding fix before the lock starts 0, none by the end of the lock 0; turns with onset at or after the start of the lock 0, after its end 0
+  onset to start of lock, s: 0.74 (0.58 to 0.97); lock, s: 0.32 (0.19 to 0.45); steering at onset in the turn's direction, deg: 72.16 (65.66 to 79.34)
+
+== P1. Removal of V1's squared error by phase, flagged check turns (unwinding measured from the highest steering since onset)
+                           phase  turns  fixes_pct  v1_sq_error_pct  v1_rms       removed by T0 %         removed by U0 %        removed by K0 %       removed by P0 %
+   0a more than 1 s before onset      4       38.4              9.1     3.2 -322.9 [-329.7, 37.6] -586.7 [-595.9, -105.9]   -571.0 [-581.9, 0.9] -290.0 [-296.2, 31.6]
+         0b the 1 s before onset      4        4.9              2.6     4.7    35.6 [-52.3, 41.7]       45.7 [23.9, 47.2]     39.0 [-26.7, 43.6]     33.4 [-3.7, 36.0]
+                  0 before onset      4       43.3             11.7     3.4 -244.5 [-251.5, -6.6]  -448.5 [-460.5, -42.0] -437.6 [-450.2, -12.7] -219.3 [-226.3, 14.2]
+        1 onset to unwinding fix      4        1.4              0.8     5.1    -5.0 [-57.7, -2.5]       21.3 [21.3, 21.4]   -19.2 [-28.6, -18.8]  -25.6 [-25.8, -20.7]
+2 unwinding fix to start of lock      4        2.6              8.8    12.1     44.7 [41.6, 54.3]       45.3 [44.1, 48.8]      46.8 [38.2, 73.2]     45.5 [42.5, 54.7]
+                 3 opposite lock      4        1.6             54.3    38.6     65.6 [64.6, 75.1]       67.7 [51.5, 69.4]      50.3 [48.5, 67.5]     66.2 [65.5, 72.6]
+                4 after the lock      4       51.1             24.3     4.5     37.2 [33.2, 59.8]       27.3 [22.1, 56.9]      27.0 [20.6, 62.8]     42.8 [40.2, 57.1]
+2+3 unwinding fix to end of lock      4        4.2             63.1    25.5     62.7 [61.9, 68.9]       64.6 [50.7, 66.4]      49.8 [47.2, 69.2]     63.3 [62.7, 67.3]
+      1+2+3 onset to end of lock      4        5.6             64.0    22.3     61.8 [61.0, 68.2]       64.0 [50.6, 65.8]      48.9 [46.3, 68.7]     62.1 [61.5, 66.8]
+              whole flagged turn      4      100.0            100.0     6.6     20.0 [14.5, 63.3]      -4.8 [-11.8, 49.9]    -13.3 [-23.2, 64.4]     24.5 [19.7, 62.1]
+
+== P2. The same with the unwinding measured from the steering at onset (sensitivity)
+                           phase  turns  fixes_pct  v1_sq_error_pct  v1_rms       removed by T0 %         removed by U0 %        removed by K0 %       removed by P0 %
+   0a more than 1 s before onset      4       38.4              9.1     3.2 -322.9 [-329.7, 37.6] -586.7 [-595.9, -105.9]   -571.0 [-581.9, 0.9] -290.0 [-296.2, 31.6]
+         0b the 1 s before onset      4        4.9              2.6     4.7    35.6 [-52.3, 41.7]       45.7 [23.9, 47.2]     39.0 [-26.7, 43.6]     33.4 [-3.7, 36.0]
+                  0 before onset      4       43.3             11.7     3.4 -244.5 [-251.5, -6.6]  -448.5 [-460.5, -42.0] -437.6 [-450.2, -12.7] -219.3 [-226.3, 14.2]
+        1 onset to unwinding fix      4        1.4              0.8     5.1    -5.0 [-57.7, -2.5]       21.3 [21.3, 21.4]   -19.2 [-28.6, -18.8]  -25.6 [-25.8, -20.7]
+2 unwinding fix to start of lock      4        2.6              8.8    12.1     44.7 [41.6, 54.3]       45.3 [44.1, 48.8]      46.8 [38.2, 73.2]     45.5 [42.5, 54.7]
+                 3 opposite lock      4        1.6             54.3    38.6     65.6 [64.6, 75.1]       67.7 [51.5, 69.4]      50.3 [48.5, 67.5]     66.2 [65.5, 72.6]
+                4 after the lock      4       51.1             24.3     4.5     37.2 [33.2, 59.8]       27.3 [22.1, 56.9]      27.0 [20.6, 62.8]     42.8 [40.2, 57.1]
+2+3 unwinding fix to end of lock      4        4.2             63.1    25.5     62.7 [61.9, 68.9]       64.6 [50.7, 66.4]      49.8 [47.2, 69.2]     63.3 [62.7, 67.3]
+      1+2+3 onset to end of lock      4        5.6             64.0    22.3     61.8 [61.0, 68.2]       64.0 [50.6, 65.8]      48.9 [46.3, 68.7]     62.1 [61.5, 66.8]
+              whole flagged turn      4      100.0            100.0     6.6     20.0 [14.5, 63.3]      -4.8 [-11.8, 49.9]    -13.3 [-23.2, 64.4]     24.5 [19.7, 62.1]
+
+== P3. Runs of 0.3 s or more
+                           phase  turns  fixes_pct  v1_sq_error_pct  v1_rms         removed by T0 %            removed by U0 %            removed by K0 %         removed by P0 %
+   0a more than 1 s before onset      2       33.9              2.5     2.0 -770.1 [-770.1, -770.1] -1218.4 [-1218.4, -1218.4] -1395.5 [-1395.5, -1395.5] -693.3 [-693.3, -693.3]
+         0b the 1 s before onset      2        4.3              0.6     2.9    -25.5 [-25.5, -25.5]          41.2 [41.2, 41.2]             1.9 [1.9, 1.9]    -55.5 [-55.5, -55.5]
+                  0 before onset      2       38.3              3.1     2.1 -616.4 [-616.4, -616.4]    -958.4 [-958.4, -958.4] -1107.1 [-1107.1, -1107.1] -561.7 [-561.7, -561.7]
+        1 onset to unwinding fix      2        1.6              1.1     6.1       -5.2 [-5.2, -5.2]          21.6 [21.6, 21.6]       -15.5 [-15.5, -15.5]    -24.4 [-24.4, -24.4]
+2 unwinding fix to start of lock      2        1.6              8.1    16.4       36.5 [36.5, 36.5]          40.6 [40.6, 40.6]          36.9 [36.9, 36.9]       38.3 [38.3, 38.3]
+                 3 opposite lock      2        2.0             66.3    42.7       63.6 [63.6, 63.6]          68.6 [68.6, 68.6]          47.8 [47.8, 47.8]       64.8 [64.8, 64.8]
+                4 after the lock      2       56.6             21.4     4.5       39.0 [39.0, 39.0]          26.9 [26.9, 26.9]          21.8 [21.8, 21.8]       45.6 [45.6, 45.6]
+2+3 unwinding fix to end of lock      2        3.6             74.4    33.5       60.7 [60.7, 60.7]          65.6 [65.6, 65.6]          46.6 [46.6, 46.6]       61.9 [61.9, 61.9]
+      1+2+3 onset to end of lock      2        5.2             75.4    28.2       59.8 [59.8, 59.8]          64.9 [64.9, 64.9]          45.7 [45.7, 45.7]       60.7 [60.7, 60.7]
+              whole flagged turn      2      100.0            100.0     7.4       34.2 [34.2, 34.2]          24.9 [24.9, 24.9]             4.6 [4.6, 4.6]       38.1 [38.1, 38.1]
+
+== P4. Runs of 0.12 to 0.3 s
+                           phase  turns  fixes_pct  v1_sq_error_pct  v1_rms       removed by T0 %         removed by U0 %        removed by K0 %       removed by P0 %
+   0a more than 1 s before onset      2       44.3             26.2     4.1 -214.5 [-220.5, 37.6] -433.7 [-441.5, -105.9]   -371.2 [-380.1, 0.9] -192.3 [-197.7, 31.6]
+         0b the 1 s before onset      2        5.7              7.4     6.1    49.2 [-52.3, 57.9]       46.7 [23.9, 48.6]     47.3 [-26.7, 53.6]     53.1 [-3.7, 58.0]
+                  0 before onset      2       50.1             33.6     4.4 -156.1 [-161.6, -6.6]  -327.3 [-337.8, -42.0] -278.5 [-288.4, -12.7] -137.9 [-143.6, 14.2]
+        1 onset to unwinding fix      2        1.1              0.2     2.5    -2.1 [-57.7, 59.6]       18.4 [15.1, 21.4]   -59.7 [-94.3, -28.6]  -38.0 [-57.2, -20.7]
+2 unwinding fix to start of lock      2        3.9             10.7     8.8     60.6 [54.3, 76.9]       54.4 [48.8, 69.0]      66.0 [47.2, 73.2]     59.4 [54.7, 71.6]
+                 3 opposite lock      2        1.0             23.6    25.4     79.5 [75.1, 94.9]       61.5 [51.5, 95.8]      68.0 [67.5, 69.8]     75.7 [72.6, 86.2]
+                4 after the lock      2       43.9             31.8     4.5     34.1 [16.2, 59.8]        28.2 [8.0, 56.9]      36.0 [17.3, 62.8]     38.0 [24.6, 57.1]
+2+3 unwinding fix to end of lock      2        4.9             34.3    14.0     73.6 [68.9, 88.4]       59.3 [50.7, 86.2]      67.4 [61.7, 69.2]     70.6 [67.3, 80.9]
+      1+2+3 onset to end of lock      2        6.1             34.6    12.7     73.1 [68.2, 88.0]       59.0 [50.6, 85.2]      66.5 [59.5, 68.7]     69.8 [66.8, 79.0]
+              whole flagged turn      2      100.0            100.0     5.3   -16.4 [-70.4, 63.3]    -80.7 [-169.3, 49.9]   -59.2 [-143.1, 64.4]   -10.2 [-59.3, 62.1]
+
+== P5. Rotation 1
+                           phase  turns  fixes_pct  v1_sq_error_pct  v1_rms       removed by T0 %         removed by U0 %        removed by K0 %       removed by P0 %
+   0a more than 1 s before onset      4       38.4              9.1     3.2 -322.9 [-329.7, 37.6] -586.7 [-595.9, -105.9]   -571.0 [-581.9, 0.9] -290.0 [-296.2, 31.6]
+         0b the 1 s before onset      4        4.9              2.6     4.7    35.6 [-52.3, 41.7]       45.7 [23.9, 47.2]     39.0 [-26.7, 43.6]     33.4 [-3.7, 36.0]
+                  0 before onset      4       43.3             11.7     3.4 -244.5 [-251.5, -6.6]  -448.5 [-460.5, -42.0] -437.6 [-450.2, -12.7] -219.3 [-226.3, 14.2]
+        1 onset to unwinding fix      4        1.4              0.8     5.1    -5.0 [-57.7, -2.5]       21.3 [21.3, 21.4]   -19.2 [-28.6, -18.8]  -25.6 [-25.8, -20.7]
+2 unwinding fix to start of lock      4        2.6              8.8    12.1     44.7 [41.6, 54.3]       45.3 [44.1, 48.8]      46.8 [38.2, 73.2]     45.5 [42.5, 54.7]
+                 3 opposite lock      4        1.6             54.3    38.6     65.6 [64.6, 75.1]       67.7 [51.5, 69.4]      50.3 [48.5, 67.5]     66.2 [65.5, 72.6]
+                4 after the lock      4       51.1             24.3     4.5     37.2 [33.2, 59.8]       27.3 [22.1, 56.9]      27.0 [20.6, 62.8]     42.8 [40.2, 57.1]
+2+3 unwinding fix to end of lock      4        4.2             63.1    25.5     62.7 [61.9, 68.9]       64.6 [50.7, 66.4]      49.8 [47.2, 69.2]     63.3 [62.7, 67.3]
+      1+2+3 onset to end of lock      4        5.6             64.0    22.3     61.8 [61.0, 68.2]       64.0 [50.6, 65.8]      48.9 [46.3, 68.7]     62.1 [61.5, 66.8]
+              whole flagged turn      4      100.0            100.0     6.6     20.0 [14.5, 63.3]      -4.8 [-11.8, 49.9]    -13.3 [-23.2, 64.4]     24.5 [19.7, 62.1]
+
+== Numerics's prediction (1) and kill, read on Y7's saved T0 (P1; point value, interval beside)
+  onset to the unwinding fix: -5.0 [-57.7, -2.5] (predicted under 50; kill over 70) | unwinding fix to the end of the lock: 62.7 [61.9, 68.9] (predicted over 80)
+  prediction (1): misses (first part holds, second part misses); kill: does not fire

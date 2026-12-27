@@ -1,0 +1,44 @@
+sliding reference turns with a usable lead-in and a partner pass: 386 of 388 | pairs 90638 | lead-in median s 1.52
+             Ds        Dv      Dthr      Dbrk
+count  90638.00  90638.00  90638.00  90638.00
+mean      32.26      1.98      0.27      2.43
+std       19.94      2.00      0.17      5.17
+min        3.12      0.05      0.00      0.00
+5%        11.65      0.32      0.04      0.00
+10%       13.83      0.44      0.08      0.00
+25%       18.67      0.74      0.14      0.00
+50%       26.42      1.33      0.23      0.00
+max      261.74     21.75      1.00     55.41
+base rate: partner pass has a flagged run within 1 s of the same place: 4.4 % of pairs; 5.7 % averaged per reference turn
+== all flagged reference turns (run of 0.12 s or more)
+                             match  pairs  refs  dates  partner_run_pct  per_ref_pct  partner_run30_pct
+                               any  90638   386     26              4.4          5.7                1.6
+               steer<15, speed<1.5   5082   255     24              4.5         14.4                1.3
+               steer<10, speed<1.5   1002   131     20              4.9         12.0                1.2
+                  steer<6, speed<1     24    15     10              8.3         10.0                0.0
+steer<10, speed<1.5, throttle<0.15    360    83     17              8.1         13.1                1.7
+== reference run of 0.3 s or more
+                             match  pairs  refs  dates  partner_run_pct  per_ref_pct  partner_run30_pct
+                               any  30287   135     23              5.4          6.9                2.0
+               steer<15, speed<1.5   1146    68     21              7.9         24.1                2.4
+               steer<10, speed<1.5    172    31     13             12.2         22.3                2.3
+steer<10, speed<1.5, throttle<0.15     77    17      9             15.6         27.0                1.3
+== reference turn with a sideslip swing above 8 deg
+                             match  pairs  refs  dates  partner_run_pct  per_ref_pct  partner_run30_pct
+                               any  29737   138     22              5.4          6.5                2.0
+               steer<15, speed<1.5    767    63     18              7.8         20.9                2.3
+               steer<10, speed<1.5    150    28     11              9.3         18.5                2.7
+steer<10, speed<1.5, throttle<0.15     62    13      7             14.5         27.9                1.6
+== same date only, all flagged reference turns
+                             match  pairs  refs  dates  partner_run_pct  per_ref_pct  partner_run30_pct
+                               any  11872   386     26              9.1          9.7                3.5
+               steer<15, speed<1.5   1152   206     22              8.4         13.8                3.0
+               steer<10, speed<1.5    269    85     17              9.7         14.9                2.6
+steer<10, speed<1.5, throttle<0.15    122    54     16             14.8         15.6                3.3
+== other dates only, all flagged reference turns
+                             match  pairs  refs  dates  partner_run_pct  per_ref_pct  partner_run30_pct
+                               any  78766   386     26              3.7          4.7                1.3
+               steer<15, speed<1.5   3930   222     23              3.3         11.8                0.8
+               steer<10, speed<1.5    733   101     19              3.1         13.3                0.7
+                  steer<6, speed<1     17    10      7             11.8         15.0                0.0
+steer<10, speed<1.5, throttle<0.15    238    63     16              4.6         14.1                0.8

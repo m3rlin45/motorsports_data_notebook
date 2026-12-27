@@ -1,0 +1,5 @@
+== All turns with flagged turns left at V1's error (learner applied to gripping turns only)
+T0: all 15.3 [13.3, 17.4], against V1 -1.92 [-2.32, -1.44]; direction change 23.5; gripping 9.3; sliding 40.4
+T1: all 15.1 [13.1, 17.3], against V1 -2.08 [-2.50, -1.58]; direction change 23.5; gripping 9.0; sliding 40.4
+T2: all 14.8 [12.8, 17.0], against V1 -2.37 [-2.82, -1.83]; direction change 23.2; gripping 8.5; sliding 40.4
+loco: all 17.0 [15.1, 18.9], against V1 -0.16 [-0.90, +0.70]; direction change 25.0; gripping 11.9; sliding 40.4
