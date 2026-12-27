@@ -11,9 +11,10 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.compute as pc
 
+from . import surveys
 from .service import Selection
 
-TABLES = ("recordings", "laps", "verdicts", "catalog")
+TABLES = ("recordings", "laps", "verdicts", "catalog", "circuits")
 
 
 def _file(prefix, mode):
@@ -46,6 +47,10 @@ def write(reader, prefix: Path, channels) -> str:
         pc.is_in(tables["catalog"]["key"], value_set=pa.array(wanted))
     )
     metadata = {}
+    for layout in set(tables["circuits"]["layout_id"].to_pylist()) - {None}:
+        data = surveys.asset(layout, tables["circuits"], None)
+        if data:
+            metadata[hashlib.sha256(data).hexdigest()] = data
     for name, table in tables.items():
         stream = pa.BufferOutputStream()
         with pa.ipc.new_stream(stream, table.schema) as out:
@@ -96,6 +101,7 @@ class Snapshot:
             ipc = pa.ipc.open_stream(stream)
             meta = ipc.schema.metadata
             self.info = json.loads(meta[b"selection"])
+            self.geometry = {key.decode(): value for key, value in meta.items() if len(key) == 64}
             self.revision = self.info["revision"]
             self.tables = {
                 name: pa.ipc.open_stream(meta[name.encode()]).read_all() for name in TABLES
