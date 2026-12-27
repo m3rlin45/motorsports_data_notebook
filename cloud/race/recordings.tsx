@@ -14,6 +14,13 @@ import { find, live, name, options, when, ref } from "./ui";
 export type Evidence = {
   laps?: { stintId: string; number: number; durationMs: number }[];
   digest: string;
+  nextDetection?: string | null;
+  observations?: {
+    recordingId: string;
+    startMs: number;
+    limitMs: number;
+    proof: number;
+  }[];
   recordings: Row[];
   sources: Row[];
   loggers: Row[];
@@ -284,12 +291,29 @@ export function RunReview({
       </p>
       {parts(d, p.id).map((f) => {
         const source = find(d.recordings, f.recordingId);
+        const facts = d.observations?.filter(
+          (o) =>
+            o.recordingId === f.recordingId &&
+            o.startMs === f.startMs &&
+            o.limitMs === f.endMs,
+        );
+        const proof = facts?.length === 1 ? facts[0].proof : undefined;
         return (
           <div className="row" key={f.id}>
             <b>
               {source ? ref(source) : "Unavailable"} · {f.startMs} – {f.endMs}{" "}
               ms
             </b>
+            {proof !== undefined && (
+              <small>
+                {[
+                  proof & 8 ? "Verified GPS" : "Check trace",
+                  proof & 1 ? "pit exit" : "open start",
+                  proof & 4 ? "full lap" : "no verified lap",
+                  proof & 2 ? "pit return" : "open end",
+                ].join(" · ")}
+              </small>
+            )}
             {d.sources
               .filter((c) => c.recordingId === f.recordingId)
               .map((c) => (

@@ -32,6 +32,7 @@ public sealed class Import(WorkerDatabase database, RawLinks links, Parser parse
 
         var row = ((ParserReply.Parsed)reply).Row;
         var laps = await warehouse.VerifyAsync(team, ticket, row.Fingerprint, cancel);
+        row = row with { Periods = Proposals(laps, row) };
         if (await database.ParsedAsync(team, file, [row], cancel, ticket) is not [var recording])
         {
             await warehouse.DeleteAsync(team, ticket, cancel);
@@ -77,6 +78,25 @@ public sealed class Import(WorkerDatabase database, RawLinks links, Parser parse
         }
 
         return (removed, missing);
+    }
+
+    // Native logger labels suggest intervals for review. Only a verified speed trace can prove an edge.
+    internal static RecordedPeriod[] Proposals(LoggerLap[] laps, ParsedRecording row)
+    {
+        if (row.T0UtcMs == null || row.DurationMs >= 315_576_000_000) return [];
+        var periods = new List<RecordedPeriod>();
+        for (var i = 0; i < laps.Length; i++)
+        {
+            var first = laps[i];
+            while (i + 1 < laps.Length && first.Session == laps[i + 1].Session && laps[i].Kind != "in"
+                && laps[i + 1].Kind != "out" && laps[i].EndMs == laps[i + 1].StartMs) i++;
+            var start = Math.Max(0, first.StartMs);
+            var end = Math.Min(row.DurationMs + 1, laps[i].EndMs);
+            if (start >= end || periods.Count >= 256 || periods.Count > 0 && start < periods[^1].LimitMs) return [];
+            periods.Add(new(start, end, 0));
+        }
+
+        return [.. periods];
     }
 
     private async Task<int> RemoveLeavingAsync(Guid team, CancellationToken cancel)

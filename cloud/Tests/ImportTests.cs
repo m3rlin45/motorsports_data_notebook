@@ -348,6 +348,28 @@ public sealed class ImportTests(TestCluster cluster)
     }
 
     [Fact]
+    public async Task NativeLoggerSessionsCanSuggestAPeriodButDoNotProveACrossing()
+    {
+        var (team, file) = await StoreAsync();
+        await using var main = cluster.Service(TestCluster.Logins.Worker, pool: ConnectionBudget.WorkerPool);
+        using var outside = new Outside
+        {
+            Index = await LogLaps.FileAsync(new string('f', 64),
+                new LoggerLap(0, 0, 0, "out", 0, 200), new LoggerLap(1, 0, 1, "full", 200, 400),
+                new LoggerLap(2, 1, 0, "full", 400, 800), new LoggerLap(3, 1, 1, "in", 800, 1000)),
+        };
+        outside.Parser.Enqueue((HttpStatusCode.OK, Reply(doc => doc["recordings"]![0]!["periods"] =
+            JsonNode.Parse("""[{"start_ms":0,"limit_ms":1000,"proof":15}]"""))));
+        Assert.Equal("loaded", await Of(main, outside).RunAsync(team, file, Cancel));
+        await using var look = cluster.AsSuperuser();
+        Assert.True(await look.ScalarAsync<bool>(
+            """
+            select pit_starts=array[0,400]::bigint[] and pit_limits=array[400,1000]::bigint[] and pit_proof=array[0,0]
+            from team.recording_source where raw_file_id=@id
+            """, Cancel, ("id", file)));
+    }
+
+    [Fact]
     public async Task AnIncompleteUploadOrAnUnrelatedLapIndexCannotLoad()
     {
         var (team, file) = await StoreAsync();
