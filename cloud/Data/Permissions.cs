@@ -1,3 +1,5 @@
+using System.Reflection;
+using static InfernoCloud.Data.Does;
 using static InfernoCloud.Data.Kinds;
 using static InfernoCloud.Data.Members;
 
@@ -29,9 +31,14 @@ public enum BrowserOnly
     PermanentDeletion,
 }
 
+/// <summary>What a route does to a table. To lock is to take a row's lock and write nothing.</summary>
+public enum Does { Read, Insert, Update, Lock, Delete }
+
+public sealed record Touch(Does Does, params string[] Tables);
+
 /// <summary>
-/// Who may do what on one customer route (#969). The request's form, the refusal of a read-only client and the member's
-/// role are all read from it. A rule that depends on a row or on the request's body stays in the code.
+/// Who may do what on one customer route (#969). The request's form, the refusal of a read-only client, the member's role
+/// and the `cli_` policies are all read from it. A rule that depends on a row or on the request's body stays in the code.
 /// </summary>
 /// <param name="Kinds">The sign-ins that may ask.</param>
 /// <param name="Proof">What the request shows.</param>
@@ -44,6 +51,12 @@ public sealed record Permission(
     Kinds Kinds, Proof Proof = Proof.Session, Members Members = Any, bool Unscoped = false, bool Changes = false, BrowserOnly? Why = null, int? Issue = null
 )
 {
+    /// <summary>
+    /// The team's tables a linked client's request needs as the web server's role: each opens its policy, and one missing is
+    /// refused by the database. They do not narrow a browser, so a route no client may ask lists none.
+    /// </summary>
+    public Touch[] Touches { get; init; } = [];
+
     internal bool Admits(string role, bool scoped, Kinds kind = Browser) =>
         Kinds.HasFlag(kind) && Members.HasFlag(Enum.Parse<Members>(role, ignoreCase: true)) && !(Unscoped && scoped);
 }
@@ -58,21 +71,30 @@ public static class Permissions
     public static readonly Permission SignInHost = new(Browser, Proof.None, Why: BrowserOnly.SignIn);
     public static readonly Permission SessionCreate = new(Browser, Proof.None, Why: BrowserOnly.SignIn);
     public static readonly Permission SessionEnd = new(Browser, Why: BrowserOnly.SignIn);
-    public static readonly Permission SessionRead = new(Browser | Cli);
+    public static readonly Permission SessionRead = new(Browser | Cli) { Touches = [new(Read, "person")] };
     public static readonly Permission UploadDevice = new(Uploader);
-    public static readonly Permission UploadInit = new(Browser | Cli | Uploader, Members: Owner | Admin | Engineer | Driver, Unscoped: true, Changes: true);
-    public static readonly Permission UploadCommit = new(Browser | Cli | Uploader, Members: Owner | Admin | Engineer | Driver, Unscoped: true, Changes: true);
-    public static readonly Permission FilesList = new(Browser | Cli, Unscoped: true);
-    public static readonly Permission FilesDelete = new(Browser | Cli, Members: Owner | Admin | Engineer, Unscoped: true, Changes: true);
+    public static readonly Permission UploadInit = new(Browser | Cli | Uploader, Members: Owner | Admin | Engineer | Driver, Unscoped: true, Changes: true)
+    {
+        Touches = [new(Read, "team", "raw_file", "raw_purge", "device_upload"), new(Does.Lock, "team"), new(Insert, "raw_file"), new(Update, "raw_file")],
+    };
+    public static readonly Permission UploadCommit = new(Browser | Cli | Uploader, Members: Owner | Admin | Engineer | Driver, Unscoped: true, Changes: true)
+    {
+        Touches = [new(Read, "team", "raw_file", "raw_purge"), new(Does.Lock, "team"), new(Update, "raw_file"), new(Delete, "raw_purge")],
+    };
+    public static readonly Permission FilesList = new(Browser | Cli, Unscoped: true) { Touches = [new(Read, "raw_file", "person", "recording", "recording_source")] };
+    public static readonly Permission FilesDelete = new(Browser | Cli, Members: Owner | Admin | Engineer, Unscoped: true, Changes: true)
+    {
+        Touches = [new(Read, "team", "raw_file"), new(Does.Lock, "team"), new(Update, "raw_file"), new(Insert, "audit_outbox")],
+    };
     public static readonly Permission FilesRestore = FilesDelete with { };
-    public static readonly Permission FilesRetry = FilesDelete with { };
+    public static readonly Permission FilesRetry = FilesDelete with { Touches = [new(Read, "team", "raw_file"), new(Does.Lock, "team")] };
     public static readonly Permission FilesPurge = new(Browser, Members: Owner | Admin, Unscoped: true, Why: BrowserOnly.PermanentDeletion);
     // Waits for a ruling on a fifth browser-only reason, browser notifications (#969): give it none of the four until then.
     public static readonly Permission RacePushKey = new(Browser, Issue: 969);
     public static readonly Permission RaceRead = new(Browser, Issue: 974);
     public static readonly Permission RaceWrite = new(Browser, Changes: true, Issue: 974);
 
-    // The sign-in host.
+    // The sign-in host. It reads and writes as its own role, whose policies are not a client's.
     public static readonly Permission WebApp = new(Browser, Proof.None, Why: BrowserOnly.SignIn);
     public static readonly Permission SignInBegin = new(Browser, Proof.None, Why: BrowserOnly.SignIn);
     public static readonly Permission SignInFinish = new(Browser, Proof.None, Why: BrowserOnly.SignIn);
@@ -112,4 +134,6 @@ public static class Permissions
     public static readonly Permission CliEnd = new(Browser, Proof.Pass, Changes: true, Issue: 973);
     public static readonly Permission TeamRestore = new(Browser, Proof.Pass, Changes: true, Issue: 973);
     public static readonly Permission TeamPurgeNow = new(Browser, Proof.Pass, Changes: true, Issue: 973);
+
+    public static readonly Permission[] All = [.. typeof(Permissions).GetFields(BindingFlags.Public | BindingFlags.Static).Select(field => field.GetValue(null)).OfType<Permission>()];
 }

@@ -107,14 +107,16 @@ The web server opens a read-write READ COMMITTED transaction as `team_role` and 
 guard with the sign-in hash. The guard resolves the account, membership and team. Requests do
 not choose a team. A guard refusal signs the caller out. Other guard failures return 503.
 A sign-in is a browser's or a linked client's (`kind` of `account.sign_in`, #971). `guard.enter`
-admits a browser's alone and `guard.enter_cli` a client's alone, and `guard.team_id()` holds the
-kind the entry kept to the row's at every statement. A client linked read-only has its last use
-recorded and then its transaction made read-only, and the guard answers no team for it in any other
-transaction. The choice is fixed when the client is [linked](#linked-clients), and the
+admits a browser's alone and `guard.enter_cli` a client's alone. At every statement
+`guard.team_id()` answers a browser's team and `guard.cli_team_id(writes)` a client's, each holding
+the kind the entry kept to the row's. A client linked read-only has its last use recorded and then
+its transaction made read-only. The choice is fixed when the client is [linked](#linked-clients), and the
 [data routes](#a-client-on-the-data-routes) choose the entry by the request's form.
-The database does not enforce a member's role, and it holds the read-only choice only on an honest
-web server: that stops a client's own token from writing, but a taken-over web server that holds
-the token's hash can still write with it (#1158).
+The database holds what a client may do whatever the web server does. The policy every team table
+has asks `guard.team_id()`, so a new table is closed to clients until a `cli_` policy opens it. Those
+are generated from what the [declarations](#what-each-customer-route-accepts) of a client's routes touch. A policy that
+writes asks `guard.cli_team_id(true)`, which answers nothing for a client linked read-only,
+whatever the transaction's settings. The database does not enforce a member's role.
 Each statement binds `@team` separately, and RLS is forced on every team table. Team columns
 and index expressions have no statistics. If unauthorized analysis gathered statistics,
 restoring the statistics target does not erase them. The owner investigates and clears the
@@ -586,13 +588,14 @@ marks must not clear a newer session. The server calls the configured sign-in ho
 Every customer route of the web server and the sign-in host is mapped with its one declaration, a line of
 `cloud/Data/Permissions.cs`: which sign-ins may ask (browser, CLI, uploader), what the request shows (nothing, a
 session or a pass), the roles that may and whether a scoped member may, whether it changes anything, and why it is for
-the browser alone (one of four reasons) or the issue that will give it a command. Three things follow from it:
+the browser alone (one of four reasons) or the issue that will give it a command. Four things follow from it:
 
 - The request's form: the CLI's and the uploader's are taken only where it names them.
 - A client linked read-only is refused a route that changes something.
 - A member whose role or scope it does not admit gets `403` `{"error":"refused"}`, on the web app as soon as the guard has
   answered, and on the sign-in host when the acting member is read. A rule that depends on a row or on the request's body
   stays in the route's code, and on the sign-in host its refusal is a `400`.
+- The `cli_` policies: a CLI's route lists the tables it touches and how. One missing is refused by the database.
 
 `cloud/Tests/CustomerRoutesTests.cs` pins by hand each route's list, roles and changes, and fails when a page, the race
 desk's sources included, calls a path its service does not map.
