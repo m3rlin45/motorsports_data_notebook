@@ -1,0 +1,5 @@
+**
+!cloud/Parser/
+cloud/Parser/target/
+!desktop_app_cs/tools/build_native.py
+!uv.lock
