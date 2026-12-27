@@ -3,7 +3,7 @@ inside the integrator, logged steering and yaw rate in degrees and degrees/s.
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import product
 from typing import NamedTuple
 
@@ -34,6 +34,10 @@ class Tire:
     front_grip: float
     front_stiffness: float
     fourth_power: bool = False
+    # Opt-in load law: axle stiffness and grip are static * (load / static) ** power.
+    # Kept out of the repr, which the saved fits record.
+    stiffness_power: float = field(default=1.0, repr=False)
+    grip_power: float = field(default=1.0, repr=False)
 
 
 # Assumed wheelbase (m), static front share, CG height / wheelbase, brake bias.
@@ -42,15 +46,20 @@ GEOMETRY = {"Inferno 86": (2.57, 0.53, 0.18, 0.65), "KK-SII": (2.20, 0.45, 0.14,
 
 
 @njit(cache=True)
-def _axle(demand, slip, load, grip, stiffness, fourth_power=False):
+def _axle(demand, slip, load, grip, stiffness, fourth_power=False, stiffness_load=None):
     limit = load * grip
     along = max(-limit, min(limit, demand))
     free = math.sqrt(max(0.0, limit**2 - along**2))
     if not free:
         return along, 0.0
-    z = load * stiffness * slip / free
+    z = (load if stiffness_load is None else stiffness_load) * stiffness * slip / free
     across = free * z / math.sqrt(math.sqrt(1.0 + z**4)) if fourth_power else free * math.tanh(z)
     return along, across
+
+
+@njit(cache=True)
+def _scaled(load, static, power):
+    return load if power == 1.0 else static * (load / static) ** power
 
 
 @njit(cache=True)
@@ -67,11 +76,28 @@ def _curve_forces(u, v, yaw, angle, gx, gy, front, rear, geometry, tire):
 @njit(cache=True)
 def _forces(u, v, yaw, angle, gx, front, rear, geometry, tire, fourth_power):
     length, share, height, bias = geometry
-    mu_f, cf, mu_r, cr = tire
+    mu_f, cf, mu_r, cr, stiffness_power, grip_power = tire
     load = G * min(1.0, max(0.0, share - height * gx))
+    rest, front_static, rear_static = G - load, G * share, G * (1 - share)
     a, b = length * (1 - share), length * share
-    fx, fy = _axle(front, angle - math.atan2(v + a * yaw, u), load, mu_f, cf, fourth_power)
-    rx, ry = _axle(rear, math.atan2(b * yaw - v, u), G - load, mu_r, cr, fourth_power)
+    fx, fy = _axle(
+        front,
+        angle - math.atan2(v + a * yaw, u),
+        _scaled(load, front_static, grip_power),
+        mu_f,
+        cf,
+        fourth_power,
+        _scaled(load, front_static, stiffness_power),
+    )
+    rx, ry = _axle(
+        rear,
+        math.atan2(b * yaw - v, u),
+        _scaled(rest, rear_static, grip_power),
+        mu_r,
+        cr,
+        fourth_power,
+        _scaled(rest, rear_static, stiffness_power),
+    )
     c, s = math.cos(angle), math.sin(angle)
     x, y = c * fx - s * fy, s * fx + c * fy
     return x + rx, y + ry, a * y - b * ry, x, y, rx, ry
@@ -174,7 +200,8 @@ def simulate(turn, tire, car_name, pedals=None, *, step=0.005, force=forces):
     """
     grid, controls, engine = _inputs(turn, pedals, step)
     controls[:, 1] = np.deg2rad(np.interp(grid - tire.delay, turn.t, turn.steer)) / tire.ratio
-    params = tire.front_grip, tire.front_stiffness, tire.rear_grip, tire.rear_stiffness
+    axles = tire.front_grip, tire.front_stiffness, tire.rear_grip, tire.rear_stiffness
+    params = *axles, tire.stiffness_power, tire.grip_power
     run = _integrate if force is forces else getattr(_integrate, "py_func", _integrate)
     if force is forces and tire.fourth_power:
         force = _curve_forces
@@ -241,7 +268,7 @@ def fit(turns, car_name, experiment=None):
         errors = []
         for i, turn, grid, controls, engine in cases:
             controls[:, 1] = np.deg2rad(np.interp(grid - x[1], turn.t, turn.steer)) / x[0]
-            params = x[4 + 2 * i], x[5 + 2 * i], x[2], x[3]
+            params = x[4 + 2 * i], x[5 + 2 * i], x[2], x[3], 1.0, 1.0
             out = _integrate(
                 grid,
                 controls,
