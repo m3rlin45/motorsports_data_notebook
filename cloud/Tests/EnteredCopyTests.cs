@@ -114,7 +114,7 @@ public sealed class EnteredCopyTests(TestCluster cluster)
     {
         var team = Guid.NewGuid();
         var views = TelemetryQuery.Views(team).Split(';', StringSplitOptions.RemoveEmptyEntries);
-        Assert.Equal(12, views.Length);
+        Assert.Equal(13, views.Length);
         foreach (var view in views)
         {
             Assert.Contains($"`telemetry_{team:N}.", view);

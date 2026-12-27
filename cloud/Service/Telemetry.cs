@@ -10,7 +10,7 @@ public sealed partial record TelemetryQuery(string Relation, string[]? Sessions,
     private static readonly string[] Reports =
     [
         "recordings", "laps", "verdicts", "catalog", "stints", "pit_events", "crossings", "setups",
-        "measurements", "conditions", "samples_raw", "samples"
+        "measurements", "conditions", "circuits", "samples_raw", "samples"
     ];
 
     public static string Dataset(Guid team) => $"telemetry_{team:N}";
@@ -50,6 +50,7 @@ public sealed partial record TelemetryQuery(string Relation, string[]? Sessions,
             {
                 "laps" => "",
                 "setups" or "measurements" or "conditions" => ", " + Engineering,
+                "circuits" => ", " + Circuits,
                 "catalog" => ", " + Catalog,
                 "samples_raw" or "samples" => ", " + Relations,
                 _ => ", " + Metadata
