@@ -1,0 +1,73 @@
+warning: The `if-necessary-or-explicit` pre-release mode is deprecated and will be removed in a future release. Use `if-necessary` instead.
+Required grip (friction used / load) implied by the INPUTS alone: 95th percentile within a turn, then quantiles over turns
+      r95_raw  f95_raw  r95_sm  f95_sm  rmax_raw  dec_raw  dec_sm
+0.50    1.169    1.135   1.144   1.125     1.312    0.554   0.410
+0.75    1.320    1.249   1.299   1.239     1.502    0.759   0.590
+0.90    1.428    1.329   1.409   1.318     1.668    0.937   0.760
+0.95    1.495    1.378   1.473   1.365     1.780    1.025   0.844
+0.99    1.639    1.473   1.604   1.453     2.046    1.155   0.962
+  turns whose rear requirement (p95 within turn, raw effort) exceeds 1.3: 2984 of 10483; smoothed 0.5 s: 2609; max within turn raw: 5415; front p95 raw > 1.3: 1541
+  turns whose rear requirement (p95 within turn, raw effort) exceeds 1.471: 671 of 10483; smoothed 0.5 s: 536; max within turn raw: 3056; front p95 raw > 1.471: 108
+  turns whose rear requirement (p95 within turn, raw effort) exceeds 1.6: 156 of 10483; smoothed 0.5 s: 110; max within turn raw: 1537; front p95 raw > 1.6: 21
+  turns whose rear requirement (p95 within turn, raw effort) exceeds 1.8: 26 of 10483; smoothed 0.5 s: 22; max within turn raw: 459; front p95 raw > 1.8: 11
+  turns whose rear requirement (p95 within turn, raw effort) exceeds 2.0: 13 of 10483; smoothed 0.5 s: 12; max within turn raw: 142; front p95 raw > 2.0: 6
+              r16       r16s       rm20       braking      
+              sum count  sum count  sum count     sum count
+circuit                                                    
+fuji_gp        29  1884   27  1884   37  1884    1260  1884
+sodegaura     124  7195   81  7195   97  7195    5339  7195
+tsukuba_2000    3  1404    2  1404    8  1404    1148  1404
+                 r16       rm20      
+                 sum count  sum count
+kind                                 
+direction change  59  1222   53  1222
+gentle             0  1104    0  1104
+medium             0  3259    0  3259
+near limit        97  4898   89  4898
+              r95_raw  f95_raw  dec_raw  dec_sm  rear_gt_front_raw
+circuit                                                           
+fuji_gp         1.256    1.207    0.536   0.405              0.605
+sodegaura       1.185    1.155    0.549   0.409              0.634
+tsukuba_2000    1.018    0.951    0.594   0.419              0.699
+turns flagged braking: median r95 1.242 f95 1.183; not braking: r95 0.886 f95 0.895
+
+slice sample: 480 turns, 104210 rows, one evaluation 4.42 s; pooled 4.170
+ saved fit by kind {'direction change': 5.367, 'gentle': 1.792, 'medium': 2.034, 'near limit': 3.098} by period {'A': 4.826, 'B': 4.304, 'C': 3.314}
+SLICE delay, per period (RMSE of that period's turns; all kinds / direction change only):
+  A all: 0.00:5.400 0.02:5.277 0.04:5.163 0.06:5.060 0.08:4.969 0.10:4.893 0.12:4.832 0.14:4.786 0.16:4.756 0.18:4.742 0.20:4.742 0.22:4.756 0.24:4.784  argmin 0.18
+  A dc : 0.00:7.263 0.02:7.119 0.04:6.984 0.06:6.860 0.08:6.749 0.10:6.652 0.12:6.571 0.14:6.506 0.16:6.458 0.18:6.426 0.20:6.410 0.22:6.411 0.24:6.427  argmin 0.20
+  B all: 0.00:4.800 0.02:4.646 0.04:4.516 0.06:4.416 0.08:4.346 0.10:4.309 0.12:4.303 0.14:4.327 0.16:4.378 0.18:4.453 0.20:4.547 0.22:4.657 0.24:4.779  argmin 0.12
+  B dc : 0.00:6.048 0.02:5.849 0.04:5.678 0.06:5.540 0.08:5.436 0.10:5.369 0.12:5.339 0.14:5.345 0.16:5.384 0.18:5.453 0.20:5.548 0.22:5.664 0.24:5.798  argmin 0.12
+  C all: 0.00:3.641 0.02:3.497 0.04:3.384 0.06:3.306 0.08:3.268 0.10:3.269 0.12:3.308 0.14:3.384 0.16:3.491 0.18:3.625 0.20:3.779 0.22:3.950 0.24:4.133  argmin 0.08
+  C dc : 0.00:4.700 0.02:4.499 0.04:4.335 0.06:4.215 0.08:4.142 0.10:4.121 0.12:4.151 0.14:4.230 0.16:4.351 0.18:4.511 0.20:4.701 0.22:4.915 0.24:5.147  argmin 0.10
+SLICE ratio at fixed linear understeer K, per period and per kind:
+  A all              argmin ratio 14.0  rmse at 14.06-ish 4.827 at argmin 4.827 | 5.079 4.970 4.892 4.845 4.827 4.837 4.875 4.937 5.022 5.126 5.249 5.386 5.535 5.695 5.862
+  A gentle           argmin ratio 15.5  rmse at 14.06-ish 1.794 at argmin 1.451 | 3.105 2.705 2.350 2.044 1.794 1.607 1.491 1.451 1.479 1.563 1.686 1.835 1.999 2.172 2.347
+  B all              argmin ratio 14.5  rmse at 14.06-ish 4.306 at argmin 4.302 | 4.658 4.520 4.414 4.343 4.306 4.302 4.330 4.386 4.469 4.574 4.699 4.840 4.994 5.160 5.334
+  B gentle           argmin ratio 16.0  rmse at 14.06-ish 2.277 at argmin 1.811 | 3.515 3.140 2.808 2.519 2.277 2.083 1.941 1.851 1.811 1.817 1.862 1.937 2.035 2.149 2.274
+  C all              argmin ratio 14.0  rmse at 14.06-ish 3.315 at argmin 3.315 | 3.553 3.457 3.384 3.337 3.315 3.319 3.348 3.399 3.472 3.564 3.672 3.794 3.928 4.071 4.221
+  C gentle           argmin ratio 15.5  rmse at 14.06-ish 1.258 at argmin 1.137 | 1.904 1.697 1.519 1.372 1.258 1.181 1.142 1.137 1.165 1.217 1.288 1.372 1.466 1.565 1.667
+  direction change   argmin ratio 14.0  rmse at 14.06-ish 5.367 at argmin 5.367 | 5.525 5.452 5.401 5.373 5.367 5.383 5.422 5.482 5.561 5.658 5.772 5.900 6.040 6.191 6.351
+  gentle             argmin ratio 15.5  rmse at 14.06-ish 1.813 at argmin 1.500 | 2.905 2.570 2.275 2.021 1.813 1.655 1.551 1.500 1.501 1.545 1.623 1.726 1.845 1.975 2.111
+  medium             argmin ratio 15.0  rmse at 14.06-ish 2.048 at argmin 1.949 | 3.017 2.697 2.423 2.204 2.048 1.963 1.949 2.002 2.110 2.259 2.438 2.635 2.845 3.061 3.280
+  near limit         argmin ratio 13.5  rmse at 14.06-ish 3.095 at argmin 3.083 | 3.219 3.147 3.101 3.083 3.095 3.135 3.202 3.294 3.409 3.543 3.693 3.856 4.030 4.212 4.400
+  pooled             argmin ratio 14.0  rmse at 14.06-ish 4.171 at argmin 4.171 | 4.450 4.336 4.251 4.196 4.171 4.175 4.206 4.263 4.342 4.442 4.560 4.693 4.838 4.993 5.156
+
+formula on the slice sample: pooled 4.792 {'direction change': 6.278, 'gentle': 1.315, 'medium': 2.339, 'near limit': 3.303} {'A': 5.585, 'B': 4.641, 'C': 4.099}
+formula-like point ratio 16.93 c_r 400 mu_r 2.0 delay 0.05: pooled 4.480 extreme 0 {'direction change': 5.849, 'gentle': 1.308, 'medium': 2.193, 'near limit': 3.153} {'A': 5.344, 'B': 4.525, 'C': 3.462}
+formula-like point ratio 16.93 c_r 400 mu_r 2.0 delay 0.08: pooled 4.329 extreme 0 {'direction change': 5.648, 'gentle': 1.272, 'medium': 2.145, 'near limit': 3.043} {'A': 5.181, 'B': 4.344, 'C': 3.354}
+formula-like point ratio 16.93 c_r 400 mu_r 2.0 delay 0.122: pooled 4.219 extreme 0 {'direction change': 5.483, 'gentle': 1.286, 'medium': 2.171, 'near limit': 3.001} {'A': 5.006, 'B': 4.219, 'C': 3.348}
+formula-like point ratio 16.93 c_r 400 mu_r 4.0 delay 0.08: pooled 4.315 extreme 0 {'direction change': 5.636, 'gentle': 1.269, 'medium': 2.136, 'near limit': 3.012} {'A': 5.165, 'B': 4.324, 'C': 3.351}
+formula-like point ratio 16.93 c_r 90 mu_r 2.0 delay 0.08: pooled 4.311 extreme 0 {'direction change': 5.62, 'gentle': 1.303, 'medium': 2.037, 'near limit': 3.097} {'A': 5.192, 'B': 4.344, 'C': 3.275}
+ratio and K from formula, grips and rear as saved: pooled 4.467 {'direction change': 5.709, 'gentle': 1.771, 'medium': 2.154, 'near limit': 3.506}
+same with front mu 1.283: pooled 4.529 {'direction change': 5.756, 'gentle': 1.922, 'medium': 2.114, 'near limit': 3.666}
+
+SLICE mu_r on the slice sample, split by the braking flag (RMSE; extreme count):
+  mu_r=1.10 no-brake turns    8.288 (extreme 3 of 148) | braking turns  403.803 (extreme 266 of 332)
+  mu_r=1.20 no-brake turns    1.876 (extreme 0 of 148) | braking turns  204.543 (extreme 204 of 332)
+  mu_r=1.30 no-brake turns    1.805 (extreme 0 of 148) | braking turns   85.075 (extreme 119 of 332)
+  mu_r=1.40 no-brake turns    1.783 (extreme 0 of 148) | braking turns   43.177 (extreme 56 of 332)
+  mu_r=1.60 no-brake turns    1.764 (extreme 0 of 148) | braking turns   16.974 (extreme 15 of 332)
+  mu_r=1.80 no-brake turns    1.756 (extreme 0 of 148) | braking turns    6.509 (extreme 2 of 332)
+  mu_r=2.00 no-brake turns    1.752 (extreme 0 of 148) | braking turns    4.417 (extreme 0 of 332)
+  mu_r=2.50 no-brake turns    1.748 (extreme 0 of 148) | braking turns    4.366 (extreme 0 of 332)

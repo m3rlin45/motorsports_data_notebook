@@ -1,0 +1,69 @@
+cuts 402: random 300, in slides 102; windows 386; cut fix: median 115, range 1 to 949; random cuts on flagged turns 25
+control (whole window built again against the saved table): cuts with any change over 0.0001: 0; largest 0
+
+== 300 random fixes (300 cuts): cuts with a changed feature (relative change over 0.0001), and the largest relative change
+reading                                               columns              fixes  cuts_changed  over_0_02  exact_zero  largest   median
+      A                            T0 other than V1's outputs before the cut fix             0          0         300        0        0
+      A                            T0 other than V1's outputs     at the cut fix             0          0         300        0        0
+      A T0, V1's outputs (yaw rate, sideslip, lateral tyre g) before the cut fix           107          0         126   0.0064 2.74e-05
+      A T0, V1's outputs (yaw rate, sideslip, lateral tyre g)     at the cut fix           296          0           0   0.0183  0.00228
+      A                                     T1 (pedals, gear) before the cut fix             0          0         300        0        0
+      A                                     T1 (pedals, gear)     at the cut fix             0          0         300        0        0
+      A                                 T2 (rpm, ratio, slip) before the cut fix             0          0         300        0        0
+      A                                 T2 (rpm, ratio, slip)     at the cut fix             0          0         300        0        0
+      B                            T0 other than V1's outputs before the cut fix             0          0         300        0        0
+      B                            T0 other than V1's outputs     at the cut fix             0          0         300        0        0
+      B T0, V1's outputs (yaw rate, sideslip, lateral tyre g) before the cut fix           106          0         127   0.0064 2.45e-05
+      B T0, V1's outputs (yaw rate, sideslip, lateral tyre g)     at the cut fix            89          0         126  0.00343 1.45e-05
+      B                                     T1 (pedals, gear) before the cut fix             0          0         300        0        0
+      B                                     T1 (pedals, gear)     at the cut fix             0          0         300        0        0
+      B                                 T2 (rpm, ratio, slip) before the cut fix             0          0         300        0        0
+      B                                 T2 (rpm, ratio, slip)     at the cut fix             0          0         300        0        0
+  reading A: V1's outputs change at the cut fix in 296 cuts and before it in 107; V1's yaw rate at the cut fix moves by median 0.0247, 95th percentile 0.105, largest 0.267 deg/s (before the cut fix: largest 0.0083); sign of V1's yaw flips at the cut fix in 0 cuts, before it in 0
+    most changed feature at the cut fix (count of cuts): {'T0.v1yaw_000': 209, 'T0.v1lat_000': 77, 'T0.v1beta_000': 6, 'T0.v1lat_016': 1, 'T0.v1lat_012': 1}
+    most changed feature before the cut fix: {'T0.v1lat_000': 93, 'T0.v1yaw_000': 14}
+    learner output U0 (300 cuts): change at the cut fix median 0, 95th percentile 0.0352, largest 0.148 deg/s (size of the correction there: median 0.994); before the cut fix largest 1.86 deg/s, cuts over 0.01 deg/s: 85
+    learner output K0 (300 cuts): change at the cut fix median 0, 95th percentile 0.0443, largest 0.148 deg/s (size of the correction there: median 0.902); before the cut fix largest 0.274 deg/s, cuts over 0.01 deg/s: 91
+    learner output P0 (300 cuts): change at the cut fix median 0, 95th percentile 0.00743, largest 0.113 deg/s (size of the correction there: median 0.778); before the cut fix largest 0.683 deg/s, cuts over 0.01 deg/s: 80
+  reading B: V1's outputs change at the cut fix in 89 cuts and before it in 106; V1's yaw rate at the cut fix moves by median 1.24e-05, 95th percentile 0.000759, largest 0.00231 deg/s (before the cut fix: largest 0.0083); sign of V1's yaw flips at the cut fix in 0 cuts, before it in 0
+    most changed feature at the cut fix (count of cuts): {'T0.v1lat_008': 11, 'T0.v1lat_012': 8, 'T0.v1lat_004': 8, 'T0.v1lat_080': 8, 'T0.v1lat_000': 8}
+    most changed feature before the cut fix: {'T0.v1lat_000': 93, 'T0.v1yaw_000': 13}
+    learner output U0 (300 cuts): change at the cut fix median 0, 95th percentile 0, largest 0.0502 deg/s (size of the correction there: median 0.994); before the cut fix largest 1.86 deg/s, cuts over 0.01 deg/s: 82
+    learner output K0 (300 cuts): change at the cut fix median 0, 95th percentile 0, largest 0.0948 deg/s (size of the correction there: median 0.902); before the cut fix largest 0.274 deg/s, cuts over 0.01 deg/s: 90
+    learner output P0 (300 cuts): change at the cut fix median 0, 95th percentile 0, largest 0.0493 deg/s (size of the correction there: median 0.778); before the cut fix largest 0.683 deg/s, cuts over 0.01 deg/s: 78
+
+== cuts inside slides (102 cuts): cuts with a changed feature (relative change over 0.0001), and the largest relative change
+reading                                               columns              fixes  cuts_changed  over_0_02  exact_zero  largest   median
+      A                            T0 other than V1's outputs before the cut fix             0          0         102        0        0
+      A                            T0 other than V1's outputs     at the cut fix             0          0         102        0        0
+      A T0, V1's outputs (yaw rate, sideslip, lateral tyre g) before the cut fix            55          1          35   0.0244 0.000184
+      A T0, V1's outputs (yaw rate, sideslip, lateral tyre g)     at the cut fix           102          0           0   0.0127   0.0021
+      A                                     T1 (pedals, gear) before the cut fix             0          0         102        0        0
+      A                                     T1 (pedals, gear)     at the cut fix             0          0         102        0        0
+      A                                 T2 (rpm, ratio, slip) before the cut fix             0          0         102        0        0
+      A                                 T2 (rpm, ratio, slip)     at the cut fix             0          0         102        0        0
+      B                            T0 other than V1's outputs before the cut fix             0          0         102        0        0
+      B                            T0 other than V1's outputs     at the cut fix             0          0         102        0        0
+      B T0, V1's outputs (yaw rate, sideslip, lateral tyre g) before the cut fix            57          1          33   0.0243 0.000193
+      B T0, V1's outputs (yaw rate, sideslip, lateral tyre g)     at the cut fix            52          0          33  0.00325 0.000115
+      B                                     T1 (pedals, gear) before the cut fix             0          0         102        0        0
+      B                                     T1 (pedals, gear)     at the cut fix             0          0         102        0        0
+      B                                 T2 (rpm, ratio, slip) before the cut fix             0          0         102        0        0
+      B                                 T2 (rpm, ratio, slip)     at the cut fix             0          0         102        0        0
+  reading A: V1's outputs change at the cut fix in 102 cuts and before it in 55; V1's yaw rate at the cut fix moves by median 0.0261, 95th percentile 0.109, largest 0.215 deg/s (before the cut fix: largest 0.0434); sign of V1's yaw flips at the cut fix in 0 cuts, before it in 0
+    most changed feature at the cut fix (count of cuts): {'T0.v1yaw_000': 57, 'T0.v1lat_000': 36, 'T0.v1beta_000': 2, 'T0.v1lat_176': 1, 'T0.v1yaw_016': 1}
+    most changed feature before the cut fix: {'T0.v1lat_000': 34, 'T0.v1yaw_000': 21}
+    learner output U0 (102 cuts): change at the cut fix median 0, 95th percentile 0.0958, largest 1.71 deg/s (size of the correction there: median 2.64); before the cut fix largest 1.07 deg/s, cuts over 0.01 deg/s: 46
+    learner output K0 (102 cuts): change at the cut fix median 0, 95th percentile 0.0141, largest 1.15 deg/s (size of the correction there: median 2.81); before the cut fix largest 0.351 deg/s, cuts over 0.01 deg/s: 49
+    learner output P0 (102 cuts): change at the cut fix median 0, 95th percentile 0.00219, largest 0.31 deg/s (size of the correction there: median 3); before the cut fix largest 0.241 deg/s, cuts over 0.01 deg/s: 38
+  reading B: V1's outputs change at the cut fix in 52 cuts and before it in 57; V1's yaw rate at the cut fix moves by median 0.00015, 95th percentile 0.002, largest 0.00454 deg/s (before the cut fix: largest 0.0431); sign of V1's yaw flips at the cut fix in 0 cuts, before it in 0
+    most changed feature at the cut fix (count of cuts): {'T0.v1lat_000': 6, 'T0.v1lat_008': 4, 'T0.v1lat_176': 4, 'T0.v1lat_004': 4, 'T0.v1yaw_008': 3}
+    most changed feature before the cut fix: {'T0.v1lat_000': 35, 'T0.v1yaw_000': 22}
+    learner output U0 (102 cuts): change at the cut fix median 0, 95th percentile 0, largest 0.107 deg/s (size of the correction there: median 2.64); before the cut fix largest 1.07 deg/s, cuts over 0.01 deg/s: 47
+    learner output K0 (102 cuts): change at the cut fix median 0, 95th percentile 0, largest 0.0504 deg/s (size of the correction there: median 2.81); before the cut fix largest 0.351 deg/s, cuts over 0.01 deg/s: 50
+    learner output P0 (102 cuts): change at the cut fix median 0, 95th percentile 0, largest 0.136 deg/s (size of the correction there: median 3); before the cut fix largest 0.241 deg/s, cuts over 0.01 deg/s: 38
+
+== Verdicts as fixed in the header (both sets of cuts together)
+  as written (reading A, every column, fixes 0 to the cut fix, no change over 0.0001): FAIL (399 of 402 cuts changed)
+  reading A at the fixes before the cut fix only, with B's allowances: cuts failing 1
+  with the shipped effort excepted (reading B; columns other than V1's outputs unchanged over 0.0001; V1's outputs within 0.02): FAIL (cuts with another column changed 0; cuts with V1's outputs beyond the allowance 1; cuts with a sign flip 0)

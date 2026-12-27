@@ -1,0 +1,12 @@
+         n   dur  minor_yaw_peak  minor_yaw_run  minor_steer_peak  major_yaw_peak  speed
+group                                                                                   
+in     457  12.2            14.9            2.2              24.8            26.3  105.6
+out    103   8.6             1.6            0.0              42.9            34.7   97.9
+stay   602  15.7            38.5            6.4             112.4            30.2   85.7
+moved in: minority yaw peak under 10 deg/s: 42; 10 to 20: 318; over 20: 97
+moved in: minority steering peak under 10 deg: 4; 10 to 20: 107; 20 to 30: 244; over 30: 102
+moved in: minority run 0.2-0.5 s: 30; 0.5-1 s: 13; over 1 s: 414
+moved in by old class: {'near limit': 298, 'medium': 145, 'gentle': 14} by circuit {'tsukuba_2000': 257, 'sodegaura': 190, 'fuji_gp': 10}
+out picked ['2025-05-24_092249_Inferno-86_sodegaura_a0435:turn:2128544', '2025-07-24_112919_Inferno-86_sodegaura_a0837:turn:840207', '2025-07-24_112919_Inferno-86_sodegaura_a0837:turn:1064083'] ...
+in picked ['2025-03-20_102722_Inferno-86_sodegaura_a0115-0116:turn:899354', '2025-03-29_122919_Inferno-86_tsukuba-2000_a0194:turn:1278191', '2025-07-26_140814_Inferno-86_tsukuba-2000_a0950:turn:2141437'] ...
+stay picked ['2025-03-20_092110_Inferno-86_sodegaura_a0114:turn:788708', '2025-03-20_102722_Inferno-86_sodegaura_a0115-0116:turn:1016228', '2026-01-12_150055_Inferno-86_sodegaura_a4051:turn:1101067'] ...

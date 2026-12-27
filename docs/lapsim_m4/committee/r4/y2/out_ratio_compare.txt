@@ -1,0 +1,14 @@
+session-gear cells 188
+phys_vs_ii % : median -0.12 | quartiles [-0.46, 0.15] | 5 to 95% [-1.92, 0.54]
+num_vs_ii % : median -0.01 | quartiles [-0.16, 0.1] | 5 to 95% [-0.71, 0.61]
+      phys_vs_ii  num_vs_ii
+gear                       
+2          -0.99      -0.08
+3          -0.14      -0.02
+4           0.25       0.01
+5          -0.12      -0.00
+
+long runs: slip known with numerics's rule 134 | with physics's rule 118 | both 118
+above 5 / 8 / 10%: numerics's ratio, all known [41.8, 14.2, 4.5] | numerics's ratio on the turns physics keeps [39.8, 13.6, 3.4] | physics's ratio on the same turns [50.0, 22.9, 9.3]
+physics minus numerics, largest slip of the half second, on the same turns (points): median 0.68 | quartiles [0.08, 1.52]
+gear at onset of the long runs: {0: 2, 2: 73, 3: 53, 4: 8}
